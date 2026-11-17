@@ -484,8 +484,11 @@ class AppTabManager:
                     if new_params.get("max_past_actions") != max_past_actions:
                         new_params["max_past_actions"] = max_past_actions
                         needs_update = True
-                    new_params["agent_can_change_max_past_actions"] = agent_can_change_max_past_actions
-                    needs_update = True
+                    # Compare-before-write: avoid an unconditional per-turn DB
+                    # UPDATE when the stored value is already correct (issue #020).
+                    if new_params.get("agent_can_change_max_past_actions") != agent_can_change_max_past_actions:
+                        new_params["agent_can_change_max_past_actions"] = agent_can_change_max_past_actions
+                        needs_update = True
                 if app_id == "__notes__":
                     if new_params.get("agent_id") != agent_id:
                         new_params["agent_id"] = agent_id
