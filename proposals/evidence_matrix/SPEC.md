@@ -1,6 +1,6 @@
 # Proposal: `evidence_matrix` (net)
 
-Status: accepted by gate (2026-11-17) — ranked first in `queues/net.md`; pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/net and merged to main by gate (2026-11-17); live in `apps/evidence_matrix/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop is now `web_search` → `fetch_url` → `html_to_text` →

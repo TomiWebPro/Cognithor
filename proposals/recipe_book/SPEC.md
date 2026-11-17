@@ -1,6 +1,6 @@
 # Proposal: `recipe_book` (media)
 
-Status: accepted by gate (2026-11-17) — ranked second in `queues/media.md` (after the accepted `data_join`); pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media and merged to main by gate (2026-11-17); live in `apps/recipe_book/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 For **composing existing apps**, `workflow` can fan out a custom multi-app

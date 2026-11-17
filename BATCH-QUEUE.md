@@ -28,4 +28,9 @@
 - [x] source_notebook
 - [x] code_grep
 - [x] patch_apply
+- [x] claim_extract
+- [x] evidence_matrix
+- [x] code_outline
+- [x] data_join
+- [x] recipe_book
 - [ ] task_board

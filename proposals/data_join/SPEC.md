@@ -1,6 +1,6 @@
 # Proposal: `data_join` (media)
 
-Status: accepted by gate (2026-11-17) — ranked first in `queues/media.md`; pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media and merged to main by gate (2026-11-17); live in `apps/data_join/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 Composing existing apps means chaining tab outputs: `workflow` fans out stages

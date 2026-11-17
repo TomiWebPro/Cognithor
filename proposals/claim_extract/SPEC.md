@@ -1,6 +1,6 @@
 # Proposal: `claim_extract` (net)
 
-Status: accepted by gate (2026-11-17) — ranked second in `queues/net.md` (after the accepted `evidence_matrix`); pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/net and merged to main by gate (2026-11-17); live in `apps/claim_extract/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop is `web_search` → `fetch_url` → `html_to_text` →
