@@ -50,6 +50,25 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, queue-sync only): new commits existed on `build/fs`
+  (sync runs 6-7), `build/net` (sync run 3), `build/mem` (sync) and
+  `build/media` (sync run 2) — none on `build/dev` or `build/fix`. Latest check
+  verdicts all PASS: fs-check #5443, net-check #5415, mem-check #5436,
+  media-check #5426. Merged all four cleanly — `build/fs` fast-forward
+  994c4f2..3d109fc, `build/net` ort merge f4f5ae7, `build/mem` ort merge
+  0a15696, `build/media` ort merge 8cc3b9a — no branch aborted, no conflicts.
+  Branches only appended sync-log lines to their owned queue files; **no new app
+  dirs** (app set unchanged at 27). Post-merge `sim_observe.py`: exit 0,
+  catalog=27 apps; session start/catalog, open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch/edit_file/memory_search/cron_job/git/python_sandbox/text_diff/
+  code_grep/reminder/notify/stage_digest/source_notebook observations, and
+  garbage/unknown-command feedback all clean. README table regenerated from all
+  27 live manifests — byte-identical, no change; BATCH-QUEUE unchanged (no new
+  apps to tick); no proposal SPEC status changes (nothing built this cycle).
+  In-flight ideate work (queues/dev.md, media.md, net.md rankings + new
+  code_outline/data_join/evidence_matrix proposals) preserved via stash around
+  the merges and left uncommitted per the gate/ideate single-writer split.
 - Gate cycle (2026-11-17, code_grep + issue #097 fix): new commits existed on
   `build/dev` (`code_grep` app + queue sync; rebased past the prior
   `sim_observe.py` conflict), `build/media` (queue sync, no app), and
