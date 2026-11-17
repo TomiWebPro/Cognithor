@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -638,6 +638,78 @@ def main() -> int:
             or "Draft:" in line or "Claim:" in line or "Quote:" in line
         ) or "(no source_notebook lines found)", 20)
         _sn({"op": "clear"})
+
+        # 5l. patch_apply: parse a reviewed unified diff -> dry-run / confirm gate /
+        # atomic write to a path-guarded working-dir file, then READ context.
+        patch_target = work / "patch_me.txt"
+        patch_target.write_text("alpha\nbeta\ngamma\n")
+        patch_diff = (
+            "--- a/patch_me.txt\n"
+            "+++ b/patch_me.txt\n"
+            "@@ -1,3 +1,3 @@\n"
+            " alpha\n"
+            "-beta\n"
+            "+BETA\n"
+            " gamma\n"
+        )
+        pa_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "patch_apply", "tab_label": "Apply", "params": {}})
+            if r.get("command") == "open")
+        pa_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("patch_apply tab (not executed)", "\n".join(
+            line for line in pa_ctx0.splitlines()
+            if "[patch_apply]" in line or "Not executed yet" in line
+        ) or "(no patch_apply lines found)", 6)
+        pa_dry = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_apply", "tab_label": "Apply",
+             "action": {"diff": patch_diff, "dry_run": True, "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### patch_apply dry-run: open={pa_open['status']} success={pa_dry.get('success')} "
+              f"would_apply={pa_dry.get('would_apply')} written={pa_dry.get('written')} "
+              f"applied={pa_dry.get('hunks_applied')} file={patch_target.read_text()!r}")
+        pa_noconfirm = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_apply", "tab_label": "Apply",
+             "action": {"diff": patch_diff, "dry_run": False, "confirm": False, "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### patch_apply no-confirm: success={pa_noconfirm.get('success')} "
+              f"written={pa_noconfirm.get('written')} error={pa_noconfirm.get('error')!r}")
+        pa_apply = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_apply", "tab_label": "Apply",
+             "action": {"diff": patch_diff, "dry_run": False, "confirm": True, "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### patch_apply confirm: success={pa_apply.get('success')} "
+              f"written={pa_apply.get('written')} applied={pa_apply.get('hunks_applied')} "
+              f"changed={pa_apply.get('changed')} file={patch_target.read_text()!r}")
+        pa_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("patch_apply tab in context", "\n".join(
+            line for line in pa_ctx.splitlines()
+            if "[patch_apply]" in line or "Apply" in line or "would_apply" in line
+            or "hunks" in line.lower() or "patch_me.txt" in line or "Verify:" in line
+        ) or "(no patch_apply lines found)", 16)
+        pa_stale = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_apply",
+             "action": {"diff": patch_diff.replace("-beta\n+BETA", "-NOPE\n+BAD"),
+                        "dry_run": False, "confirm": True, "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### patch_apply stale hunk: success={pa_stale.get('success')} "
+              f"failed={pa_stale.get('hunks_failed')} written={pa_stale.get('written')} "
+              f"file={patch_target.read_text()!r}")
+        pa_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_apply",
+             "action": {"diff": ("--- a//etc/passwd\n+++ b//etc/passwd\n"
+                                 "@@ -1 +1 @@\n-root\n+ hacked\n"),
+                        "dry_run": True, "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### patch_apply outside path: success={pa_outside.get('success')} "
+              f"failed_files={pa_outside.get('failed_files')}")
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
