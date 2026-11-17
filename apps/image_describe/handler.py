@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import os
+import re
+import time
+from typing import Optional
+
+from apps._lib.fs import format_size
+from apps._lib.interface import build_interface
+from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.path_guard import path_error_result, resolve_fs_path
+from core.app.app_manager import AppHandler
+
+try:
+    from PIL import Image, ImageOps
+except Exception:  # pragma: no cover - dependency missing in a bare install
+    Image = None  # type: ignore[assignment]
+    ImageOps = None  # type: ignore[assignment]
+
+_DEFAULT_THUMB_W = 20
+_HARD_THUMB_W = 64
+_DEFAULT_MAX_EXIF = 20
+_HARD_MAX_EXIF = 100
+_DEFAULT_MAX_CHARS = 6000
+_HARD_MAX_CHARS = 20000
+_DEFAULT_TIMEOUT = 10
+_HARD_TIMEOUT = 60
+_HARD_PIXELS = 40_000_000
+_EXIF_VALUE_CHARS = 120
+_RAMP = " .:-=+*#%@"
+_INTERFACE_LINES = 48
+_PREVIEW_ROWS = 24
+
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clamp_int(value, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _sanitize_text(value) -> str:
+    """Reduce arbitrary EXIF values to one line of tab-readable text."""
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return f"<{len(value)} bytes>"
+    if isinstance(value, (list, tuple)):
+        parts = [_sanitize_text(v) for v in value]
+        value = ", ".join(p for p in parts if p)
+    text = str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    text = text.replace("\x00", "")
+    text = _CONTROL_RE.sub(" ", text)
+    text, _, _ = truncate_text(text, max_chars=_EXIF_VALUE_CHARS, marker="...")
+    return text.strip()
+
+
+def _ascii_thumbnail(img, width: int, max_chars: int) -> tuple[str, int, int, bool]:
+    """Render a small grayscale luminance thumbnail as tab-readable text."""
+    w = max(2, width)
+    ow, oh = img.size
+    h = max(1, min(_INTERFACE_LINES, int(round(w * oh / float(ow or 1) * 0.5))))
+    try:
+        gray = ImageOps.grayscale(img)
+        gray = gray.resize((w, h))
+        pixels = list(gray.getdata())
+    except Exception:
+        return "", 0, 0, True
+
+    rows: list[str] = []
+    used = 0
+    truncated = False
+    for y in range(h):
+        line = "".join(_RAMP[min(len(_RAMP) - 1, (p * len(_RAMP)) // 256)] for p in pixels[y * w:(y + 1) * w])
+        if used + len(line) + 1 > max_chars:
+            truncated = True
+            break
+        rows.append(line)
+        used += len(line) + 1
+    return "\n".join(rows), w, len(rows), truncated
+
+
+def execute_image_describe(
+    file_path: str,
+    include_thumbnail: bool = True,
+    thumbnail_width: int = _DEFAULT_THUMB_W,
+    max_exif: int = _DEFAULT_MAX_EXIF,
+    max_chars: int = _DEFAULT_MAX_CHARS,
+    timeout_seconds: int = _DEFAULT_TIMEOUT,
+    agent_id: Optional[str] = None,
+    app_config: Optional[dict] = None,
+) -> dict:
+    if not file_path or not str(file_path).strip():
+        return {"success": False, "error": "filePath is required"}
+
+    if Image is None or ImageOps is None:
+        return {"success": False, "error": "Pillow (PIL) is not available in this environment"}
+
+    thumbnail_width = _clamp_int(thumbnail_width, _DEFAULT_THUMB_W, 2, _HARD_THUMB_W)
+    max_exif = _clamp_int(max_exif, _DEFAULT_MAX_EXIF, 0, _HARD_MAX_EXIF)
+    max_chars = _clamp_int(max_chars, _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
+    timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _HARD_TIMEOUT)
+
+    try:
+        abs_path = resolve_fs_path(
+            file_path,
+            app_config=app_config,
+            default="",
+            must_exist=True,
+            expect="file",
+        )
+    except Exception as e:
+        return path_error_result(e, file_path)
+
+    deadline = time.monotonic() + timeout_seconds
+    try:
+        size_bytes = os.path.getsize(abs_path)
+    except OSError:
+        size_bytes = 0
+
+    try:
+        with Image.open(abs_path) as img:
+            width, height = img.size
+            fmt = getattr(img, "format", "") or ""
+            mode = getattr(img, "mode", "") or ""
+
+            if width <= 0 or height <= 0 or width * height > _HARD_PIXELS:
+                return {
+                    "success": False,
+                    "error": f"Image dimensions {width}x{height} exceed the {_HARD_PIXELS} pixel safety cap",
+                    "path": abs_path,
+                    "width": width,
+                    "height": height,
+                }
+
+            truncated = False
+            exif: list[dict] = []
+            if max_exif > 0:
+                try:
+                    exif_obj = img.getexif()
+                    for idx, (tag, raw) in enumerate(exif_obj.items()):
+                        if idx >= max_exif:
+                            truncated = True
+                            break
+                        value = _sanitize_text(raw)
+                        if value:
+                            exif.append({"tag": str(tag), "value": value})
+                except Exception:
+                    pass  # EXIF is optional; a corrupt block must not fail the describe
+
+            thumbnail = ""
+            thumb_w = 0
+            thumb_h = 0
+            if include_thumbnail and time.monotonic() <= deadline:
+                thumbnail, thumb_w, thumb_h, t_trunc = _ascii_thumbnail(img, thumbnail_width, max_chars)
+                truncated = truncated or t_trunc
+            elif include_thumbnail:
+                truncated = True
+    except Exception as e:
+        return {"success": False, "error": f"Could not describe image: {e}", "path": abs_path}
+
+    text = thumbnail
+    clipped, t_clip, _ = truncate_text(text, max_chars=max_chars)
+    if t_clip:
+        truncated = True
+        text = clipped
+
+    result = {
+        "success": True,
+        "path": abs_path,
+        "format": fmt,
+        "width": width,
+        "height": height,
+        "mode": mode,
+        "size_bytes": size_bytes,
+        "exif": exif,
+        "thumbnail": text,
+        "chars": len(text),
+        "truncated": truncated,
+        "thumbnail_width": thumb_w,
+        "thumbnail_height": thumb_h,
+        "past_action_summary": (
+            f"Described {os.path.basename(abs_path)} {width}x{height} {fmt} "
+            f"({len(exif)} EXIF, {format_size(size_bytes)})" + (" (truncated)" if truncated else "")
+        ),
+    }
+    return result
+
+
+def generate_image_describe_interface(
+    params: dict,
+    tab_label: Optional[str] = None,
+    result: Optional[dict] = None,
+) -> str:
+    if result is None:
+        result = params.get("result") or params.get("last_result")
+
+    agent = params.get("agent_id") or ""
+    requested = params.get("filePath", "")
+    request_lines = []
+    if agent:
+        request_lines.append(f"  Agent: {agent}")
+    if requested:
+        request_lines.append(f"  Requested file: {requested}")
+    request_lines.append(f"  Thumbnail width: {params.get('thumbnailWidth', _DEFAULT_THUMB_W)}")
+
+    def success_lines(res: dict):
+        lines = [
+            f"  File: {res.get('path', requested)}",
+            f"  Format: {res.get('format', '?')}  Mode: {res.get('mode', '?')}",
+            f"  Dimensions: {res.get('width', '?')}x{res.get('height', '?')}",
+            f"  Size: {format_size(res.get('size_bytes', 0))}",
+            f"  EXIF entries: {len(res.get('exif', []))}",
+        ]
+        if res.get("truncated"):
+            lines.append("  Note: output truncated to stay tab-sized")
+        exif = res.get("exif", [])
+        if exif:
+            lines.append("")
+            lines.append("  EXIF:")
+            for entry in exif[:8]:
+                lines.append(f"    {entry['tag']}: {entry['value']}")
+            if len(exif) > 8:
+                lines.append(f"    ... {len(exif) - 8} more")
+        thumb = res.get("thumbnail", "")
+        lines.append("")
+        if thumb:
+            lines.append(f"  Thumbnail ({res.get('thumbnail_width', '?')}x{res.get('thumbnail_height', '?')}):")
+            for line in thumb.splitlines()[:_PREVIEW_ROWS]:
+                lines.append(f"  {line}")
+        else:
+            lines.append("  Thumbnail: (none)")
+        return lines
+
+    text = build_interface(
+        "image_describe",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"filePath": "/path/to/image.png"}.',
+    )
+    out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
+    if was_truncated and "[truncated output" not in out:
+        out += "\n  ... (interface truncated to keep the tab compact)"
+    return out
+
+
+class ImageDescribeHandler(AppHandler):
+    def generate_interface(
+        self,
+        params: dict,
+        tab_label: Optional[str] = None,
+    ) -> str:
+        return generate_image_describe_interface(params, tab_label=tab_label)
+
+    def execute(self, params: dict) -> dict:
+        result = execute_image_describe(
+            params.get("filePath", ""),
+            include_thumbnail=bool(params.get("includeThumbnail", True)),
+            thumbnail_width=params.get("thumbnailWidth", _DEFAULT_THUMB_W),
+            max_exif=params.get("maxExif", _DEFAULT_MAX_EXIF),
+            max_chars=params.get("maxChars", _DEFAULT_MAX_CHARS),
+            timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
+            agent_id=params.get("agent_id"),
+            app_config=params.get("_app_config"),
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label and result.get("success"):
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            result["_update_tabs"] = [
+                {
+                    "app_id": "image_describe",
+                    "tab_label": tab_label,
+                    "params": {"result": stored},
+                }
+            ]
+        return result
+
+    def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        if result.get("success"):
+            return result.get("past_action_summary") or "Described image"
+        return f"image_describe failed: {result.get('error', 'unknown error')}"
