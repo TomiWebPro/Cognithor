@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -695,6 +695,159 @@ def main() -> int:
             line for line in _lr_clear_ctx.splitlines()
             if "[lint_report]" in line or "cleared" in line or "no findings" in line
         ) or "(no lint_report lines found)", 16)
+
+        # 5g4b. diff_review: read-only heuristic pre-commit diff reviewer ->
+        # added-line findings + ready flag + focus hint, then READ context.
+        _dr_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "diff_review", "tab_label": "Review",
+             "params": {}})
+            if r.get("command") == "open")
+        _dr_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("diff_review tab (not executed)", "\n".join(
+            line for line in _dr_ctx0.splitlines()
+            if "[diff_review]" in line or "Not executed yet" in line
+        ) or "(no diff_review lines found)", 6)
+        _dr_diff = (
+            "diff --git a/src/app.py b/src/app.py\n"
+            "--- a/src/app.py\n"
+            "+++ b/src/app.py\n"
+            "@@ -2,4 +2,9 @@ def run():\n"
+            " def run():\n"
+            "-    assert ready\n"
+            "     return calc(a)\n"
+            "+    print(\"dbg\")\n"
+            "+    try:\n"
+            "+        risky()\n"
+            "+    except:\n"
+            "+        pass\n"
+            "+    # TODO: fix later\n"
+            "+    os.system(\"echo hi\")\n"
+        )
+        _dr_review = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review", "tab_label": "Review",
+             "action": {"text": _dr_diff}})
+            if r.get("command") == "execute")
+        print(f"### diff_review review: open={_dr_open['status']} success={_dr_review.get('success')} "
+              f"ready={_dr_review.get('ready')} count={_dr_review.get('finding_count')} "
+              f"by_sev={_dr_review.get('by_severity')} files={_dr_review.get('files')} "
+              f"rules={[f['rule'] for f in _dr_review.get('findings', [])]} "
+              f"hint={_dr_review.get('focus_hint')!r}")
+        _dr_clean = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"text": (
+                 "diff --git a/src/app.py b/src/app.py\n"
+                 "--- a/src/app.py\n"
+                 "+++ b/src/app.py\n"
+                 "@@ -1,2 +1,3 @@ def add(a, b):\n"
+                 " def add(a, b):\n"
+                 "+    \"\"\"Add two numbers.\"\"\"\n"
+                 "     return a + b\n"
+             )}})
+            if r.get("command") == "execute")
+        print(f"### diff_review clean: success={_dr_clean.get('success')} "
+              f"ready={_dr_clean.get('ready')} count={_dr_clean.get('finding_count')}")
+        _dr_sig_text = (
+            "diff --git a/src/app.py b/src/app.py\n"
+            "--- a/src/app.py\n"
+            "+++ b/src/app.py\n"
+            "@@ -1,2 +1,2 @@\n"
+            "-def calc(a):\n"
+            "+def calc(a, mode):\n"
+            "     return a\n"
+        )
+        _dr_sig = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"text": _dr_sig_text}})
+            if r.get("command") == "execute")
+        print(f"### diff_review signature(no test): ready={_dr_sig.get('ready')} "
+              f"test_touched={_dr_sig.get('test_touched')} "
+              f"rows={[(f['rule'], f['severity']) for f in _dr_sig.get('findings', [])]}")
+        _dr_sig_test = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"text": _dr_sig_text + (
+                 "diff --git a/tests/test_calc.py b/tests/test_calc.py\n"
+                 "--- a/tests/test_calc.py\n"
+                 "+++ b/tests/test_calc.py\n"
+                 "@@ -0,0 +1,1 @@\n"
+                 "+def test_calc():\n"
+             )}})
+            if r.get("command") == "execute")
+        print(f"### diff_review signature(with test): ready={_dr_sig_test.get('ready')} "
+              f"test_touched={_dr_sig_test.get('test_touched')} "
+              f"rows={[(f['rule'], f['severity']) for f in _dr_sig_test.get('findings', [])]}")
+        _dr_ignore = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"text": _dr_diff, "ignore_rules": ["todo", "debug"]}})
+            if r.get("command") == "execute")
+        print(f"### diff_review ignore_rules: count={_dr_ignore.get('finding_count')} "
+              f"rules={[f['rule'] for f in _dr_ignore.get('findings', [])]}")
+        _dr_failnone = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"text": _dr_diff, "fail_on": []}})
+            if r.get("command") == "execute")
+        print(f"### diff_review fail_on=[]: ready={_dr_failnone.get('ready')}")
+        _dr_file = work / "review.diff"
+        _dr_file.write_text(_dr_diff)
+        _dr_path = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"path": str(_dr_file)}})
+            if r.get("command") == "execute")
+        print(f"### diff_review file: success={_dr_path.get('success')} "
+              f"source={_dr_path.get('source')} count={_dr_path.get('finding_count')}")
+        _dr_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### diff_review outside path: success={_dr_outside.get('success')} "
+              f"error={_dr_outside.get('error')!r}")
+        _dr_junk = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review",
+             "action": {"text": "just some prose, not a diff"}})
+            if r.get("command") == "execute")
+        print(f"### diff_review junk: success={_dr_junk.get('success')} "
+              f"error={_dr_junk.get('error')!r}")
+        _dr_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "diff_review", "tab_label": "Review",
+             "action": {"text": _dr_diff, "max_findings": 1}})
+            if r.get("command") == "execute")
+        print(f"### diff_review caps: success={_dr_cap.get('success')} "
+              f"findings={len(_dr_cap.get('findings', []))} "
+              f"truncated={_dr_cap.get('truncated')}")
+        _dr_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("diff_review tab in context", "\n".join(
+            line for line in _dr_ctx.splitlines()
+            if "[diff_review]" in line or "Review" in line or "Ready:" in line
+            or "src/app.py" in line
+        ) or "(no diff_review lines found)", 16)
+        _dr_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        _dr_review_tabs = [t for t in _dr_tabs
+                           if t.get("app_id") == "diff_review" and "Review" in str(t.get("tab_label"))]
+        print(f"### diff_review single tab: review_tabs={len(_dr_review_tabs)}")
+        dispatch(services, agent_id,
+                 {"command": "execute", "app_id": "diff_review", "tab_label": "Review",
+                  "action": {"op": "clear"}})
+        _dr_clear_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                             if r.get("type") == "context")
+        show("diff_review tab after clear", "\n".join(
+            line for line in _dr_clear_ctx.splitlines()
+            if "[diff_review]" in line or "cleared" in line or "no findings" in line
+        ) or "(no diff_review lines found)", 16)
+        dispatch(services, agent_id,
+                 {"command": "close", "tab_id": _dr_open.get("tab_id", "")})
 
         # 5g5. traceback_explain: read-only traceback parser -> exception + ordered
         # frames with path-guarded source + focus + read_params, then READ context.
