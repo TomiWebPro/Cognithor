@@ -1,6 +1,6 @@
 # Proposal: `stage_digest` (media)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/media.md` (next after `workflow`); not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media and merged to main by gate (2026-11-17); live in `apps/stage_digest/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The composition story is `workflow`: it fans a recipe out into staged tabs

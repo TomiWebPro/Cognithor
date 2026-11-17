@@ -13,8 +13,8 @@
 - [x] feed_reader
 - [x] memory_search
 - [x] cron_job
-- [ ] reminder
-- [ ] notify
+- [x] reminder
+- [x] notify
 - [x] git
 - [x] python_sandbox
 - [x] http_api
@@ -24,4 +24,5 @@
 - [x] workflow
 - [x] html_to_text
 - [x] text_diff
+- [x] stage_digest
 - [ ] task_board

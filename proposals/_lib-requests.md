@@ -50,12 +50,30 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, stage_digest): new commits existed on `build/fs` (queue
+  sync, no app), `build/dev` (code_grep app), `build/media` (stage_digest app).
+  Latest check verdicts: fs-check PASS (#5409), media-check PASS (#5406),
+  **dev-check FAILURE (#5404 — verifier FAIL)** → `build/dev` skipped per rule 7;
+  `code_grep` left unbuilt/unmerged (its SPEC stays "not built yet"). `build/net`,
+  `build/mem`, `build/fix`: NO-OP. Merged `build/fs` + `build/media` cleanly (zero
+  conflicts; note dev/media both touch `tests/sim_observe.py`, avoided by skipping dev).
+  `stage_digest` landed in main. Post-merge `sim_observe.py`: exit 0, catalog=25 apps
+  incl. stage_digest; stage_digest observed explicit (4 tabs, present all 4), missing
+  stage (missing=['terminal']), live tabs (6 from agent_id), no-source error and caps
+  (tabs=2, truncated=True) — all surfaced correctly in open→execute→READ context.
+  README table + BATCH-QUEUE refreshed (stage_digest ticked); stage_digest SPEC marked built.
 - Gate cycle (later 2026-11-17): merged `build/fs` + `build/dev` queue-sync commits
   and `build/fix` issue-#017 fix into main (all clean, no conflicts; `sim_observe.py`
-  exit 0). `build/mem` (notify + reminder apps) **NOT merged**: latest `mem-check`
-  verdict was FAILURE (#5385) and the branch conflicts with main in
-  `proposals/_lib-requests.md`, `queues/mem.md`, `tests/sim_observe.py` — reported
-  to the mem dept to rebase and re-check. `build/net` + `build/media`: NO-OP.
+  exit 0). `build/mem` (notify + reminder apps) was initially **NOT merged** because
+  the latest `mem-check` verdict was FAILURE (#5385) with conflicts in
+  `proposals/_lib-requests.md`, `queues/mem.md`, `tests/sim_observe.py` — reported to
+  the mem dept to rebase and re-check. mem merged main and re-ran the check (verdict
+  **PASS #5401**, after the branch HEAD commit); this gate cycle therefore merged
+  `build/mem` cleanly — `notify` + `reminder` landed in main (7 files, no conflicts).
+  Post-merge `sim_observe.py`: exit 0, all four mem apps observed open→execute→READ
+  context (memory_search 6 matches, cron_job fired=1, reminder fired=1, notify
+  delivered=1). README table + BATCH-QUEUE refreshed (notify/reminder ticked).
+  `build/net` + `build/media`: NO-OP this cycle.
 - Proposals accepted this cycle: `code_grep` (dev), `source_notebook` (net),
   `stage_digest` (media) — all ranked into their dept queues by ideate and promoted
   to accepted by gate; none built yet. The `apps/_lib/tabs.py` preview request
@@ -70,9 +88,10 @@ re-checked, timeouts and byte caps enforced.
   `html_to_text` (net) was built by dept/net and merged to main by gate (2026-11-17) —
   marked built in its SPEC; README table + BATCH-QUEUE refreshed.
   `task_board` (mem) remains accepted/queued, not yet built.
-- mem queue apps `memory_search` + `cron_job`: built by dept/mem and merged to main by gate
-  this cycle (queue items, not formal SPEC proposals — tracked in `queues/mem.md` and
-  `BATCH-QUEUE.md`).
+- mem queue apps `memory_search` + `cron_job` + `reminder` + `notify`: built by dept/mem and
+  merged to main by gate (queue items, not formal SPEC proposals — tracked in `queues/mem.md`
+  and `BATCH-QUEUE.md`). All four carry a PASS `mem-check` verdict and are observed
+  open→execute→READ context in `tests/sim_observe.py`.
 
 ## REQUESTS from dept/mem (memory_search, cron_job)
 
@@ -126,13 +145,25 @@ scheduler can. A shared recurring-alarm helper would let `cron_job` and
 
 Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 
-### 3. `apps._lib.outbox` (preview, not yet built)
+### 3. `apps._lib.outbox` (notify built; helper still pending)
 
-**Status:** accepted by gate (2026-11-17) — preview request, queued ahead of `notify`.
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation;
+`notify` is already built extension-only (see `apps/notify/`).
 
-Requested by: future `notify` app. Need a capped webhook/SMTP outbox helper so
-`notify` (and `reminder`) can deliver alarm/wait results out of the box without
-each app re-implementing HTTP/SMTP with timeouts and caps.
+Requested by: `notify` (built 2026-11-17). Need a capped webhook/SMTP outbox
+helper so `notify` (and `reminder`) can deliver alarm/wait results out of the
+box without each app re-implementing HTTP/SMTP with timeouts and caps.
+
+`notify` currently implements its own: capped/timeout HTTP POST, response-body
+cap, queue/flush caps, and a local destination guard (scheme check, literal-IP
+and DNS all-addresses-public check, loopback/private blocked unless the agent
+explicitly opts in via `allow_private`). SMTP delivery is not implemented.
+
+Note: the destination guard duplicates the one in the accepted `apps/_lib/net.py`
+request above (and `feed_reader`/`fetch_url`/`http_api`). When gate lands
+`apps/_lib/net.py`, `notify` should import its guard/capped fetch rather than
+carrying a local copy; the shared outbox helper should then own the queue/flush
+and SMTP sides. Behaviour must stay identical.
 
 ## REQUEST: `apps/_lib/tabs.py` — supported read-only open-tab access (preview, not yet built)
 
@@ -164,3 +195,12 @@ plus a controlled `AppHandlerContext.list_open_tabs(agent_id, ...)` method
 (core change owned by gate). `stage_digest` falls back to duck-typing and to an
 explicit `tabs` param until this lands; behaviour must stay identical when it
 migrates.
+
+**Builder note (stage_digest, 2026-11-17):** the proposal's assumed route
+`ctx._agent_app_mgr.list_open_apps` does not exist in the current code —
+`list_open_apps` lives on `AppTabManager`, which is not exposed to handlers.
+Until the requested helper lands, `stage_digest` tries `ctx.list_open_tabs`
+first, then `ctx._agent_app_mgr.list_open_apps` (for forward compatibility),
+then falls back to a read-only query of `agent_open_apps` through the same
+`ctx._agent_app_mgr._svc` handle `memory_search` uses. When gate lands the
+helper, drop the SQL fallback; the normalized row shape is already identical.

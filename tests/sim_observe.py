@@ -54,6 +54,8 @@ def main() -> int:
     import http.server
     import threading
 
+    received_posts = []
+
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             body = b"hello from local fetch"
@@ -63,18 +65,29 @@ def main() -> int:
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):  # noqa: N802 - deterministic local webhook for notify
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = self.rfile.read(length)
+            received_posts.append(payload.decode("utf-8", errors="replace"))
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def log_message(self, fmt, *args):  # quiet
             return
 
     httpd = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
     port = httpd.server_address[1]
-    t_http = threading.Thread(target=httpd.handle_request, daemon=True)
+    t_http = threading.Thread(target=httpd.serve_forever, daemon=True)
     t_http.start()
     local_url = f"http://127.0.0.1:{port}/hello"
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "memory_search", "cron_job"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -180,6 +193,63 @@ def main() -> int:
             if "fetch_url" in line.lower() or "http://127.0.0.1" in line or "hello from local fetch" in line
         ) or "(no fetch_url lines found)", 20)
 
+        # 5e. memory_search: seed a note + diary entry, then FTS across tiers
+        dispatch(services, agent_id, {"command": "create_note", "title": "project plan",
+                                      "content": "the launch checklist has a zebra milestone"})
+        dispatch(services, agent_id, {"command": "write_diary", "content": "shipped zebra release today"})
+        ms_open = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "open", "app_id": "memory_search",
+                                 "tab_label": "Zebra search"})
+            if r.get("command") == "open")
+        ms_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "memory_search", "tab_label": "Zebra search",
+             "action": {"query": "zebra"}})
+            if r.get("command") == "execute")
+        print(f"### memory_search: open={ms_open['status']} success={ms_exec.get('success')} "
+              f"matches={ms_exec.get('match_count')} tiers={ms_exec.get('tiers')} "
+              f"sample={[m['tier'] for m in ms_exec.get('matches', [])]}")
+        ms_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("memory_search tab in context", "\n".join(
+            line for line in ms_ctx.splitlines()
+            if "memory_search" in line.lower() or "zebra" in line.lower() or "matches:" in line.lower()
+            or "notes]" in line or "diary]" in line
+        ) or "(no memory_search lines found)", 20)
+
+        # 5f. cron_job: create a 1s recurring job, let it fire, check + read context
+        cj_open = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "open", "app_id": "cron_job",
+                                 "tab_label": "Jobs"})
+            if r.get("command") == "open")
+        cj_create = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "cron_job", "tab_label": "Jobs",
+             "action": {"action": "create", "name": "heartbeat",
+                        "message": "cron tick fired", "interval": "1s"}})
+            if r.get("command") == "execute")
+        import time as _time
+        _time.sleep(1.2)  # agent clock advances in real time at ratio 1 by default
+        cj_check = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "cron_job", "tab_label": "Jobs",
+             "action": {"action": "check"}})
+            if r.get("command") == "execute")
+        print(f"### cron_job: open={cj_open['status']} created={cj_create.get('success')} "
+              f"job={cj_create.get('job', {}).get('id')} fired={cj_check.get('fired_count')} "
+              f"next_in={cj_check.get('next_run_in_seconds')} "
+              f"wait_hint={cj_check.get('_wait_seconds')}")
+        cj_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("cron_job tab in context", "\n".join(
+            line for line in cj_ctx.splitlines()
+            if "cron_job" in line.lower() or "heartbeat" in line.lower()
+            or "fired:" in line.lower() or "cron tick" in line.lower()
+        ) or "(no cron_job lines found)", 20)
+        # cancel the job so the observation leaves no recurring state behind
+        dispatch(services, agent_id, {"command": "execute", "app_id": "cron_job",
+                                      "action": {"action": "cancel",
+                                                 "job_id": cj_create.get("job", {}).get("id", "")}})
         # 5e. git: working-dir-scoped status/log, then a confirmed commit
         g_open = next(r["data"] for r in dispatch(
             services, agent_id,
@@ -360,64 +430,160 @@ def main() -> int:
             or "Find" in line
         ) or "(no code_grep lines found)", 16)
 
-        # 5h. memory_search: seed a note + diary entry, then FTS across tiers
-        dispatch(services, agent_id, {"command": "create_note", "title": "project plan",
-                                      "content": "the launch checklist has a zebra milestone"})
-        dispatch(services, agent_id, {"command": "write_diary", "content": "shipped zebra release today"})
-        ms_open = next(r["data"] for r in dispatch(
-            services, agent_id, {"command": "open", "app_id": "memory_search",
-                                 "tab_label": "Zebra search"})
+        # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
+        r_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "reminder", "tab_label": "Alerts"})
             if r.get("command") == "open")
-        ms_exec = next(r["data"] for r in dispatch(
+        r_set = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "memory_search", "tab_label": "Zebra search",
-             "action": {"query": "zebra"}})
+            {"command": "execute", "app_id": "reminder", "tab_label": "Alerts",
+             "action": {"action": "set", "in": "1s", "message": "standup in one second"}})
             if r.get("command") == "execute")
-        print(f"### memory_search: open={ms_open['status']} success={ms_exec.get('success')} "
-              f"matches={ms_exec.get('match_count')} tiers={ms_exec.get('tiers')} "
-              f"sample={[m['tier'] for m in ms_exec.get('matches', [])]}")
-        ms_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                      if r.get("type") == "context")
-        show("memory_search tab in context", "\n".join(
-            line for line in ms_ctx.splitlines()
-            if "memory_search" in line.lower() or "zebra" in line.lower() or "matches:" in line.lower()
-            or "notes]" in line or "diary]" in line
-        ) or "(no memory_search lines found)", 20)
-
-        # 5i. cron_job: create a 1s recurring job, let it fire, check + read context
-        cj_open = next(r["data"] for r in dispatch(
-            services, agent_id, {"command": "open", "app_id": "cron_job",
-                                 "tab_label": "Jobs"})
-            if r.get("command") == "open")
-        cj_create = next(r["data"] for r in dispatch(
+        import time as _rtime
+        _rtime.sleep(1.2)  # agent clock advances in real time at ratio 1 by default
+        r_check = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "cron_job", "tab_label": "Jobs",
-             "action": {"action": "create", "name": "heartbeat",
-                        "message": "cron tick fired", "interval": "1s"}})
-            if r.get("command") == "execute")
-        import time as _time
-        _time.sleep(1.2)  # agent clock advances in real time at ratio 1 by default
-        cj_check = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "cron_job", "tab_label": "Jobs",
+            {"command": "execute", "app_id": "reminder", "tab_label": "Alerts",
              "action": {"action": "check"}})
             if r.get("command") == "execute")
-        print(f"### cron_job: open={cj_open['status']} created={cj_create.get('success')} "
-              f"job={cj_create.get('job', {}).get('id')} fired={cj_check.get('fired_count')} "
-              f"next_in={cj_check.get('next_run_in_seconds')} "
-              f"wait_hint={cj_check.get('_wait_seconds')}")
-        cj_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                      if r.get("type") == "context")
-        show("cron_job tab in context", "\n".join(
-            line for line in cj_ctx.splitlines()
-            if "cron_job" in line.lower() or "heartbeat" in line.lower()
-            or "fired:" in line.lower() or "cron tick" in line.lower()
-        ) or "(no cron_job lines found)", 20)
-        # cancel the job so the observation leaves no recurring state behind
-        dispatch(services, agent_id, {"command": "execute", "app_id": "cron_job",
-                                      "action": {"action": "cancel",
-                                                 "job_id": cj_create.get("job", {}).get("id", "")}})
+        print(f"### reminder: open={r_open['status']} set={r_set.get('success')} "
+              f"alarm={r_set.get('alarm_id')} due_in={r_set.get('seconds_until')} "
+              f"fired={r_check.get('fired_count')} wait_hint={r_check.get('_wait_seconds')}")
+        r_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                     if r.get("type") == "context")
+        show("reminder tab in context", "\n".join(
+            line for line in r_ctx.splitlines()
+            if "reminder" in line.lower() or "standup" in line.lower()
+            or "due:" in line.lower() or "alarm_id" in line.lower()
+        ) or "(no reminder lines found)", 20)
+        # acknowledge the fired alarm so the observation leaves no ringing state behind
+        if r_check.get("fired"):
+            dispatch(services, agent_id, {"command": "acknowledge_alarm",
+                                          "alarm_id": r_check["fired"][0].get("alarm_id", "")})
 
+        # 5i. notify: configure local webhook, send, flush, list + read context
+        import json as _json
+        services["agent_app_mgr"].set_app_config(agent_id, "notify", _json.dumps({
+            "webhook_url": local_url,
+            "timeout_seconds": 5,
+            "allow_private": True,
+        }))
+        n_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "notify", "tab_label": "Outbox"})
+            if r.get("command") == "open")
+        n_send = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "notify", "tab_label": "Outbox",
+             "action": {"action": "send", "title": "test", "message": "hello from notify"}})
+            if r.get("command") == "execute")
+        n_flush = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "notify", "tab_label": "Outbox",
+             "action": {"action": "flush"}})
+            if r.get("command") == "execute")
+        n_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "notify", "action": {"action": "list"}})
+            if r.get("command") == "execute")
+        print(f"### notify: open={n_open['status']} sent={n_send.get('success')} "
+              f"id={n_send.get('id')} delivered={n_flush.get('delivered')} "
+              f"failed={n_flush.get('failed')} webhook_seen={len(received_posts)} "
+              f"statuses={[e['status'] for e in n_list.get('outbox', [])]}")
+        n_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                     if r.get("type") == "context")
+        show("notify tab in context", "\n".join(
+            line for line in n_ctx.splitlines()
+            if "notify" in line.lower() or "hello from notify" in line.lower()
+            or "outbox:" in line.lower() or "delivered" in line.lower()
+        ) or "(no notify lines found)", 20)
+        dispatch(services, agent_id,
+                 {"command": "execute", "app_id": "notify", "action": {"action": "clear"}})
+
+        # 5j. stage_digest: collect open tabs into one compact, tab-readable digest
+        def _sd_stage(aid, label, res):
+            return {"app_id": aid, "tab_label": label, "result": res}
+
+        sd_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "stage_digest", "tab_label": "Pipeline",
+             "params": {"recipe": "search_read_edit_test"}})
+            if r.get("command") == "open")
+        sd_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("stage_digest tab (not executed)", "\n".join(
+            line for line in sd_ctx0.splitlines()
+            if "[stage_digest]" in line or "Not executed yet" in line
+        ) or "(no stage_digest lines found)", 6)
+
+        sd_full = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest", "tab_label": "Pipeline",
+             "action": {"recipe": "search_read_edit_test",
+                        "tabs": [
+                            _sd_stage("file_search", "1 · Search", {"success": True, "match_count": 3, "past_action_summary": "found 3 hits"}),
+                            _sd_stage("read_from_file", "2 · Read", {"success": True, "path": "/tmp/src.py", "line_count": 42}),
+                            _sd_stage("edit_file", "3 · Edit", {"success": True, "path": "/tmp/src.py"}),
+                            _sd_stage("terminal", "4 · Test", {"success": True, "exit_code": 0, "past_action_summary": "tests ok"}),
+                        ]}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest explicit: open={sd_open['status']} success={sd_full.get('success')} "
+              f"tabs={sd_full.get('tab_count')} present={sd_full.get('present')} "
+              f"missing={sd_full.get('missing')} truncated={sd_full.get('truncated')}")
+        show("stage_digest digest + handoff",
+             sd_full.get("digest", "") + "\nHandoff: " + sd_full.get("handoff_json", ""), 16)
+        sd_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("stage_digest tab in context", "\n".join(
+            line for line in sd_ctx.splitlines()
+            if "[stage_digest]" in line or "Tabs:" in line or "Missing:" in line
+            or "Handoff:" in line or "tests ok" in line
+        ) or "(no stage_digest lines found)", 16)
+
+        sd_partial = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"recipe": "search_read_edit_test",
+                        "tabs": [
+                            _sd_stage("file_search", "1 · Search", {"success": True, "match_count": 3}),
+                            _sd_stage("read_from_file", "2 · Read", {"success": True}),
+                            _sd_stage("edit_file", "3 · Edit", {"success": True}),
+                        ]}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest missing stage: success={sd_partial.get('success')} "
+              f"present={sd_partial.get('present')} missing={sd_partial.get('missing')}")
+
+        sd_live = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"agent_id": agent_id, "recipe": "research", "max_tabs": 6}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest live tabs: success={sd_live.get('success')} "
+              f"source={sd_live.get('source')} tabs={sd_live.get('tab_count')} "
+              f"app_ids={[t['app_id'] for t in sd_live.get('tabs', [])]} "
+              f"missing={sd_live.get('missing')}")
+
+        sd_none = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"agent_id": ""}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest no source: success={sd_none.get('success')} error={sd_none.get('error')!r}")
+
+        sd_tiny = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"max_tabs": 2, "max_chars": 200,
+                        "tabs": [
+                            _sd_stage("file_search", "1", {"success": True, "match_count": 3}),
+                            _sd_stage("read_from_file", "2", {"success": True, "line_count": 42}),
+                            _sd_stage("edit_file", "3", {"success": True}),
+                            _sd_stage("terminal", "4", {"success": True}),
+                        ]}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest caps: success={sd_tiny.get('success')} "
+              f"tabs={sd_tiny.get('tab_count')} truncated={sd_tiny.get('truncated')}")
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
@@ -437,6 +603,10 @@ def main() -> int:
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
         try:
             httpd.server_close()
         except Exception:
