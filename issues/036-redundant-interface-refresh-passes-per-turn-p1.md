@@ -1,6 +1,6 @@
 # [P1] `get_agent_context` performs redundant tab refresh/sync passes every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -39,4 +39,31 @@ Streamline the per-turn context build to the minimal necessary passes (inventive
 4. Manually observe via `python main.py -s` (notes create/edit/expire over interactions) that visible context behavior is unchanged while redundant work is reduced (e.g. fewer refresh passes in code path).
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Worked by build/fix on 2026-11-18 (after clean `git merge main` — fast-forward,
+  no conflicts).
+- Selection: all open P0s (#088 fetch_url DNS rebinding, #095 sqlite_query
+  execution timeout, #099 python_sandbox builtins escape) have Suggested fixes
+  confined to dept-owned app dirs (net/fs/dev), which the fix loop must never
+  touch. Older P1s #015 (gate-owned `apps/_lib/`), #023/#030/#031 (fs-owned apps)
+  are likewise out of scope. #036 is the oldest open P1 whose fix lives in
+  fix-owned code (`core/app/app_manager.py`).
+- The suggested fix is already fully present in this worktree, landed by the
+  prior fix commit d07bdeb (#026) but never flipped:
+  - `advance_turn` (`:705-721`) now owns the single note sync + lifetime tick per
+    turn, clears the interface cache, and does no interface refresh.
+  - `_increment_note_counts` (`:846-870`) no longer calls `refresh_interfaces`.
+  - `get_agent_context` (`:723-844`) does one `sync_notes_tabs`, one
+    `list_open_apps`, and one `refresh_interfaces` over those same records — the
+    old second sync and second full refresh are gone.
+  - Both `core/agent/runner.py:82` and `sim_agent_service/simulator.py:363` call
+    `advance_turn` once per turn before `get_agent_context`, so mutations settle
+    before the single final refresh.
+- This is a core orchestration change (unavoidable: the redundant passes live in
+  `get_agent_context`), so no app-shaped fix exists. No new code change was
+  warranted — re-editing correct code would only add risk.
+- Verified via `python3 tests/sim_observe.py`, reading the full output: no
+  tracebacks/exceptions, note creation + `memory_search` notes tier render fine,
+  close flow reports `### close tab -> closed`, and the session ends with
+  `OBSERVE SESSION COMPLETE`. Context behavior unchanged; no dept-owned app dirs
+  were touched.
+- Commit: `fix: #036 redundant per-turn context refresh passes already fixed and verified`
