@@ -50,6 +50,38 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, fs queue-sync run17 only): idempotent check found a
+  new commit on `build/fs` only — `0c5b855` "dept/fs: sync queue - merge main
+  (run 17), no pending builds"; none on `build/net`, `build/mem`, `build/dev`,
+  `build/media` or `build/fix` (NO-OP). The commit carries no app builds — its
+  sole change is one `queues/fs.md` sync-log line (all 8 fs-owned app_ids present
+  on disk; no new manifests/handlers, no `apps/_lib/` change). Rule 7 verdict:
+  **fs-check PASS** (run #5636 SUCCESS/exit=0, verifier `check: PASS`; explicit
+  report: "zero changed app dirs ... no per-app checks ... nothing to flag,
+  nothing committed"). `build/fs` merged to main via ort as a real 2-parent gate
+  merge commit `2a6a326` ("gate: merge build/fs (queue-sync)", no conflict,
+  disjoint app dirs); no branch aborted. Post-merge
+  `python3 tests/sim_observe.py`: exit 0, 19 manifests OK, catalog=34 apps; full
+  lifecycle read — session start/catalog, open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch (added `c_new.txt`, modified `a.txt`), edit_file (2 replacements,
+  'one TWO TWO three'), fetch_url blocked by destination policy (127.0.0.1),
+  memory_search (matches=6), cron_job (fired=1), git (status/log/commit success),
+  python_sandbox (stdout='45'; `import os` blocked), text_diff (+1/-1, unchanged,
+  /etc denial, truncation 503), code_grep (literal 2, regex 1, bad-regex error,
+  /etc denial, caps), code_outline (outline 11, imports 8, importers 18/40, caps,
+  /etc denial), reminder (fired=1), notify (delivered=1, failed=0), stage_digest
+  (4 tabs present missing=[], handoff, no-source error, caps), source_notebook
+  (add→dedupe→visit→bad-index→draft), patch_apply (dry-run, no-confirm gate,
+  confirm written, stale hunk, /etc denial), plus open/close-tab, garbage input
+  → `['type','content']`, unknown command → error; #101 regressions all OK;
+  `OBSERVE SESSION COMPLETE`. README table regenerated from all 34 live manifests
+  — byte-identical, no change. BATCH-QUEUE unchanged (34 built apps ticked, only
+  `task_board` pending). Proposals: all rank-1 SPECs already accepted
+  (`answer_draft`→net, `handoff_card`→media, `test_report`→dev, `task_board`→mem);
+  `branch_gate` (media) and `traceback_explain` (dev) remain rank 2 behind the
+  still-pending `handoff_card`/`test_report` → left proposed/in-flight, no
+  status change. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, dev queue-sync + issue #020 P1 fix): idempotent check
   found new commits on `build/dev` (`fe986d8` "dept/dev: sync queue -
   git/python_sandbox skipped (merge main 14b2cab)", 14:53:18 +0100, plus a
