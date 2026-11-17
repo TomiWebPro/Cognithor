@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -848,6 +848,91 @@ def main() -> int:
         ) or "(no diff_review lines found)", 16)
         dispatch(services, agent_id,
                  {"command": "close", "tab_id": _dr_open.get("tab_id", "")})
+
+        # 5g4c. call_site_audit: read-only AST call-site auditor -> classify each
+        # call against a new signature, safe flag + focus hint, then READ context.
+        _csa_mod = work / "mod.py"
+        _csa_mod.write_text(
+            "def process(a, b=1, *, c=2):\n"
+            "    return a + b + c\n"
+            "\n"
+            "def run(args):\n"
+            "    process(1, 2, c=3)   # ok\n"
+            "    process(1, 2, 3)     # too_many_positional\n"
+            "    process()            # missing_required\n"
+            "    process(1, d=4)      # unknown_keyword\n"
+            "    process(*args)       # unresolved\n"
+            "    other.process(1)     # filtered by module\n"
+        )
+        _csa_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "call_site_audit", "tab_label": "Audit",
+             "params": {"func": "process"}})
+            if r.get("command") == "open")
+        _csa_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("call_site_audit tab (not executed)", "\n".join(
+            line for line in _csa_ctx0.splitlines()
+            if "[call_site_audit]" in line or "Not executed yet" in line
+        ) or "(no call_site_audit lines found)", 6)
+        _csa_action = {"func": "process", "required_pos": 1, "optional_pos": 1,
+                       "keywords": ["b", "c"], "paths": "mod.py", "working_dir": str(work)}
+        _csa_audit = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action)})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit audit: open={_csa_open['status']} success={_csa_audit.get('success')} "
+              f"safe={_csa_audit.get('safe')} calls={_csa_audit.get('call_count')} "
+              f"ok={_csa_audit.get('ok_count')} unsafe={_csa_audit.get('unsafe_count')} "
+              f"statuses={[f['status'] for f in _csa_audit.get('findings', [])]} "
+              f"files={_csa_audit.get('unsafe_files')} hint={_csa_audit.get('focus_hint')!r}")
+        _csa_reqkw = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, required_keywords=["c"])})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit required_keywords: success={_csa_reqkw.get('success')} "
+              f"unsafe={_csa_reqkw.get('unsafe_count')} "
+              f"rows={[(f['line'], f['status']) for f in _csa_reqkw.get('findings', [])]}")
+        _csa_mod_only = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, module="mod")})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit module=mod: calls={_csa_mod_only.get('call_count')} "
+              f"(bare process() calls kept, other.process excluded)")
+        _csa_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, paths="/etc/passwd")})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit outside path: success={_csa_outside.get('success')} "
+              f"error={_csa_outside.get('error')!r}")
+        _csa_nofunc = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": {"func": ""}})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit no func: success={_csa_nofunc.get('success')} "
+              f"error={_csa_nofunc.get('error')!r}")
+        _csa_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, max_findings=1)})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit caps: success={_csa_cap.get('success')} "
+              f"findings={len(_csa_cap.get('findings', []))} truncated={_csa_cap.get('truncated')}")
+        _csa_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("call_site_audit tab in context", "\n".join(
+            line for line in _csa_ctx.splitlines()
+            if "[call_site_audit]" in line or "Audit" in line or "Calls:" in line
+            or "mod.py" in line
+        ) or "(no call_site_audit lines found)", 16)
+        _csa_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+        print(f"### call_site_audit single tab: audit_tabs={len([t for t in _csa_tabs if t.get('app_id') == 'call_site_audit'])}")
 
         # 5g5. traceback_explain: read-only traceback parser -> exception + ordered
         # frames with path-guarded source + focus + read_params, then READ context.
