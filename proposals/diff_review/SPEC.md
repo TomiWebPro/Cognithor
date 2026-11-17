@@ -1,6 +1,6 @@
 # Proposal: `diff_review` (dev)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev and merged to main by gate (2026-11-17); live in `apps/diff_review/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has a gate for every dimension *except meaning*:

@@ -52,6 +52,6 @@
 - [x] grounding_check
 - [x] lint_report
 - [ ] run_budget
-- [ ] diff_review
+- [x] diff_review
 - [ ] failure_recovery
 - [x] search_pool
