@@ -50,6 +50,42 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, media queue-sync run 4): new commits existed only on
+  `build/media` — `10e0fc2` ("dept/media: sync queue - merge main fast-forward,
+  all 4 apps re-verified, no pending apps") and a mid-cycle `be91fa4` ("Merge
+  branch 'main' into build/media", which folded main's gate log into the branch)
+  — none on `build/fs`, `build/net`, `build/mem`, `build/dev` or `build/fix`.
+  Latest check verdict PASS: media-check #5493 (SUCCESS, check_passed=1,
+  started 13:01:02+0100, after the 12:59:35 commit) — rule 7 satisfied. Merged
+  `build/media` cleanly — fast-forward 39f8959..be91fa4 (main was an ancestor),
+  no conflict, no branch aborted. Net effect: one sync-log line appended to
+  `queues/media.md` (run 4); **no new app dirs** (app set unchanged at 27).
+  Post-merge `python3 tests/sim_observe.py`: exit 0, 17 manifests OK,
+  catalog=27 apps; session start/catalog, open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch (added `c_new.txt`, modified `a.txt`), edit_file (2 replacements),
+  fetch_url (blocked by destination policy), memory_search (matches=6, tiers
+  notes,diary,past_actions, "shipped zebra release today" visible), cron_job
+  (fired=1, next_in=1, wait_hint=1), git (status/log/commit all success),
+  python_sandbox (stdout='45'; blocked `import os`), text_diff (+1/-1, path-guard
+  denial on /etc/passwd, truncation), code_grep (literal 2 matches, regex 1,
+  bad-regex error, /etc path denial, caps truncation), reminder (fired=1, Due
+  tab visible), notify (delivered=1, failed=0, webhook_seen=1), stage_digest
+  (explicit 4 tabs present, missing=['terminal'] case, live tabs=6, no-source
+  error, caps tabs=2 truncated), source_notebook
+  (add→dedupe→visit→draft→bad-index→clear), and garbage/unknown-command
+  feedback all clean — `OBSERVE SESSION COMPLETE`, no exception. README table
+  regenerated from all 27 live manifests — byte-identical, no change;
+  BATCH-QUEUE checkboxes unchanged (all 27 built apps ticked, only unbuilt
+  `task_board` pending). All existing proposal SPECs already marked accepted by
+  gate; no new acceptance this cycle (newly-ranked ideate proposals
+  `claim_extract`/`patch_apply`/`recipe_book` are in-flight/uncommitted and left
+  to the ideate/gate single-writer split; code_outline/data_join/evidence_matrix
+  remain accepted/pending build, task_board accepted/queued). In-flight ideate
+  queue-ranking edits (queues/dev.md/fs.md/media.md/net.md), new proposal dirs
+  (claim_extract/patch_apply/recipe_book) + audit issues 099-106 preserved via
+  stash around the merge and left uncommitted per the gate/ideate/audit
+  single-writer split.
 - Gate cycle (2026-11-17, dev + fix merges): new commits existed on TWO
   branches — `build/dev` (`0567107`, "dept/dev: sync queue - merge main
   fast-forward, git/python_sandbox done (skip)") and `build/fix` (`405f635`,
