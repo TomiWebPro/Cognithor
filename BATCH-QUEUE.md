@@ -63,4 +63,4 @@
 - [x] relevance_score
 - [x] field_extract
 - [ ] param_bridge
-- [ ] test_scaffold
+- [x] test_scaffold

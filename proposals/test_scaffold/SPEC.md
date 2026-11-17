@@ -1,6 +1,6 @@
 # Proposal: `test_scaffold` (dev)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev (commit c8e1462) and merged to main by gate (2026-11-18); live in `apps/test_scaffold/`, queued in `queues/dev.md` and `BATCH-QUEUE.md`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has strong *verification* and *gate* apps but no
