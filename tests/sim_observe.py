@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -510,6 +510,89 @@ def main() -> int:
             line for line in _co_ctx.splitlines()
             if "[code_outline]" in line or "Map" in line or "Symbols:" in line
         ) or "(no code_outline lines found)", 16)
+
+        # 5g4. test_report: read-only test-log parser -> counts + capped failing
+        # rows + ok flag (explicit text or path-guarded file), then READ context.
+        _tr_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "test_report", "tab_label": "Report",
+             "params": {}})
+            if r.get("command") == "open")
+        _tr_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("test_report tab (not executed)", "\n".join(
+            line for line in _tr_ctx0.splitlines()
+            if "[test_report]" in line or "Not executed yet" in line
+        ) or "(no test_report lines found)", 6)
+        _tr_log = (
+            "=== short test summary info ===\n"
+            "FAILED tests/test_x.py::test_a - AssertionError: 1 != 2\n"
+            "    assert 1 == 2\n"
+            "    details here\n"
+            "2 passed, 1 failed in 0.3s\n"
+        )
+        _tr_fail = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report", "tab_label": "Report",
+             "action": {"text": _tr_log}})
+            if r.get("command") == "execute")
+        print(f"### test_report failing: open={_tr_open['status']} success={_tr_fail.get('success')} "
+              f"passed={_tr_fail.get('passed')} failed={_tr_fail.get('failed')} "
+              f"ok={_tr_fail.get('ok')} failures={len(_tr_fail.get('failures', []))} "
+              f"summary={_tr_fail.get('summary')!r} "
+              f"row0={_tr_fail.get('failures', [{}])[0] if _tr_fail.get('failures') else None}")
+        _tr_green = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report",
+             "action": {"text": "3 passed in 0.1s"}})
+            if r.get("command") == "execute")
+        print(f"### test_report green: success={_tr_green.get('success')} "
+              f"passed={_tr_green.get('passed')} failed={_tr_green.get('failed')} "
+              f"ok={_tr_green.get('ok')}")
+        _tr_logfile = work / "pytest.log"
+        _tr_logfile.write_text(_tr_log)
+        _tr_file = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report",
+             "action": {"path": str(_tr_logfile)}})
+            if r.get("command") == "execute")
+        print(f"### test_report file: success={_tr_file.get('success')} "
+              f"failed={_tr_file.get('failed')} ok={_tr_file.get('ok')}")
+        _tr_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report",
+             "action": {"path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### test_report outside path: success={_tr_outside.get('success')} "
+              f"error={_tr_outside.get('error')!r}")
+        _tr_none = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report", "action": {}})
+            if r.get("command") == "execute")
+        print(f"### test_report no input: success={_tr_none.get('success')} "
+              f"error={_tr_none.get('error')!r}")
+        _tr_junk = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report",
+             "action": {"text": "nothing to see here"}})
+            if r.get("command") == "execute")
+        print(f"### test_report junk: success={_tr_junk.get('success')} "
+              f"error={_tr_junk.get('error')!r}")
+        _tr_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_report",
+             "action": {"text": ("FAILED a - x\nFAILED b - y\nFAILED c - z\n1 passed\n"),
+                        "max_failures": 1}})
+            if r.get("command") == "execute")
+        print(f"### test_report caps: success={_tr_cap.get('success')} "
+              f"failures={len(_tr_cap.get('failures', []))} truncated={_tr_cap.get('truncated')}")
+        _tr_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("test_report tab in context", "\n".join(
+            line for line in _tr_ctx.splitlines()
+            if "[test_report]" in line or "Report" in line or "passed=" in line
+            or "test_a" in line
+        ) or "(no test_report lines found)", 16)
 
         # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
         r_open = next(r["data"] for r in dispatch(
