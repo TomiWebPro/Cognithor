@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -593,6 +593,108 @@ def main() -> int:
             if "[test_report]" in line or "Report" in line or "passed=" in line
             or "test_a" in line
         ) or "(no test_report lines found)", 16)
+
+        # 5g4b. lint_report: read-only linter log parser -> normalized findings,
+        # severity counts, ok flag, focus hint (explicit text or path-guarded file).
+        _lr_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "lint_report", "tab_label": "Lint",
+             "params": {}})
+            if r.get("command") == "open")
+        _lr_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("lint_report tab (not executed)", "\n".join(
+            line for line in _lr_ctx0.splitlines()
+            if "[lint_report]" in line or "Not executed yet" in line
+        ) or "(no lint_report lines found)", 6)
+        _lr_ruff = (
+            "a.py:3:1: F401 unused import os\n"
+            "a.py:9:5: E501 line too long\n"
+            "b.py:2:1: W291 trailing whitespace"
+        )
+        _lr_fail = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report", "tab_label": "Lint",
+             "action": {"text": _lr_ruff}})
+            if r.get("command") == "execute")
+        print(f"### lint_report ruff: open={_lr_open['status']} success={_lr_fail.get('success')} "
+              f"ok={_lr_fail.get('ok')} total={_lr_fail.get('total')} "
+              f"format={_lr_fail.get('format_used')} by_sev={_lr_fail.get('by_severity')} "
+              f"files={_lr_fail.get('files')} row0={_lr_fail.get('findings', [{}])[0] if _lr_fail.get('findings') else None} "
+              f"hint={_lr_fail.get('top_hint')!r}")
+        _lr_mypy = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report",
+             "action": {"text": "c.py:4: error: Incompatible types  [assignment]"}})
+            if r.get("command") == "execute")
+        print(f"### lint_report mypy: success={_lr_mypy.get('success')} "
+              f"format={_lr_mypy.get('format_used')} row0={_lr_mypy.get('findings', [{}])[0] if _lr_mypy.get('findings') else None}")
+        _lr_pylint = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report",
+             "action": {"text": "d.py:7:12: WARNING: Unused argument (unused-argument)"}})
+            if r.get("command") == "execute")
+        print(f"### lint_report pylint: success={_lr_pylint.get('success')} "
+              f"format={_lr_pylint.get('format_used')} "
+              f"row0={_lr_pylint.get('findings', [{}])[0] if _lr_pylint.get('findings') else None}")
+        _lr_logfile = work / "lint.log"
+        _lr_logfile.write_text(_lr_ruff)
+        _lr_file = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report",
+             "action": {"path": str(_lr_logfile)}})
+            if r.get("command") == "execute")
+        print(f"### lint_report file: success={_lr_file.get('success')} "
+              f"source={_lr_file.get('source')} total={_lr_file.get('total')} ok={_lr_file.get('ok')}")
+        _lr_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report",
+             "action": {"path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### lint_report outside path: success={_lr_outside.get('success')} "
+              f"error={_lr_outside.get('error')!r}")
+        _lr_failon = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report",
+             "action": {"text": "b.py:2:1: W291 trailing whitespace", "fail_on": ["warning"]}})
+            if r.get("command") == "execute")
+        print(f"### lint_report fail_on=warning: ok={_lr_failon.get('ok')}")
+        _lr_none = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report", "action": {}})
+            if r.get("command") == "execute")
+        print(f"### lint_report no input: success={_lr_none.get('success')} "
+              f"error={_lr_none.get('error')!r}")
+        _lr_junk = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report",
+             "action": {"text": "garbage with no findings"}})
+            if r.get("command") == "execute")
+        print(f"### lint_report junk: success={_lr_junk.get('success')} "
+              f"total={_lr_junk.get('total')} ok={_lr_junk.get('ok')}")
+        _lr_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "lint_report", "tab_label": "Lint",
+             "action": {"text": _lr_ruff, "max_findings": 1}})
+            if r.get("command") == "execute")
+        print(f"### lint_report caps: success={_lr_cap.get('success')} "
+              f"findings={len(_lr_cap.get('findings', []))} truncated={_lr_cap.get('truncated')}")
+        _lr_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("lint_report tab in context", "\n".join(
+            line for line in _lr_ctx.splitlines()
+            if "[lint_report]" in line or "Lint" in line or "findings=" in line
+            or "a.py" in line
+        ) or "(no lint_report lines found)", 16)
+        dispatch(services, agent_id,
+                 {"command": "execute", "app_id": "lint_report", "tab_label": "Lint",
+                  "action": {"op": "clear"}})
+        _lr_clear_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                             if r.get("type") == "context")
+        show("lint_report tab after clear", "\n".join(
+            line for line in _lr_clear_ctx.splitlines()
+            if "[lint_report]" in line or "cleared" in line or "no findings" in line
+        ) or "(no lint_report lines found)", 16)
 
         # 5g5. traceback_explain: read-only traceback parser -> exception + ordered
         # frames with path-guarded source + focus + read_params, then READ context.
