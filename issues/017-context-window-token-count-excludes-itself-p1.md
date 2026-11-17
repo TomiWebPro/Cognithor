@@ -1,6 +1,6 @@
 # [P1] `__context_window__` tab reports token usage excluding its own rendered text
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-16 by cognithor-audit
 - App/core paths:
@@ -26,4 +26,8 @@ In one session, make the reported usage reflect the actual assembled context:
 3. Verify by observing in `python main.py -s` with `__context_window__` visible that `Tokens` changes appropriately when CW content is included and remains stable across repeated context renders without side effects.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `core/app/app_manager.py::get_agent_context` — core change unavoidable: the `__context_window__` tab is a core system tab and its assembly lives entirely in `AppTabManager`; no app dir is involved. The CW `used_tokens` was computed from `context_without_cw` before the CW section was appended, so the displayed figure excluded the CW tab's own ~26 tokens. Now the block: (1) renders the CW section for a candidate count via `_generate_interface` (no DB writes), (2) recounts the full context with that section included, (3) persists the finalized count via one `update_tab_params` + `refresh_interface`. At most one extra recalculation per build (issue constraint), no extra `refresh_interfaces()` passes; candidate render via the handler keeps stored/displayed/returned values consistent. Step 3 verified via direct `get_agent_context` (same contract as `python main.py -s`).
+
+Did NOT work open P0s #088 (net-owned `apps/fetch_url`), #095 (fs-owned `apps/sqlite_query`), #097 (4 fs-owned apps) — their fixes live entirely in dept-owned app dirs, forbidden by the hard single-writer rule. Also skipped #015 (oldest P1) — `apps/_lib/` is gate-owned (SOLE editor). #017 is the oldest open issue within the fix dept's mandate (code outside dept-owned app dirs).
+
+Observation (`python3 tests/sim_observe.py`): full session healthy — 10/10 manifests OK; list_directory, write/read roundtrip, terminal, file_watch snapshot+diff, edit_file replace, git status/log/commit, python_sandbox confirm-gate + blocked-import, text_diff inline/files/path-denied/truncation all succeed; garbage + unknown-command answered; no crash; `OBSERVE SESSION COMPLETE`. Focused observation: before fix CW displayed 512 tokens vs actual full-context 538 (26-token under-report); after fix displayed 538 = actual 538 (delta 0). Direct repeated `get_agent_context` builds: displayed == actual (delta 0) across 3 builds and stable; with notes/diary hidden 242/242. (The focused script's 2nd `context` *dispatch* grows past actions via separate issue #087 — stability was therefore checked with direct builds.)
