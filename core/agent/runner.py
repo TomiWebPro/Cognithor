@@ -242,7 +242,16 @@ class AgentRunner:
             elif command == "create_note" and self.notes_manager is not None:
                 title = str(cmd_obj.get("title", "") or "")
                 content = str(cmd_obj.get("content", "") or "")
-                note_id = self.notes_manager.create_note(agent_id, title=title, content=content)
+                # Match simulator semantics: optional max_interactions with the
+                # notes-manager default (10) when absent or not an int (#029).
+                max_int = cmd_obj.get("max_interactions", 10)
+                try:
+                    max_int = int(max_int)
+                except (TypeError, ValueError):
+                    max_int = 10
+                note_id = self.notes_manager.create_note(
+                    agent_id, title=title, content=content, max_interactions=max_int
+                )
                 self.app_tab_mgr.open_app(
                     agent_id, "__note__",
                     tab_label=title or "untitled",
@@ -254,12 +263,13 @@ class AgentRunner:
             elif command == "edit_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
                 content = cmd_obj.get("content")
+                title = cmd_obj.get("title")
                 if note_id is not None and content is not None:
                     note_id = str(note_id)
-                    self.notes_manager.update_note(note_id, content=str(content))
+                    self.notes_manager.update_note(note_id, content=str(content), title=title)
                     tab = self._find_note_tab(agent_id, note_id)
                     if tab:
-                        self.app_tab_mgr.refresh_interface(tab.id)
+                        self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                     logger.info("Agent %s wrote to note %s", agent_id, note_id)
                     consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
@@ -275,7 +285,7 @@ class AgentRunner:
                     self.notes_manager.extend_note(note_id, max_interactions=max_int)
                     tab = self._find_note_tab(agent_id, note_id)
                     if tab:
-                        self.app_tab_mgr.refresh_interface(tab.id)
+                        self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                     logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
                     consumed = True
             elif command == "delete_note" and self.notes_manager is not None:
@@ -286,7 +296,7 @@ class AgentRunner:
                     tab = self._find_note_tab(agent_id, note_id)
                     if tab:
                         try:
-                            self.app_tab_mgr.close_tab(tab.id)
+                            self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
                         except ValueError:
                             pass
                     logger.info("Agent %s deleted note %s", agent_id, note_id)
@@ -479,7 +489,16 @@ class AgentRunner:
             if command == "create_note" and notes_mgr is not None:
                 title = str(cmd_obj.get("title", "") or "")
                 content = str(cmd_obj.get("content", "") or "")
-                note_id = notes_mgr.create_note(agent_id, title=title, content=content)
+                # Match simulator semantics: optional max_interactions with the
+                # notes-manager default (10) when absent or not an int (#029).
+                max_int = cmd_obj.get("max_interactions", 10)
+                try:
+                    max_int = int(max_int)
+                except (TypeError, ValueError):
+                    max_int = 10
+                note_id = notes_mgr.create_note(
+                    agent_id, title=title, content=content, max_interactions=max_int
+                )
                 self.app_tab_mgr.open_app(
                     agent_id, "__note__",
                     tab_label=title or "untitled",
@@ -491,12 +510,13 @@ class AgentRunner:
             elif command == "edit_note" and notes_mgr is not None:
                 note_id = cmd_obj.get("note_id")
                 content = cmd_obj.get("content")
+                title = cmd_obj.get("title")
                 if note_id is not None and content is not None:
                     note_id = str(note_id)
-                    notes_mgr.update_note(note_id, content=str(content))
+                    notes_mgr.update_note(note_id, content=str(content), title=title)
                     tab = self._find_note_tab(agent_id, note_id)
                     if tab:
-                        self.app_tab_mgr.refresh_interface(tab.id)
+                        self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                     logger.info("Agent %s wrote to note %s", agent_id, note_id)
                     consumed = True
             elif command == "reset_note_lifetime" and notes_mgr is not None:
@@ -512,7 +532,7 @@ class AgentRunner:
                     notes_mgr.extend_note(note_id, max_interactions=max_int)
                     tab = self._find_note_tab(agent_id, note_id)
                     if tab:
-                        self.app_tab_mgr.refresh_interface(tab.id)
+                        self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                     logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
                     consumed = True
             elif command == "delete_note" and notes_mgr is not None:
@@ -523,7 +543,7 @@ class AgentRunner:
                     tab = self._find_note_tab(agent_id, note_id)
                     if tab:
                         try:
-                            self.app_tab_mgr.close_tab(tab.id)
+                            self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
                         except ValueError:
                             pass
                     logger.info("Agent %s deleted note %s", agent_id, note_id)
@@ -833,7 +853,7 @@ class AgentRunner:
                 )
             return
         try:
-            closed = self.app_tab_mgr.close_tab(tab_id)
+            closed = self.app_tab_mgr.close_tab(tab_id, agent_id=agent_id)
             if closed:
                 if self.past_actions_svc is not None:
                     self.past_actions_svc.record_action(

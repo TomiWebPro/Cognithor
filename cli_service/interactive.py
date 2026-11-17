@@ -955,8 +955,8 @@ def cmd_apps_menu() -> None:
             target = tabs[tidx]
 
             new_val = not target.is_persistent
-            app_tab_mgr.set_tab_persistence(target.id, new_val)
-            app_tab_mgr.refresh_interface(target.id)
+            app_tab_mgr.set_tab_persistence(target.id, new_val, agent_id=target.agent_id)
+            app_tab_mgr.refresh_interface(target.id, agent_id=target.agent_id)
             status = "persistent" if new_val else "closable"
             print_success(f"Tab '{target.app_id}' is now {status}")
             pause()
