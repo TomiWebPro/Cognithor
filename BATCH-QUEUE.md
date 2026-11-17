@@ -46,6 +46,6 @@
 - [x] commit_message
 - [x] claim_verdict
 - [ ] task_board
-- [ ] answer_review
+- [x] answer_review
 - [ ] run_log
 - [ ] test_selector
