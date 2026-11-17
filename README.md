@@ -19,6 +19,7 @@ See the [LICENSE](./LICENSE) file for full terms. The original Cognithor project
 
 | Icon | App ID | Name | Version | Description |
 | --- | --- | --- | --- | --- |
+| 📝 | `answer_draft` | Answer Draft | 1.0.0 | Per-agent tab-state cited-answer composer: register numbered sources, add claims bound to source ids, render a compact answer with inline [n] citations and an unsupported-claim flag. No network or filesystem I/O. |
 | ⛏️ | `claim_extract` | Claim Extract | 1.0.0 | Mine ranked candidate claims/quotes from clean text with inspectable heuristics (query/keyword overlap, numbers, citation markers, hedge cues, dedupe). Bounded, tab-state only, no I/O; feeds source_notebook and evidence_matrix so research loops stop re-reading whole documents. |
 | 🔍 | `code_grep` | Code Grep | 1.0.0 | Bounded literal/regex content search across working-dir files (path-guarded): find symbols, strings and call sites by file:line. Read-only, stdlib-only (os.walk + re), with file/match/line/byte caps. No shell, no writes, no network. Per-agent config: working_dir + allowed_roots + exclude_dirs. |
 | 🗺️ | `code_outline` | Code Outline | 1.0.0 | Bounded, read-only structural outline of source files (AST symbols + imports/reverse imports, path-guarded): map code by structure, not raw text. Read-only, stdlib-only (ast + os.walk), no execution, no shell, no writes, no network. Per-agent config: working_dir + allowed_roots + exclude_dirs. |

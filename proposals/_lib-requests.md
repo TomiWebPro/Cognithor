@@ -50,6 +50,41 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, net `answer_draft` build): idempotent check found a
+  new commit on `build/net` only — `9b0dda7` "dept/net: add answer_draft app"
+  (14:45:33 UTC); none on `build/fs`, `build/mem`, `build/dev`, `build/media`
+  or `build/fix` (NO-OP). Rule 7 verdict: **net-check PASS** (run #5640
+  SUCCESS/exit=0/check_passed=1, started 14:46:09 UTC — after the build commit).
+  `build/net` merged to main via ort as a real 2-parent gate merge commit
+  `a01b489` ("gate: merge build/net (answer_draft)", no conflict, disjoint app
+  dirs); no branch aborted. Ideate WIP on `queues/net.md` (pending answer_draft
+  ranking) was backed up then superseded by net's committed built version;
+  other in-flight ideate work (`queues/dev.md`, `queues/media.md`, untracked
+  `proposals/branch_gate/`, `proposals/traceback_explain/`) preserved and left
+  uncommitted per the gate/ideate single-writer split. Post-merge
+  `python3 tests/sim_observe.py`: exit 0, 19 manifests OK, catalog=35 apps with
+  `answer_draft` discovered; full lifecycle read — session start/catalog,
+  open→execute→close with tab context, write→read (`read_back='written by
+  agent'`), terminal echo (exit=0, stdout='hello'), file_watch (added
+  `c_new.txt`, modified `a.txt`), edit_file (2 replacements, 'one TWO TWO
+  three'), fetch_url blocked by destination policy (127.0.0.1), memory_search
+  (matches=6, tiers notes/diary/past_actions), cron_job (fired=1, next_in=1),
+  git (status/log/commit success), python_sandbox (stdout='45'; `import os`
+  blocked), text_diff (+1/-1, unchanged, /etc denial, truncation 503),
+  code_grep (literal 2, regex 1, bad-regex error, /etc denial, caps),
+  code_outline (outline 11, imports 8, importers 18/40 incl. answer_draft,
+  caps, /etc denial), reminder (fired=1), notify (delivered=1, failed=0,
+  webhook_seen=1), stage_digest (4 tabs present missing=[], handoff,
+  missing=['terminal'], live tabs=6 via agent_id, no-source error, caps),
+  source_notebook (add→dedupe→visit→bad-index→draft), patch_apply (dry-run,
+  no-confirm gate, confirm written, stale hunk, /etc denial), open/close-tab,
+  garbage input → `['type','content']`, unknown command → error, #101 forms
+  (bare-key JSON / shortcut-key object / open alias) sim+runner parity;
+  `OBSERVE SESSION COMPLETE`. README table regenerated from all 35 live
+  manifests (added `answer_draft` row). BATCH-QUEUE: ticked `answer_draft`
+  (34 built → 35; only `task_board` pending). Proposals: `answer_draft` SPEC
+  status flipped to built/merged; `branch_gate` (media) and `traceback_explain`
+  (dev) remain rank-2/in-flight, no status change. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, fs queue-sync run17 only): idempotent check found a
   new commit on `build/fs` only — `0c5b855` "dept/fs: sync queue - merge main
   (run 17), no pending builds"; none on `build/net`, `build/mem`, `build/dev`,
