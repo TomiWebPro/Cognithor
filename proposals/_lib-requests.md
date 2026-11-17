@@ -50,6 +50,124 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, fs queue-sync only): new commits existed on FOUR
+  branches — `build/fs` (`6496c9a`, 13:38:22, "dept/fs: sync queue - merge main
+  (run 11), no pending builds"), `build/net` (`5f5e9a2`, 13:15:55 — unchanged
+  tip already skipped last cycle), `build/dev` (`acbe3ac` add `code_outline`
+  13:24:59 + `50aebd7` queue sync 13:25:23) and `build/media` (`72d706a` merge
+  main 13:27:37, `ebafeda` queue sync, then `967f11f` add `data_join`,
+  `c0ad1ef` add `recipe_book`, `7ed3899` sync — all 13:33:22); none on
+  `build/mem` or `build/fix` (NO-OP). Rule 7 verdicts (latest check run, with
+  timing against each branch tip): **fs-check #5525 PASS** (check_passed=1,
+  started 13:39:10 — AFTER the 13:38:22 commit) → MERGED `build/fs` cleanly via
+  ort merge, gate commit `41d632a`, no conflict, no branch aborted; net effect
+  is one sync-log line appended to `queues/fs.md`, **no new app dirs** (app set
+  unchanged at 28). **net-check #5511 PASS** (13:16:06, after the commit) but
+  merge **ABORTED on `queues/net.md` conflict** (ideate's main-side
+  `evidence_matrix`/`claim_extract` queue lines vs net's appended run-7 sync
+  line — same conflict as last cycle) — branch left at its tip for rebase, not
+  merged. **dev-check #5518 FAILURE** (check_passed=0, 13:26:10 — after both dev
+  commits) → **SKIPPED per rule 7**; `code_outline` + its `tests/sim_observe.py`
+  observation block stay unmerged (also avoids adopting a builder-authored
+  simulator-contract edit mid-cycle). **media-check #5521 FAILURE**
+  (check_passed=0, 13:31:05) and the `data_join`/`recipe_book` app commits were
+  added 13:33:22 — AFTER that FAIL — so the tip is also un-checked; **SKIPPED
+  per rule 7**. Result: only `build/fs` merged; **no new app ids** this cycle;
+  `code_outline`, `data_join`, `recipe_book` stay pending build. Post-merge
+  `python3 tests/sim_observe.py`: exit 0, 18 manifests OK, catalog=28 apps; full
+  lifecycle read — session start/catalog, open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch (added `c_new.txt`, modified `a.txt`), edit_file (2 replacements,
+  'one TWO TWO three'), fetch_url blocked by destination policy (127.0.0.1),
+  memory_search (matches=6, tiers notes/diary/past_actions), cron_job
+  (fired=1, next_in=1, wait_hint=1), git (status/log/commit success),
+  python_sandbox (stdout='45'; `import os` blocked), text_diff (+1/-1, unchanged,
+  /etc path-guard denial, truncation 503 lines), code_grep (literal 2, regex 1,
+  bad-regex error, /etc denial, caps), reminder (fired=1, Due tab), notify
+  (delivered=1, failed=0, webhook_seen=1), stage_digest (explicit 4 tabs present
+  missing=[], handoff, missing=['terminal'], live tabs=6, no-source error, caps
+  tabs=2 truncated), source_notebook (add→dedupe→visit→bad-index→draft),
+  patch_apply (not-executed, dry-run, no-confirm confirm-gate, confirm written,
+  stale hunk, /etc denial), plus open-tabs/close, garbage input →
+  `['type','content']` and unknown command → error; `OBSERVE SESSION COMPLETE`,
+  no exception. README table regenerated from all 28 live manifests —
+  byte-identical, no change. BATCH-QUEUE unchanged (28 built apps ticked, only
+  `task_board` pending). All 12 proposal SPECs already `accepted by gate` — no
+  new acceptance this cycle (code_outline/data_join/recipe_book still
+  accepted/pending build). No `apps/_lib/` edit needed.
+- Gate cycle (2026-11-17, post-check re-verification): re-ran the idempotent
+  gate. New commits vs main remained on `build/net` (`5f5e9a2`, queue sync, only
+  `queues/net.md`), `build/dev` (`acbe3ac` add `code_outline` + `50aebd7` queue
+  sync) and `build/media` (`72d706a` merge-main + `ebafeda` queue sync); none on
+  `build/fs`, `build/mem`, `build/fix` (NO-OP). Rule 7 verdicts: net-check latest
+  #5511 PASS but merge **ABORTED on `queues/net.md` conflict** (ideate's main-side
+  `evidence_matrix`/`claim_extract` queue items vs net's appended sync line) —
+  branch left at tip for rebase, not merged. dev-check latest #5518 FAILURE
+  (check_passed=0, even though its own prose concluded "build/dev → PASS" for
+  `code_outline`) → **SKIPPED per rule 7**. media-check latest #5521 still
+  `running` with prior #5503 FAILURE → un-checked, **SKIPPED per rule 7**.
+  Result: **no branch merged, no new app ids this cycle**; `code_outline` stays
+  pending. Post-gate `python3 tests/sim_observe.py`: exit 0, all 18 manifests OK,
+  catalog=28 apps; full lifecycle re-read — session start/catalog,
+  open→execute→close, write→read (`read_back='written by agent'`), terminal echo
+  (exit=0, stdout='hello'), file_watch (added `c_new.txt`, modified `a.txt`),
+  edit_file (2 replacements, 'one TWO TWO three'), fetch_url blocked by
+  destination policy (127.0.0.1), memory_search (matches=6, tiers
+  notes/diary/past_actions), cron_job (fired=1, next_in=1), git
+  (status/log/commit success), python_sandbox (stdout='45'; `import os` blocked),
+  text_diff (+1/-1, /etc path-guard denial, truncation), code_grep (literal 2,
+  regex 1, bad-regex error, /etc denial, caps), reminder (fired=1, Due tab),
+  notify (delivered=1, failed=0, webhook_seen=1), stage_digest (explicit 4 tabs
+  present, missing=['terminal'] live-tabs path, no-source error, caps),
+  source_notebook (add→dedupe→visit→draft), patch_apply
+  (dry-run/no-confirm/confirm, stale hunk, /etc denial) — plus garbage input →
+  ['type','content'] and unknown command → error; `OBSERVE SESSION COMPLETE`, no
+  exception. README table regenerated from all 28 live manifests — byte-identical,
+  no change. BATCH-QUEUE unchanged (all 28 built apps ticked, only `task_board`
+  pending). All 12 proposal SPECs already `accepted by gate` — no new acceptance.
+  No `apps/_lib/` edit needed.
+- Gate cycle (2026-11-17, net/mem/media queue-syncs): new commits existed on
+  THREE branches — `build/net` (`5f5e9a2`, "dept/net: sync queue - merge main
+  (39f8959..71886e1), all apps done, re-verified"), `build/mem` (`e412c10`,
+  "dept/mem: sync queue - merge main fast-forward, all 4 apps verified, no
+  pending builds") and `build/media` (`ebafeda`, "dept/media: sync queue - merge
+  main (merge commit be91fa4), all 4 apps re-verified, no pending apps"); none on
+  `build/fs`, `build/dev` or `build/fix` (NO-OP). All three commits are queue-sync
+  log lines only — **no new app dirs** (app set unchanged at 28). Rule 7 verdicts:
+  mem-check #5514 PASS (check_passed=1) → MERGED cleanly via fast-forward
+  58c6f9d..e412c10; net-check #5511 PASS → merge attempted but **ABORTED on
+  conflict in `queues/net.md`** (ideate on main added `evidence_matrix` +
+  `claim_extract` queue items at the top of the file while build/net appended its
+  run-7 sync line at the same position) — branch left on its tip for rebase and
+  reported; media-check latest #5503 recorded FAILURE (check_passed=0) even
+  though the check agent's own report concluded "all 4 owned apps PASS, safe to
+  merge" — the recorded verdict governs, so **SKIPPED per rule 7** and the
+  discrepancy reported. Post-merge `python3 tests/sim_observe.py`: exit 0,
+  19 manifests OK, catalog=28 apps; full lifecycle read — session start/catalog,
+  open→execute→close, write→read (`read_back='written by agent'`), terminal echo
+  (exit=0, stdout='hello'), file_watch (added `c_new.txt`, modified `a.txt`),
+  edit_file (2 replacements, 'one TWO TWO three'), fetch_url blocked by
+  destination policy (127.0.0.1), memory_search (matches=6, tiers
+  notes/diary/past_actions), cron_job (fired=1, next_in=1, wait_hint=1), git
+  (status/log/commit success), python_sandbox (stdout='45'; blocked `import os`),
+  text_diff (+1/-1, path-guard /etc/passwd denial, truncation), code_grep
+  (literal 2, regex 1, bad-regex error, /etc denial, caps), reminder (fired=1,
+  Due tab), notify (delivered=1, failed=0, webhook_seen=1), stage_digest (explicit
+  4 tabs, missing=['terminal'], live tabs=6, no-source error, caps), source_notebook
+  (add→dedupe→visit→draft), patch_apply (dry-run/confirm/outside-path), plus
+  garbage input → ['type','content'] and unknown command → error;
+  `OBSERVE SESSION COMPLETE`, no exception. README table regenerated from all
+  28 live manifests — byte-identical, no change; BATCH-QUEUE checkboxes unchanged
+  (all 28 built apps ticked, only unbuilt `task_board` pending); all 12 proposal
+  SPECs already `accepted by gate` (2026-11-17) — no new acceptance this cycle.
+  No `apps/_lib/` edit needed.
+  Mid-cycle addendum: `build/dev` gained a NEW app commit after this cycle began —
+  `acbe3ac` "dept/dev: add code_outline app" (13:24:59+0100), adding
+  `apps/code_outline/{manifest.py,handler.py}` + a `tests/sim_observe.py`
+  observation. The latest dev-check verdict (#5501, PASS) started 13:06:01+0100
+  — BEFORE the commit — so the current tip is un-checked; per rule 7 gate
+  SKIPPED `build/dev` (no merge) and left it for the freshly-triggered dev-check
+  to cover. App set stays 28; `code_outline` stays pending build/merge.
 - Gate cycle (2026-11-17, mem + dev queue-syncs): new commits existed on FIVE
   branches — `build/fs` (`f652bd8` sync + mid-cycle `5dc1f3e` "Merge main into
   build/fs", 13:05/13:07), `build/net` (`c9f2e26`, 13:06:27), `build/mem`
