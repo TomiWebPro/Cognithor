@@ -126,13 +126,25 @@ scheduler can. A shared recurring-alarm helper would let `cron_job` and
 
 Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 
-### 3. `apps._lib.outbox` (preview, not yet built)
+### 3. `apps._lib.outbox` (notify built; helper still pending)
 
-**Status:** accepted by gate (2026-11-17) — preview request, queued ahead of `notify`.
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation;
+`notify` is already built extension-only (see `apps/notify/`).
 
-Requested by: future `notify` app. Need a capped webhook/SMTP outbox helper so
-`notify` (and `reminder`) can deliver alarm/wait results out of the box without
-each app re-implementing HTTP/SMTP with timeouts and caps.
+Requested by: `notify` (built 2026-11-17). Need a capped webhook/SMTP outbox
+helper so `notify` (and `reminder`) can deliver alarm/wait results out of the
+box without each app re-implementing HTTP/SMTP with timeouts and caps.
+
+`notify` currently implements its own: capped/timeout HTTP POST, response-body
+cap, queue/flush caps, and a local destination guard (scheme check, literal-IP
+and DNS all-addresses-public check, loopback/private blocked unless the agent
+explicitly opts in via `allow_private`). SMTP delivery is not implemented.
+
+Note: the destination guard duplicates the one in the accepted `apps/_lib/net.py`
+request above (and `feed_reader`/`fetch_url`/`http_api`). When gate lands
+`apps/_lib/net.py`, `notify` should import its guard/capped fetch rather than
+carrying a local copy; the shared outbox helper should then own the queue/flush
+and SMTP sides. Behaviour must stay identical.
 
 ## REQUEST: `apps/_lib/tabs.py` — supported read-only open-tab access (preview, not yet built)
 
