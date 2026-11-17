@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder", "notify"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -442,6 +442,90 @@ def main() -> int:
         ) or "(no notify lines found)", 20)
         dispatch(services, agent_id,
                  {"command": "execute", "app_id": "notify", "action": {"action": "clear"}})
+
+        # 5j. stage_digest: collect open tabs into one compact, tab-readable digest
+        def _sd_stage(aid, label, res):
+            return {"app_id": aid, "tab_label": label, "result": res}
+
+        sd_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "stage_digest", "tab_label": "Pipeline",
+             "params": {"recipe": "search_read_edit_test"}})
+            if r.get("command") == "open")
+        sd_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("stage_digest tab (not executed)", "\n".join(
+            line for line in sd_ctx0.splitlines()
+            if "[stage_digest]" in line or "Not executed yet" in line
+        ) or "(no stage_digest lines found)", 6)
+
+        sd_full = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest", "tab_label": "Pipeline",
+             "action": {"recipe": "search_read_edit_test",
+                        "tabs": [
+                            _sd_stage("file_search", "1 · Search", {"success": True, "match_count": 3, "past_action_summary": "found 3 hits"}),
+                            _sd_stage("read_from_file", "2 · Read", {"success": True, "path": "/tmp/src.py", "line_count": 42}),
+                            _sd_stage("edit_file", "3 · Edit", {"success": True, "path": "/tmp/src.py"}),
+                            _sd_stage("terminal", "4 · Test", {"success": True, "exit_code": 0, "past_action_summary": "tests ok"}),
+                        ]}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest explicit: open={sd_open['status']} success={sd_full.get('success')} "
+              f"tabs={sd_full.get('tab_count')} present={sd_full.get('present')} "
+              f"missing={sd_full.get('missing')} truncated={sd_full.get('truncated')}")
+        show("stage_digest digest + handoff",
+             sd_full.get("digest", "") + "\nHandoff: " + sd_full.get("handoff_json", ""), 16)
+        sd_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("stage_digest tab in context", "\n".join(
+            line for line in sd_ctx.splitlines()
+            if "[stage_digest]" in line or "Tabs:" in line or "Missing:" in line
+            or "Handoff:" in line or "tests ok" in line
+        ) or "(no stage_digest lines found)", 16)
+
+        sd_partial = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"recipe": "search_read_edit_test",
+                        "tabs": [
+                            _sd_stage("file_search", "1 · Search", {"success": True, "match_count": 3}),
+                            _sd_stage("read_from_file", "2 · Read", {"success": True}),
+                            _sd_stage("edit_file", "3 · Edit", {"success": True}),
+                        ]}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest missing stage: success={sd_partial.get('success')} "
+              f"present={sd_partial.get('present')} missing={sd_partial.get('missing')}")
+
+        sd_live = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"agent_id": agent_id, "recipe": "research", "max_tabs": 6}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest live tabs: success={sd_live.get('success')} "
+              f"source={sd_live.get('source')} tabs={sd_live.get('tab_count')} "
+              f"app_ids={[t['app_id'] for t in sd_live.get('tabs', [])]} "
+              f"missing={sd_live.get('missing')}")
+
+        sd_none = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"agent_id": ""}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest no source: success={sd_none.get('success')} error={sd_none.get('error')!r}")
+
+        sd_tiny = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "stage_digest",
+             "action": {"max_tabs": 2, "max_chars": 200,
+                        "tabs": [
+                            _sd_stage("file_search", "1", {"success": True, "match_count": 3}),
+                            _sd_stage("read_from_file", "2", {"success": True, "line_count": 42}),
+                            _sd_stage("edit_file", "3", {"success": True}),
+                            _sd_stage("terminal", "4", {"success": True}),
+                        ]}})
+            if r.get("command") == "execute")
+        print(f"### stage_digest caps: success={sd_tiny.get('success')} "
+              f"tabs={sd_tiny.get('tab_count')} truncated={sd_tiny.get('truncated')}")
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
