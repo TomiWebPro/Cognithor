@@ -74,7 +74,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff", "memory_search", "cron_job"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -301,6 +301,65 @@ def main() -> int:
             if "[text_diff]" in line or "-world" in line or "+there" in line
             or "Verify" in line or "Changed:" in line
         ) or "(no text_diff lines found)", 16)
+
+        # 5h. memory_search: seed a note + diary entry, then FTS across tiers
+        dispatch(services, agent_id, {"command": "create_note", "title": "project plan",
+                                      "content": "the launch checklist has a zebra milestone"})
+        dispatch(services, agent_id, {"command": "write_diary", "content": "shipped zebra release today"})
+        ms_open = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "open", "app_id": "memory_search",
+                                 "tab_label": "Zebra search"})
+            if r.get("command") == "open")
+        ms_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "memory_search", "tab_label": "Zebra search",
+             "action": {"query": "zebra"}})
+            if r.get("command") == "execute")
+        print(f"### memory_search: open={ms_open['status']} success={ms_exec.get('success')} "
+              f"matches={ms_exec.get('match_count')} tiers={ms_exec.get('tiers')} "
+              f"sample={[m['tier'] for m in ms_exec.get('matches', [])]}")
+        ms_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("memory_search tab in context", "\n".join(
+            line for line in ms_ctx.splitlines()
+            if "memory_search" in line.lower() or "zebra" in line.lower() or "matches:" in line.lower()
+            or "notes]" in line or "diary]" in line
+        ) or "(no memory_search lines found)", 20)
+
+        # 5i. cron_job: create a 1s recurring job, let it fire, check + read context
+        cj_open = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "open", "app_id": "cron_job",
+                                 "tab_label": "Jobs"})
+            if r.get("command") == "open")
+        cj_create = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "cron_job", "tab_label": "Jobs",
+             "action": {"action": "create", "name": "heartbeat",
+                        "message": "cron tick fired", "interval": "1s"}})
+            if r.get("command") == "execute")
+        import time as _time
+        _time.sleep(1.2)  # agent clock advances in real time at ratio 1 by default
+        cj_check = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "cron_job", "tab_label": "Jobs",
+             "action": {"action": "check"}})
+            if r.get("command") == "execute")
+        print(f"### cron_job: open={cj_open['status']} created={cj_create.get('success')} "
+              f"job={cj_create.get('job', {}).get('id')} fired={cj_check.get('fired_count')} "
+              f"next_in={cj_check.get('next_run_in_seconds')} "
+              f"wait_hint={cj_check.get('_wait_seconds')}")
+        cj_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("cron_job tab in context", "\n".join(
+            line for line in cj_ctx.splitlines()
+            if "cron_job" in line.lower() or "heartbeat" in line.lower()
+            or "fired:" in line.lower() or "cron tick" in line.lower()
+        ) or "(no cron_job lines found)", 20)
+        # cancel the job so the observation leaves no recurring state behind
+        dispatch(services, agent_id, {"command": "execute", "app_id": "cron_job",
+                                      "action": {"action": "cancel",
+                                                 "job_id": cj_create.get("job", {}).get("id", "")}})
+
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
