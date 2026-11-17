@@ -25,6 +25,44 @@ def _count_tokens(text: str) -> int:
         return len(text) // 4
 
 
+_CIRCULAR_REF_MARKER = "<circular reference>"
+
+
+def _json_persist_safe(value, _seen=None):
+    """Return a JSON-serializable, cycle-free copy of app-supplied tab params.
+
+    Some app execute() results embed the live result dict inside their own
+    ``_update_tabs`` payload (issue #097). ``json.dumps`` rejects such cycles
+    with ``ValueError: Circular reference detected``, which aborts the whole
+    agent/simulator turn. Both harnesses funnel tab params through this module,
+    so breaking cycles here keeps every app observable instead of crashing.
+    A reference back to an ancestor is replaced with a short marker; other
+    non-serializable values are coerced to strings. Working apps (which already
+    store a cycle-free copy) are unaffected.
+    """
+    if _seen is None:
+        _seen = frozenset()
+    if isinstance(value, dict):
+        oid = id(value)
+        if oid in _seen:
+            return _CIRCULAR_REF_MARKER
+        seen = _seen | {oid}
+        return {str(k): _json_persist_safe(v, seen) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        oid = id(value)
+        if oid in _seen:
+            return _CIRCULAR_REF_MARKER
+        seen = _seen | {oid}
+        return [_json_persist_safe(v, seen) for v in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    try:
+        json.dumps(value)
+        return value
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def generate_tab_id() -> str:
     chars = string.ascii_lowercase + string.digits
     return ''.join(random.choices(chars, k=6))
@@ -241,7 +279,7 @@ class AppTabManager:
         tab_id = self._ensure_unique_tab_id()
         params_dict = dict(params or {})
         params_dict.setdefault("agent_id", agent_id)
-        params_json = json.dumps(params_dict)
+        params_json = json.dumps(_json_persist_safe(params_dict))
 
         interface = self._generate_interface(
             app_id, params_dict, tab_label=tab_label, app_record=app_record,
@@ -674,7 +712,7 @@ class AppTabManager:
         merged.update(params)
         self._svc.execute(
             "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(merged), now, tab_id),
+            (json.dumps(_json_persist_safe(merged)), now, tab_id),
         )
 
     def _row_to_record(self, row) -> AgentOpenAppRecord:

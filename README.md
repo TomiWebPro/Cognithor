@@ -19,6 +19,7 @@ See the [LICENSE](./LICENSE) file for full terms. The original Cognithor project
 
 | Icon | App ID | Name | Version | Description |
 | --- | --- | --- | --- | --- |
+| 🔍 | `code_grep` | Code Grep | 1.0.0 | Bounded literal/regex content search across working-dir files (path-guarded): find symbols, strings and call sites by file:line. Read-only, stdlib-only (os.walk + re), with file/match/line/byte caps. No shell, no writes, no network. Per-agent config: working_dir + allowed_roots + exclude_dirs. |
 | ⏰ | `cron_job` | Cron Job | 1.0.0 | Recurring tasks on the agent's own simulated clock. One-shot alarms already exist via the time/alarm tab; this app adds repetition: define a job with an interval, check for due jobs on each agent turn, and surface fired jobs as tabs while advancing their next run. State is capped per agent and firing is bounded per check. |
 | 📊 | `csv_table` | CSV Table | 1.0.0 | Preview a local CSV as a compact, tab-readable table with an optional column filter (contains/equals/regex). Header automatically detected; delimiter auto-sniffed. Rows, cells, characters and scan time are all capped so large files stay small in the agent's context. |
 | ✏️ | `edit_file` | Edit File | 1.0.0 | Edit a text file by replacing an exact string match with new text. Useful for targeted changes without rewriting the whole file. |

@@ -50,6 +50,26 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, code_grep + issue #097 fix): new commits existed on
+  `build/dev` (`code_grep` app + queue sync; rebased past the prior
+  `sim_observe.py` conflict), `build/media` (queue sync, no app), and
+  `build/fix` (issue #097 cycle-safe tab-param persistence fix). All three
+  merged into main cleanly (dev fast-forward a693948..37aad5d; fix ort merge
+  with non-overlapping `sim_observe.py` hunks; media ort merge) — no branch
+  aborted. Check verdicts: dev-check PASS (#5423), media-check PASS (#5426),
+  fix-check #5422 flagged FAIL only on the literal builder path whitelist
+  (`core/`/`issues/`); its own report ruled the fix substance PASS under the
+  binding fix-dept charter (line 16 + rule 4), so gate accepted it. Post-merge
+  `sim_observe.py`: exit 0, catalog=27 apps incl. `code_grep`; code_grep observed
+  literal 'AppHandler'->2 matches/1 file, regex->1 match, bad regex clean error,
+  `/etc` path-guard denial, caps truncation; issue #097 regression — labeled-tab
+  `list_directory` open->execute->READ context with `tab_in_context=True`
+  (no cycle crash); session start/catalog, write->read, terminal echo, and
+  garbage/unknown-command feedback all clean. In-flight ideate queue ranking
+  preserved through the merge (queues/dev.md conflict resolved, both the new
+  `code_outline` proposal line and the `code_grep` check-off kept). README table
+  regenerated from all 27 live manifests; BATCH-QUEUE `code_grep` ticked;
+  `code_grep` SPEC marked built+merged.
 - Gate cycle (2026-11-17, source_notebook): new commits existed on `build/net`
   (`source_notebook` app), `build/mem` (queue sync, no app), `build/dev`
   (`code_grep` app + queue sync). Merged `build/mem` (clean) and `build/net`

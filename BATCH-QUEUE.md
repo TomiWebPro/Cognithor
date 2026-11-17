@@ -26,4 +26,5 @@
 - [x] text_diff
 - [x] stage_digest
 - [x] source_notebook
+- [x] code_grep
 - [ ] task_board
