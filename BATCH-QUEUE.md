@@ -66,4 +66,4 @@
 - [x] test_scaffold
 - [ ] api_diff
 - [ ] plan_dryrun
-- [ ] source_diversity
+- [x] source_diversity
