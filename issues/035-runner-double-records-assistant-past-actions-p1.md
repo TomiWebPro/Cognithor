@@ -1,6 +1,6 @@
 # [P1] `AgentRunner` double-records assistant past actions, bloating rebuilt context
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -36,4 +36,23 @@ Make past-action recording single-source and non-duplicative for a turn:
 4. Observe via simulator/scripted run that a turn with app commands no longer creates avoidable duplicate assistant past-action rows and that `max_past_actions` reflects distinct actions.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `core/agent/runner.py` `AgentRunner.run()`: the final assistant
+past action is now recorded only when meaningful non-command text remains
+after `_handle_commands_in_order` (guard `if response and response.strip()`);
+`trim_actions` still always runs. Previously a pure-command turn recorded an
+empty duplicate `summary="response"` row on top of the structured command
+action, consuming `max_past_actions` budget on every rebuilt context.
+
+Core change is unavoidable: the duplicate originates in the production
+runner's per-turn recording path, not in any app, so no app-shaped fix exists;
+dept-owned app dirs are out of scope for this fix loop anyway.
+
+Verification (observe, don't assert):
+- `python3 tests/sim_observe.py` exit 0, 572 lines, "OBSERVE SESSION COMPLETE";
+  #101/#107/#033 protocol-loop prints unchanged from baseline.
+- Focused `AgentRunner.run()` observation: pure-command `{close_tab}` turn
+  records only the structured `close_tab` action (no empty `response` row); a
+  text-only turn still records its `response`; a command+text turn records both
+  the structured action and the leftover text.
+
+Commit: `fix: #035 skip empty assistant past actions after command handling`
