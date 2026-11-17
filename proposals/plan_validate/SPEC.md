@@ -1,7 +1,6 @@
 # Proposal: `plan_validate` (media)
 
-Status: accepted by gate (2026-11-17) — ranked fourth in `queues/media.md`
-(after `loop_control`); pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media and merged to main by gate (2026-11-17); live in `apps/plan_validate/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The composition stack has a step for every *move*: mem's `task_board` plans,
