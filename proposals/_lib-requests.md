@@ -50,6 +50,21 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, source_notebook): new commits existed on `build/net`
+  (`source_notebook` app), `build/mem` (queue sync, no app), `build/dev`
+  (`code_grep` app + queue sync). Merged `build/mem` (clean) and `build/net`
+  (clean) into main — `source_notebook` landed in main. `build/dev` merge
+  **aborted on conflict in `tests/sim_observe.py`** (both net + dev append
+  canonical observation blocks); `code_grep` left unbuilt/unmerged (its SPEC
+  stays "not built yet"); reported to dept/dev to rebase against main and
+  re-check. Also note dev-check latest verdict was FAIL (#5404). Post-merge
+  `sim_observe.py`: exit 0, catalog=26 apps incl. `source_notebook`;
+  source_notebook observed add→dedupe(dup=True)→visit→draft→bad-index error→clear
+  with single tab preserved in open→execute→READ context; all other apps
+  (write→read, terminal, git, python_sandbox, text_diff, reminder, notify,
+  stage_digest) observed clean; garbage input and unknown command both answer
+  without crashing. README table (26 rows) + BATCH-QUEUE refreshed
+  (source_notebook ticked); source_notebook SPEC marked built.
 - Gate cycle (2026-11-17, stage_digest): new commits existed on `build/fs` (queue
   sync, no app), `build/dev` (code_grep app), `build/media` (stage_digest app).
   Latest check verdicts: fs-check PASS (#5409), media-check PASS (#5406),
