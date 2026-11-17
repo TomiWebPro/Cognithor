@@ -1,0 +1,73 @@
+MANIFEST = {
+    "app_id": "loop_control",
+    "name": "Loop Control",
+    "description": (
+        "Per-agent tab-state for/while primitive: define a named loop (target "
+        "app + params, max_iterations, stop conditions); step a context and emit "
+        "either done=true or the next iteration's app_id/params as ready-to-paste "
+        "params. No filesystem/network I/O."
+    ),
+    "version": "1.0.0",
+    "author": "media",
+    "icon": "🔁",
+    "parameters": [
+        {
+            "name": "op",
+            "type": "string",
+            "description": "start|step|list|get|clear (default step).",
+            "required": False,
+            "default": "step",
+            "enum": ["start", "step", "list", "get", "clear"],
+        },
+        {"name": "name", "type": "string", "description": "Loop name for start/step/get/clear.", "required": False, "default": ""},
+        {"name": "app_id", "type": "string", "description": "Target app_id to run each iteration (op=start).", "required": False, "default": ""},
+        {"name": "params", "type": "object", "description": "Base params for the target app; the iteration field is added per pass (op=start).", "required": False, "default": {}},
+        {"name": "iteration_field", "type": "string", "description": "Param name into which the 1-based iteration is written (default 'iteration').", "required": False, "default": "iteration"},
+        {"name": "max_iterations", "type": "integer", "description": "Hard cap on passes (1-20).", "required": False, "default": 3},
+        {"name": "stop_conditions", "type": "list", "description": "For start: [{field, op, value}] with op in eq|ne|contains|gt|lt|exists; all must hold to stop.", "required": False, "default": []},
+        {"name": "context", "type": "object", "description": "For step: {field: value} explicit context (primary offline path).", "required": False, "default": {}},
+        {"name": "card", "type": "string", "description": "For step: handoff_card card name merged into context (optional).", "required": False, "default": ""},
+        {"name": "card_data", "type": "object", "description": "For step: explicit {field: value} card fields (offline fallback when no live tab).", "required": False, "default": {}},
+        {"name": "cards_state", "type": "object", "description": "For step: handoff_card cards_state to read a named card from (offline fallback).", "required": False, "default": {}},
+        {"name": "agent_id", "type": "string", "description": "Agent whose tabs are read for optional live-tab fields (runner-injected).", "required": False, "default": ""},
+        {"name": "tab_label", "type": "string", "description": "Open tab label/app_id to read allowlisted result fields from (live path).", "required": False, "default": ""},
+        {
+            "name": "loops_state",
+            "type": "object",
+            "description": "Full {name: loop} state; round-trip from a prior execute result (tabs are authoritative).",
+            "required": False,
+            "default": {},
+        },
+        {
+            "name": "seedLoops",
+            "type": "object",
+            "description": "Optional {name: loop} used to seed state when none is held.",
+            "required": False,
+            "default": {},
+        },
+        {"name": "max_loops", "type": "integer", "description": "Maximum named loops kept (1-12).", "required": False, "default": 6},
+        {"name": "max_chars", "type": "integer", "description": "Per field-value char cap (hard cap 1000).", "required": False, "default": 300},
+        {"name": "timeout_seconds", "type": "integer", "description": "Soft wall-clock budget for the operation (hard cap 30).", "required": False, "default": 5},
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when the op was applied.", "required": True},
+        {"name": "op", "type": "string", "description": "Operation applied.", "required": False},
+        {"name": "name", "type": "string", "description": "Loop name.", "required": False},
+        {"name": "loops", "type": "list", "description": "Capped [{name, app_id, iteration, max_iterations, done}] rows (op=list).", "required": False},
+        {"name": "loop", "type": "object", "description": "Stored loop definition (op=get/start).", "required": False},
+        {"name": "iteration", "type": "integer", "description": "Current/last pass number, 1-based (0 before first step).", "required": False},
+        {"name": "max_iterations", "type": "integer", "description": "Configured pass cap.", "required": False},
+        {"name": "done", "type": "boolean", "description": "True when a stop condition matched or the cap was exhausted.", "required": True},
+        {"name": "reason", "type": "string", "description": "stop_condition | max_iterations | continue.", "required": False},
+        {"name": "next_params", "type": "string", "description": "Capped JSON {app_id, params} for the next pass, or empty when done (op=step).", "required": False},
+        {"name": "error", "type": "string", "description": "Error on invalid op, unknown name, bad condition or missing context.", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "Whether loops, conditions or values were capped.", "required": False},
+        {"name": "agent_id", "type": "string", "description": "Agent that ran the op (runner-injected).", "required": False},
+        {"name": "loops_state", "type": "object", "description": "Full {name: loop} state; pass it back as `loops_state` for the offline path.", "required": False},
+    ],
+    "config_schema": [
+        {"name": "max_iterations", "type": "integer", "label": "Max Iterations", "description": "Hard pass cap (1-20).", "required": False, "default": 3},
+        {"name": "max_loops", "type": "integer", "label": "Max Loops", "description": "Maximum named loops kept (1-12).", "required": False, "default": 6},
+        {"name": "max_chars", "type": "integer", "label": "Max Field Chars", "description": "Per field-value char cap (max 1000).", "required": False, "default": 300},
+    ],
+}
