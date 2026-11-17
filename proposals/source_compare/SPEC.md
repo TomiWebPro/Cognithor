@@ -1,6 +1,6 @@
 # Proposal: `source_compare` (net)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/net and merged to main by gate (2026-11-17); live in `apps/source_compare/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop can plan (`query_planner`), gather (`web_search`/`fetch_url`),
