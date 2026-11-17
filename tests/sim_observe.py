@@ -58,7 +58,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -163,6 +163,30 @@ def main() -> int:
             line for line in fu_ctx.splitlines()
             if "fetch_url" in line.lower() or "http://127.0.0.1" in line or "hello from local fetch" in line
         ) or "(no fetch_url lines found)", 20)
+
+        # 5e. memory_search: seed a note + diary entry, then FTS across tiers
+        dispatch(services, agent_id, {"command": "create_note", "title": "project plan",
+                                      "content": "the launch checklist has a zebra milestone"})
+        dispatch(services, agent_id, {"command": "write_diary", "content": "shipped zebra release today"})
+        ms_open = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "open", "app_id": "memory_search",
+                                 "tab_label": "Zebra search"})
+            if r.get("command") == "open")
+        ms_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "memory_search", "tab_label": "Zebra search",
+             "action": {"query": "zebra"}})
+            if r.get("command") == "execute")
+        print(f"### memory_search: open={ms_open['status']} success={ms_exec.get('success')} "
+              f"matches={ms_exec.get('match_count')} tiers={ms_exec.get('tiers')} "
+              f"sample={[m['tier'] for m in ms_exec.get('matches', [])]}")
+        ms_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("memory_search tab in context", "\n".join(
+            line for line in ms_ctx.splitlines()
+            if "memory_search" in line.lower() or "zebra" in line.lower() or "matches:" in line.lower()
+            or "notes]" in line or "diary]" in line
+        ) or "(no memory_search lines found)", 20)
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
