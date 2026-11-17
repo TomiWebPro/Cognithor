@@ -23,6 +23,7 @@ from core.agent.command_input import (
     normalize_command,
     fix_json_keys as _fix_json_keys,
     normalize_item as _normalize,
+    strip_reserved_action_keys as _strip_reserved_action_keys,
 )
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -472,11 +473,14 @@ def _dispatch(
             action = item.get("action", item.get("params", {}))
             if not isinstance(action, dict):
                 action = {}
-            action = dict(action)
-            action.setdefault("agent_id", agent_id)
+            # Same sanitizer as AgentRunner._do_execute — a model-supplied
+            # harness key must not survive setdefault (issue #107).
+            action = _strip_reserved_action_keys(action)
+
+            action["agent_id"] = agent_id
             tab_label = item.get("tab_label")
             if tab_label:
-                action.setdefault("_tab_label", tab_label)
+                action["_tab_label"] = tab_label
 
             agent_app_mgr = services.get("agent_app_mgr")
             if agent_app_mgr is not None and not app_id.startswith("__"):
@@ -494,7 +498,7 @@ def _dispatch(
                 if record.config:
                     try:
                         config = json.loads(record.config)
-                        action.setdefault("_app_config", config)
+                        action["_app_config"] = config
                     except (json.JSONDecodeError, TypeError):
                         pass
 
