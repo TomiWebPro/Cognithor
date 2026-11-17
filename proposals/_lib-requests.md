@@ -1,11 +1,59 @@
-# Shared helper requests (gate owns `apps/_lib/`)
+# _lib helper requests (gate owns `apps/_lib/`)
+
+Builders must not edit `apps/_lib/`. This file records shared helpers that
+multiple apps currently reimplement locally. Gate may promote these into
+`apps/_lib/` and update consumers.
+
+## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
+
+**Status:** proposed (dept/net)
+**Duplicated in:** `apps/fetch_url/handler.py`, `apps/feed_reader/handler.py`,
+`apps/http_api/handler.py`.
+
+### Why
+All three net apps carry near-identical copies of the same safety-critical
+logic (VISION.md auditor lens #4 — "missing shared helpers in `apps/_lib/` that
+N apps reimplement"):
+
+- `_validate_destination(url, allowed_hosts)` — scheme check, literal-IP check,
+  DNS resolution with all-addresses-must-be-public, allowlist matching.
+- `_normalize_allowed_hosts` / `_host_matches_allowlist` / `_is_blocked_ip`.
+- `_SafeRedirectHandler` — re-validate every redirect target.
+- capped/timeout fetch + body decode (`read(max_bytes + 1)`, charset from
+  Content-Type, replacement decode).
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other, so `feed_reader` cannot import `fetch_url`'s guard. The duplication
+is therefore structural until gate provides the helper.
+
+### Proposed API
+```python
+# apps/_lib/net.py
+def normalize_allowed_hosts(value) -> set[str]: ...
+def validate_destination(url: str, allowed_hosts: set[str] | None = None) -> str | None: ...
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler): ...
+def fetch_capped(url, *, method="GET", headers=None, timeout_seconds=10,
+                 max_bytes=65536, allowed_hosts=None) -> dict: ...
+```
+`fetch_capped` should return the same result shape used by `fetch_url`
+(`success`, `status`, `ok`, `final_url`, `content_type`, decoded `body`,
+`body_bytes_read`, `truncated`, `error`) and re-validate `final_url`.
+
+### Acceptance
+When gate lands `apps/_lib/net.py`, dept/net (or gate) replaces the local
+copies in the three handlers with imports. Behaviour must stay identical:
+loopback/private/link-local/multicast/reserved/unspecified blocked by default,
+explicit `allowed_hosts` opt-in honored, all DNS results checked, redirects
+re-checked, timeouts and byte caps enforced.
+
+## REQUESTS from dept/mem (memory_search, cron_job)
 
 Filed by dept/mem while building `memory_search` and `cron_job`. Both are
 extension-only apps that currently have to duck-type the agent-scoped DB handle
 off the injected `AppHandlerContext` (`ctx._agent_app_mgr._svc`) because no
 supported helper exposes it. That couples apps to core internals and is brittle.
 
-## 1. `apps._lib.memory` — read an agent's memory tiers
+### 1. `apps._lib.memory` — read an agent's memory tiers
 
 Requested by: `memory_search`.
 
@@ -27,7 +75,7 @@ Preferred owner: gate adds `apps/_lib/memory.py` and a controlled
 `AppHandlerContext.get_memory_tiers(agent_id, ...)` method (core change owned by
 gate), then `memory_search` drops its private `svc` access.
 
-## 2. `apps._lib.schedule` — agent clock + recurring job store
+### 2. `apps._lib.schedule` — agent clock + recurring job store
 
 Requested by: `cron_job` (and future `reminder`).
 
@@ -46,7 +94,7 @@ scheduler can. A shared recurring-alarm helper would let `cron_job` and
 
 Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 
-## 3. `apps._lib.outbox` (preview, not yet built)
+### 3. `apps._lib.outbox` (preview, not yet built)
 
 Requested by: future `notify` app. Need a capped webhook/SMTP outbox helper so
 `notify` (and `reminder`) can deliver alarm/wait results out of the box without

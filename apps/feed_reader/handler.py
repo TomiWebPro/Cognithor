@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+import ipaddress
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from typing import Optional
+
+from apps._lib.interface import app_header, join_lines, status_open
+from core.app.app_manager import AppHandler
+
+_DEFAULT_TIMEOUT = 10
+_MAX_TIMEOUT = 30
+_DEFAULT_MAX_BYTES = 65536
+_MAX_MAX_BYTES = 262144
+_DEFAULT_MAX_ITEMS = 10
+_MAX_MAX_ITEMS = 20
+_SUMMARY_CHARS = 240
+_INTERFACE_LINES = 50
+
+
+def _clamp_int(value, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _decode_body(data: bytes, content_type: str) -> str:
+    charset = "utf-8"
+    if "charset=" in (content_type or "").lower():
+        try:
+            part = content_type.lower().split("charset=", 1)[1].split(";", 1)[0].strip()
+            if part:
+                charset = part.strip('"\'')
+        except Exception:
+            charset = "utf-8"
+    try:
+        return data.decode(charset, errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
+def _normalize_allowed_hosts(allowed_hosts) -> set[str]:
+    hosts: set[str] = set()
+    if isinstance(allowed_hosts, str):
+        items = [h.strip() for h in allowed_hosts.split(",")]
+    elif isinstance(allowed_hosts, list):
+        items = [str(h).strip() for h in allowed_hosts]
+    else:
+        items = []
+    for h in items:
+        if not h:
+            continue
+        h = h.lower().rstrip(".")
+        if h.startswith("[") and h.endswith("]"):
+            h = h[1:-1]
+        hosts.add(h)
+    return hosts
+
+
+def _host_matches_allowlist(hostname: str, allowed_hosts: set[str]) -> bool:
+    host = (hostname or "").lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if host in allowed_hosts:
+        return True
+    return any(host == ah or host.endswith("." + ah) for ah in allowed_hosts if ah)
+
+
+def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) -> str | None:
+    allowed_hosts = allowed_hosts or set()
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return "Invalid URL"
+    if parsed.scheme not in ("http", "https"):
+        return "Only http/https URLs are supported"
+    hostname = parsed.hostname
+    if not hostname:
+        return "URL must include a host"
+    if _host_matches_allowlist(hostname, allowed_hosts):
+        return None
+
+    host_for_ip = hostname
+    if host_for_ip.startswith("[") and host_for_ip.endswith("]"):
+        host_for_ip = host_for_ip[1:-1]
+    try:
+        ip = ipaddress.ip_address(host_for_ip)
+        if _is_blocked_ip(ip):
+            return f"Blocked destination host/IP (not public): {hostname}"
+        return None
+    except ValueError:
+        pass
+
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return f"Could not resolve host: {hostname}"
+
+    addrs = [info[4][0] for info in infos if info and info[4]]
+    if not addrs:
+        return f"Could not resolve host: {hostname}"
+    for addr in addrs:
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return f"Blocked destination host/IP (unparseable resolved address): {hostname}"
+        if _is_blocked_ip(ip):
+            return f"Blocked destination host/IP (not public): {hostname}"
+    return None
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allowed_hosts: Optional[set[str]] = None):
+        self.allowed_hosts = allowed_hosts or set()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        newurl = urllib.parse.urljoin(req.full_url, newurl)
+        err = _validate_destination(newurl, self.allowed_hosts)
+        if err:
+            raise urllib.error.URLError(err)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _localname(tag: str) -> str:
+    return tag.split("}", 1)[-1] if "}" in tag else tag
+
+
+def _text_of(node: Optional[ET.Element]) -> str:
+    if node is None:
+        return ""
+    return "".join(node.itertext()).strip()
+
+
+def _child_text(parent: Optional[ET.Element], names: set[str]) -> str:
+    if parent is None:
+        return ""
+    for child in list(parent):
+        if _localname(child.tag) in names:
+            text = _text_of(child)
+            if text:
+                return text
+    return ""
+
+
+def _item_link(item: ET.Element) -> str:
+    for child in list(item):
+        if _localname(child.tag) != "link":
+            continue
+        href = child.get("href")
+        if href:
+            return href.strip()
+        rel = (child.get("rel") or "alternate").lower()
+        text = _text_of(child)
+        if rel in ("alternate", "") and (text or href):
+            return (text or href or "").strip()
+    return ""
+
+
+def _truncate(text: str, limit: int) -> tuple[str, bool]:
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text, False
+    return text[: limit - 1] + "…", True
+
+
+def parse_feed(xml_text: str, max_items: int) -> dict:
+    root = ET.fromstring(xml_text)
+    root_name = _localname(root.tag)
+    if root_name == "rss" or root_name == "rdf":
+        channel = None
+        for child in list(root):
+            if _localname(child.tag) == "channel":
+                channel = child
+                break
+        container = channel if channel is not None else root
+        title = _child_text(container, {"title"})
+        item_nodes = [c for c in list(container) if _localname(c.tag) == "item"]
+    elif root_name == "feed":
+        title = _child_text(root, {"title"})
+        item_nodes = [c for c in list(root) if _localname(c.tag) == "entry"]
+    else:
+        return {"feed_title": "", "items": [], "item_count": 0, "truncated": True,
+                "error": f"Unrecognized feed root: {root_name}"}
+
+    items = []
+    truncated = len(item_nodes) > max_items
+    for node in item_nodes[:max_items]:
+        raw_title, t_trunc = _truncate(_child_text(node, {"title"}), 200)
+        raw_summary, s_trunc = _truncate(
+            _child_text(node, {"description", "summary", "content"}), _SUMMARY_CHARS
+        )
+        published = _child_text(node, {"pubDate", "published", "updated", "date"})
+        items.append({
+            "title": raw_title,
+            "link": _item_link(node),
+            "published": published,
+            "summary": raw_summary,
+        })
+        truncated = truncated or t_trunc or s_trunc
+
+    return {
+        "feed_title": title,
+        "items": items,
+        "item_count": len(items),
+        "truncated": truncated,
+    }
+
+
+def execute_feed_reader(
+    url: str,
+    max_items: int = _DEFAULT_MAX_ITEMS,
+    timeout_seconds: int = _DEFAULT_TIMEOUT,
+    max_bytes: int = _DEFAULT_MAX_BYTES,
+    headers: Optional[dict] = None,
+    allowed_hosts: Optional[set[str]] = None,
+) -> dict:
+    url = (url or "").strip()
+    if not url:
+        return {"success": False, "error": "url is required"}
+    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
+        return {"success": False, "error": "Only http/https URLs are supported", "url": url}
+
+    max_items = _clamp_int(max_items, _DEFAULT_MAX_ITEMS, 1, _MAX_MAX_ITEMS)
+    timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
+    max_bytes = _clamp_int(max_bytes, _DEFAULT_MAX_BYTES, 1, _MAX_MAX_BYTES)
+    allowed_hosts = allowed_hosts or set()
+
+    policy_error = _validate_destination(url, allowed_hosts)
+    if policy_error:
+        return {
+            "success": False, "ok": False, "url": url, "error": policy_error,
+            "past_action_summary": f"Feed fetch blocked by destination policy for {url}",
+        }
+
+    req_headers = {"User-Agent": "Cognithor/1.0 (+feed_reader)", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"}
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k is not None and v is not None:
+                req_headers[str(k)] = str(v)
+    req = urllib.request.Request(url, headers=req_headers, method="GET")
+    opener = urllib.request.build_opener(_SafeRedirectHandler(allowed_hosts))
+    try:
+        with opener.open(req, timeout=timeout_seconds) as resp:
+            final_url = resp.geturl()
+            final_error = _validate_destination(final_url, allowed_hosts)
+            if final_error:
+                return {
+                    "success": False, "ok": False, "url": url, "final_url": final_url,
+                    "error": final_error,
+                    "past_action_summary": f"Feed fetch blocked by destination policy for {url}",
+                }
+            raw = resp.read(max_bytes + 1)
+            read_truncated = len(raw) > max_bytes
+            body = _decode_body(raw[:max_bytes], resp.headers.get("Content-Type", ""))
+        parsed = parse_feed(body, max_items)
+        if parsed.get("error") and not parsed.get("items"):
+            return {
+                "success": False, "url": url, "final_url": final_url,
+                "error": parsed["error"],
+                "past_action_summary": f"Feed parse failed for {url}",
+            }
+        result = {
+            "success": True, "ok": True, "url": url, "final_url": final_url,
+            "feed_title": parsed["feed_title"], "items": parsed["items"],
+            "item_count": parsed["item_count"],
+            "truncated": bool(parsed["truncated"] or read_truncated),
+        }
+        result["past_action_summary"] = (
+            f"Read feed {url} -> {parsed['item_count']} items"
+            + (" (truncated)" if result["truncated"] else "")
+        )
+        return result
+    except urllib.error.HTTPError as e:
+        return {
+            "success": False, "url": url, "status": int(getattr(e, "code", 0) or 0),
+            "error": f"HTTP {getattr(e, 'code', '?')}: {getattr(e, 'reason', 'error')}",
+            "past_action_summary": f"Feed fetch failed for {url} -> HTTP {getattr(e, 'code', '?')}",
+        }
+    except Exception as e:
+        return {
+            "success": False, "url": url, "error": str(e),
+            "past_action_summary": f"Feed fetch failed for {url}",
+        }
+
+
+def _cap_lines(lines: list[str], limit: int = _INTERFACE_LINES) -> list[str]:
+    if len(lines) <= limit:
+        return lines
+    return lines[: limit - 1] + [f"  ... ({len(lines) - limit + 1} more lines omitted)"]
+
+
+def generate_feed_reader_interface(
+    params: dict,
+    tab_label: Optional[str] = None,
+    result: Optional[dict] = None,
+) -> str:
+    header = app_header("feed_reader", tab_label)
+    if result is None:
+        result = params.get("result") or params.get("last_result")
+
+    request = []
+    url = params.get("url") or (result or {}).get("url") or ""
+    if url:
+        request.append(f"  Feed: {url}")
+    request.append(f"  Max items: {params.get('max_items', _DEFAULT_MAX_ITEMS)}")
+
+    if result and result.get("success"):
+        lines = [header, status_open(), ""]
+        lines.extend(request)
+        if result.get("feed_title"):
+            lines.append(f"  Title: {result['feed_title']}")
+        lines.append(f"  Items: {result.get('item_count', 0)}"
+                     + (" (truncated)" if result.get("truncated") else ""))
+        lines.append("")
+        for i, item in enumerate(result.get("items", []), 1):
+            lines.append(f"  {i}. {item.get('title') or '(no title)'}")
+            if item.get("link"):
+                lines.append(f"     {item['link']}")
+            if item.get("published"):
+                lines.append(f"     {item['published']}")
+            if item.get("summary"):
+                lines.append(f"     {item['summary']}")
+        return join_lines(_cap_lines(lines))
+
+    lines = [header, status_open(), ""]
+    lines.extend(request)
+    if result:
+        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
+    else:
+        lines.append('  Not executed yet. Run execute with {"url": "https://.../rss"}.')
+    return join_lines(lines)
+
+
+class FeedReaderHandler(AppHandler):
+    def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
+        return generate_feed_reader_interface(params, tab_label=tab_label)
+
+    def execute(self, params: dict) -> dict:
+        app_config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
+        headers = params.get("headers") if isinstance(params.get("headers"), dict) else {}
+        allowed_hosts = _normalize_allowed_hosts(app_config.get("allowed_hosts"))
+        result = execute_feed_reader(
+            params.get("url", ""),
+            max_items=params.get("max_items", _DEFAULT_MAX_ITEMS),
+            timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
+            max_bytes=params.get("max_bytes", _DEFAULT_MAX_BYTES),
+            headers=headers,
+            allowed_hosts=allowed_hosts,
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label and result.get("success"):
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            result["_update_tabs"] = [
+                {"app_id": "feed_reader", "tab_label": tab_label,
+                 "params": {"result": stored}}
+            ]
+        return result
+
+    def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        if result.get("success"):
+            return result.get("past_action_summary") or f"Read feed {params.get('url', '')}"
+        return f"Feed reader failed: {result.get('error', 'unknown error')}"

@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import ipaddress
+import json
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Optional
+
+from apps._lib.interface import app_header, join_lines, status_open
+from core.app.app_manager import AppHandler
+
+_DEFAULT_TIMEOUT = 10
+_MAX_TIMEOUT = 30
+_DEFAULT_MAX_BYTES = 65536
+_MAX_MAX_BYTES = 262144
+_BODY_PREVIEW_CHARS = 4000
+_INTERFACE_LINES = 50
+_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+
+def _clamp_int(value, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _decode_body(data: bytes, content_type: str) -> str:
+    charset = "utf-8"
+    if "charset=" in (content_type or "").lower():
+        try:
+            part = content_type.lower().split("charset=", 1)[1].split(";", 1)[0].strip()
+            if part:
+                charset = part.strip('"\'')
+        except Exception:
+            charset = "utf-8"
+    try:
+        return data.decode(charset, errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
+def _normalize_allowed_hosts(allowed_hosts) -> set[str]:
+    hosts: set[str] = set()
+    if isinstance(allowed_hosts, str):
+        items = [h.strip() for h in allowed_hosts.split(",")]
+    elif isinstance(allowed_hosts, list):
+        items = [str(h).strip() for h in allowed_hosts]
+    else:
+        items = []
+    for h in items:
+        if not h:
+            continue
+        h = h.lower().rstrip(".")
+        if h.startswith("[") and h.endswith("]"):
+            h = h[1:-1]
+        hosts.add(h)
+    return hosts
+
+
+def _host_matches_allowlist(hostname: str, allowed_hosts: set[str]) -> bool:
+    host = (hostname or "").lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if host in allowed_hosts:
+        return True
+    return any(host == ah or host.endswith("." + ah) for ah in allowed_hosts if ah)
+
+
+def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) -> str | None:
+    allowed_hosts = allowed_hosts or set()
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return "Invalid URL"
+    if parsed.scheme not in ("http", "https"):
+        return "Only http/https URLs are supported"
+    hostname = parsed.hostname
+    if not hostname:
+        return "URL must include a host"
+    if _host_matches_allowlist(hostname, allowed_hosts):
+        return None
+
+    host_for_ip = hostname
+    if host_for_ip.startswith("[") and host_for_ip.endswith("]"):
+        host_for_ip = host_for_ip[1:-1]
+    try:
+        ip = ipaddress.ip_address(host_for_ip)
+        if _is_blocked_ip(ip):
+            return f"Blocked destination host/IP (not public): {hostname}"
+        return None
+    except ValueError:
+        pass
+
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return f"Could not resolve host: {hostname}"
+
+    addrs = [info[4][0] for info in infos if info and info[4]]
+    if not addrs:
+        return f"Could not resolve host: {hostname}"
+    for addr in addrs:
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return f"Blocked destination host/IP (unparseable resolved address): {hostname}"
+        if _is_blocked_ip(ip):
+            return f"Blocked destination host/IP (not public): {hostname}"
+    return None
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allowed_hosts: Optional[set[str]] = None):
+        self.allowed_hosts = allowed_hosts or set()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        newurl = urllib.parse.urljoin(req.full_url, newurl)
+        err = _validate_destination(newurl, self.allowed_hosts)
+        if err:
+            raise urllib.error.URLError(err)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _parse_config_headers(value) -> dict:
+    if isinstance(value, dict):
+        return {str(k): str(v) for k, v in value.items() if k is not None and v is not None}
+    if isinstance(value, str) and value.strip():
+        try:
+            obj = json.loads(value)
+            if isinstance(obj, dict):
+                return {str(k): str(v) for k, v in obj.items() if k is not None and v is not None}
+        except Exception:
+            pass
+    return {}
+
+
+def _build_url(base_url: str, path: str, query) -> str:
+    base = (base_url or "").strip()
+    path = (path or "").strip()
+    url = base.rstrip("/") + "/" + path.lstrip("/") if path else base
+    if isinstance(query, dict) and query:
+        pairs = [
+            (str(k), v if isinstance(v, (list, tuple)) else str(v))
+            for k, v in query.items() if k is not None
+        ]
+        qs = urllib.parse.urlencode(pairs, doseq=True)
+        url = url + ("&" if "?" in url else "?") + qs
+    return url
+
+
+def _prepare_body(body, headers: dict):
+    if body is None or body == "":
+        return None, headers
+    if isinstance(body, (dict, list)):
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        if not any(k.lower() == "content-type" for k in headers):
+            headers = dict(headers)
+            headers["Content-Type"] = "application/json"
+        return data, headers
+    return str(body).encode("utf-8"), headers
+
+
+def execute_http_api(
+    base_url: str,
+    method: str = "GET",
+    path: str = "",
+    query=None,
+    headers=None,
+    body="",
+    timeout_seconds: int = _DEFAULT_TIMEOUT,
+    max_bytes: int = _DEFAULT_MAX_BYTES,
+    allowed_hosts: Optional[set[str]] = None,
+) -> dict:
+    base_url = (base_url or "").strip()
+    if not base_url:
+        return {"success": False, "error": "base_url is required (configure it for this agent or pass it per call)"}
+
+    method = (method or "GET").upper()
+    if method not in _METHODS:
+        return {"success": False, "error": f"Unsupported method: {method}"}
+
+    timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
+    max_bytes = _clamp_int(max_bytes, _DEFAULT_MAX_BYTES, 1, _MAX_MAX_BYTES)
+    allowed_hosts = allowed_hosts or set()
+
+    url = _build_url(base_url, path, query)
+    if urllib.parse.urlparse(url).scheme not in ("http", "https"):
+        return {"success": False, "error": "Only http/https URLs are supported", "url": url}
+
+    policy_error = _validate_destination(url, allowed_hosts)
+    if policy_error:
+        return {
+            "success": False, "ok": False, "method": method, "url": url,
+            "error": policy_error,
+            "past_action_summary": f"HTTP API blocked by destination policy for {url}",
+        }
+
+    req_headers = {"User-Agent": "Cognithor/1.0 (+http_api)", "Accept": "*/*"}
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k is not None and v is not None:
+                req_headers[str(k)] = str(v)
+    data, req_headers = _prepare_body(body, req_headers)
+
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    opener = urllib.request.build_opener(_SafeRedirectHandler(allowed_hosts))
+    try:
+        with opener.open(req, timeout=timeout_seconds) as resp:
+            status = int(getattr(resp, "status", None) or resp.getcode())
+            final_url = resp.geturl()
+            final_error = _validate_destination(final_url, allowed_hosts)
+            if final_error:
+                return {
+                    "success": False, "ok": False, "method": method,
+                    "url": url, "final_url": final_url, "error": final_error,
+                    "past_action_summary": f"HTTP API blocked by destination policy for {url}",
+                }
+            content_type = resp.headers.get("Content-Type", "")
+            raw = resp.read(max_bytes + 1)
+            truncated = len(raw) > max_bytes
+            body_bytes = raw[:max_bytes]
+            text = _decode_body(body_bytes, content_type)
+            if "json" in content_type.lower() and text:
+                try:
+                    text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
+            if len(text) > _BODY_PREVIEW_CHARS:
+                text = text[:_BODY_PREVIEW_CHARS] + "\n... (body truncated)"
+                truncated = True
+            ok = 200 <= status < 300
+            result = {
+                "success": True, "ok": ok, "status": status, "method": method,
+                "url": url, "final_url": final_url, "content_type": content_type,
+                "body": text, "body_bytes_read": len(body_bytes), "truncated": truncated,
+            }
+            result["past_action_summary"] = f"HTTP API {method} {url} -> {status}"
+            return result
+    except urllib.error.HTTPError as e:
+        try:
+            err_body = e.read(max_bytes) or b""
+        except Exception:
+            err_body = b""
+        text = _decode_body(err_body, e.headers.get("Content-Type", "") if e.headers else "")
+        if len(text) > _BODY_PREVIEW_CHARS:
+            text = text[:_BODY_PREVIEW_CHARS] + "\n... (truncated)"
+        return {
+            "success": True, "ok": False, "status": int(getattr(e, "code", 0) or 0),
+            "method": method, "url": url, "final_url": getattr(e, "url", url),
+            "content_type": e.headers.get("Content-Type", "") if e.headers else "",
+            "body": text, "body_bytes_read": len(err_body),
+            "error": f"HTTP {getattr(e, 'code', '?')}: {getattr(e, 'reason', 'error')}",
+            "past_action_summary": f"HTTP API {method} {url} -> HTTP {getattr(e, 'code', '?')}",
+        }
+    except Exception as e:
+        return {
+            "success": False, "ok": False, "method": method, "url": url,
+            "error": str(e),
+            "past_action_summary": f"HTTP API {method} {url} failed",
+        }
+
+
+def _cap_lines(lines: list[str], limit: int = _INTERFACE_LINES) -> list[str]:
+    if len(lines) <= limit:
+        return lines
+    return lines[: limit - 1] + [f"  ... ({len(lines) - limit + 1} more lines omitted)"]
+
+
+def generate_http_api_interface(
+    params: dict,
+    tab_label: Optional[str] = None,
+    result: Optional[dict] = None,
+) -> str:
+    header = app_header("http_api", tab_label)
+    if result is None:
+        result = params.get("result") or params.get("last_result")
+
+    request = []
+    method = (result or {}).get("method") or params.get("method") or "GET"
+    url = (result or {}).get("url") or params.get("url") or ""
+    if not url:
+        base = params.get("base_url", "")
+        url = _build_url(base, params.get("path", ""), params.get("query")) if base else ""
+    request.append(f"  {method} {url}" if url else f"  {method} (no request yet)")
+
+    lines = [header, status_open(), ""]
+    lines.extend(request)
+    if result and result.get("success"):
+        lines.append(f"  HTTP: {result.get('status')} (ok={result.get('ok')})")
+        if result.get("final_url") and result.get("final_url") != url:
+            lines.append(f"  Final URL: {result['final_url']}")
+        if result.get("content_type"):
+            lines.append(f"  Content-Type: {result['content_type']}")
+        lines.append(f"  Body bytes: {result.get('body_bytes_read', 0)}"
+                     + (" (truncated)" if result.get("truncated") else ""))
+        if result.get("error"):
+            lines.append(f"  Note: {result['error']}")
+        body = result.get("body") or ""
+        if body:
+            lines.append("")
+            for line in body.splitlines()[:40]:
+                lines.append(f"  {line}")
+        return join_lines(_cap_lines(lines))
+
+    if result:
+        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
+    else:
+        lines.append('  Not executed yet. Configure base_url, then run execute with {"path": "..."}.')
+    return join_lines(lines)
+
+
+class HttpApiHandler(AppHandler):
+    def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
+        return generate_http_api_interface(params, tab_label=tab_label)
+
+    def execute(self, params: dict) -> dict:
+        agent_id = params.get("agent_id")
+        app_config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
+
+        base_url = params.get("base_url") or app_config.get("base_url") or ""
+        config_headers = _parse_config_headers(app_config.get("headers"))
+        call_headers = params.get("headers") if isinstance(params.get("headers"), dict) else {}
+        headers = dict(config_headers)
+        headers.update({str(k): str(v) for k, v in call_headers.items() if k is not None and v is not None})
+        query = params.get("query") if isinstance(params.get("query"), dict) else {}
+        allowed_hosts = _normalize_allowed_hosts(app_config.get("allowed_hosts"))
+
+        result = execute_http_api(
+            base_url,
+            method=params.get("method", "GET"),
+            path=params.get("path", ""),
+            query=query,
+            headers=headers,
+            body=params.get("body", ""),
+            timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
+            max_bytes=params.get("max_bytes", _DEFAULT_MAX_BYTES),
+            allowed_hosts=allowed_hosts,
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label and result.get("success"):
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            stored["agent_id"] = agent_id
+            result["_update_tabs"] = [
+                {"app_id": "http_api", "tab_label": tab_label,
+                 "params": {"result": stored}}
+            ]
+        return result
+
+    def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        if result.get("success"):
+            return result.get("past_action_summary") or f"HTTP API call for {params.get('path', '')}"
+        return f"HTTP API failed: {result.get('error', 'unknown error')}"
