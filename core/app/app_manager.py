@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import importlib.util
 import json
 import logging
@@ -130,6 +131,12 @@ class AppTabManager:
         self._app_registry = app_registry
         self._agent_app_mgr = agent_app_mgr
         self._handlers: dict[str, AppHandler] = {}
+        # Per-turn cache of interface render inputs -> rendered text (issue #018).
+        # Cleared at every turn boundary (advance_turn) so system tabs whose
+        # interfaces read live service state (clock, notes, diary, apps, ...)
+        # keep updating; within a turn it avoids re-running handlers and DB
+        # writes for tabs whose inputs did not change.
+        self._interface_cache: dict[str, str] = {}
         self._init_db()
 
     def register_handler(self, app_id: str, handler: AppHandler) -> None:
@@ -256,6 +263,39 @@ class AppTabManager:
 
         return interface
 
+    def _interface_render_key(self, record: AgentOpenAppRecord) -> str:
+        """Fingerprint of everything that feeds ``generate_interface`` for a tab.
+
+        Used to skip regeneration + persistence of an unchanged tab interface
+        within a single agent turn (issue #018). Live service state (clock,
+        alarms, notes, diary, installed apps, past actions, ...) is not
+        representable in a param key, so the cache is cleared at every turn
+        boundary in ``advance_turn`` to keep those dynamic tabs observable.
+        """
+        handler = self._handlers.get(record.app_id)
+        handler_token = id(handler) if handler is not None else None
+        app_token = None
+        if not self._is_system_app(record.app_id):
+            app_record = self._app_registry.get_app(record.app_id)
+            if app_record is not None:
+                app_token = (
+                    app_record.app_id,
+                    app_record.name,
+                    app_record.description,
+                    app_record.icon,
+                )
+        payload = {
+            "app_id": record.app_id,
+            "tab_label": record.tab_label,
+            "tab_id": record.id,
+            "is_persistent": bool(record.is_persistent),
+            "params": self._get_params_dict(record.params),
+            "handler": handler_token,
+            "app": app_token,
+        }
+        raw = json.dumps(payload, sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
     def _is_system_app(self, app_id: str) -> bool:
         return app_id.startswith("__")
 
@@ -295,6 +335,18 @@ class AppTabManager:
             (tab_id, agent_id, app_id, tab_label, params_json, interface,
              int(is_persistent), now, now),
         )
+        # Seed the render cache so the next context build this turn reuses the
+        # interface we just generated instead of regenerating it.
+        self._interface_cache[tab_id] = self._interface_render_key(
+            AgentOpenAppRecord(
+                id=tab_id,
+                agent_id=agent_id,
+                app_id=app_id,
+                tab_label=tab_label,
+                params=params_json,
+                is_persistent=is_persistent,
+            )
+        )
 
         return tab_id, interface
 
@@ -307,20 +359,37 @@ class AppTabManager:
         if existing["is_persistent"]:
             raise ValueError("Cannot close a persistent tab")
         self._svc.execute("DELETE FROM agent_open_apps WHERE id = ?", (tab_id,))
+        self._interface_cache.pop(tab_id, None)
         return True
 
     def close_tabs_by_app(self, agent_id: str, app_id: str) -> int:
+        affected = [
+            r["id"] for r in self._svc.query(
+                "SELECT id FROM agent_open_apps WHERE agent_id = ? AND app_id = ? AND is_persistent = 0",
+                (agent_id, app_id),
+            )
+        ]
         self._svc.execute(
             "DELETE FROM agent_open_apps WHERE agent_id = ? AND app_id = ? AND is_persistent = 0",
             (agent_id, app_id),
         )
+        for tid in affected:
+            self._interface_cache.pop(tid, None)
         return self._svc.changes if hasattr(self._svc, 'changes') else 0
 
     def close_all_tabs(self, agent_id: str) -> int:
+        affected = [
+            r["id"] for r in self._svc.query(
+                "SELECT id FROM agent_open_apps WHERE agent_id = ? AND is_persistent = 0",
+                (agent_id,),
+            )
+        ]
         self._svc.execute(
             "DELETE FROM agent_open_apps WHERE agent_id = ? AND is_persistent = 0",
             (agent_id,),
         )
+        for tid in affected:
+            self._interface_cache.pop(tid, None)
         return self._svc.changes if hasattr(self._svc, 'changes') else 0
 
     def list_open_apps(self, agent_id: str) -> list[AgentOpenAppRecord]:
@@ -434,6 +503,7 @@ class AppTabManager:
                         "UPDATE agent_open_apps SET is_persistent = 1, params = ?, updated_at = ? WHERE id = ?",
                         (json.dumps(new_params), now, existing["id"]),
                     )
+                    self._interface_cache.pop(existing["id"], None)
                 continue
             if app_id == "__list_apps__":
                 self.open_app(agent_id, app_id, is_persistent=True, params={"agent_id": agent_id})
@@ -486,6 +556,16 @@ class AppTabManager:
         if record is None:
             return None
 
+        render_key = self._interface_render_key(record)
+        if (
+            self._interface_cache.get(tab_id) == render_key
+            and record.interface_text is not None
+        ):
+            # No input to generate_interface() changed since the last render
+            # this turn. Reuse the stored text: skip the handler call and the
+            # DB write (issue #018).
+            return record.interface_text
+
         is_system = self._is_system_app(record.app_id)
         app_record = None if is_system else self._app_registry.get_app(record.app_id)
 
@@ -500,6 +580,7 @@ class AppTabManager:
             "UPDATE agent_open_apps SET interface_text = ?, updated_at = ? WHERE id = ?",
             (new_interface, now, tab_id),
         )
+        self._interface_cache[tab_id] = render_key
 
         return new_interface
 
@@ -533,6 +614,7 @@ class AppTabManager:
                 self._svc.execute(
                     "DELETE FROM agent_open_apps WHERE id = ?", (tab_id,)
                 )
+                self._interface_cache.pop(tab_id, None)
 
     def advance_turn(self, agent_id: str, notes_manager=None) -> None:
         """Progress state that advances once per agent interaction step.
@@ -540,6 +622,9 @@ class AppTabManager:
         Note lifetimes are interaction-count based; ticking happens here (not in
         context rendering) so read/observe calls do not mutate state.
         """
+        # Turn boundary: drop all cached interface renders so system tabs that
+        # read live service state are regenerated for the new turn (issue #018).
+        self._interface_cache.clear()
         if notes_manager is None:
             return
         self.sync_notes_tabs(agent_id, notes_manager)
@@ -691,6 +776,7 @@ class AppTabManager:
             "UPDATE agent_open_apps SET is_persistent = ?, updated_at = ? WHERE id = ?",
             (int(persistent), now, tab_id),
         )
+        self._interface_cache.pop(tab_id, None)
 
     def _find_tab_by_app_and_label(self, agent_id: str, app_id: str, tab_label: str) -> Optional[AgentOpenAppRecord]:
         for rec in self.list_open_apps(agent_id):
@@ -714,6 +800,7 @@ class AppTabManager:
             "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ?",
             (json.dumps(_json_persist_safe(merged)), now, tab_id),
         )
+        self._interface_cache.pop(tab_id, None)
 
     def _row_to_record(self, row) -> AgentOpenAppRecord:
         return AgentOpenAppRecord(
