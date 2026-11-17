@@ -50,6 +50,37 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, post-check re-verification): re-ran the idempotent
+  gate. New commits vs main remained on `build/net` (`5f5e9a2`, queue sync, only
+  `queues/net.md`), `build/dev` (`acbe3ac` add `code_outline` + `50aebd7` queue
+  sync) and `build/media` (`72d706a` merge-main + `ebafeda` queue sync); none on
+  `build/fs`, `build/mem`, `build/fix` (NO-OP). Rule 7 verdicts: net-check latest
+  #5511 PASS but merge **ABORTED on `queues/net.md` conflict** (ideate's main-side
+  `evidence_matrix`/`claim_extract` queue items vs net's appended sync line) —
+  branch left at tip for rebase, not merged. dev-check latest #5518 FAILURE
+  (check_passed=0, even though its own prose concluded "build/dev → PASS" for
+  `code_outline`) → **SKIPPED per rule 7**. media-check latest #5521 still
+  `running` with prior #5503 FAILURE → un-checked, **SKIPPED per rule 7**.
+  Result: **no branch merged, no new app ids this cycle**; `code_outline` stays
+  pending. Post-gate `python3 tests/sim_observe.py`: exit 0, all 18 manifests OK,
+  catalog=28 apps; full lifecycle re-read — session start/catalog,
+  open→execute→close, write→read (`read_back='written by agent'`), terminal echo
+  (exit=0, stdout='hello'), file_watch (added `c_new.txt`, modified `a.txt`),
+  edit_file (2 replacements, 'one TWO TWO three'), fetch_url blocked by
+  destination policy (127.0.0.1), memory_search (matches=6, tiers
+  notes/diary/past_actions), cron_job (fired=1, next_in=1), git
+  (status/log/commit success), python_sandbox (stdout='45'; `import os` blocked),
+  text_diff (+1/-1, /etc path-guard denial, truncation), code_grep (literal 2,
+  regex 1, bad-regex error, /etc denial, caps), reminder (fired=1, Due tab),
+  notify (delivered=1, failed=0, webhook_seen=1), stage_digest (explicit 4 tabs
+  present, missing=['terminal'] live-tabs path, no-source error, caps),
+  source_notebook (add→dedupe→visit→draft), patch_apply
+  (dry-run/no-confirm/confirm, stale hunk, /etc denial) — plus garbage input →
+  ['type','content'] and unknown command → error; `OBSERVE SESSION COMPLETE`, no
+  exception. README table regenerated from all 28 live manifests — byte-identical,
+  no change. BATCH-QUEUE unchanged (all 28 built apps ticked, only `task_board`
+  pending). All 12 proposal SPECs already `accepted by gate` — no new acceptance.
+  No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, net/mem/media queue-syncs): new commits existed on
   THREE branches — `build/net` (`5f5e9a2`, "dept/net: sync queue - merge main
   (39f8959..71886e1), all apps done, re-verified"), `build/mem` (`e412c10`,
