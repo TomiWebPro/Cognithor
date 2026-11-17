@@ -49,6 +49,6 @@
 - [x] answer_review
 - [ ] run_log
 - [ ] test_selector
-- [ ] grounding_check
+- [x] grounding_check
 - [ ] lint_report
 - [ ] run_budget
