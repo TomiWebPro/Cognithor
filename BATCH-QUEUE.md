@@ -25,4 +25,5 @@
 - [x] html_to_text
 - [x] text_diff
 - [x] stage_digest
+- [x] source_notebook
 - [ ] task_board
