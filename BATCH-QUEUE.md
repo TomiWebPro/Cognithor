@@ -58,3 +58,6 @@
 - [x] source_compare
 - [ ] scope_guard
 - [ ] context_audit
+- [ ] call_site_audit
+- [ ] run_checkpoint
+- [ ] relevance_score
