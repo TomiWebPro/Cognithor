@@ -50,5 +50,5 @@
 - [ ] run_log
 - [ ] test_selector
 - [x] grounding_check
-- [ ] lint_report
+- [x] lint_report
 - [ ] run_budget

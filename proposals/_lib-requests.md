@@ -50,6 +50,38 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, `build/dev` app build; `build/fix` skipped):
+  idempotent check found new commits on `build/dev` (4: `2a4c95a` add
+  `lint_report`, `42c0a89`/`c480dc7` queue syncs, `f32eef3` merge main) and
+  `build/fix` (2: `8f15028` fix #027 tab-ownership, `b90b3d4` fix #029 runner
+  note-command params); `build/fs`, `build/net`, `build/mem`, `build/media`:
+  NO-OP. Rule 7 verdict: `dev-check` latest run #5862 SUCCESS/exit=0 (PASS) →
+  MERGED; `fix-check` latest completed run #5816 FAILURE with a newer run #5863
+  still `running` (not PASS) → **SKIPPED per rule 7**, left on its tip for the
+  in-flight check to re-trigger gate; reported. `build/dev` merged cleanly via
+  `ort` (no conflict, no branch aborted), adding disjoint app dir
+  `apps/lint_report/` plus a `tests/sim_observe.py` observation block and a
+  `queues/dev.md` sync line. Re-ran `python3 tests/sim_observe.py` post-merge:
+  exit 0, 24 manifests OK, catalog=48 apps; full lifecycle read — session
+  start/per-tab catalog, open→execute→close with tab context, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch diff (added `c_new.txt`, modified `a.txt`), edit_file (2
+  replacements, 'one TWO TWO three'), fetch_url blocked by destination policy
+  (127.0.0.1), memory_search (6 matches, tiers notes/diary/past_actions),
+  cron_job (fired=1, next_in=1), git (status/log/commit success),
+  python_sandbox (stdout='45'; `import os` blocked), text_diff (+1/-1,
+  unchanged, /etc denial, truncation 503), code_grep, code_outline,
+  test_report, lint_report (ruff E2/W1 ok=False + focus hint, mypy/pylint,
+  path file, /etc denial, fail_on=warning, no-input, junk ok=True, caps
+  truncated, clear → clean), traceback_explain, secret_scan, commit_message,
+  reminder (fired=1), notify (delivered=1, webhook_seen=1), stage_digest,
+  source_notebook, patch_apply, open/close tabs, garbage input →
+  `['type','content']`, unknown command → error, #101 forms sim+runner parity,
+  #107 trusted keys kept / `_evil` stripped on both paths;
+  `OBSERVE SESSION COMPLETE`, no exception. README app table regenerated from
+  all 48 live manifests (+1 `lint_report` row, other 47 byte-identical);
+  BATCH-QUEUE ticked `lint_report`; proposal `lint_report` marked built+merged.
+  No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, `build/dev` + `build/fix` app builds/issue fix):
   idempotent check found new commits on `build/dev` (2: `4bc5366` test_report,
   `e0d9a31` traceback_explain) and `build/fix` (1: `efea5e5` fix #107 — strip

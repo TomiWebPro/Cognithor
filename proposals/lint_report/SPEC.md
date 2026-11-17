@@ -1,6 +1,6 @@
 # Proposal: `lint_report` (dev)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev and merged to main by gate (2026-11-17); live in `apps/lint_report/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has a strong verification tail — `test_selector` picks tests,
