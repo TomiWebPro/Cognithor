@@ -50,6 +50,18 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, stage_digest): new commits existed on `build/fs` (queue
+  sync, no app), `build/dev` (code_grep app), `build/media` (stage_digest app).
+  Latest check verdicts: fs-check PASS (#5409), media-check PASS (#5406),
+  **dev-check FAILURE (#5404 — verifier FAIL)** → `build/dev` skipped per rule 7;
+  `code_grep` left unbuilt/unmerged (its SPEC stays "not built yet"). `build/net`,
+  `build/mem`, `build/fix`: NO-OP. Merged `build/fs` + `build/media` cleanly (zero
+  conflicts; note dev/media both touch `tests/sim_observe.py`, avoided by skipping dev).
+  `stage_digest` landed in main. Post-merge `sim_observe.py`: exit 0, catalog=25 apps
+  incl. stage_digest; stage_digest observed explicit (4 tabs, present all 4), missing
+  stage (missing=['terminal']), live tabs (6 from agent_id), no-source error and caps
+  (tabs=2, truncated=True) — all surfaced correctly in open→execute→READ context.
+  README table + BATCH-QUEUE refreshed (stage_digest ticked); stage_digest SPEC marked built.
 - Gate cycle (later 2026-11-17): merged `build/fs` + `build/dev` queue-sync commits
   and `build/fix` issue-#017 fix into main (all clean, no conflicts; `sim_observe.py`
   exit 0). `build/mem` (notify + reminder apps) was initially **NOT merged** because

@@ -24,4 +24,5 @@
 - [x] workflow
 - [x] html_to_text
 - [x] text_diff
+- [x] stage_digest
 - [ ] task_board
