@@ -15,13 +15,13 @@
 - [ ] cron_job
 - [ ] reminder
 - [ ] notify
-- [ ] git
-- [ ] python_sandbox
+- [x] git
+- [x] python_sandbox
 - [x] http_api
 - [x] pdf_reader
 - [x] csv_table
-- [ ] image_describe
-- [ ] workflow
+- [x] image_describe
+- [x] workflow
 - [ ] html_to_text
-- [ ] text_diff
+- [x] text_diff
 - [ ] task_board

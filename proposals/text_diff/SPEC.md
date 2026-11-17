@@ -1,6 +1,6 @@
 # Proposal: `text_diff` (dev)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev and merged to main by gate (2026-11-17); live in `apps/text_diff/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop is `list_directory` → `read_from_file` → `edit_file`/`write_to_file`

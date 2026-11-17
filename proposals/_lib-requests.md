@@ -51,7 +51,6 @@ re-checked, timeouts and byte caps enforced.
 ## Gate acceptance log — 2026-11-17
 
 - `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
-- App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): already
-  marked accepted and queued in `queues/<dept>.md` + `BATCH-QUEUE.md`; still not built
-  (no build branch shipped these apps this cycle) — acceptance re-affirmed, no status
-  change needed.
+- App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): accepted.
+  `text_diff` (dev) was built this cycle and merged to main — marked built in its SPEC.
+  `html_to_text` (net) and `task_board` (mem) remain accepted/queued, not yet built.
