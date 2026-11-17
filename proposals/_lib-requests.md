@@ -50,6 +50,37 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, dev queue-sync only): idempotent check found new
+  commits on `build/dev` only — `da73c42` ("dept/dev: sync queue -
+  git/python_sandbox skipped (merge main e9d00ab)", 13:53:26 +0100); none on
+  `build/fs`, `build/net`, `build/mem`, `build/media` or `build/fix` (NO-OP).
+  The commit is a queue-sync log line only (`queues/dev.md`) — **no new app
+  dirs** (app set unchanged at 33). Rule 7 verdict: **dev-check #5540 PASS**
+  (SUCCESS, check_passed=1, started 13:54:18 +0100 — 52s AFTER the commit;
+  report verdict "PASS (queue-sync-only)") → MERGED `build/dev` cleanly via
+  ort merge (merge-base == main tip e9d00ab), no conflict, no branch aborted;
+  gate merge commit `37fd2ab`. Post-merge `python3 tests/sim_observe.py`:
+  exit 0, 19 manifests OK, catalog=33 apps; full lifecycle read — session
+  start/catalog (33 apps), open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch (added `c_new.txt`, modified `a.txt`), edit_file (2 replacements,
+  'one TWO TWO three'), fetch_url blocked by destination policy (127.0.0.1),
+  memory_search (matches=6, tiers notes/diary/past_actions), cron_job
+  (fired=1, next_in=1), git (status/log/commit success), python_sandbox
+  (stdout='45'; `import os` blocked), text_diff (+1/-1, unchanged, /etc
+  path-guard denial, truncation 503 lines), code_grep (literal 2, regex 1,
+  bad-regex error, /etc denial, caps), code_outline (outline symbols=11,
+  imports=8, importers=18/40, caps, /etc denial), reminder (fired=1, Due tab),
+  notify (delivered=1, failed=0, webhook_seen=1), stage_digest (explicit 4
+  tabs present missing=[], handoff, missing=['terminal'], live tabs=6,
+  no-source error, caps tabs=2), source_notebook (add→dedupe→visit→draft),
+  patch_apply (dry-run, no-confirm confirm-gate, confirm written, stale hunk,
+  /etc denial), plus open-tabs/close, garbage input → `['type','content']` and
+  unknown command → error; `OBSERVE SESSION COMPLETE`, no exception. README
+  table regenerated from all 33 live manifests — byte-identical, no change.
+  BATCH-QUEUE unchanged (33 built apps ticked, only `task_board` pending). All
+  12 proposal SPECs already `accepted by gate` — no new acceptance this cycle
+  (`task_board` accepted/queued, not built). No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, fs queue-sync only): new commits existed on FOUR
   branches — `build/fs` (`6496c9a`, 13:38:22, "dept/fs: sync queue - merge main
   (run 11), no pending builds"), `build/net` (`5f5e9a2`, 13:15:55 — unchanged
