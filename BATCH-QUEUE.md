@@ -44,4 +44,5 @@
 - [x] loop_control
 - [x] plan_validate
 - [x] commit_message
+- [x] claim_verdict
 - [ ] task_board
