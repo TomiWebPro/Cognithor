@@ -1,0 +1,58 @@
+MANIFEST = {
+    "app_id": "search_pool",
+    "name": "Search Pool",
+    "description": (
+        "Per-agent tab-state aggregator for research loops: pool several "
+        "web_search result sets, canonicalize/dedupe URLs across queries, track "
+        "per-query yield, and emit a capped unified sources list with a "
+        "ready-to-paste source_rank params sketch. Offline, stdlib, no I/O."
+    ),
+    "version": "1.0.0",
+    "author": "ideate",
+    "icon": "🗂",
+    "parameters": [
+        {"name": "op", "type": "string", "description": "pool|add|list|clear (default pool).",
+         "required": False, "default": "pool", "enum": ["pool", "add", "list", "clear"]},
+        {"name": "sets_json", "type": "string",
+         "description": 'JSON list of {query, results:[{title,url,snippet?,date?}]} sets (primary offline path).',
+         "required": False, "default": "[]"},
+        {"name": "tabs", "type": "list",
+         "description": "Optional web_search tab labels to read instead of / in addition to sets_json (allowlisted fields).",
+         "required": False},
+        {"name": "prefer_first", "type": "boolean",
+         "description": "On duplicate URL keep the first row's title/snippet/date (default true); else the longest snippet.",
+         "required": False, "default": True},
+        {"name": "max_sources", "type": "integer", "description": "Max unified source rows emitted (1-60).",
+         "required": False, "default": 30},
+        {"name": "max_sets", "type": "integer", "description": "Max result sets pooled (1-30).",
+         "required": False, "default": 12},
+        {"name": "max_url_chars", "type": "integer", "description": "Per URL/title/snippet char cap (max 1000).",
+         "required": False, "default": 300},
+        {"name": "max_chars", "type": "integer", "description": "Per query label char cap (max 500).",
+         "required": False, "default": 120},
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when at least one valid result set was pooled.",
+         "required": True},
+        {"name": "sources", "type": "list",
+         "description": "Capped deduped [{url, title, snippet?, date?, query}] rows, ready for source_rank.",
+         "required": False},
+        {"name": "source_count", "type": "integer", "description": "Number of unified sources emitted.", "required": False},
+        {"name": "raw_count", "type": "integer", "description": "Total result rows seen before dedupe.", "required": False},
+        {"name": "duplicates", "type": "integer", "description": "Rows collapsed by canonical URL.", "required": False},
+        {"name": "per_query", "type": "list", "description": "Capped [{query, raw, kept}] yield rows.", "required": False},
+        {"name": "source_rank_params", "type": "object",
+         "description": 'Ready-to-paste source_rank params, e.g. {"sources": [...]}.', "required": False},
+        {"name": "truncated", "type": "boolean", "description": "True when sets/rows/chars were capped.", "required": False},
+        {"name": "error", "type": "string",
+         "description": "Error on empty/invalid sets_json, bad URL or tab-read failure.", "required": False},
+    ],
+    "config_schema": [
+        {"name": "max_sources", "type": "integer", "label": "Max Sources",
+         "description": "Maximum unified source rows emitted (1-60).", "required": False, "default": 30},
+        {"name": "max_sets", "type": "integer", "label": "Max Sets",
+         "description": "Maximum result sets pooled (1-30).", "required": False, "default": 12},
+        {"name": "max_url_chars", "type": "integer", "label": "Max URL Chars",
+         "description": "Per URL/title/snippet char cap (max 1000).", "required": False, "default": 300},
+    ],
+}
