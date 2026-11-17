@@ -35,4 +35,5 @@
 - [x] recipe_book
 - [x] query_planner
 - [x] answer_draft
+- [x] source_rank
 - [ ] task_board
