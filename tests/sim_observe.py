@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "traceback_explain", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -593,6 +593,99 @@ def main() -> int:
             if "[test_report]" in line or "Report" in line or "passed=" in line
             or "test_a" in line
         ) or "(no test_report lines found)", 16)
+
+        # 5g5. traceback_explain: read-only traceback parser -> exception + ordered
+        # frames with path-guarded source + focus + read_params, then READ context.
+        _tb_py = work / "crash.py"
+        _tb_py.write_text(
+            "def inner():\n"
+            "    raise ValueError('bad input')\n"
+            "\n"
+            "\n"
+            "def outer():\n"
+            "    inner()\n"
+            "\n"
+            "\n"
+            "outer()\n"
+        )
+        _tb_proc = _subprocess.run(["python3", str(_tb_py)], capture_output=True, text=True)
+        _tb_text = _tb_proc.stderr.strip()
+        _tb_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "traceback_explain", "tab_label": "Explain",
+             "params": {}})
+            if r.get("command") == "open")
+        _tb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("traceback_explain tab (not executed)", "\n".join(
+            line for line in _tb_ctx0.splitlines()
+            if "[traceback_explain]" in line or "Not executed yet" in line
+        ) or "(no traceback_explain lines found)", 6)
+        _tb_parsed = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain", "tab_label": "Explain",
+             "action": {"text": _tb_text}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain parse: open={_tb_open['status']} "
+              f"success={_tb_parsed.get('success')} type={_tb_parsed.get('exception_type')!r} "
+              f"msg={_tb_parsed.get('exception_message')!r} frames={_tb_parsed.get('frame_count')} "
+              f"focus={(_tb_parsed.get('focus') or {}).get('file', '').split('/')[-1]}:"
+              f"{(_tb_parsed.get('focus') or {}).get('line')} "
+              f"read_params={_tb_parsed.get('read_params')}")
+        _tb_focus1 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain",
+             "action": {"text": _tb_text, "focus_index": 1}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain focus_index=1: success={_tb_focus1.get('success')} "
+              f"focus_line={(_tb_focus1.get('focus') or {}).get('line')} "
+              f"func={(_tb_focus1.get('focus') or {}).get('func')!r}")
+        _tb_log = work / "fail.log"
+        _tb_log.write_text(_tb_text)
+        _tb_file = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain",
+             "action": {"path": str(_tb_log)}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain file: success={_tb_file.get('success')} "
+              f"type={_tb_file.get('exception_type')!r} frames={_tb_file.get('frame_count')}")
+        _tb_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain",
+             "action": {"path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain outside path: success={_tb_outside.get('success')} "
+              f"error={_tb_outside.get('error')!r}")
+        _tb_junk = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain",
+             "action": {"text": "no traceback here"}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain junk: success={_tb_junk.get('success')} "
+              f"error={_tb_junk.get('error')!r}")
+        _tb_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain",
+             "action": {"text": _tb_text, "max_frames": 2}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain caps: success={_tb_cap.get('success')} "
+              f"frames={_tb_cap.get('frame_count')} truncated={_tb_cap.get('truncated')}")
+        _tb_unreadable = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "traceback_explain",
+             "action": {"text": ('Traceback (most recent call last):\n'
+                                 '  File "/etc/passwd", line 1, in boom\n'
+                                 'ValueError: bad')}})
+            if r.get("command") == "execute")
+        print(f"### traceback_explain unreadable frame: success={_tb_unreadable.get('success')} "
+              f"skipped={[f.get('skipped') for f in _tb_unreadable.get('frames', [])]}")
+        _tb_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("traceback_explain tab in context", "\n".join(
+            line for line in _tb_ctx.splitlines()
+            if "[traceback_explain]" in line or "Explain" in line or "Frames:" in line
+            or "ValueError" in line or "crash.py" in line
+        ) or "(no traceback_explain lines found)", 16)
 
         # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
         r_open = next(r["data"] for r in dispatch(
