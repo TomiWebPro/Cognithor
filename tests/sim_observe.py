@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "scope_guard", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -933,6 +933,99 @@ def main() -> int:
         _csa_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
                          if r.get("command") == "tabs")
         print(f"### call_site_audit single tab: audit_tabs={len([t for t in _csa_tabs if t.get('app_id') == 'call_site_audit'])}")
+
+        # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
+        # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
+        _tsc_code_json = (
+            '[{"name":"normalize","signature":"def normalize(s)","params":["s"],'
+            '"kind":"function","file":"mod.py","line":1},'
+            '{"name":"add","signature":"def add(a, b=2)","kind":"function",'
+            '"file":"mod.py","line":5}]'
+        )
+
+        def _tsc_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "test_scaffold", "tab_label": "Scaffold",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _tsc_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "test_scaffold", "tab_label": "Scaffold", "params": {}})
+            if r.get("command") == "open")
+        _tsc_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("test_scaffold tab (not executed)", "\n".join(
+            line for line in _tsc_ctx0.splitlines()
+            if "[test_scaffold]" in line or "Not executed yet" in line
+        ) or "(no test_scaffold lines found)", 6)
+
+        _tsc_scaffold = _tsc_exec({"code_json": _tsc_code_json, "framework": "pytest"})
+        _tsc_funcs = [ln.strip() for ln in _tsc_scaffold.get("test_code", "").splitlines()
+                      if ln.strip().startswith("def test_")]
+        print(f"### test_scaffold scaffold: open={_tsc_open['status']} success={_tsc_scaffold.get('success')} "
+              f"symbols={_tsc_scaffold.get('symbol_count')} cases={_tsc_scaffold.get('case_count')} "
+              f"funcs={_tsc_funcs} truncated={_tsc_scaffold.get('truncated')}")
+        print(f"### test_scaffold placeholders: todo={'TODO: expected' in _tsc_scaffold.get('test_code','')} "
+              f"none={'None' in _tsc_scaffold.get('test_code','')} "
+              f"boundary={'[]' in _tsc_scaffold.get('test_code','')} "
+              f"raises={'pytest.raises' in _tsc_scaffold.get('test_code','')} "
+              f"coverage={_tsc_scaffold.get('coverage_hint')!r} "
+              f"write={_tsc_scaffold.get('write_params','')[:80]!r}")
+
+        _tsc_uni = _tsc_exec({"code_json": _tsc_code_json, "framework": "unittest"})
+        _tsc_class = [ln.strip() for ln in _tsc_uni.get("test_code", "").splitlines()
+                      if ln.strip().startswith("class ")]
+        print(f"### test_scaffold unittest: success={_tsc_uni.get('success')} classes={_tsc_class} "
+              f"assertRaises={'assertRaises' in _tsc_uni.get('test_code','')} "
+              f"assertEqual={'assertEqual' in _tsc_uni.get('test_code','')}")
+
+        _tsc_happy = _tsc_exec({"code_json": _tsc_code_json, "cases": ["happy"]})
+        print(f"### test_scaffold happy-only: success={_tsc_happy.get('success')} "
+              f"cases={[c['case'] for c in _tsc_happy.get('cases', [])]} "
+              f"coverage={_tsc_happy.get('coverage_hint')!r}")
+
+        _tsc_single = _tsc_exec({"symbol": "f", "signature": "def f(a, b=2)"})
+        print(f"### test_scaffold single symbol: success={_tsc_single.get('success')} "
+              f"symbols={_tsc_single.get('symbol_count')} cases={_tsc_single.get('case_count')} "
+              f"first={_tsc_single.get('cases', [{}])[0].get('code', '').splitlines()[:3]}")
+
+        for _tsc_label, _tsc_action in (
+            ("bad_json", {"code_json": "not json"}),
+            ("bad_object", {"code_json": '{"name":"f"}'}),
+            ("missing_name", {"code_json": '[{"signature":"def f()"}]'}),
+            ("bad_framework", {"code_json": _tsc_code_json, "framework": "nose"}),
+            ("bad_case", {"code_json": _tsc_code_json, "cases": ["fuzz"]}),
+            ("no_input", {}),
+        ):
+            _tsc_bad = _tsc_exec(_tsc_action)
+            print(f"### test_scaffold {_tsc_label}: success={_tsc_bad.get('success')} "
+                  f"error={_tsc_bad.get('error')!r}")
+
+        _tsc_cap_sym = _tsc_exec({"code_json": _tsc_code_json, "max_symbols": 1})
+        _tsc_cap_case = _tsc_exec({"code_json": _tsc_code_json, "max_cases": 1})
+        _tsc_cap_chars = _tsc_exec({"code_json": _tsc_code_json, "max_chars": 80})
+        print(f"### test_scaffold caps: sym(symbols={_tsc_cap_sym.get('symbol_count')},trunc={_tsc_cap_sym.get('truncated')}) "
+              f"case(cases={_tsc_cap_case.get('case_count')},trunc={_tsc_cap_case.get('truncated')}) "
+              f"chars(maxcode={max((len(c.get('code','')) for c in _tsc_cap_chars.get('cases', [])), default=0)},"
+              f"trunc={_tsc_cap_chars.get('truncated')})")
+
+        _tsc_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("test_scaffold tab in context", "\n".join(
+            line for line in _tsc_ctx.splitlines()
+            if (("[test_scaffold]" in line or "Scaffold" in line)
+                and "HARNESS" not in line and "YOU:" not in line)
+            or "Coverage:" in line or "Write:" in line or "Symbols:" in line
+            or (line.strip()[:2] in ("1.", "2.", "3.", "4.") and "/" in line)
+        ) or "(no test_scaffold lines found)", 20)
+        _tsc_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+        print(f"### test_scaffold single tab: scaffold_tabs={len([t for t in _tsc_tabs if t.get('app_id') == 'test_scaffold'])}")
+        _tsc_clear = _tsc_exec({"op": "clear"})
+        print(f"### test_scaffold clear: success={_tsc_clear.get('success')} "
+              f"cases={_tsc_clear.get('case_count')} code={_tsc_clear.get('test_code')!r}")
 
         # 5g4d. scope_guard: read-only named-scope change gate -> classify each
         # diff path in/out of scope with a clean flag + focus hint, then READ context.
