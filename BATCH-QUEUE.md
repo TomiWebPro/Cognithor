@@ -43,4 +43,5 @@
 - [x] branch_gate
 - [x] loop_control
 - [x] plan_validate
+- [x] commit_message
 - [ ] task_board

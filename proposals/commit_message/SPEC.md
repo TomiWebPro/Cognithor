@@ -1,7 +1,6 @@
 # Proposal: `commit_message` (dev)
 
-Status: accepted by gate (2026-11-17) — ranked fourth in `queues/dev.md`
-(after `secret_scan`); pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev and merged to main by gate (2026-11-17); live in `apps/commit_message/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop is `list_directory` → `code_grep`/`code_outline` →
