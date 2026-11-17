@@ -141,11 +141,19 @@ class AgentRunner:
         t4 = time.perf_counter()
 
         if self.past_actions_svc is not None:
-            self.past_actions_svc.record_action(
-                agent_id, "assistant", response,
-                summary="response",
-                time_svc=self.time_svc,
-            )
+            # Issue #035: command handlers already record structured past
+            # actions during this turn (_do_execute/_do_open_app/_do_close_tab,
+            # notes/diary/config/alarm...). After _handle_commands_in_order the
+            # leftover text is empty for a pure-command response, so recording
+            # it would add an empty duplicate row that eats max_past_actions
+            # budget on every subsequent rebuilt context. Only record the final
+            # assistant entry when meaningful non-command text remains.
+            if response and response.strip():
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", response,
+                    summary="response",
+                    time_svc=self.time_svc,
+                )
             self.past_actions_svc.trim_actions(agent_id, agent.max_past_actions or 15)
 
         t5 = time.perf_counter()
