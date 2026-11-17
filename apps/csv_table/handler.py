@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import csv
+import os
+import re
+import time
+from typing import Optional
+
+from apps._lib.interface import build_interface
+from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.path_guard import path_error_result, resolve_fs_path
+from core.app.app_manager import AppHandler
+
+_DEFAULT_HEAD = 10
+_HARD_HEAD = 100
+_DEFAULT_MAX_CHARS = 8000
+_HARD_MAX_CHARS = 40000
+_DEFAULT_SCAN = 5000
+_HARD_SCAN = 50000
+_DEFAULT_TIMEOUT = 10
+_HARD_TIMEOUT = 60
+_CELL_MAX = 200
+_INTERFACE_LINES = 48
+_PREVIEW_ROWS = 30
+
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clamp_int(value, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _clean_cell(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return f"<{len(value)} bytes>"
+    text = str(value).replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    text = _CONTROL_RE.sub(" ", text)
+    if len(text) > _CELL_MAX:
+        text = truncate_text(text, max_chars=_CELL_MAX)[0]
+    return text
+
+
+def _sniff_delimiter(sample: str) -> str:
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+    except Exception:
+        counts = {d: sample.count(d) for d in (",", ";", "\t", "|")}
+        best = max(counts, key=counts.get)
+        return best if counts[best] else ","
+
+
+def _column_index(columns: list[str], spec: str) -> Optional[int]:
+    spec = (spec or "").strip()
+    if not spec:
+        return None
+    if spec.isdigit():
+        idx = int(spec)
+        return idx if 0 <= idx < max(len(columns), 1) else None
+    lowered = [c.lower() for c in columns]
+    if spec.lower() in lowered:
+        return lowered.index(spec.lower())
+    return None
+
+
+def _matches(cell: str, value: str, mode: str) -> bool:
+    if mode == "equals":
+        return cell.strip().lower() == value.strip().lower()
+    if mode == "regex":
+        return re.search(value, cell) is not None
+    return value.lower() in cell.lower()
+
+
+def execute_csv_table(
+    file_path: str,
+    head: int = _DEFAULT_HEAD,
+    filter_column: str = "",
+    filter_value: str = "",
+    filter_mode: str = "contains",
+    delimiter: str = "",
+    has_header: bool = True,
+    max_chars: int = _DEFAULT_MAX_CHARS,
+    max_scan_rows: int = _DEFAULT_SCAN,
+    timeout_seconds: int = _DEFAULT_TIMEOUT,
+    agent_id: Optional[str] = None,
+    app_config: Optional[dict] = None,
+) -> dict:
+    if not file_path or not str(file_path).strip():
+        return {"success": False, "error": "filePath is required"}
+
+    head = _clamp_int(head, _DEFAULT_HEAD, 1, _HARD_HEAD)
+    max_chars = _clamp_int(max_chars, _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
+    max_scan_rows = _clamp_int(max_scan_rows, _DEFAULT_SCAN, 1, _HARD_SCAN)
+    timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _HARD_TIMEOUT)
+    filter_mode = filter_mode if filter_mode in ("contains", "equals", "regex") else "contains"
+
+    try:
+        abs_path = resolve_fs_path(
+            file_path,
+            app_config=app_config,
+            default="",
+            must_exist=True,
+            expect="file",
+        )
+    except Exception as e:
+        return path_error_result(e, file_path)
+
+    try:
+        with open(abs_path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
+            sample = f.read(4096)
+            f.seek(0)
+            delim = (delimiter or "").strip()[:1] or _sniff_delimiter(sample)
+            reader = csv.reader(f, delimiter=delim)
+
+            columns: list[str] = []
+            if has_header:
+                try:
+                    columns = [_clean_cell(c) for c in next(reader)]
+                except StopIteration:
+                    return {
+                        "success": True,
+                        "path": abs_path,
+                        "columns": [],
+                        "rows": [],
+                        "row_count": 0,
+                        "matched_count": 0,
+                        "returned_count": 0,
+                        "delimiter": delim,
+                        "truncated": False,
+                        "past_action_summary": f"CSV {os.path.basename(abs_path)} is empty",
+                    }
+
+            col_idx = _column_index(columns, filter_column) if filter_column else None
+            filter_active = bool(filter_column and filter_value)
+            if filter_column and filter_value and col_idx is None:
+                return {
+                    "success": False,
+                    "error": f"filterColumn {filter_column!r} not found in columns {columns}",
+                    "path": abs_path,
+                    "columns": columns,
+                }
+            if filter_active and filter_mode == "regex":
+                try:
+                    re.compile(filter_value)
+                except re.error as e:
+                    return {"success": False, "error": f"Invalid regex: {e}", "path": abs_path}
+
+            deadline = time.monotonic() + timeout_seconds
+            rows: list[list[str]] = []
+            row_count = 0
+            matched_count = 0
+            total_chars = sum(len(c) for c in columns)
+            truncated = False
+            timeout_exceeded = False
+
+            for raw_row in reader:
+                if row_count >= max_scan_rows:
+                    truncated = True
+                    break
+                if (row_count & 0x1FF) == 0 and time.monotonic() > deadline:  # every 512 rows
+                    timeout_exceeded = True
+                    truncated = True
+                    break
+                row_count += 1
+                row = [_clean_cell(c) for c in raw_row]
+                if not any(row):
+                    continue
+
+                if filter_active:
+                    cell = row[col_idx] if col_idx is not None and col_idx < len(row) else ""
+                    if not _matches(cell, filter_value, filter_mode):
+                        continue
+                    matched_count += 1
+
+                if len(rows) < head:
+                    added = sum(len(c) for c in row)
+                    if total_chars + added > max_chars:
+                        truncated = True
+                    else:
+                        total_chars += added
+                        rows.append(row)
+                else:
+                    truncated = True
+    except Exception as e:
+        return {"success": False, "error": f"Could not read CSV: {e}", "path": abs_path}
+
+    result: dict = {
+        "success": True,
+        "path": abs_path,
+        "columns": columns,
+        "rows": rows,
+        "row_count": row_count,
+        "matched_count": matched_count if filter_active else row_count,
+        "returned_count": len(rows),
+        "delimiter": delim,
+        "truncated": truncated,
+    }
+    if timeout_exceeded:
+        result["timeout_exceeded"] = True
+
+    name = os.path.basename(abs_path)
+    if filter_active:
+        summary = f"Filtered {name} on {filter_column}={filter_value!r} -> {len(rows)}/{matched_count} rows"
+    else:
+        summary = f"Previewed {name} -> {len(rows)}/{row_count} rows"
+    result["past_action_summary"] = summary + (" (truncated)" if truncated else "")
+    return result
+
+
+def generate_csv_table_interface(
+    params: dict,
+    tab_label: Optional[str] = None,
+    result: Optional[dict] = None,
+) -> str:
+    if result is None:
+        result = params.get("result") or params.get("last_result")
+
+    agent = params.get("agent_id") or ""
+    requested = params.get("filePath", "")
+    request_lines = []
+    if agent:
+        request_lines.append(f"  Agent: {agent}")
+    if requested:
+        request_lines.append(f"  Requested file: {requested}")
+    request_lines.append(f"  Head: {params.get('head', _DEFAULT_HEAD)}")
+    if params.get("filterColumn"):
+        request_lines.append(
+            f"  Filter: {params.get('filterColumn')} {params.get('filterMode', 'contains')} "
+            f"{params.get('filterValue', '')!r}"
+        )
+
+    def success_lines(res: dict):
+        cols = res.get("columns", [])
+        rows = res.get("rows", [])
+        lines = [
+            f"  File: {res.get('path', requested)}",
+            f"  Delimiter: {res.get('delimiter', ',')!r}",
+            f"  Columns: {', '.join(str(c) for c in cols) if cols else '(none — first row treated as data)'}",
+            f"  Rows: returned {res.get('returned_count', len(rows))} of "
+            f"{res.get('matched_count', 0)} matched / {res.get('row_count', 0)} scanned"
+            + ("  (truncated)" if res.get("truncated") else ""),
+        ]
+        if res.get("timeout_exceeded"):
+            lines.append("  Note: soft timeout reached while scanning rows")
+        lines.append("")
+        if cols:
+            lines.append("  | " + " | ".join(str(c)[:24] for c in cols))
+        for row in rows[:_PREVIEW_ROWS]:
+            lines.append("  | " + " | ".join(str(c)[:24] for c in row))
+        if len(rows) > _PREVIEW_ROWS:
+            lines.append(f"  ... {len(rows) - _PREVIEW_ROWS} more rows")
+        if not rows:
+            lines.append("  (no rows)")
+        return lines
+
+    text = build_interface(
+        "csv_table",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"filePath": "/path/to/file.csv"}.',
+    )
+    out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
+    if was_truncated and "[truncated output" not in out:
+        out += "\n  ... (interface truncated to keep the tab compact)"
+    return out
+
+
+class CsvTableHandler(AppHandler):
+    def generate_interface(
+        self,
+        params: dict,
+        tab_label: Optional[str] = None,
+    ) -> str:
+        return generate_csv_table_interface(params, tab_label=tab_label)
+
+    def execute(self, params: dict) -> dict:
+        result = execute_csv_table(
+            params.get("filePath", ""),
+            head=params.get("head", _DEFAULT_HEAD),
+            filter_column=params.get("filterColumn", "") or "",
+            filter_value=params.get("filterValue", "") or "",
+            filter_mode=params.get("filterMode", "contains"),
+            delimiter=params.get("delimiter", "") or "",
+            has_header=bool(params.get("hasHeader", True)),
+            max_chars=params.get("maxChars", _DEFAULT_MAX_CHARS),
+            max_scan_rows=params.get("maxScanRows", _DEFAULT_SCAN),
+            timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
+            agent_id=params.get("agent_id"),
+            app_config=params.get("_app_config"),
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label and result.get("success"):
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            result["_update_tabs"] = [
+                {
+                    "app_id": "csv_table",
+                    "tab_label": tab_label,
+                    "params": {"result": stored},
+                }
+            ]
+        return result
+
+    def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        if result.get("success"):
+            return result.get("past_action_summary") or "Previewed CSV"
+        return f"csv_table failed: {result.get('error', 'unknown error')}"
