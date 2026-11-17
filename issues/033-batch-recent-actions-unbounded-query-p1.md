@@ -1,6 +1,6 @@
 # [P1] (Inventive) `batch_get_recent_actions` scans all agent history rows instead of per-agent capped query
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -37,4 +37,16 @@ In one session, make the batch fetch return only the required recent rows per ag
 3. Verify with an observed/manual check (or existing tests if present) that agents with many past actions still yield the same recent slice as `get_recent_actions`/current output.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Replaced the unbounded full-history scan in `PastActionsService.batch_get_recent_actions`
+(`core/past_action/past_actions.py`) with a `ROW_NUMBER() OVER (PARTITION BY
+agent_id ORDER BY created_at DESC, id DESC)` window query filtered to `_rn <=
+max_count`, so only the newest `max_count` rows per agent are materialized.
+Added an id tiebreaker (created_at is second-precision) and a `max_count <= 0`
+early return. Return shape/order unchanged: per-agent lists capped at
+`max_count`, reversed to chronological order. Added a #033 observation block to
+`tests/sim_observe.py`. Observed via `python3 tests/sim_observe.py` (exit 0):
+`batch main: n=3 order=[main-action-4..6] matches_get_recent=True`, same for the
+peer agent, `zero_cap_empty=True`. All 24 manifests OK, no crashes. App-shaped
+core change (no dept-owned app dirs touched).
+
+Commit: `fix: #033 bound batch past-actions query with per-agent window cap`

@@ -119,12 +119,26 @@ class PastActionsService:
     ) -> dict[str, list[PastActionRecord]]:
         if not agent_ids:
             return {}
+        if max_count <= 0:
+            return {aid: [] for aid in agent_ids}
         placeholders = ",".join("?" for _ in agent_ids)
+        # Bound the scan to the newest max_count rows per agent (issue #033).
+        # A window function ranks rows inside SQLite so only the rows actually
+        # needed are materialized in Python, instead of reading every history
+        # row for every agent and truncating afterwards. The id tiebreaker
+        # keeps the (second-precision) created_at ordering deterministic.
         rows = self._svc.query(
-            f"""SELECT * FROM past_actions
-             WHERE agent_id IN ({placeholders})
-             ORDER BY created_at DESC""",
-            agent_ids,
+            f"""SELECT * FROM (
+                    SELECT pa.*, ROW_NUMBER() OVER (
+                        PARTITION BY pa.agent_id
+                        ORDER BY pa.created_at DESC, pa.id DESC
+                    ) AS _rn
+                    FROM past_actions pa
+                    WHERE pa.agent_id IN ({placeholders})
+                )
+                WHERE _rn <= ?
+                ORDER BY created_at DESC, id DESC""",
+            (*agent_ids, max_count),
         )
         grouped: dict[str, list] = {aid: [] for aid in agent_ids}
         for r in rows:
