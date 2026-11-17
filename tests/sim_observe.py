@@ -1367,6 +1367,24 @@ def main() -> int:
         finally:
             services["app_tab_mgr"]._handlers["stage_digest"] = _orig_handler
 
+        # 10. issue #033: batch_get_recent_actions must return only the newest
+        # max_count rows per agent (bounded query, no full-history scan), still
+        # capped and in chronological order, matching the single-agent path.
+        pas = services.get("past_actions_svc")
+        peer_agent = services["agent_mgr"].create_agent(name="batch-peer").agent_id
+        for aid, prefix in ((agent_id, "main"), (peer_agent, "peer")):
+            for i in range(1, 7):
+                pas.record_action(aid, "assistant", f"{prefix}-action-{i}")
+        batch = pas.batch_get_recent_actions([agent_id, peer_agent], 3)
+        for aid, prefix in ((agent_id, "main"), (peer_agent, "peer")):
+            sl = batch.get(aid, [])
+            single = pas.get_recent_actions(aid, 3)
+            print(f"### #033 batch {prefix}: n={len(sl)} "
+                  f"order={[r.content for r in sl]} "
+                  f"matches_get_recent={[r.content for r in sl] == [r.content for r in single]}")
+        zero = pas.batch_get_recent_actions([agent_id], 0)
+        print(f"### #033 batch ids={sorted(batch)} zero_cap_empty={all(not v for v in zero.values())}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
