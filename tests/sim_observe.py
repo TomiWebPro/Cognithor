@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "traceback_explain", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "traceback_explain", "secret_scan", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -686,6 +686,105 @@ def main() -> int:
             if "[traceback_explain]" in line or "Explain" in line or "Frames:" in line
             or "ValueError" in line or "crash.py" in line
         ) or "(no traceback_explain lines found)", 16)
+
+        # 5g6. secret_scan: read-only credential scanner -> capped redacted
+        # findings + ok git gate (explicit text or path-guarded files), read context.
+        ss_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "secret_scan", "tab_label": "Gate",
+             "params": {}})
+            if r.get("command") == "open")
+        ss_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("secret_scan tab (not executed)", "\n".join(
+            line for line in ss_ctx0.splitlines()
+            if "[secret_scan]" in line or "Not executed yet" in line
+        ) or "(no secret_scan lines found)", 6)
+        ss_secrets = (
+            'api_key = "AKIA1234567890ABCDEF"\n'
+            "password = 'hunter2'\n"
+        )
+        ss_scan = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan", "tab_label": "Gate",
+             "action": {"text": ss_secrets}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan secrets: open={ss_open['status']} "
+              f"success={ss_scan.get('success')} ok={ss_scan.get('ok')} "
+              f"count={ss_scan.get('finding_count')} "
+              f"types={[f['type'] for f in ss_scan.get('findings', [])]} "
+              f"redacted={[f['redacted'] for f in ss_scan.get('findings', [])]}")
+        ss_more = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"text": ("-----BEGIN RSA PRIVATE KEY-----\n"
+                                 "tok = eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+                                 "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan pem/jwt: success={ss_more.get('success')} "
+              f"ok={ss_more.get('ok')} types={[f['type'] for f in ss_more.get('findings', [])]}")
+        ss_clean = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"text": "def add(a, b): return a + b"}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan clean: success={ss_clean.get('success')} "
+              f"ok={ss_clean.get('ok')} count={ss_clean.get('finding_count')}")
+        ss_placeholder = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"text": 'api_key = "example"'}})
+            if r.get("command") == "execute")
+        ss_entropy = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"text": 'blob = "aB3dE7gH1jK9mN2pQ5rS8tU"'}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan placeholder/entropy: placeholder_ok={ss_placeholder.get('ok')} "
+              f"entropy_types={[f['type'] for f in ss_entropy.get('findings', [])]}")
+        ss_file = work / "secrets.txt"
+        ss_file.write_text("line one is clean\napi_key = 'supersecretvalue123'\n")
+        ss_paths = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"paths": [str(ss_file)]}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan file: success={ss_paths.get('success')} "
+              f"ok={ss_paths.get('ok')} scanned={ss_paths.get('scanned')} "
+              f"row0={ss_paths.get('findings', [{}])[0] if ss_paths.get('findings') else None}")
+        ss_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"paths": ["/etc/passwd"]}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan outside path: success={ss_outside.get('success')} "
+              f"error={ss_outside.get('error')!r}")
+        ss_none = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan", "action": {}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan no input: success={ss_none.get('success')} "
+              f"error={ss_none.get('error')!r}")
+        ss_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "secret_scan",
+             "action": {"text": ss_secrets, "max_findings": 1}})
+            if r.get("command") == "execute")
+        print(f"### secret_scan caps: success={ss_cap.get('success')} "
+              f"count={ss_cap.get('finding_count')} truncated={ss_cap.get('truncated')}")
+        ss_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                       if r.get("command") == "tabs")
+        ss_gate_tabs = [t for t in ss_tabs
+                        if t.get("app_id") == "secret_scan" and "Gate" in str(t.get("tab_label"))]
+        ss_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("secret_scan tab in context", "\n".join(
+            line for line in ss_ctx.splitlines()
+            if "[secret_scan]" in line or "Gate" in line or "Findings:" in line
+            or "aws_key" in line
+        ) or "(no secret_scan lines found)", 16)
+        print(f"### secret_scan single tab: gate_tabs={len(ss_gate_tabs)}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": ss_open.get("tab_id", "")})
 
         # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
         r_open = next(r["data"] for r in dispatch(
