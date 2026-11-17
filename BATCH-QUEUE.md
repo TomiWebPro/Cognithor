@@ -1,0 +1,24 @@
+# Cognithor App Batch Queue (consumed top-down, one app per builder run)
+
+- [x] edit_file
+- [x] file_search
+- [x] file_watch
+- [x] list_directory
+- [x] read_from_file
+- [x] terminal
+- [x] write_to_file
+- [x] sqlite_query
+- [x] fetch_url
+- [x] web_search
+- [ ] feed_reader
+- [ ] memory_search
+- [ ] cron_job
+- [ ] reminder
+- [ ] notify
+- [ ] git
+- [ ] python_sandbox
+- [ ] http_api
+- [ ] pdf_reader
+- [ ] csv_table
+- [ ] image_describe
+- [ ] workflow

@@ -392,5 +392,6 @@ column and injected into `execute()` params as `_app_config`.
 - [ ] The directory name matches `manifest["app_id"]`
 - [ ] `generate_interface()` returns a string the agent can read
 - [ ] `execute()` returns a dict with `"success": bool`
-- [ ] Tested in simulator: `python main.py -s`
+- [ ] Tested in simulator: `python main.py -s` — open your app, execute it, and READ the context output with your own eyes (see agent.md Testing rules)
 - [ ] App installed for the target agent via CLI or API
+- [ ] If the app adds a new command shape, extend the `tests/sim_observe.py` transcript so the next session shows it

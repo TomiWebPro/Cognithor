@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+from typing import Any, Optional
+
+from core.app.app_manager import AppHandler
+
+
+_CELL_MAX = 200
+_TOTAL_TEXT_MAX = 8000
+
+
+def _truncate_cell(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > _CELL_MAX:
+        return value[:_CELL_MAX] + f"... ({len(value) - _CELL_MAX} more chars)"
+    if isinstance(value, (bytes, bytearray)):
+        return f"<blob {len(value)} bytes>"
+    return value
+
+
+def execute_sqlite_query(
+    db_path: str,
+    query: str,
+    query_params: Optional[list | tuple] = None,
+    max_rows: int = 50,
+) -> dict:
+    query = (query or "").strip()
+    if not db_path:
+        return {"success": False, "error": "dbPath is required"}
+    if not query:
+        return {"success": False, "error": "query is required"}
+
+    try:
+        max_rows = int(max_rows)
+    except (TypeError, ValueError):
+        max_rows = 50
+    if max_rows < 1:
+        max_rows = 1
+    if max_rows > 500:
+        max_rows = 500
+
+    if query_params is None:
+        query_params = []
+    if not isinstance(query_params, (list, tuple)):
+        return {"success": False, "error": "queryParams must be a list"}
+
+    db_abs = os.path.abspath(os.path.expanduser(db_path))
+    if not os.path.exists(db_abs):
+        return {"success": False, "error": f"Database not found: {db_abs}", "dbPath": db_abs}
+    if os.path.isdir(db_abs):
+        return {"success": False, "error": f"Is a directory: {db_abs}", "dbPath": db_abs}
+
+    conn = None
+    try:
+        conn = sqlite3.connect(db_abs, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute(query, tuple(query_params))
+
+        result: dict[str, Any] = {
+            "success": True,
+            "dbPath": db_abs,
+            "query": query,
+        }
+
+        if cur.description:
+            columns = [col[0] for col in cur.description]
+            rows_raw = cur.fetchmany(max_rows + 1)
+            truncated = len(rows_raw) > max_rows
+            rows_raw = rows_raw[:max_rows]
+            rows = []
+            total_chars = 0
+            for row in rows_raw:
+                items = []
+                for v in row:
+                    tv = _truncate_cell(v)
+                    total_chars += len(str(tv))
+                    items.append(tv)
+                rows.append(items)
+                if total_chars > _TOTAL_TEXT_MAX:
+                    truncated = True
+                    break
+            result.update({
+                "columns": columns,
+                "rows": rows,
+                "row_count": len(rows),
+                "truncated": truncated,
+            })
+        else:
+            conn.commit()
+            result.update({
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "changes": cur.rowcount if cur.rowcount is not None else 0,
+                "last_row_id": cur.lastrowid,
+            })
+
+        return result
+    except sqlite3.Error as e:
+        return {"success": False, "error": f"SQLite error: {e}", "dbPath": db_abs, "query": query}
+    except Exception as e:
+        return {"success": False, "error": str(e), "dbPath": db_abs, "query": query}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def generate_sqlite_query_interface(
+    params: dict,
+    tab_label: Optional[str] = None,
+    result: Optional[dict] = None,
+) -> str:
+    label = f" ({tab_label})" if tab_label else ""
+    lines = [
+        f"[sqlite_query]{label}",
+        "  Status: Open",
+        "",
+    ]
+
+    if result is None:
+        result = params.get("result") or params.get("last_result")
+
+    db_path = params.get("dbPath", "")
+    query = params.get("query", "")
+    if db_path:
+        lines.append(f"  Database: {os.path.abspath(os.path.expanduser(db_path))}")
+    if query:
+        q_preview = query if len(query) <= 200 else query[:200] + "..."
+        lines.append(f"  Query: {q_preview}")
+
+    if result and result.get("success"):
+        if result.get("columns"):
+            cols = result.get("columns", [])
+            rows = result.get("rows", [])
+            lines.append(f"  Columns: {', '.join(str(c) for c in cols)}")
+            lines.append(f"  Rows: {result.get('row_count', len(rows))}"
+                         + (" (truncated)" if result.get("truncated") else ""))
+            lines.append("")
+            for row in rows[:20]:
+                pairs = []
+                for i, col in enumerate(cols):
+                    val = row[i] if i < len(row) else None
+                    pairs.append(f"{col}={val!r}")
+                lines.append("  - " + ", ".join(pairs))
+            if len(rows) > 20:
+                lines.append(f"  ... and {len(rows) - 20} more rows")
+        else:
+            lines.append(f"  Changes: {result.get('changes', 0)}")
+            if result.get("last_row_id") is not None:
+                lines.append(f"  Last row id: {result.get('last_row_id')}")
+            lines.append("  (no result set)")
+    elif result:
+        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
+    else:
+        lines.append("  Not executed yet. Run execute with {\"dbPath\": \"...\", \"query\": \"...\"}.")
+
+    return "\n".join(lines)
+
+
+class SqliteQueryHandler(AppHandler):
+    def generate_interface(
+        self,
+        params: dict,
+        tab_label: Optional[str] = None,
+    ) -> str:
+        return generate_sqlite_query_interface(params, tab_label=tab_label)
+
+    def execute(self, params: dict) -> dict:
+        result = execute_sqlite_query(
+            params.get("dbPath", ""),
+            params.get("query", ""),
+            query_params=params.get("queryParams"),
+            max_rows=params.get("max_rows", 50),
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label:
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            result["_update_tabs"] = [
+                {
+                    "app_id": "sqlite_query",
+                    "tab_label": tab_label,
+                    "params": {"result": stored},
+                }
+            ]
+        return result
+
+    def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        if result.get("success"):
+            if result.get("columns"):
+                return f"Queried {os.path.basename(result.get('dbPath', '?'))} -> {result.get('row_count', 0)} row(s)"
+            return f"Executed SQL on {os.path.basename(result.get('dbPath', '?'))} -> {result.get('changes', 0)} change(s)"
+        return f"sqlite_query failed: {result.get('error', 'unknown error')}"

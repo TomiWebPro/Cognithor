@@ -11,6 +11,10 @@ from .models import Message, ProviderRecord
 if TYPE_CHECKING:
     import httpx
 
+DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+MAX_TIMEOUT_SECONDS = 120
+MAX_CONTENT_CHARS = 200_000
+
 
 class UsageInfo:
     def __init__(
@@ -20,12 +24,18 @@ class UsageInfo:
         cost: float = 0.0,
         duration_ms: float = 0.0,
         model: str = "",
+        response_bytes: int = 0,
+        content_truncated: bool = False,
+        original_content_chars: int = 0,
     ):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
         self.cost = cost
         self.duration_ms = duration_ms
         self.model = model
+        self.response_bytes = response_bytes
+        self.content_truncated = content_truncated
+        self.original_content_chars = original_content_chars
 
 
 def _navigate(obj, path: str):
@@ -107,6 +117,7 @@ class HttpProvider:
 
         client = self._build_client()
         url = self.record.endpoint_path
+        max_bytes = DEFAULT_MAX_RESPONSE_BYTES
 
         headers = dict(self.record.headers_template)
         headers["Content-Type"] = "application/json"
@@ -119,34 +130,35 @@ class HttpProvider:
 
         start = time.perf_counter()
         try:
-            resp = client.post(url, json=body, headers=headers)
-            resp.raise_for_status()
+            with client.stream("POST", url, json=body, headers=headers) as resp:
+                resp.raise_for_status()
+                elapsed = (time.perf_counter() - start) * 1000
+                if self.record.is_streaming:
+                    content, usage_data, response_bytes = self._parse_streaming(resp, max_bytes)
+                else:
+                    data, response_bytes = self._read_json_body(resp, max_bytes)
+                    content, usage_data = self._parse_json(data)
         except Exception as exc:
             self.log.error(
-                f"HTTP request failed provider={self.record.name} url={url}: {exc}",
+                f"HTTP request failed provider={self.record.name} url={self._request_target(url)}: {exc}",
                 folder="endpoint/providers", file=__file__,
             )
             raise
-        elapsed = (time.perf_counter() - start) * 1000
 
-        if self.record.is_streaming:
-            content, usage_data = self._parse_streaming(resp)
-        else:
-            try:
-                data = resp.json()
-            except json.JSONDecodeError as exc:
-                self.log.error(
-                    f"Failed to parse JSON response provider={self.record.name}: {exc}",
-                    folder="endpoint/providers", file=__file__,
-                )
-                raise
-            content, usage_data = self._parse_json(data)
+        original_len = len(content)
+        content_truncated = False
+        if original_len > MAX_CONTENT_CHARS:
+            content = content[:MAX_CONTENT_CHARS] + "\n...[truncated]"
+            content_truncated = True
 
         info = UsageInfo(
             input_tokens=int(_navigate(usage_data, self.record.response_usage_input_path) or 0),
             output_tokens=int(_navigate(usage_data, self.record.response_usage_output_path) or 0),
             duration_ms=elapsed,
             model=model,
+            response_bytes=response_bytes,
+            content_truncated=content_truncated,
+            original_content_chars=original_len,
         )
         if self.record.response_usage_cost_path:
             info.cost = float(_navigate(usage_data, self.record.response_usage_cost_path) or 0.0)
@@ -155,8 +167,48 @@ class HttpProvider:
 
     def _build_client(self):
         import httpx
-        timeout = httpx.Timeout(self.record.timeout_seconds)
+        try:
+            ts = int(self.record.timeout_seconds or 60)
+        except Exception:
+            ts = 60
+        ts = max(1, min(ts, MAX_TIMEOUT_SECONDS))
+        timeout = httpx.Timeout(connect=min(10.0, float(ts)), read=float(ts), write=float(ts), pool=float(ts))
         return httpx.Client(base_url=self.record.base_url, timeout=timeout)
+
+    def _request_target(self, path: str) -> str:
+        base = (self.record.base_url or "").rstrip("/")
+        p = path or ""
+        if p.startswith("http://") or p.startswith("https://"):
+            return p
+        if not p.startswith("/"):
+            p = "/" + p
+        return f"{base}{p}" if base else p
+
+    def _read_bounded_bytes(self, resp, max_bytes: int) -> tuple[bytes, int]:
+        chunks = bytearray()
+        total = 0
+        for chunk in resp.iter_bytes():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise RuntimeError(
+                    f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"bytes_read>{max_bytes} limit={max_bytes}"
+                )
+            chunks.extend(chunk)
+        return bytes(chunks), total
+
+    def _read_json_body(self, resp, max_bytes: int) -> tuple[dict, int]:
+        raw, total = self._read_bounded_bytes(resp, max_bytes)
+        try:
+            text = raw.decode(resp.encoding or "utf-8", errors="replace")
+            return json.loads(text), total
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to parse JSON response provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                f"bytes_read={total} limit={max_bytes}: {exc}"
+            ) from exc
 
     def _parse_json(self, data: dict) -> tuple[str, dict]:
         content = _navigate(data, self.record.response_content_path) or ""
@@ -168,14 +220,35 @@ class HttpProvider:
                 usage_data = data
         return str(content), usage_data
 
-    def _parse_streaming(self, resp) -> tuple[str, dict]:
+    def _parse_streaming(self, resp, max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES) -> tuple[str, dict, int]:
         content_parts = []
         usage_data: dict = {}
-        for line in resp.text.strip().split("\n"):
+        total = 0
+        for raw_line in resp.iter_lines():
+            if raw_line is None:
+                continue
+            if isinstance(raw_line, bytes):
+                line_bytes = raw_line
+                line = raw_line.decode(resp.encoding or "utf-8", errors="replace")
+            else:
+                line = raw_line
+                line_bytes = line.encode(resp.encoding or "utf-8", errors="replace")
+            total += len(line_bytes) + 1
+            if total > max_bytes:
+                raise RuntimeError(
+                    f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"bytes_read>{max_bytes} limit={max_bytes}"
+                )
             if not line.strip():
                 continue
+            # tolerate SSE-style "data: {...}" lines
+            s = line.strip()
+            if s.startswith("data:"):
+                s = s[5:].strip()
+            if s == "[DONE]":
+                continue
             try:
-                chunk = json.loads(line)
+                chunk = json.loads(s)
             except json.JSONDecodeError:
                 continue
             content_part = _navigate(chunk, self.record.response_content_path)
@@ -185,4 +258,4 @@ class HttpProvider:
                 val = _navigate(chunk, self.record.response_usage_output_path)
                 if val is not None:
                     usage_data[self.record.response_usage_output_path] = val
-        return "".join(content_parts), usage_data
+        return "".join(content_parts), usage_data, total

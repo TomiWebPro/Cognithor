@@ -3,28 +3,44 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+from apps._lib.fs import format_size
+from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
-
-def _format_size(size: int) -> str:
-    if size < 1024:
-        return f"{size} B"
-    elif size < 1024 * 1024:
-        return f"{size / 1024:.1f} KB"
-    elif size < 1024 * 1024 * 1024:
-        return f"{size / 1024 / 1024:.1f} MB"
-    else:
-        return f"{size / 1024 / 1024 / 1024:.1f} GB"
+DEFAULT_LIMIT = 200
+MAX_LIMIT = 200
 
 
-def execute_list_directory(path: str) -> dict:
+def execute_list_directory(
+    path: str,
+    offset: int = 0,
+    limit: int = DEFAULT_LIMIT,
+    app_config: Optional[dict] = None,
+) -> dict:
     try:
+        resolved = resolve_fs_path(
+            path,
+            app_config=app_config,
+            default=".",
+            must_exist=True,
+            expect="dir",
+        )
+        try:
+            offset = max(0, int(offset))
+        except (TypeError, ValueError):
+            offset = 0
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = DEFAULT_LIMIT
+        limit = max(1, min(limit, MAX_LIMIT))
+
         entries = []
         total_size = 0
         dir_count = 0
         file_count = 0
 
-        with os.scandir(path) as it:
+        with os.scandir(resolved) as it:
             for entry in sorted(it, key=lambda e: (not e.is_dir(), e.name.lower())):
                 try:
                     is_dir = entry.is_dir()
@@ -40,7 +56,7 @@ def execute_list_directory(path: str) -> dict:
                         "name": entry.name,
                         "type": "dir" if is_dir else "file" if is_file else "other",
                         "size": size,
-                        "size_formatted": _format_size(size) if is_file else "-",
+                        "size_formatted": format_size(size) if is_file else "-",
                     })
                 except OSError:
                     entries.append({
@@ -50,24 +66,43 @@ def execute_list_directory(path: str) -> dict:
                         "size_formatted": "?",
                     })
 
-        return {
+        entry_count = len(entries)
+        sliced = entries[offset: offset + limit]
+        returned_count = len(sliced)
+        truncated = offset + returned_count < entry_count
+        next_offset = offset + returned_count if truncated else None
+
+        result = {
             "success": True,
-            "path": os.path.abspath(path),
-            "entries": entries,
-            "entry_count": len(entries),
+            "path": resolved,
+            "entries": sliced,
+            "entry_count": entry_count,
             "dir_count": dir_count,
             "file_count": file_count,
             "total_size": total_size,
-            "total_size_formatted": _format_size(total_size),
+            "total_size_formatted": format_size(total_size),
+            "offset": offset,
+            "limit": limit,
+            "returned_count": returned_count,
+            "truncated": truncated,
         }
+        if truncated:
+            result["next_offset"] = next_offset
+            result["omitted_count"] = entry_count - (offset + returned_count)
+        result["past_action_summary"] = (
+            f"Listed {resolved}: {entry_count} entries "
+            f"({dir_count} dirs, {file_count} files), "
+            f"returned {returned_count}" + (" (truncated)" if truncated else "")
+        )
+        return result
     except PermissionError as e:
-        return {"success": False, "error": f"Permission denied: {e}", "path": path}
+        return {"success": False, "error": f"Permission denied: {e}", "path": str(path)}
     except FileNotFoundError as e:
-        return {"success": False, "error": f"Path not found: {e}", "path": path}
+        return {"success": False, "error": f"Path not found: {e}", "path": str(path)}
     except NotADirectoryError as e:
-        return {"success": False, "error": f"Not a directory: {e}", "path": path}
-    except OSError as e:
-        return {"success": False, "error": str(e), "path": path}
+        return {"success": False, "error": f"Not a directory: {e}", "path": str(path)}
+    except Exception as e:
+        return path_error_result(e, path)
 
 
 def generate_list_directory_interface(
@@ -75,36 +110,50 @@ def generate_list_directory_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    label = f" ({tab_label})" if tab_label else ""
-    lines = [
-        f"[list_directory]{label}",
-        "  Status: Open",
-        "",
-    ]
+    from apps._lib.interface import build_interface
 
     if result is None:
-        path = params.get("path", "")
-        if path:
-            result = execute_list_directory(path)
+        result = params.get("result") or params.get("last_result")
 
-    if result and result.get("success"):
-        lines.append(f"  Path: {result['path']}")
-        lines.append(f"  Entries: {result['entry_count']} ({result['dir_count']} dirs, {result['file_count']} files)")
-        lines.append(f"  Total size: {result['total_size_formatted']}")
-        lines.append("")
+    path = params.get("path", "")
+    request_lines = [f"  Requested path: {path}"] if path else []
 
-        for entry in result["entries"][:50]:
-            ic = "+" if entry["type"] == "dir" else " " if entry["type"] == "file" else "?"
-            name = entry["name"]
-            size_str = entry["size_formatted"]
-            lines.append(f"  [{ic}] {name:<30} {size_str:>10}")
+    def success_lines(res: dict):
+        out = [
+            f"  Path: {res.get('path', path)}",
+            f"  Entries: {res.get('entry_count', 0)} ({res.get('dir_count', 0)} dirs, {res.get('file_count', 0)} files)",
+            f"  Total size: {res.get('total_size_formatted', format_size(res.get('total_size', 0)))}",
+        ]
+        returned = res.get("returned_count", len(res.get("entries", [])))
+        offset = res.get("offset", 0)
+        if res.get("truncated"):
+            total = res.get("entry_count", 0)
+            start = offset + 1 if returned else offset
+            end = offset + returned
+            out.append(f"  Showing: {start}-{end} of {total} (truncated)")
+        else:
+            out.append(f"  Showing: {returned} of {res.get('entry_count', returned)}")
+        out.append("")
+        entries = res.get("entries", [])
+        for entry in entries[:50]:
+            ic = "+" if entry.get("type") == "dir" else " " if entry.get("type") == "file" else "?"
+            name = entry.get("name", "")
+            size_str = entry.get("size_formatted", "-")
+            out.append(f"  [{ic}] {name:<30} {size_str:>10}")
+        if len(entries) > 50:
+            out.append(f"  ... and {len(entries) - 50} more entries in this slice")
+        if res.get("truncated") and res.get("next_offset") is not None:
+            out.append(f"  Next slice: run execute with offset={res.get('next_offset')} (limit={res.get('limit', DEFAULT_LIMIT)})")
+        return out
 
-        if result["entry_count"] > 50:
-            lines.append(f"  ... and {result['entry_count'] - 50} more entries")
-    elif result:
-        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
-
-    return "\n".join(lines)
+    return build_interface(
+        "list_directory",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"path": "..."} to list.',
+    )
 
 
 class ListDirectoryHandler(AppHandler):
@@ -117,4 +166,18 @@ class ListDirectoryHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         path = params.get("path", "")
-        return execute_list_directory(path)
+        offset = params.get("offset", 0)
+        limit = params.get("limit", DEFAULT_LIMIT)
+        result = execute_list_directory(
+            path, offset=offset, limit=limit, app_config=params.get("_app_config")
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label:
+            result["_update_tabs"] = [
+                {
+                    "app_id": "list_directory",
+                    "tab_label": tab_label,
+                    "params": {"result": result},
+                }
+            ]
+        return result

@@ -496,6 +496,18 @@ class AppTabManager:
                     "DELETE FROM agent_open_apps WHERE id = ?", (tab_id,)
                 )
 
+    def advance_turn(self, agent_id: str, notes_manager=None) -> None:
+        """Progress state that advances once per agent interaction step.
+
+        Note lifetimes are interaction-count based; ticking happens here (not in
+        context rendering) so read/observe calls do not mutate state.
+        """
+        if notes_manager is None:
+            return
+        self.sync_notes_tabs(agent_id, notes_manager)
+        self._increment_note_counts(agent_id, notes_manager)
+        self.sync_notes_tabs(agent_id, notes_manager)
+
     def get_agent_context(
         self,
         agent_id: str,
@@ -512,10 +524,6 @@ class AppTabManager:
         if notes_manager is not None:
             self.sync_notes_tabs(agent_id, notes_manager)
         self.refresh_interfaces(agent_id)
-        if notes_manager is not None:
-            self._increment_note_counts(agent_id, notes_manager)
-        if notes_manager is not None:
-            self.sync_notes_tabs(agent_id, notes_manager)
         records = self.list_open_apps(agent_id)
 
         if not records:
@@ -577,6 +585,7 @@ class AppTabManager:
         return "\n".join(sections)
 
     def _increment_note_counts(self, agent_id: str, notes_manager) -> None:
+        changed = False
         for rec in self.list_open_apps(agent_id):
             if rec.app_id == "__note__":
                 params = json.loads(rec.params) if rec.params else {}
@@ -587,9 +596,13 @@ class AppTabManager:
                     if expired:
                         try:
                             self.close_tab(rec.id)
+                            changed = True
                         except ValueError:
                             pass
-        self.refresh_interfaces(agent_id)
+                    else:
+                        changed = True
+        if changed:
+            self.refresh_interfaces(agent_id)
 
     def set_tab_persistence(self, tab_id: str, persistent: bool) -> None:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()

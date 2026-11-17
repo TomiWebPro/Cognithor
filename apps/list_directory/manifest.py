@@ -12,6 +12,20 @@ MANIFEST = {
             "type": "string",
             "description": "Path to the directory to list",
             "required": True,
+        },
+        {
+            "name": "offset",
+            "type": "integer",
+            "description": "Start index for paginated listing (default 0)",
+            "required": False,
+            "default": 0,
+        },
+        {
+            "name": "limit",
+            "type": "integer",
+            "description": "Max entries to return in one page (default 200, max 200)",
+            "required": False,
+            "default": 200,
         }
     ],
     "outputs": [

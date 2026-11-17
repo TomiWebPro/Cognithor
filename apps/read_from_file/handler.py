@@ -3,40 +3,96 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+from apps._lib.fs import format_size
+from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
+_MAX_CONTENT_CHARS = 4000
+_HARD_MAX_CONTENT_CHARS = 16000
+_TRUNC_MARKER = "\n... [truncated]"
 
-def execute_read_file(file_path: str) -> dict:
+
+def _coerce_non_negative_int(value, default: int = 0) -> int:
     try:
-        size = os.path.getsize(file_path)
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            content = f.read()
-        return {
+        iv = int(value)
+    except (TypeError, ValueError):
+        return default
+    return iv if iv >= 0 else default
+
+
+def execute_read_file(
+    file_path: str,
+    app_config: Optional[dict] = None,
+    offset: int = 0,
+    max_chars: Optional[int] = None,
+) -> dict:
+    try:
+        resolved = resolve_fs_path(
+            file_path,
+            app_config=app_config,
+            default="",
+            must_exist=True,
+            expect="file",
+        )
+        size = os.path.getsize(resolved)
+        offset = _coerce_non_negative_int(offset, 0)
+        req_max = _MAX_CONTENT_CHARS if max_chars is None else _coerce_non_negative_int(max_chars, _MAX_CONTENT_CHARS)
+        if req_max <= 0:
+            req_max = _MAX_CONTENT_CHARS
+        req_max = min(req_max, _HARD_MAX_CONTENT_CHARS)
+
+        # Read full text for total line/char metadata (bounded by file size on disk; result stays capped).
+        with open(resolved, "r", encoding="utf-8", errors="replace") as f:
+            full = f.read()
+
+        total_chars = len(full)
+        line_count = full.count("\n") + (1 if full and not full.endswith("\n") else 0)
+
+        if offset >= total_chars and total_chars > 0:
+            window = ""
+            window_truncated = False
+        else:
+            end = min(offset + req_max, total_chars)
+            window = full[offset:end]
+            window_truncated = end < total_chars
+
+        content = window
+        if window_truncated:
+            marker = _TRUNC_MARKER
+            remaining = max(0, total_chars - (offset + len(window)))
+            if remaining:
+                marker += f" ({remaining} more chars)"
+            content = window + marker
+
+        returned_chars = len(window)
+        result = {
             "success": True,
-            "path": os.path.abspath(file_path),
+            "path": resolved,
             "content": content,
             "size": size,
-            "size_formatted": _format_size(size),
+            "size_formatted": format_size(size),
+            "line_count": line_count,
+            "char_count": total_chars,
+            "offset": offset,
+            "returned_chars": returned_chars,
+            "max_chars": req_max,
+            "truncated": window_truncated,
+            "content_truncated": window_truncated,
         }
+        window_info = f"offset {offset}, {returned_chars}/{total_chars} chars"
+        result["past_action_summary"] = (
+            f"Read {result['path']} ({result['size_formatted']}, {line_count} lines, {window_info}"
+            + (", truncated" if window_truncated else "") + ")"
+        )
+        return result
     except FileNotFoundError as e:
-        return {"success": False, "error": f"File not found: {e}", "path": file_path}
+        return {"success": False, "error": f"File not found: {e}", "path": str(file_path)}
     except PermissionError as e:
-        return {"success": False, "error": f"Permission denied: {e}", "path": file_path}
+        return {"success": False, "error": f"Permission denied: {e}", "path": str(file_path)}
     except IsADirectoryError as e:
-        return {"success": False, "error": f"Is a directory: {e}", "path": file_path}
-    except OSError as e:
-        return {"success": False, "error": str(e), "path": file_path}
-
-
-def _format_size(size: int) -> str:
-    if size < 1024:
-        return f"{size} B"
-    elif size < 1024 * 1024:
-        return f"{size / 1024:.1f} KB"
-    elif size < 1024 * 1024 * 1024:
-        return f"{size / 1024 / 1024:.1f} MB"
-    else:
-        return f"{size / 1024 / 1024 / 1024:.1f} GB"
+        return {"success": False, "error": f"Is a directory: {e}", "path": str(file_path)}
+    except Exception as e:
+        return path_error_result(e, file_path)
 
 
 def generate_read_file_interface(
@@ -44,33 +100,56 @@ def generate_read_file_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    label = f" ({tab_label})" if tab_label else ""
-    lines = [
-        f"[read_from_file]{label}",
-        "  Status: Open",
-        "",
-    ]
+    from apps._lib.interface import build_interface
 
     if result is None:
-        file_path = params.get("filePath", "")
-        if file_path:
-            result = execute_read_file(file_path)
+        result = params.get("result") or params.get("last_result")
 
-    if result and result.get("success"):
-        content = result["content"]
-        lines.append(f"  File: {result['path']}")
-        lines.append(f"  Size: {result['size_formatted']} ({result['size']} bytes)")
-        lines.append("")
-        max_preview = 2000
-        if len(content) > max_preview:
-            lines.append(content[:max_preview])
-            lines.append(f"  ... ({len(content) - max_preview} more characters)")
-        else:
-            lines.append(content)
-    elif result:
-        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
+    file_path = params.get("filePath", "")
+    req = f"  Requested file: {file_path}" if file_path else ""
+    extra = []
+    off = params.get("offset")
+    mx = params.get("max_chars")
+    if off not in (None, "", 0, "0"):
+        extra.append(f"offset={off}")
+    if mx not in (None, ""):
+        extra.append(f"max_chars={mx}")
+    if req and extra:
+        req += f" ({', '.join(extra)})"
+    request_lines = [req] if req else []
 
-    return "\n".join(lines)
+    def success_lines(res: dict):
+        content = res.get("content", res.get("content_preview", ""))
+        total_chars = res.get("char_count", len(content))
+        returned_chars = res.get("returned_chars", len(content))
+        offset = res.get("offset", 0)
+        line_count = res.get("line_count")
+        path = res.get("path", file_path)
+        size_fmt = res.get("size_formatted", format_size(res.get("size", total_chars)))
+        out = [f"  File: {path}"]
+        meta = f"  Size: {size_fmt} ({res.get('size', total_chars)} bytes)"
+        if line_count is not None:
+            meta += f", {line_count} lines"
+        meta += f", showing chars {offset}-{offset + returned_chars} of {total_chars}"
+        if res.get("truncated") or res.get("content_truncated"):
+            meta += " (truncated)"
+        out.append(meta)
+        if res.get("truncated") or res.get("content_truncated"):
+            next_off = offset + returned_chars
+            if next_off < total_chars:
+                out.append(f"  Next: execute with offset={next_off} to continue reading.")
+        out.append("")
+        out.append(content if content else "  (empty file)")
+        return out
+
+    return build_interface(
+        "read_from_file",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"filePath": "...", "offset": 0, "max_chars": 4000} to read.',
+    )
 
 
 class ReadFileHandler(AppHandler):
@@ -83,4 +162,20 @@ class ReadFileHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         file_path = params.get("filePath", "")
-        return execute_read_file(file_path)
+        result = execute_read_file(
+            file_path,
+            app_config=params.get("_app_config"),
+            offset=params.get("offset", 0),
+            max_chars=params.get("max_chars"),
+        )
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label:
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            result["_update_tabs"] = [
+                {
+                    "app_id": "read_from_file",
+                    "tab_label": tab_label,
+                    "params": {"result": stored},
+                }
+            ]
+        return result

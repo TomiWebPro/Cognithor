@@ -11,7 +11,36 @@ This project provides a backend API and CLI for creating an autonomous agent sys
 - **onboarding/** — Fully implemented. `setup.py` initialises all three service databases and seeds defaults.
 - **core/** — Fully implemented. Context window management (`AppTabManager`), configurable time progression (`TimeService`), rolling past-action history (`PastActionsService`), notes (temporal memory), diary (long-term memory), alarm system (`AlarmService`), background scheduler daemon (`AlarmScheduler`), and agent runner with alarm/wait/note/diary command parsing (`AgentRunner`).
 - **agents/** — Empty (placeholder for future agent implementations).
+- **apps/** — 4 filesystem apps live (`list_directory`, `read_from_file`, `write_to_file`, `terminal`): handlers implemented, manifests registered. Next apps come from `BATCH-QUEUE.md`.
 - **apps/** — App modules in development: `list_directory` handler exists; `read_from_file`, `write_to_file`, `terminal` manifests created.
+
+## How this harness differs (read before building)
+
+Cognithor is NOT a message-history + native function-calling harness. Key facts:
+
+1. **State is tabs, not transcript.** Every turn rebuilds the prompt from open tabs (`AppTabManager.get_agent_context()` in `core/app/app_manager.py`). Persistent system tabs (`__list_apps__`, `__past_actions__`, `__context_window__`, `__notes__`, `__diary__`, `__time__`) + ephemeral app tabs. Never append to history; render live state in `generate_interface()`.
+2. **Tool calls are brace-parsed text** (`execute/open_app/close_tab/config/note/diary/alarm/wait`), handled in `core/agent/runner.py`. Works with any provider incl. local models without tool-use APIs. Keep command JSON exact — parsing is brittle.
+3. **One generic `HttpProvider`** (template + response dot-paths) serves all vendors (`endpoint/`). Per-agent `provider::model` refs, fallback/health/usage stats built in. Never write per-vendor code.
+4. **Agent-own simulated time** (`core/time/time_service.py`: real-epoch → agent-epoch × ratio). Alarms + 1s `AlarmScheduler` wake agents; `[Alarm Ringing!]` prepends context. Time is cognition here, not external cron.
+5. **Memory is 3 built-in tiers** (temporal notes with interaction-count expiry, append-only diary, rolling `past_actions`) — all tabs, no vector DB.
+6. **Growth is extension-only: new capability = `apps/<id>/manifest.py + handler.py`, zero core edits.** Auto-discovered, per-agent install/enable/config. Test via `python main.py -s` simulator (identical semantics). See `apps/app_requirement_explaination.md`, `Cognithor_APPS_PLAN.md`, `BATCH-QUEUE.md`.
+
+## Testing rules (binding for all agents and scheduler jobs)
+
+1. **Observe output, don't assert it.** Testing here means a human or agent
+   directly watches what the agent sees: drive the simulator
+   (`python main.py -s`, or scripted via `tests/sim_observe.py`) and read the
+   context/results with your own eyes. Deterministic pytest assertions rot
+   (they assert yesterday's wording); observed sessions stay truthful.
+2. **Essential tests only.** One smoke per app (manifest valid + one real
+   execute through the simulator path), one protocol loop check
+   (open→execute→see→close). No exhaustive matrices, no wording snapshots.
+   If a test isn't protecting the human-simulation loop, delete it.
+3. **The simulator is the contract.** `sim_agent_service/simulator.py`
+   `_dispatch` must always accept exactly what production
+   `AgentRunner` accepts, and both must funnel through
+   `AppTabManager.process_tab_operations`. Any drift breaks a human's
+   ability to step into the agent's shoes — treat that as a P0 bug.
 
 ## Next Steps
 

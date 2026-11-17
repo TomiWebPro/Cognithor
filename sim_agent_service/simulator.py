@@ -53,7 +53,17 @@ def _detect_encryption() -> bool:
     return False
 
 
-def _init_services(use_encryption: bool = False) -> dict:
+def _init_services(
+    use_encryption: bool = False,
+    db_path: Path | str | None = None,
+    apps_dir: Path | str | None = None,
+    log_db_path: Path | str | None = None,
+) -> dict:
+    """Build all services. Optional paths exist so tests can use temp dirs;
+    defaults preserve production behaviour (human simulator entry)."""
+    db_path = Path(db_path) if db_path is not None else DB_PATH
+    apps_dir = str(apps_dir) if apps_dir is not None else str(APPS_DIR)
+    log_db_path = str(log_db_path) if log_db_path is not None else str(DATA_DIR / "cognithor_logs.db")
     from secure_db_service import SecureDbService
     from log_service import LogDatabase, LogService
     from endpoint.database import Tracker
@@ -64,7 +74,7 @@ def _init_services(use_encryption: bool = False) -> dict:
     from core.context_window import ContextWindowHandler
 
     log_db = LogDatabase(
-        db_path=str(DATA_DIR / "cognithor_logs.db"),
+        db_path=log_db_path,
         use_encryption=use_encryption,
     )
     log_svc = LogService(database=log_db)
@@ -74,7 +84,7 @@ def _init_services(use_encryption: bool = False) -> dict:
     logging.getLogger().addHandler(DbLogHandler(log_svc))
 
     svc = SecureDbService(
-        db_path=DB_PATH,
+        db_path=db_path,
         use_encryption=use_encryption,
         wal_mode=True,
         retry_attempts=5,
@@ -83,19 +93,19 @@ def _init_services(use_encryption: bool = False) -> dict:
         key_name="db_key",
     )
 
-    tracker = Tracker(db_path=str(DB_PATH), svc=svc, log_service=log_svc)
-    config_mgr = ApiConfigManager(db_path=str(DB_PATH), svc=svc, key_name="db_key")
+    tracker = Tracker(db_path=str(db_path), svc=svc, log_service=log_svc)
+    config_mgr = ApiConfigManager(db_path=str(db_path), svc=svc, key_name="db_key")
     agent_mgr = AgentManager(svc=svc)
 
     app_registry = AppRegistry(svc=svc)
-    app_registry.scan_apps_directory(str(APPS_DIR))
+    app_registry.scan_apps_directory(apps_dir)
     agent_app_mgr = AgentAppManager(svc=svc)
 
     past_actions_svc = PastActionsService(svc=svc)
 
     app_tab_mgr = AppTabManager(svc=svc, app_registry=app_registry, agent_app_mgr=agent_app_mgr)
     notes_manager = NotesManager(svc=svc)
-    app_tab_mgr.scan_app_handlers(str(APPS_DIR))
+    app_tab_mgr.scan_app_handlers(apps_dir)
     app_tab_mgr.register_handler("__list_apps__", ListAppsHandler(app_registry, agent_app_mgr))
     app_tab_mgr.register_handler("__past_actions__", PastActionsHandler(past_actions_svc))
     app_tab_mgr.register_handler("__context_window__", ContextWindowHandler())
@@ -219,7 +229,6 @@ def _handle_input(
     acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
     st = getattr(agent, "show_time", True) if agent else True
 
-    app_tab_mgr.refresh_interfaces(agent_id)
     ctx = _context(
         agent_id, app_tab_mgr,
         max_past_actions=max_pa,
@@ -283,6 +292,61 @@ def _fix_json_keys(raw: str) -> str:
     return re.sub(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:', r'\1"\2":', raw)
 
 
+def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
+    depth = 0
+    in_string = False
+    escape = False
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == '\\':
+                escape = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    block = text[start:i + 1]
+                    return json.loads(block), i + 1
+            elif ch == '"':
+                in_string = True
+        i += 1
+    raise ValueError("Unmatched opening brace")
+
+
+_RECOGNIZED_EMBEDDED_COMMANDS = {
+    "config", "create_note", "edit_note", "reset_note_lifetime", "delete_note",
+    "write_diary", "list_diary", "set_alarm", "acknowledge_alarm", "wait",
+    "wait_until", "execute", "run", "open_app", "close_tab",
+}
+
+
+def _extract_embedded_commands(raw: str) -> list[dict]:
+    commands = []
+    i = 0
+    while i < len(raw):
+        brace_pos = raw.find('{', i)
+        if brace_pos == -1:
+            break
+        try:
+            cmd_obj, end = _parse_json_block(raw, brace_pos)
+        except (ValueError, json.JSONDecodeError):
+            i = brace_pos + 1
+            continue
+        if isinstance(cmd_obj, dict):
+            command = str(cmd_obj.get("command", "")).lower()
+            if command in _RECOGNIZED_EMBEDDED_COMMANDS:
+                commands.append(cmd_obj)
+        i = end
+    return commands
+
+
 def _dispatch(
     raw: str,
     services: dict,
@@ -309,6 +373,9 @@ def _dispatch(
     st = getattr(agent, "show_time", True) if agent else True
 
     def _ctx() -> str:
+        # Mirror production AgentRunner: every context we emit during dispatch
+        # is also persisted as the agent's saved-context snapshot, so saved
+        # state matches what the human/agent was just shown (issue #081).
         return _context(
             agent_id, services["app_tab_mgr"],
             max_past_actions=max_pa,
@@ -319,24 +386,35 @@ def _dispatch(
             show_diary=sd,
             show_time=st,
             notes_manager=notes_manager,
+            agent_mgr=services.get("agent_mgr"),
         )
+
+    # Advance note lifetimes/state once per submitted interaction (batch/command),
+    # not on every context render.
+    services["app_tab_mgr"].advance_turn(agent_id, notes_manager=notes_manager)
 
     clean = raw.replace('\\"', '"')
     clean = _fix_json_keys(clean)
+    embedded_mode = False
     try:
         parsed = json.loads(clean)
+        items = parsed if isinstance(parsed, list) else [parsed]
     except json.JSONDecodeError:
-        err = {"error": "Nothing matched with the available command", "raw_input": raw}
+        embedded = _extract_embedded_commands(raw)
+        if not embedded:
+            err = {"error": "Nothing matched with the available command", "raw_input": raw}
+            if past_actions_svc:
+                past_actions_svc.record_action(agent_id, "user", raw, time_svc=time_svc)
+                past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                )
+                past_actions_svc.trim_actions(agent_id, max_pa)
+            results.append({"type": "context", "content": _ctx()})
+            return results
+        items = embedded
+        embedded_mode = True
         if past_actions_svc:
             past_actions_svc.record_action(agent_id, "user", raw, time_svc=time_svc)
-            past_actions_svc.record_action(
-                agent_id, "assistant", json.dumps(err), time_svc=time_svc,
-            )
-            past_actions_svc.trim_actions(agent_id, max_pa)
-        results.append({"type": "context", "content": _ctx()})
-        return results
-
-    items = parsed if isinstance(parsed, list) else [parsed]
 
     for item in items:
         item_raw = json.dumps(item) if isinstance(item, dict) else str(item)
@@ -354,8 +432,10 @@ def _dispatch(
 
         item = _normalize(item)
         command = item.get("command", "").lower().lstrip("/")
+        command_aliases = {"open_app": "open", "close_tab": "close"}
+        command = command_aliases.get(command, command)
 
-        if past_actions_svc:
+        if past_actions_svc and not embedded_mode:
             past_actions_svc.record_action(
                 agent_id, "user", item_raw, time_svc=time_svc,
             )
@@ -423,23 +503,57 @@ def _dispatch(
         elif command in ("execute", "run"):
             app_id = item.get("app_id", "")
             action = item.get("action", item.get("params", {}))
+            if not isinstance(action, dict):
+                action = {}
+            action = dict(action)
+            action.setdefault("agent_id", agent_id)
+            tab_label = item.get("tab_label")
+            if tab_label:
+                action.setdefault("_tab_label", tab_label)
+
+            agent_app_mgr = services.get("agent_app_mgr")
+            if agent_app_mgr is not None and not app_id.startswith("__"):
+                record = agent_app_mgr.get_agent_app(agent_id, app_id)
+                if record is None or not record.is_enabled:
+                    err = {"error": f"App '{app_id}' is not installed or not enabled for this agent"}
+                    results.append({"type": "error", "data": err, "app_id": app_id})
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(err), app_id=app_id,
+                            time_svc=time_svc,
+                        )
+                    results.append({"type": "context", "content": _ctx()})
+                    continue
+                if record.config:
+                    try:
+                        config = json.loads(record.config)
+                        action.setdefault("_app_config", config)
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+
             handler = services["app_tab_mgr"]._handlers.get(app_id)
             if handler is None:
                 err = {"error": f"No handler registered for app: {app_id}"}
-                results.append({"type": "error", "data": err})
+                results.append({"type": "error", "data": err, "app_id": app_id})
                 if past_actions_svc:
                     past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err), app_id=app_id,
                         time_svc=time_svc,
                     )
+                results.append({"type": "context", "content": _ctx()})
             else:
-                result = handler.execute(action if isinstance(action, dict) else {})
+                result = handler.execute(action)
                 results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
                 _process_tab_operations(result, services, agent_id)
                 if past_actions_svc:
                     summary = result.get("past_action_summary")
+                    try:
+                        from apps._lib.output import compact_for_past_action
+                        pa_content = json.dumps(compact_for_past_action(result))
+                    except Exception:
+                        pa_content = json.dumps({"app_id": app_id, "success": result.get("success"), "summary": summary})
                     past_actions_svc.record_action(
-                        agent_id, "assistant", json.dumps(result),
+                        agent_id, "assistant", pa_content,
                         app_id=app_id, summary=summary, time_svc=time_svc,
                     )
                 results.append({"type": "context", "content": _ctx()})
@@ -647,8 +761,15 @@ def _dispatch(
             if not alarm_svc:
                 err = {"error": "Alarm service not available"}
                 results.append({"type": "error", "data": err})
+                if past_actions_svc:
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                    )
+                results.append({"type": "context", "content": _ctx()})
             else:
                 alarm_id = item.get("alarm_id", "")
+                result = None
+                err = None
                 if not alarm_id:
                     err = {"error": "alarm_id required"}
                     results.append({"type": "error", "data": err})
@@ -659,7 +780,12 @@ def _dispatch(
                     err = {"error": f"Alarm '{alarm_id}' not found"}
                     results.append({"type": "error", "data": err})
                 if past_actions_svc:
-                    past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if result.get("success") else err), time_svc=time_svc)
+                    payload = result if result is not None else err
+                    if payload is None:
+                        payload = {"error": "Unknown acknowledge_alarm outcome"}
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(payload), time_svc=time_svc,
+                    )
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("wait",):
             duration = item.get("duration", 0)
@@ -677,27 +803,44 @@ def _dispatch(
                     past_actions_svc.record_action(agent_id, "assistant", json.dumps(result), time_svc=time_svc)
         elif command in ("wait_until",):
             target = item.get("time", "")
+            payload = None
+            is_error = True
             if not target:
-                err = {"error": "time required for wait_until"}
-                results.append({"type": "error", "data": err})
+                payload = {"error": "time required for wait_until"}
             else:
                 try:
-                    target_dt = __import__('datetime').datetime.fromisoformat(target)
-                    now = __import__('datetime').datetime.now(__import__('datetime').timezone.utc)
-                    if target_dt.tzinfo is None:
-                        target_dt = target_dt.replace(tzinfo=__import__('datetime').timezone.utc)
-                    diff = (target_dt - now).total_seconds()
-                    if diff > 0:
-                        result = {"status": "finished_waiting", "duration_seconds": diff, "until": target}
-                        results.append({"type": "result", "command": "wait_until", "data": result})
+                    _dt = __import__('datetime')
+                    time_type = item.get("time_type", "agent")
+                    if time_type not in ("agent", "real"):
+                        time_type = "agent"
+                    target_dt = _dt.datetime.fromisoformat(target)
+                    if time_type == "agent" and time_svc is not None:
+                        now = time_svc.now()
+                        if target_dt.tzinfo is None:
+                            target_dt = target_dt.replace(tzinfo=now.tzinfo or _dt.timezone.utc)
+                        if now.tzinfo is None:
+                            now = now.replace(tzinfo=target_dt.tzinfo or _dt.timezone.utc)
+                        diff_agent = (target_dt - now).total_seconds()
+                        ratio = float(time_svc.get_ratio() or 1.0)
+                        diff = diff_agent / ratio if ratio > 0 else diff_agent
                     else:
-                        err = {"error": "Target time is in the past"}
-                        results.append({"type": "error", "data": err})
+                        now = _dt.datetime.now(_dt.timezone.utc)
+                        if target_dt.tzinfo is None:
+                            target_dt = target_dt.replace(tzinfo=_dt.timezone.utc)
+                        diff = (target_dt - now).total_seconds()
+                    if diff > 0:
+                        payload = {"status": "finished_waiting", "duration_seconds": diff, "until": target}
+                        is_error = False
+                    else:
+                        payload = {"error": "Target time is in the past"}
                 except Exception:
-                    err = {"error": f"Invalid time format: {target}"}
-                    results.append({"type": "error", "data": err})
-                if past_actions_svc:
-                    past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if diff > 0 else err), time_svc=time_svc)
+                    payload = {"error": f"Invalid time format: {target}"}
+            if is_error:
+                results.append({"type": "error", "data": payload})
+            else:
+                results.append({"type": "result", "command": "wait_until", "data": payload})
+            if past_actions_svc and payload is not None:
+                past_actions_svc.record_action(agent_id, "assistant", json.dumps(payload), time_svc=time_svc)
         elif command in ("help",):
             help_data = {
                 "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
@@ -716,7 +859,7 @@ def _dispatch(
                 "set_alarm": {"usage": '{"command": "set_alarm", "time": "<ISO datetime>", "message": "...", "time_type": "agent|real"}', "description": "Set an alarm"},
                 "acknowledge_alarm": {"usage": '{"command": "acknowledge_alarm", "alarm_id": "..."}', "description": "Acknowledge a ringing alarm"},
                 "wait": {"usage": '{"command": "wait", "duration": <seconds>}', "description": "Wait before next interaction"},
-                "wait_until": {"usage": '{"command": "wait_until", "time": "<ISO datetime>"}', "description": "Wait until a specific time"},
+                "wait_until": {"usage": '{"command": "wait_until", "time": "<ISO datetime>", "time_type": "agent|real"}', "description": "Wait until a specific time"},
                 "help": {"usage": '{"command": "help"}', "description": "Show this help"},
                 "quit": {"usage": '{"command": "quit"}', "description": "Exit simulator"},
                 "input": {"usage": '{"input": "..."} or plain text', "description": "Simulate agent receiving input"},
@@ -731,6 +874,7 @@ def _dispatch(
             results.append({"type": "quit"})
         else:
             err = {"error": f"Unknown command: {command}", "type": "error"}
+            results.append(err)
             if past_actions_svc:
                 past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(err), time_svc=time_svc,
