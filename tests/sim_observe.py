@@ -74,7 +74,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -216,6 +216,40 @@ def main() -> int:
             if "[git]" in line or "Working dir" in line or "add agent note" in line.lower()
             or "Repo" in line
         ) or "(no git lines found)", 16)
+
+        # 5f. python_sandbox: restricted exec with confirm gate + output cap
+        ps_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "python_sandbox", "tab_label": "Calc",
+             "params": {"code": "print(sum(range(10)))"}})
+            if r.get("command") == "open")
+        ps_denied = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox",
+             "action": {"code": "print(1+1)"}})
+            if r.get("command") == "execute")
+        ps_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox", "tab_label": "Calc",
+             "action": {"code": "print(sum(range(10)))", "confirm": True}})
+            if r.get("command") == "execute")
+        ps_blocked = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox",
+             "action": {"code": "import os; print(os.getcwd())", "confirm": True}})
+            if r.get("command") == "execute")
+        print(f"### python_sandbox: open={ps_open['status']} no_confirm={ps_denied.get('success')} "
+              f"success={ps_exec.get('success')} stdout={ps_exec.get('stdout','').strip()!r} "
+              f"timeout={ps_exec.get('timeout_ms')}")
+        print(f"### python_sandbox blocked import: success={ps_blocked.get('success')} "
+              f"stdout={ps_blocked.get('stdout','').strip()!r}")
+        ps_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("python_sandbox tab in context", "\n".join(
+            line for line in ps_ctx.splitlines()
+            if "[python_sandbox]" in line or "sum(range" in line or "Exit code" in line
+            or "Calc" in line
+        ) or "(no python_sandbox lines found)", 16)
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
