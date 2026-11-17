@@ -55,3 +55,6 @@
 - [x] diff_review
 - [ ] failure_recovery
 - [x] search_pool
+- [ ] source_compare
+- [ ] scope_guard
+- [ ] context_audit
