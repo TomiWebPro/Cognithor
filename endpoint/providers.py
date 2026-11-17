@@ -59,6 +59,25 @@ def _navigate(obj, path: str):
     return current
 
 
+def _set_nested(obj: dict, path: str, value) -> None:
+    """Store ``value`` at a dotted path as nested dicts so ``_navigate`` finds it.
+
+    Streaming usage used to be stored under the literal path string as a flat
+    key, which ``_navigate`` (and therefore the caller's token/cost extraction)
+    could never resolve. Mirroring the path segments keeps streaming and
+    non-streaming ``usage_data`` shapes identical (issue #038).
+    """
+    parts = path.split(".")
+    current = obj
+    for part in parts[:-1]:
+        nxt = current.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            current[part] = nxt
+        current = nxt
+    current[parts[-1]] = value
+
+
 def _prepare_messages(
     messages: list[Message], body_template: str
 ) -> tuple[str, str]:
@@ -224,6 +243,16 @@ class HttpProvider:
         content_parts = []
         usage_data: dict = {}
         total = 0
+        # All configured usage paths are harvested from every chunk (including a
+        # dedicated final usage-only chunk) and stored at their nested path so
+        # the caller's _navigate(usage_data, path) lookups resolve (issue #038).
+        usage_paths = [
+            p for p in (
+                self.record.response_usage_input_path,
+                self.record.response_usage_output_path,
+                self.record.response_usage_cost_path,
+            ) if p
+        ]
         for raw_line in resp.iter_lines():
             if raw_line is None:
                 continue
@@ -254,8 +283,8 @@ class HttpProvider:
             content_part = _navigate(chunk, self.record.response_content_path)
             if content_part:
                 content_parts.append(str(content_part))
-            if self.record.response_usage_output_path:
-                val = _navigate(chunk, self.record.response_usage_output_path)
+            for path in usage_paths:
+                val = _navigate(chunk, path)
                 if val is not None:
-                    usage_data[self.record.response_usage_output_path] = val
+                    _set_nested(usage_data, path, val)
         return "".join(content_parts), usage_data, total
