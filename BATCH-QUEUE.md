@@ -36,4 +36,6 @@
 - [x] query_planner
 - [x] answer_draft
 - [x] source_rank
+- [x] test_report
+- [x] traceback_explain
 - [ ] task_board

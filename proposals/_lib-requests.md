@@ -50,6 +50,42 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, `build/dev` + `build/fix` app builds/issue fix):
+  idempotent check found new commits on `build/dev` (2: `4bc5366` test_report,
+  `e0d9a31` traceback_explain) and `build/fix` (1: `efea5e5` fix #107 — strip
+  model-supplied harness keys from execute actions); `build/fs`, `build/net`,
+  `build/mem`, `build/media`: NO-OP. Rule 7 verdict: latest completed `dev-check`
+  PASS (run #5688 SUCCESS/exit=0/check_passed=1) and `fix-check` PASS
+  (run #5710 SUCCESS/exit=0/check_passed=1). Both branches auto-merged cleanly
+  (`ort`, no conflict, no branch aborted): dev added disjoint app_id dirs
+  `apps/test_report/` + `apps/traceback_explain/`; fix touched
+  `core/agent/command_input.py`, `core/agent/runner.py`,
+  `sim_agent_service/simulator.py`, issue #107 status and `tests/sim_observe.py`.
+  Shared `tests/sim_observe.py` edits were in disjoint regions (dev install list
+  + sections 5g4/5g5 near L511; fix #107 section near L826) so no conflict;
+  the stale `_lib-requests.md` log line both branches carried was kept from main
+  via the 3-way base. Re-ran `python3 tests/sim_observe.py` post-merge: exit 0,
+  21 manifests OK, catalog=38 apps; full lifecycle read — session start/catalog,
+  open→execute→close with tab context, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch diff (added `c_new.txt`, modified `a.txt`), edit_file (2
+  replacements, 'one TWO TWO three'), fetch_url blocked by destination policy
+  (127.0.0.1), memory_search (matches=6, tiers notes/diary/past_actions),
+  cron_job (fired=1, next_in=1), git (status/log/commit success),
+  python_sandbox (stdout='45'; `import os` blocked), text_diff (+1/-1,
+  unchanged, /etc denial, truncation 503), code_grep, code_outline,
+  test_report (failing passed=2 failed=1 ok=False; green 3 passed ok=True;
+  file/no-input/junk/caps; /etc path-guard denial), traceback_explain
+  (ValueError frames=3 focus=crash.py:2 in inner + read_params, focus_index,
+  file, /etc denial, junk, caps, unreadable frame skipped), reminder (fired=1),
+  notify (delivered=1), stage_digest, source_notebook, patch_apply, open/close
+  tabs, garbage input → `['type','content']`, unknown command → error, #101
+  forms sim+runner parity, #107 both paths strip model-supplied `agent_id`/
+  `_app_config`/`_tab_label`/`_evil` while keeping trusted values + `benign`;
+  `OBSERVE SESSION COMPLETE`. README app table regenerated from all 38 live
+  manifests (+2 rows, remaining 36 byte-identical); BATCH-QUEUE ticked
+  `test_report` + `traceback_explain`; proposals `test_report` and
+  `traceback_explain` marked built+merged. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, `build/mem` queue-sync run "20 behind" only):
   idempotent check found a new commit on `build/mem` only — `76d6911`
   "dept/mem: sync queue - merge main fast-forward (20 behind, 4 apps verified,

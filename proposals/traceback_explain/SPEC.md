@@ -1,7 +1,6 @@
 # Proposal: `traceback_explain` (dev)
 
-Status: accepted by gate (2026-11-17) — ranked second in `queues/dev.md`
-(after the pending `test_report`); pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev and merged to main by gate (2026-11-17); live in `apps/traceback_explain/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop's back half is `… → terminal`/`python_sandbox` → `test_report`
