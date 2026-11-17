@@ -1,7 +1,6 @@
 # Proposal: `claim_verdict` (net)
 
-Status: proposed by ideate (2026-11-17) — ranked first in `queues/net.md`;
-pending gate acceptance + build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — ranked first in `queues/net.md`; pending build. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop now has a step for every *mechanical* move: `query_planner`

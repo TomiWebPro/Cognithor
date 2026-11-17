@@ -1,8 +1,7 @@
 # Proposal: `plan_validate` (media)
 
-Status: proposed by ideate (2026-11-17) — ranked fourth in `queues/media.md`
-(after the pending `handoff_card`, `branch_gate` and `loop_control`); pending
-gate acceptance + build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — ranked fourth in `queues/media.md`
+(after `loop_control`); pending build. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The composition stack has a step for every *move*: mem's `task_board` plans,

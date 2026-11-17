@@ -1,6 +1,6 @@
 # Proposal: `handoff_card` (media)
 
-Status: accepted by gate (2026-11-17) — ranked first in `queues/media.md`; pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media and merged to main by gate (2026-11-17); live in `apps/handoff_card/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The composition stack is now rich: mem's `task_board` plans, media's

@@ -1,8 +1,7 @@
 # Proposal: `commit_message` (dev)
 
-Status: proposed by ideate (2026-11-17) — ranked fourth in `queues/dev.md`
-(after the pending `test_report`→built, `traceback_explain`→built and
-`secret_scan`); pending gate acceptance + build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — ranked fourth in `queues/dev.md`
+(after `secret_scan`); pending build. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop is `list_directory` → `code_grep`/`code_outline` →
