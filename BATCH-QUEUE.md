@@ -18,8 +18,8 @@
 - [ ] git
 - [ ] python_sandbox
 - [x] http_api
-- [ ] pdf_reader
-- [ ] csv_table
+- [x] pdf_reader
+- [x] csv_table
 - [ ] image_describe
 - [ ] workflow
 - [ ] html_to_text

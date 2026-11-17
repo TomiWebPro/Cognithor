@@ -6,7 +6,9 @@ multiple apps currently reimplement locally. Gate may promote these into
 
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 
-**Status:** proposed (dept/net)
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation of
+`apps/_lib/net.py`; the three net handlers migrate off their local copies once
+it lands (behaviour must stay identical).
 **Duplicated in:** `apps/fetch_url/handler.py`, `apps/feed_reader/handler.py`,
 `apps/http_api/handler.py`.
 
@@ -45,3 +47,11 @@ copies in the three handlers with imports. Behaviour must stay identical:
 loopback/private/link-local/multicast/reserved/unspecified blocked by default,
 explicit `allowed_hosts` opt-in honored, all DNS results checked, redirects
 re-checked, timeouts and byte caps enforced.
+
+## Gate acceptance log — 2026-11-17
+
+- `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
+- App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): already
+  marked accepted and queued in `queues/<dept>.md` + `BATCH-QUEUE.md`; still not built
+  (no build branch shipped these apps this cycle) — acceptance re-affirmed, no status
+  change needed.
