@@ -1,6 +1,6 @@
 # Proposal: `search_pool` (net)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/net and merged to main by gate (2026-11-17); live in `apps/search_pool/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop fans out cleanly at the front and converges at the back, but

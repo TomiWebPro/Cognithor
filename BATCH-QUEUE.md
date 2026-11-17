@@ -54,4 +54,4 @@
 - [ ] run_budget
 - [ ] diff_review
 - [ ] failure_recovery
-- [ ] search_pool
+- [x] search_pool
