@@ -312,10 +312,15 @@ class AgentRunner:
 
             elif command == "set_alarm" and self.alarm_svc is not None:
                 alarm_time = cmd_obj.get("time")
-                message = cmd_obj.get("message")
-                if alarm_time is not None and message is not None:
+                if not alarm_time:
+                    # Match simulator: time is required; emit an observable
+                    # warning instead of silently swallowing the JSON block.
+                    logger.warning("Agent %s sent set_alarm without a time (command ignored)", agent_id)
+                else:
                     alarm_time = str(alarm_time)
-                    message = str(message)
+                    # Match simulator: message is optional (defaults to "").
+                    # Clamp so a long model echo cannot bloat the alarm row.
+                    message = str(cmd_obj.get("message", "") or "")[:500]
                     time_type = cmd_obj.get("time_type", "agent")
                     if time_type not in ("agent", "real"):
                         time_type = "agent"
@@ -576,10 +581,15 @@ class AgentRunner:
             consumed = False
             if command == "set_alarm" and self.alarm_svc is not None:
                 alarm_time = cmd_obj.get("time")
-                message = cmd_obj.get("message")
-                if alarm_time is not None and message is not None:
+                if not alarm_time:
+                    # Match simulator: time is required; emit an observable
+                    # warning instead of silently swallowing the JSON block.
+                    logger.warning("Agent %s sent set_alarm without a time (command ignored)", agent_id)
+                else:
                     alarm_time = str(alarm_time)
-                    message = str(message)
+                    # Match simulator: message is optional (defaults to "").
+                    # Clamp so a long model echo cannot bloat the alarm row.
+                    message = str(cmd_obj.get("message", "") or "")[:500]
                     time_type = cmd_obj.get("time_type", "agent")
                     if time_type not in ("agent", "real"):
                         time_type = "agent"
