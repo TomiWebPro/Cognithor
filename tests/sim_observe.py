@@ -74,7 +74,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -358,6 +358,38 @@ def main() -> int:
             if "[text_diff]" in line or "-world" in line or "+there" in line
             or "Verify" in line or "Changed:" in line
         ) or "(no text_diff lines found)", 16)
+
+        # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
+        r_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "reminder", "tab_label": "Alerts"})
+            if r.get("command") == "open")
+        r_set = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "reminder", "tab_label": "Alerts",
+             "action": {"action": "set", "in": "1s", "message": "standup in one second"}})
+            if r.get("command") == "execute")
+        import time as _rtime
+        _rtime.sleep(1.2)  # agent clock advances in real time at ratio 1 by default
+        r_check = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "reminder", "tab_label": "Alerts",
+             "action": {"action": "check"}})
+            if r.get("command") == "execute")
+        print(f"### reminder: open={r_open['status']} set={r_set.get('success')} "
+              f"alarm={r_set.get('alarm_id')} due_in={r_set.get('seconds_until')} "
+              f"fired={r_check.get('fired_count')} wait_hint={r_check.get('_wait_seconds')}")
+        r_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                     if r.get("type") == "context")
+        show("reminder tab in context", "\n".join(
+            line for line in r_ctx.splitlines()
+            if "reminder" in line.lower() or "standup" in line.lower()
+            or "due:" in line.lower() or "alarm_id" in line.lower()
+        ) or "(no reminder lines found)", 20)
+        # acknowledge the fired alarm so the observation leaves no ringing state behind
+        if r_check.get("fired"):
+            dispatch(services, agent_id, {"command": "acknowledge_alarm",
+                                          "alarm_id": r_check["fired"][0].get("alarm_id", "")})
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
