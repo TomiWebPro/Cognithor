@@ -183,3 +183,12 @@ plus a controlled `AppHandlerContext.list_open_tabs(agent_id, ...)` method
 (core change owned by gate). `stage_digest` falls back to duck-typing and to an
 explicit `tabs` param until this lands; behaviour must stay identical when it
 migrates.
+
+**Builder note (stage_digest, 2026-11-17):** the proposal's assumed route
+`ctx._agent_app_mgr.list_open_apps` does not exist in the current code —
+`list_open_apps` lives on `AppTabManager`, which is not exposed to handlers.
+Until the requested helper lands, `stage_digest` tries `ctx.list_open_tabs`
+first, then `ctx._agent_app_mgr.list_open_apps` (for forward compatibility),
+then falls back to a read-only query of `agent_open_apps` through the same
+`ctx._agent_app_mgr._svc` handle `memory_search` uses. When gate lands the
+helper, drop the SQL fallback; the normalized row shape is already identical.
