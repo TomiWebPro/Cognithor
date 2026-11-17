@@ -7,6 +7,7 @@ from typing import Optional
 
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
+from core.agent.command_input import fix_json_keys, normalize_command, normalize_item
 from core.past_action.past_actions import PastActionsService
 from endpoint import EndpointManager, Message
 from apps_service import AgentAppManager
@@ -186,7 +187,7 @@ class AgentRunner:
             "create_note", "edit_note", "reset_note_lifetime", "delete_note",
             "write_diary", "list_diary",
             "set_alarm", "acknowledge_alarm", "wait", "wait_until",
-            "execute", "run", "open_app", "close_tab",
+            "execute", "run", "open_app", "close_tab", "open", "close",
         }
 
         i = 0
@@ -200,7 +201,13 @@ class AgentRunner:
                 i = brace_pos + 1
                 continue
 
-            command = str(cmd_obj.get("command", "")).lower()
+            # Apply the simulator's three input normalizations here too, so the
+            # runner accepts exactly what _dispatch accepts (issue #101):
+            # shortcut-key objects, command aliases and bare-key JSON (the
+            # latter is applied inside _parse_json_block before json.loads).
+            if isinstance(cmd_obj, dict):
+                cmd_obj = normalize_item(cmd_obj)
+            command = normalize_command(str(cmd_obj.get("command", "")).lower())
             if command not in recognized:
                 i = end
                 continue
@@ -378,10 +385,10 @@ class AgentRunner:
             elif command in ("execute", "run"):
                 self._do_execute(cmd_obj, agent_id)
                 consumed = True
-            elif command == "open_app":
+            elif command in ("open_app", "open"):
                 self._do_open_app(cmd_obj, agent_id)
                 consumed = True
-            elif command == "close_tab":
+            elif command in ("close_tab", "close"):
                 self._do_close_tab(cmd_obj, agent_id)
                 consumed = True
 
@@ -675,7 +682,7 @@ class AgentRunner:
                 elif ch == '}':
                     depth -= 1
                     if depth == 0:
-                        block = text[start:i + 1]
+                        block = fix_json_keys(text[start:i + 1])
                         return json.loads(block), i + 1
                 elif ch == '"':
                     in_string = True
