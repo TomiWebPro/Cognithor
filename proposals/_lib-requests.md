@@ -50,6 +50,47 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, `build/media` queue-sync run28 only): idempotent
+  check found a new commit on `build/media` only — `bf4f575` "dept/media: sync
+  queue - merge main run28 (ff 0118746..8bd3fa9, 4 apps verified, skip done)"
+  (`queues/media.md` sync line only, no app builds); `build/fs`, `build/net`,
+  `build/mem`, `build/dev`, `build/fix`: NO-OP. Rule 7 verdict: latest completed
+  `media-check` run #5954 SUCCESS/exit=0/check_passed=1 (PASS). Other roles' WIP
+  in the main worktree (`queues/dev.md`, `queues/media.md`, `queues/net.md` +
+  untracked `issues/117..123`) was preserved via stash and popped back cleanly
+  after the merge. main was 2 ahead of the merge-base (dev queue syncs), so the
+  contribution merged via `ort` as gate commit `f920724` (no conflict, no app
+  dirs touched, no branch aborted). Re-ran `python3 tests/sim_observe.py`
+  post-merge: exit 0, 25 manifests OK, catalog=50 apps; full lifecycle read —
+  session start/per-tab catalog, open→execute→close with tab context, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch diff (added `c_new.txt`, modified `a.txt`), edit_file (2
+  replacements, 'one TWO TWO three'), fetch_url blocked by destination policy
+  (127.0.0.1), memory_search (6 matches, tiers notes/diary/past_actions),
+  cron_job (fired=1, next_in=1), git (status/log/commit success),
+  python_sandbox (stdout='45'; `import os` blocked), text_diff (+1/-1,
+  unchanged, /etc denial, truncation 503), code_grep (literal/regex/bad-regex/
+  path-denial/caps), code_outline (outline/imports/importers/caps/path-denial),
+  test_report (passed=2 failed=1 ok=False; green ok=True; file/no-input/junk/
+  caps/path-denial), lint_report (ruff E2/W1 ok=False + focus hint, mypy/pylint,
+  file/path-denial, fail_on=warning, no-input, junk ok=True, caps, clear→clean),
+  diff_review (findings ready=False/clean ready=True, signature±test, ignore,
+  fail_on=[], file/path-denial, junk, caps, clear), traceback_explain
+  (ValueError frames=3 focus crash.py:2, focus_index, file/path-denial, junk,
+  caps, unreadable frame skipped), secret_scan (ok=False 2 types redacted,
+  pem/jwt, clean, placeholder/entropy, file/path-denial, no-input, caps),
+  commit_message (ready=True feat(src), hint/scope, unsafe, path/path-denial,
+  caps, no-input, junk), reminder (fired=1), notify (delivered=1,
+  webhook_seen=1), stage_digest (4-tab digest+handoff, missing stage, live tabs,
+  no-source, caps), source_notebook (add/duplicate/visit/remove/draft),
+  patch_apply (dry-run/no-confirm gate/confirm written/stale hunk/path-denial),
+  open/close tabs (27 open → closed), garbage input → `['type','content']`,
+  unknown command → error, #101 all 3 forms sim+runner parity, #107 both paths
+  keep trusted keys / strip `_evil`, #033 batch main/peer order + zero-cap;
+  `OBSERVE SESSION COMPLETE`. Merged app ids: NONE (queue-sync note only) —
+  README app table verified byte-identical to all 50 live manifests (no diff),
+  BATCH-QUEUE unchanged (50 ticked, 8 pending), all 36 proposal SPECs already
+  `accepted by gate` — no new acceptance. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, `build/dev` app build; `build/fix` skipped):
   idempotent check found new commits on `build/dev` (4: `2a4c95a` add
   `lint_report`, `42c0a89`/`c480dc7` queue syncs, `f32eef3` merge main) and
