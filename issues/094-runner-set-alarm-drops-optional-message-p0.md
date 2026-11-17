@@ -1,6 +1,6 @@
 # [P0] Production `AgentRunner` drops `set_alarm` commands that omit optional `message` (drift from simulator)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #094)
 - App/core paths:
@@ -57,4 +57,12 @@ One session, core protocol file (`core/agent/runner.py` — core change unavoida
 4. Observe via `python main.py -s`: send `{"command":"set_alarm","time":"<future ISO>"}` with no message in the simulator and confirm a ringing alarm with `(no message)`; then drive the same object through `AgentRunner._handle_commands_in_order` and confirm an alarm row is created (no leftover JSON in the returned response).
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `core/agent/runner.py` (core change as the issue notes; no new subsystem). In both `_handle_commands_in_order` and the legacy `_handle_alarm_wait_commands` `set_alarm` branches: `message` is now optional exactly as in the simulator — `message = str(cmd_obj.get("message", "") or "")[:500]` (empty default, clamped to 500 chars); `time` is required, and a missing/empty time now emits an observable warning `set_alarm without a time (command ignored)` instead of silently swallowing the block. `time_type` default `agent` and validation unchanged. Kept all existing logging/return semantics.
+
+Skipped step 3 (shared `apps/_lib/commands.py::normalize_alarm` helper): `apps/_lib/` is gate-owned (SOLE editor, COORDINATION.md) and builders are forbidden to edit it. Applied the same tiny normalization inline in both branches instead. (Also marked "(Inventive, nobody asked for)" in the issue.)
+
+Did NOT work older P0s #088 (net-owned `apps/fetch_url/handler.py`) and #095 (fs-owned `apps/sqlite_query/handler.py`) — their fixes live entirely in dept-owned app dirs, forbidden by the hard single-writer rule. #094 is the oldest open P0 within the fix dept's mandate (code outside dept-owned app dirs).
+
+Observation (`python3 tests/sim_observe.py`): full session healthy, harness answers all commands, no crash. Targeted runner observation: no-message `{"command":"set_alarm","time":"2099-01-01T09:00:00"}` → alarm row created with `message=''`, JSON consumed (remaining response `'Sure, I will wake up.'`); missing-time block → no alarm created, warning logged, block left visible; legacy branch identical (alarm created, `message=''`, block consumed); 900-char message stored clamped to 500. Matches simulator acceptance.
+
+Note (out of scope): legacy `_handle_alarm_wait_commands` has a pre-existing infinite-loop when the JSON block is the entire response (`response = stripped if stripped else response`, line ~650) — left untouched (issue #068 targets deleting that dead branch).
