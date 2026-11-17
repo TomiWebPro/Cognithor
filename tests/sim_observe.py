@@ -54,6 +54,8 @@ def main() -> int:
     import http.server
     import threading
 
+    received_posts = []
+
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             body = b"hello from local fetch"
@@ -63,18 +65,29 @@ def main() -> int:
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):  # noqa: N802 - deterministic local webhook for notify
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = self.rfile.read(length)
+            received_posts.append(payload.decode("utf-8", errors="replace"))
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def log_message(self, fmt, *args):  # quiet
             return
 
     httpd = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
     port = httpd.server_address[1]
-    t_http = threading.Thread(target=httpd.handle_request, daemon=True)
+    t_http = threading.Thread(target=httpd.serve_forever, daemon=True)
     t_http.start()
     local_url = f"http://127.0.0.1:{port}/hello"
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder", "notify"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -391,6 +404,45 @@ def main() -> int:
             dispatch(services, agent_id, {"command": "acknowledge_alarm",
                                           "alarm_id": r_check["fired"][0].get("alarm_id", "")})
 
+        # 5i. notify: configure local webhook, send, flush, list + read context
+        import json as _json
+        services["agent_app_mgr"].set_app_config(agent_id, "notify", _json.dumps({
+            "webhook_url": local_url,
+            "timeout_seconds": 5,
+            "allow_private": True,
+        }))
+        n_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "notify", "tab_label": "Outbox"})
+            if r.get("command") == "open")
+        n_send = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "notify", "tab_label": "Outbox",
+             "action": {"action": "send", "title": "test", "message": "hello from notify"}})
+            if r.get("command") == "execute")
+        n_flush = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "notify", "tab_label": "Outbox",
+             "action": {"action": "flush"}})
+            if r.get("command") == "execute")
+        n_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "notify", "action": {"action": "list"}})
+            if r.get("command") == "execute")
+        print(f"### notify: open={n_open['status']} sent={n_send.get('success')} "
+              f"id={n_send.get('id')} delivered={n_flush.get('delivered')} "
+              f"failed={n_flush.get('failed')} webhook_seen={len(received_posts)} "
+              f"statuses={[e['status'] for e in n_list.get('outbox', [])]}")
+        n_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                     if r.get("type") == "context")
+        show("notify tab in context", "\n".join(
+            line for line in n_ctx.splitlines()
+            if "notify" in line.lower() or "hello from notify" in line.lower()
+            or "outbox:" in line.lower() or "delivered" in line.lower()
+        ) or "(no notify lines found)", 20)
+        dispatch(services, agent_id,
+                 {"command": "execute", "app_id": "notify", "action": {"action": "clear"}})
+
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
                     if r.get("command") == "tabs")
@@ -409,6 +461,10 @@ def main() -> int:
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
         try:
             httpd.server_close()
         except Exception:
