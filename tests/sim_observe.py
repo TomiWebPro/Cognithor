@@ -1002,6 +1002,60 @@ def main() -> int:
             run_opened = run_label in _open_labels()
             print(f"### #101 form '{name}': simulator_opened={sim_opened} runner_opened={run_opened}")
 
+        # 9. issue #107: a model-supplied execute action must NOT override the
+        # harness-owned keys (agent_id, _app_config, _tab_label, any _-prefixed
+        # key). Drive BOTH dispatch paths with a capture handler and read the
+        # exact action dict that reaches execute() with our own eyes.
+        from core.app.app_manager import AppHandler as _AppHandler
+
+        class _CaptureHandler(_AppHandler):
+            def __init__(self):
+                super().__init__()
+                self.seen = None
+
+            def generate_interface(self, params, tab_label=None):
+                return "capture"
+
+            def execute(self, params):
+                self.seen = dict(params)
+                return {"success": True, "past_action_summary": "captured"}
+
+        _capture = _CaptureHandler()
+        _orig_handler = services["app_tab_mgr"]._handlers["stage_digest"]
+        services["app_tab_mgr"]._handlers["stage_digest"] = _capture
+        services["agent_app_mgr"].set_app_config(
+            agent_id, "stage_digest", '{"marker": "trusted-config"}')
+        _spoof = {
+            "agent_id": "spoofed-agent",
+            "_app_config": {"allowed_hosts": ["127.0.0.1"]},
+            "_tab_label": "spoofed-tab",
+            "_evil": "should-be-stripped",
+            "benign": "kept",
+        }
+
+        def _show_capture(path):
+            seen = _capture.seen or {}
+            print(f"### #107 {path} action: agent_id={seen.get('agent_id')!r} "
+                  f"_app_config={seen.get('_app_config')!r} "
+                  f"_tab_label={seen.get('_tab_label')!r} "
+                  f"_evil_present={'_evil' in seen} benign={seen.get('benign')!r}")
+
+        try:
+            dispatch(services, agent_id, {
+                "command": "execute", "app_id": "stage_digest",
+                "tab_label": "TrustedLabel", "action": _spoof})
+            _show_capture("simulator")
+
+            _capture.seen = None
+            runner._handle_commands_in_order(
+                '{"command":"execute","app_id":"stage_digest",'
+                '"tab_label":"TrustedLabel","action":'
+                + __import__("json").dumps(_spoof) + "}",
+                agent_obj, agent_id)
+            _show_capture("runner")
+        finally:
+            services["app_tab_mgr"]._handlers["stage_digest"] = _orig_handler
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:

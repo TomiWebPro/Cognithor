@@ -75,3 +75,25 @@ def normalize_item(item: dict) -> dict:
 def normalize_command(command: str) -> str:
     """Apply the shared ``command`` field aliases."""
     return COMMAND_ALIASES.get(command, command)
+
+
+# Keys the harness owns on an ``execute`` action. A model-supplied action dict
+# must never set these: ``agent_id`` scopes per-agent data, ``_tab_label`` and
+# ``_app_config`` carry trusted dispatch state, and handlers treat any other
+# underscore-prefixed key as harness-owned too (issue #107).
+RESERVED_ACTION_KEYS = frozenset({"agent_id", "_tab_label", "_app_config"})
+
+
+def strip_reserved_action_keys(action: dict) -> dict:
+    """Copy a model-supplied execute action with harness-owned keys removed.
+
+    Both ``AgentRunner._do_execute`` and the simulator ``execute`` branch call
+    this before re-injecting trusted values with plain assignment. Keeping the
+    definition here (rather than duplicating it per dispatch path) preserves the
+    simulator-as-contract requirement and prevents the two paths drifting apart.
+    """
+    return {
+        key: value
+        for key, value in action.items()
+        if key not in RESERVED_ACTION_KEYS and not key.startswith("_")
+    }

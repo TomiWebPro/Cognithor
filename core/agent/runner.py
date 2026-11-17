@@ -7,7 +7,12 @@ from typing import Optional
 
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
-from core.agent.command_input import fix_json_keys, normalize_command, normalize_item
+from core.agent.command_input import (
+    fix_json_keys,
+    normalize_command,
+    normalize_item,
+    strip_reserved_action_keys,
+)
 from core.past_action.past_actions import PastActionsService
 from endpoint import EndpointManager, Message
 from apps_service import AgentAppManager
@@ -724,11 +729,14 @@ class AgentRunner:
         action = cmd.get("action", cmd.get("params", {}))
         if not isinstance(action, dict):
             action = {}
+        # Strip model-supplied harness keys before injecting trusted values;
+        # setdefault would let a spoofed key win (issue #107).
+        action = strip_reserved_action_keys(action)
 
-        action.setdefault("agent_id", agent_id)
+        action["agent_id"] = agent_id
         tab_label = cmd.get("tab_label")
         if tab_label:
-            action.setdefault("_tab_label", tab_label)
+            action["_tab_label"] = tab_label
 
         if self.agent_app_mgr is not None and not app_id.startswith("__"):
             record = self.agent_app_mgr.get_agent_app(agent_id, app_id)
@@ -746,7 +754,7 @@ class AgentRunner:
             if record.config:
                 try:
                     config = json.loads(record.config)
-                    action.setdefault("_app_config", config)
+                    action["_app_config"] = config
                 except (json.JSONDecodeError, TypeError):
                     pass
 
