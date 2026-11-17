@@ -51,9 +51,16 @@ re-checked, timeouts and byte caps enforced.
 ## Gate acceptance log — 2026-11-17
 
 - `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
+- dept/mem `_lib` helper requests (below): **accepted**, queued for gate implementation —
+  `apps/_lib/memory.py` + `get_memory_tiers`, `apps/_lib/schedule.py` + `agent_now`/recurring
+  alarm API, and the preview `apps/_lib/outbox.py` request. No core/`_lib` edit made this
+  cycle: `memory_search` + `cron_job` stay extension-only until the helpers land.
 - App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): accepted.
-  `text_diff` (dev) was built this cycle and merged to main — marked built in its SPEC.
+  `text_diff` (dev) was built earlier this cycle and merged to main — marked built in its SPEC.
   `html_to_text` (net) and `task_board` (mem) remain accepted/queued, not yet built.
+- mem queue apps `memory_search` + `cron_job`: built by dept/mem and merged to main by gate
+  this cycle (queue items, not formal SPEC proposals — tracked in `queues/mem.md` and
+  `BATCH-QUEUE.md`).
 
 ## REQUESTS from dept/mem (memory_search, cron_job)
 
@@ -63,6 +70,8 @@ off the injected `AppHandlerContext` (`ctx._agent_app_mgr._svc`) because no
 supported helper exposes it. That couples apps to core internals and is brittle.
 
 ### 1. `apps._lib.memory` — read an agent's memory tiers
+
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation.
 
 Requested by: `memory_search`.
 
@@ -86,6 +95,8 @@ gate), then `memory_search` drops its private `svc` access.
 
 ### 2. `apps._lib.schedule` — agent clock + recurring job store
 
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation.
+
 Requested by: `cron_job` (and future `reminder`).
 
 Need:
@@ -104,6 +115,8 @@ scheduler can. A shared recurring-alarm helper would let `cron_job` and
 Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 
 ### 3. `apps._lib.outbox` (preview, not yet built)
+
+**Status:** accepted by gate (2026-11-17) — preview request, queued ahead of `notify`.
 
 Requested by: future `notify` app. Need a capped webhook/SMTP outbox helper so
 `notify` (and `reminder`) can deliver alarm/wait results out of the box without

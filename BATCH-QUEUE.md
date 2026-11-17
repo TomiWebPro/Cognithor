@@ -11,8 +11,8 @@
 - [x] fetch_url
 - [x] web_search
 - [x] feed_reader
-- [ ] memory_search
-- [ ] cron_job
+- [x] memory_search
+- [x] cron_job
 - [ ] reminder
 - [ ] notify
 - [x] git
