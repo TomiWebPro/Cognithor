@@ -17,13 +17,32 @@ from apps_service import AppRegistry, AppRecord, AgentAppManager
 logger = logging.getLogger(__name__)
 
 
+# Lazy module-level cache for the tokenizer (issue #024). `cl100k_base` is
+# constant for the process lifetime, but context rebuilds call _count_tokens
+# (1-2x per turn) and used to re-import tiktoken + re-fetch the encoding each
+# time. Cache both the encoder and the "unavailable" result so the repeated
+# import/lookup work is paid only once. Token counts and fallback are unchanged.
+_TIKTOKEN_ENCODING = None
+_TIKTOKEN_AVAILABLE = True
+
+
+def _get_tiktoken_encoding():
+    """Return the cached cl100k_base encoder, or None when tiktoken is absent."""
+    global _TIKTOKEN_ENCODING, _TIKTOKEN_AVAILABLE
+    if _TIKTOKEN_ENCODING is None and _TIKTOKEN_AVAILABLE:
+        try:
+            import tiktoken
+            _TIKTOKEN_ENCODING = tiktoken.get_encoding("cl100k_base")
+        except ImportError:
+            _TIKTOKEN_AVAILABLE = False
+    return _TIKTOKEN_ENCODING
+
+
 def _count_tokens(text: str) -> int:
-    try:
-        import tiktoken
-        enc = tiktoken.get_encoding("cl100k_base")
+    enc = _get_tiktoken_encoding()
+    if enc is not None:
         return len(enc.encode(text))
-    except ImportError:
-        return len(text) // 4
+    return len(text) // 4
 
 
 _CIRCULAR_REF_MARKER = "<circular reference>"
