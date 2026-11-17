@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -933,6 +933,113 @@ def main() -> int:
         _csa_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
                          if r.get("command") == "tabs")
         print(f"### call_site_audit single tab: audit_tabs={len([t for t in _csa_tabs if t.get('app_id') == 'call_site_audit'])}")
+
+        # 5g4c-3. api_diff: read-only public-API surface snapshot + breaking-change
+        # guard -> capped findings + safe flag + call_site_audit hints, then READ context.
+        _ad_dir = work / "api_surface"
+        _ad_dir.mkdir()
+        _ad_mod = _ad_dir / "surface.py"
+        _ad_mod.write_text(
+            "def alpha(a, b=1, *, c=2):\n    return a\n"
+            "\n"
+            "def beta(x):\n    return x\n"
+            "\n"
+            "def gamma():\n    return 0\n"
+            "\n"
+            "CONST = 42\n"
+            "__all__ = ['alpha', 'beta', 'gamma']\n"
+        )
+        _ad_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "api_diff", "tab_label": "Surface", "params": {}})
+            if r.get("command") == "open")
+        _ad_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("api_diff tab (not executed)", "\n".join(
+            line for line in _ad_ctx0.splitlines()
+            if "[api_diff]" in line or "Not executed yet" in line
+        ) or "(no api_diff lines found)", 6)
+
+        def _ad_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "api_diff", "tab_label": "Surface",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _ad_snap = _ad_exec({"op": "snapshot", "path": str(_ad_dir)})
+        print(f"### api_diff snapshot: open={_ad_open['status']} success={_ad_snap.get('success')} "
+              f"symbols={_ad_snap.get('symbol_count')} "
+              f"surface_json={_ad_snap.get('surface_json', '')[:60]!r}")
+        _ad_base = _ad_snap.get("surface_json", "")
+
+        # no-change diff: baseline comes from the tab state, not surface_state.
+        _ad_clean = _ad_exec({"op": "diff", "path": str(_ad_dir)})
+        print(f"### api_diff clean diff (from tab): success={_ad_clean.get('success')} "
+              f"safe={_ad_clean.get('safe')} breaking={_ad_clean.get('breaking_count')} "
+              f"added={_ad_clean.get('added_count')} prev={_ad_clean.get('previous_count')}")
+
+        # mutate: add a required param, rename one away, delete one, drop exports.
+        _ad_mod.write_text(
+            "def alpha(a, required, b=1, *, c=2):\n    return a\n"
+            "\n"
+            "def beta_renamed(x):\n    return x\n"
+            "\n"
+            "CONST = 42\n"
+            "__all__ = ['alpha', 'beta_renamed']\n"
+        )
+        _ad_break = _ad_exec({"op": "diff", "path": str(_ad_dir), "surface_state": _ad_base})
+        print(f"### api_diff breaking diff: success={_ad_break.get('success')} "
+              f"safe={_ad_break.get('safe')} breaking={_ad_break.get('breaking_count')} "
+              f"changes={[(f['change'], f['name']) for f in _ad_break.get('findings', [])]} "
+              f"hints={_ad_break.get('call_site_hints', [])[:1]} "
+              f"focus={_ad_break.get('focus_hint')!r}")
+        _ad_again = _ad_exec({"op": "diff", "path": str(_ad_dir)})  # diff re-baselines
+        print(f"### api_diff re-diff: success={_ad_again.get('success')} "
+              f"safe={_ad_again.get('safe')} breaking={_ad_again.get('breaking_count')} "
+              f"added={_ad_again.get('added_count')}")
+
+        # export_removed: name dropped from __all__ but symbol still defined.
+        _ad_mod.write_text(
+            "def alpha(a, b=1, *, c=2):\n    return a\n"
+            "\n"
+            "def beta(x):\n    return x\n"
+            "\n"
+            "__all__ = ['alpha']\n"
+        )
+        _ad_exp = _ad_exec({"op": "diff", "path": str(_ad_dir), "surface_state": _ad_base})
+        print(f"### api_diff export_removed: success={_ad_exp.get('success')} "
+              f"breaking={_ad_exp.get('breaking_count')} "
+              f"rows={[(f['change'], f['name']) for f in _ad_exp.get('findings', [])]}")
+
+        _ad_outside = _ad_exec({"op": "snapshot", "path": "/etc/passwd"})
+        print(f"### api_diff outside path: success={_ad_outside.get('success')} "
+              f"error={_ad_outside.get('error')!r}")
+        _ad_badmod = _ad_dir / "broken.py"
+        _ad_badmod.write_text("def broken(:\n    pass\n")
+        _ad_syntax = _ad_exec({"op": "snapshot", "path": str(_ad_badmod)})
+        print(f"### api_diff syntax error: success={_ad_syntax.get('success')} "
+              f"error={_ad_syntax.get('error')!r}")
+        _ad_badmod.unlink()
+        _ad_clear = _ad_exec({"op": "clear"})
+        _ad_nobase = _ad_exec({"op": "diff", "path": str(_ad_dir)})
+        print(f"### api_diff clear/no-baseline: clear={_ad_clear.get('success')} "
+              f"diff_success={_ad_nobase.get('success')} error={_ad_nobase.get('error')!r}")
+        _ad_cap = _ad_exec({"op": "snapshot", "path": str(_ad_dir), "max_symbols": 1})
+        print(f"### api_diff caps: success={_ad_cap.get('success')} "
+              f"symbols={_ad_cap.get('symbol_count')} truncated={_ad_cap.get('truncated')}")
+        _ad_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("api_diff tab in context", "\n".join(
+            line for line in _ad_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[api_diff]" in line or "Base:" in line or "Breaking:" in line
+                 or "Focus:" in line or "  Op:" in line or "changed:" in line)
+        ) or "(no api_diff lines found)", 16)
+        _ad_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### api_diff single tab: surface_tabs={len([t for t in _ad_tabs if t.get('app_id') == 'api_diff'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _ad_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
