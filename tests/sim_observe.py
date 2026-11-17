@@ -74,7 +74,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff", "memory_search", "cron_job"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "memory_search", "cron_job"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -301,6 +301,64 @@ def main() -> int:
             if "[text_diff]" in line or "-world" in line or "+there" in line
             or "Verify" in line or "Changed:" in line
         ) or "(no text_diff lines found)", 16)
+
+        # 5g2. code_grep: bounded literal/regex content search, path guard, caps
+        (work / "grep_a.py").write_text(
+            "# TODO: fix this\n"
+            "from core import AppHandler  # AppHandler marker\n"
+            "def get_foo_interface():\n"
+            "    return 'AppHandler'\n"
+        )
+        (work / "grep_b.txt").write_text("TODO only in a txt file\n")
+        cg_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "code_grep", "tab_label": "Find",
+             "params": {"query": "TODO"}})
+            if r.get("command") == "open")
+        cg_literal = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_grep", "tab_label": "Find",
+             "action": {"query": "AppHandler", "file_glob": "*.py", "path": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### code_grep literal: open={cg_open['status']} success={cg_literal.get('success')} "
+              f"matches={cg_literal.get('match_count')} files={cg_literal.get('files_scanned')} "
+              f"sample={[m['path'] + ':' + str(m['line']) for m in cg_literal.get('matches', [])][:3]}")
+        cg_regex = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_grep",
+             "action": {"query": "get_.*_interface", "regex": True, "path": str(work),
+                        "file_glob": "*.py"}})
+            if r.get("command") == "execute")
+        print(f"### code_grep regex: success={cg_regex.get('success')} "
+              f"matches={cg_regex.get('match_count')} "
+              f"sample={[m['text'] for m in cg_regex.get('matches', [])][:2]}")
+        cg_badre = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_grep",
+             "action": {"query": "[", "regex": True, "path": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### code_grep bad regex: success={cg_badre.get('success')} error={cg_badre.get('error')!r}")
+        cg_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_grep",
+             "action": {"query": "root", "path": "/etc"}})
+            if r.get("command") == "execute")
+        print(f"### code_grep outside path: success={cg_outside.get('success')} error={cg_outside.get('error')!r}")
+        cg_capped = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_grep",
+             "action": {"query": "TODO", "path": str(work), "max_files": 1, "max_matches": 1}})
+            if r.get("command") == "execute")
+        print(f"### code_grep caps: success={cg_capped.get('success')} "
+              f"truncated={cg_capped.get('truncated')} files={cg_capped.get('files_scanned')} "
+              f"matches={cg_capped.get('match_count')}")
+        cg_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("code_grep tab in context", "\n".join(
+            line for line in cg_ctx.splitlines()
+            if "[code_grep]" in line or "AppHandler" in line or "Matches:" in line
+            or "Find" in line
+        ) or "(no code_grep lines found)", 16)
 
         # 5h. memory_search: seed a note + diary entry, then FTS across tiers
         dispatch(services, agent_id, {"command": "create_note", "title": "project plan",
