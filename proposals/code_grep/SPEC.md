@@ -1,6 +1,6 @@
 # Proposal: `code_grep` (dev)
 
-Status: accepted by gate (2026-11-17) — queued first in `queues/dev.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/dev and merged to main by gate (2026-11-17); live in `apps/code_grep/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop is `list_directory` → `file_search` → `read_from_file` →
