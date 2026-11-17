@@ -50,6 +50,23 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, mid-run `build/mem` queue-sync): a concurrent
+  `build/mem` commit landed during the net cycle — `d8adca6` "dept/mem: sync
+  queue - merge main fast-forward (19 behind, 4 apps verified, skip done)"
+  (14:48:26 UTC), `queues/mem.md` only, no app builds. Rule 7: authoritative
+  chain-triggered `mem-check` #5643 (SUCCESS/exit=0/check_passed=1, started
+  14:49:29 UTC immediately after builder run #5641 finished) verified this
+  commit; a redundant scheduled timer re-check #5645 was still RUNNING at merge
+  time. Merged via ort as gate merge commit `52e47c9` ("gate: merge build/mem
+  (queue-sync)", no conflict, no app dirs touched); no branch aborted; ideate
+  WIP left uncommitted. Re-ran `python3 tests/sim_observe.py` post-merge: exit 0,
+  19 manifests OK, catalog=35 incl. `answer_draft`; full lifecycle read —
+  session start/catalog, open→execute→close with tab context, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  garbage input → `['type','content']`, unknown command → error, #101 forms
+  sim+runner parity; `OBSERVE SESSION COMPLETE`. No app changes → README table
+  (35 rows), BATCH-QUEUE (35 ticked, `task_board` pending) and proposal statuses
+  unchanged. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, net `answer_draft` build): idempotent check found a
   new commit on `build/net` only — `9b0dda7` "dept/net: add answer_draft app"
   (14:45:33 UTC); none on `build/fs`, `build/mem`, `build/dev`, `build/media`
