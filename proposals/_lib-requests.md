@@ -50,6 +50,27 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, dev queue-sync): new commit existed only on
+  `build/dev` (`f614a6f`, "dept/dev: sync queue - merge main fast-forward,
+  git/python_sandbox done (skip)") — none on `build/fs`, `build/net`,
+  `build/mem`, `build/media` or `build/fix`. Latest check verdict PASS:
+  dev-check #5463 (SUCCESS). Merged `build/dev` cleanly — ort 3-way merge,
+  gate merge commit `22d1fb7`, no conflict, no branch aborted. The commit only
+  appended a sync-log line to `queues/dev.md`; **no new app dirs** (app set
+  unchanged at 27). Post-merge `sim_observe.py`: exit 0, catalog=27 apps;
+  session start/catalog, open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch/edit_file/memory_search (matches=6)/cron_job (fired=1)/git/
+  python_sandbox/text_diff/code_grep/reminder (fired=1)/notify (delivered=1,
+  webhook_seen=1)/stage_digest/source_notebook observations, and garbage/
+  unknown-command feedback all clean. README table regenerated from all 27
+  live manifests — byte-identical, no change; BATCH-QUEUE checkboxes unchanged
+  (no new apps to tick). All 9 proposal SPECs already marked accepted by gate;
+  no new acceptance this cycle (code_outline/data_join/evidence_matrix remain
+  accepted, pending build). `fix-check` latest verdict FAIL (#5422) but
+  `build/fix` had no new commits → no action. In-flight ideate queue-ranking
+  edits (queues/dev.md/media.md/net.md) preserved via stash around the merge
+  and left uncommitted per the gate/ideate single-writer split.
 - Gate cycle (2026-11-17, mem queue-sync): new commit existed only on
   `build/mem` (`f0c1001`, "dept/mem: sync queue - merge main fast-forward, all
   4 apps verified, no pending apps") — none on `build/fs`, `build/net`,
