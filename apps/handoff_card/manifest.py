@@ -1,0 +1,123 @@
+MANIFEST = {
+    "app_id": "handoff_card",
+    "name": "Handoff Card",
+    "description": (
+        "Per-agent tab-state variable store for composing apps: capture named "
+        "cards from explicit values or open-tab result fields, list/get them, "
+        "and bind a card into ready-to-paste params for a target app."
+        "No filesystem/network I/O."
+    ),
+    "version": "1.0.0",
+    "author": "media",
+    "icon": "🔗",
+    "parameters": [
+        {
+            "name": "op",
+            "type": "string",
+            "description": "capture|list|get|bind|remove|clear (default list).",
+            "required": False,
+            "default": "list",
+            "enum": ["capture", "list", "get", "bind", "remove", "clear"],
+        },
+        {
+            "name": "name",
+            "type": "string",
+            "description": "Card name for capture/get/bind/remove.",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "value",
+            "type": "object",
+            "description": "Explicit {field: value} to capture (offline/human path; wins over live tabs).",
+            "required": False,
+            "default": {},
+        },
+        {
+            "name": "agent_id",
+            "type": "string",
+            "description": "Agent whose open tabs are read for capture (live path; runner-injected).",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "tab_label",
+            "type": "string",
+            "description": "Open tab label/app_id to capture from (live path).",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "keys",
+            "type": "string",
+            "description": "Comma-separated allowlisted result fields to capture from a tab.",
+            "required": False,
+            "default": "success,status,error,path,url,match_count,tab_id",
+        },
+        {
+            "name": "app_id",
+            "type": "string",
+            "description": "Target app id for op=bind.",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "param_map",
+            "type": "object",
+            "description": "For bind: {targetParam: cardField} mapping.",
+            "required": False,
+            "default": {},
+        },
+        {
+            "name": "cards_state",
+            "type": "object",
+            "description": "Full {name: fields} state; round-trip from a prior execute result (tabs are authoritative).",
+            "required": False,
+            "default": {},
+        },
+        {
+            "name": "seedCards",
+            "type": "object",
+            "description": "Optional {name: fields} used to seed state when none is held.",
+            "required": False,
+            "default": {},
+        },
+        {
+            "name": "max_cards",
+            "type": "integer",
+            "description": "Card cap (hard cap 20).",
+            "required": False,
+            "default": 10,
+        },
+        {
+            "name": "max_chars",
+            "type": "integer",
+            "description": "Per field-value char cap (hard cap 1000).",
+            "required": False,
+            "default": 300,
+        },
+        {
+            "name": "timeout_seconds",
+            "type": "integer",
+            "description": "Soft wall-clock budget for the operation (hard cap 30).",
+            "required": False,
+            "default": 5,
+        },
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when the op was applied.", "required": True},
+        {"name": "op", "type": "string", "description": "Operation applied.", "required": False},
+        {"name": "cards", "type": "list", "description": "Capped [{name, fields}] rows.", "required": False},
+        {"name": "card_count", "type": "integer", "description": "Number of cards.", "required": False},
+        {"name": "card", "type": "object", "description": "Selected card for op=get.", "required": False},
+        {"name": "binding", "type": "string", "description": "Capped JSON {param: value} ready to paste as the target app's execute params (op=bind).", "required": False},
+        {"name": "error", "type": "string", "description": "Error on invalid op, missing name/source or unknown card/field.", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "Whether cards, fields or chars were capped.", "required": False},
+        {"name": "agent_id", "type": "string", "description": "Agent that ran the op (runner-injected).", "required": False},
+        {"name": "cards_state", "type": "object", "description": "Full {name: fields} state; pass it back as `cards_state` for the offline path.", "required": False},
+    ],
+    "config_schema": [
+        {"name": "max_cards", "type": "integer", "label": "Max Cards", "description": "Maximum cards kept (1-20).", "required": False, "default": 10},
+        {"name": "max_chars", "type": "integer", "label": "Max Field Chars", "description": "Per field-value char cap (max 1000).", "required": False, "default": 300},
+    ],
+}
