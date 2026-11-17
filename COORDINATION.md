@@ -14,6 +14,7 @@ Discovery (`AppRegistry.scan_apps_directory` + `AppTabManager.scan_app_handlers`
 | dev | `~/Cognithor-wt/dev` / `build/dev` | `git`, `python_sandbox`, `terminal` |
 | media | `~/Cognithor-wt/media` / `build/media` | `pdf_reader`, `csv_table`, `image_describe`, `workflow` |
 | fix | `~/Cognithor-wt/fix` / `build/fix` | issue fixes (code outside dept-owned app dirs + issue status flips) |
+| check | per-dept worktree (read-only, commit nothing) | verify `build/<dept>` before merge: manifest parses, handler contract, sim smoke, owned-paths only; verdict per app/issue |
 | ideate | `~/Cognithor` (main) | `apps/IDEAS.md`, `proposals/`, `queues/*.md` ranking only |
 | gate | `~/Cognithor` (main) | merges `build/*` → main, `README.md`, `BATCH-QUEUE.md`, `apps/_lib/` (SOLE editor) |
 | audit | `~/Cognithor` (main) | new files in `issues/` ONLY (never edit existing status) |
@@ -23,6 +24,7 @@ Discovery (`AppRegistry.scan_apps_directory` + `AppTabManager.scan_app_handlers`
 2. Missing shared helper? Do NOT edit `apps/_lib/` — write `proposals/_lib-requests.md` (gate owns `_lib/`).
 3. Testing = observe, don't assert (agent.md binding). One smoke per app. Simulator is the contract; simulator/runner drift = P0, stop and file via gate.
 4. Fix loop: oldest open P0 first, then P1. Never touch dept-owned app dirs. Flip Status + fill Builder notes in the issue file you fixed.
-5. Gate: idempotent. If no new `build/*` commits since last gate, report NO-OP exit 0. Else merge, run `tests/sim_observe.py`, READ full output, regenerate README table, update `BATCH-QUEUE.md`, mark accepted proposals. Only gate merges to main.
-6. Chains: builders `--trigger cognithor-gate`; `cognithor-audit-v2 --trigger cognithor-fix`; `cognithor-fix --trigger cognithor-gate`; `cognithor-ideate --trigger` all 5 builders (fan-out). Timer crons are fallback.
-7. Commit messages: `dept/<dept>: add <app_id> app` / `fix: <issue> ...` / `gate: merge ...`.
+5. Gate: idempotent. If no new `build/*` commits since last gate, report NO-OP exit 0. Else merge ONLY branches whose latest `<dept>-check` verdict is PASS (see 7), run `tests/sim_observe.py`, READ full output, regenerate README table, update `BATCH-QUEUE.md`, mark accepted proposals. Only gate merges to main.
+6. Chains: builders `--trigger` their `<dept>-check`; checks `--trigger cognithor-gate` (SUCCESS only — failed checks don't wake gate); `cognithor-audit-v2 --trigger cognithor-fix`; `cognithor-fix --trigger cognithor-fix-check`; `cognithor-ideate --trigger` all 5 builders (fan-out). Timer crons are fallback.
+7. Gate merges ONLY branches whose latest `<dept>-check` run verdict is PASS — inspect via `python3 ~/opencode-scheduler/scheduler.py state cognithor-<dept>-check` before merging; skip un-checked/FAIL branches and report them. Gate still re-runs `sim_observe.py` after merge as final proof.
+8. Commit messages: `dept/<dept>: add <app_id> app` / `fix: <issue> ...` / `gate: merge ...`. Check jobs are read-only: commit nothing.
