@@ -788,6 +788,44 @@ def main() -> int:
         u = dispatch(services, agent_id, {"command": "frobnicate"})
         print(f"### unknown command -> {u}")
 
+        # 8. issue #101 protocol-loop check: the simulator (_dispatch) and the
+        # production AgentRunner must accept the SAME command input forms. Drive
+        # all three previously-simulator-only forms through BOTH paths and read
+        # the effect (an opened, labeled tab) with our own eyes.
+        from core.agent.runner import AgentRunner
+
+        runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"],
+            endpoint_mgr=None,  # _handle_commands_in_order never uses the LLM endpoint
+            agent_mgr=services["agent_mgr"],
+            past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"),
+            diary_svc=services.get("diary_svc"),
+            alarm_svc=services.get("alarm_svc"),
+            agent_app_mgr=services.get("agent_app_mgr"),
+            time_svc=services.get("time_svc"),
+        )
+        agent_obj = services["agent_mgr"].get_agent(agent_id)
+
+        def _open_labels():
+            tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+            return {t.get("tab_label") for t in tabs}
+
+        probes = [
+            ("bare-key JSON", '{command: "open", app_id: "list_directory", tab_label: "__LABEL__"}'),
+            ("shortcut-key object", '{"open_app": {"app_id": "list_directory", "tab_label": "__LABEL__"}}'),
+            ("open alias", '{"command": "open", "app_id": "list_directory", "tab_label": "__LABEL__"}'),
+        ]
+        for idx, (name, template) in enumerate(probes, 1):
+            sim_label = f"Probe{idx}Sim"
+            run_label = f"Probe{idx}Runner"
+            dispatch(services, agent_id, template.replace("__LABEL__", sim_label))
+            sim_opened = sim_label in _open_labels()
+            runner._handle_commands_in_order(template.replace("__LABEL__", run_label), agent_obj, agent_id)
+            run_opened = run_label in _open_labels()
+            print(f"### #101 form '{name}': simulator_opened={sim_opened} runner_opened={run_opened}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:

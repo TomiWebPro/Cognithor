@@ -9,7 +9,6 @@ Usage: python main.py -s
 from __future__ import annotations
 
 import json
-import re
 import shlex
 import sys
 from pathlib import Path
@@ -19,6 +18,12 @@ from rich.panel import Panel
 from rich.text import Text
 from rich import box as rich_box
 from cli_service.display import console, print_banner, print_error, print_warning, print_hint
+
+from core.agent.command_input import (
+    normalize_command,
+    fix_json_keys as _fix_json_keys,
+    normalize_item as _normalize,
+)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "cognithor.db"
@@ -250,46 +255,9 @@ def _handle_input(
     }
 
 
-_SHORTCUTS = {
-    "open_app": ("open", "app_id"),
-    "close_tab": ("close", "tab_id"),
-    "list_apps": ("apps", None),
-    "list_tabs": ("tabs", None),
-    "context": ("context", None),
-    "create_note": ("create_note", None),
-    "edit_note": ("edit_note", None),
-    "reset_note_lifetime": ("reset_note_lifetime", None),
-    "delete_note": ("delete_note", None),
-    "write_diary": ("write_diary", None),
-    "list_diary": ("list_diary", None),
-    "set_alarm": ("set_alarm", None),
-    "acknowledge_alarm": ("acknowledge_alarm", None),
-    "wait": ("wait", None),
-    "wait_until": ("wait_until", None),
-    "help": ("help", None),
-    "quit": ("quit", None),
-    "exit": ("quit", None),
-}
-
-
-def _normalize(item: dict) -> dict:
-    for key, (cmd, prop) in _SHORTCUTS.items():
-        if key in item:
-            normalized = {"command": cmd}
-            val = item[key]
-            if isinstance(val, dict):
-                normalized.update(val)
-            if prop and val and not isinstance(val, dict):
-                normalized[prop] = val
-            for k, v in item.items():
-                if k != key:
-                    normalized[k] = v
-            return normalized
-    return item
-
-
-def _fix_json_keys(raw: str) -> str:
-    return re.sub(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:', r'\1"\2":', raw)
+# Bare-key quoting, shortcut-key objects and command aliases are shared with
+# the production AgentRunner via core.agent.command_input (issue #101). The
+# local aliases `_fix_json_keys` / `_normalize` above keep call sites unchanged.
 
 
 def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
@@ -432,8 +400,7 @@ def _dispatch(
 
         item = _normalize(item)
         command = item.get("command", "").lower().lstrip("/")
-        command_aliases = {"open_app": "open", "close_tab": "close"}
-        command = command_aliases.get(command, command)
+        command = normalize_command(command)
 
         if past_actions_svc and not embedded_mode:
             past_actions_svc.record_action(

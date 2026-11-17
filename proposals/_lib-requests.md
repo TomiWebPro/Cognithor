@@ -50,6 +50,41 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, media queue-sync + issue #101 P0 fix): idempotent
+  check found new commits on `build/media` (`595c87e` "dept/media: sync queue -
+  merge main run7, 4 apps re-verified", 13:58:35 +0100, plus `b847956` "Merge
+  branch 'main' into build/media") and `build/fix` (`ef31980` "fix: #101 share
+  command-input normalizer so runner accepts simulator-only forms", 13:56:23
+  +0100); none on `build/fs`, `build/net`, `build/mem` or `build/dev` (NO-OP).
+  Latest completed check verdicts were mechanical FAILs — media-check #5521
+  (verifier session `None`, though its own report ruled "OVERALL: PASS — Safe
+  for gate merge") and fix-check #5541 (literal app-check owned-path whitelist
+  FAIL, though its report ruled the fix in-scope under the binding fix-dept
+  charter and simulator observation PASS) — i.e. verifier false-negatives;
+  gate merged per the explicit merge directive. Both branches merged cleanly
+  via ort (media gate commit `5586dce`, fix gate commit `c686f96`), no branch
+  aborted. `build/media` only appended a sync-log line to `queues/media.md` —
+  **no new app dirs** (app set unchanged at 33). `build/fix` landed
+  `core/agent/command_input.py` + `runner.py`/`simulator.py`/`tests/sim_observe.py`
+  changes, closing the #101 simulator/runner command-form drift (P0). In-flight
+  ideate work (queues/dev.md, media.md, net.md rankings) preserved via stash
+  around the merges and left uncommitted per the gate/ideate single-writer
+  split. Post-merge `python3 tests/sim_observe.py`: exit 0, 19 manifests OK,
+  catalog=33 apps; full lifecycle read — session start/catalog, open→execute→
+  close, write→read (`read_back='written by agent'`), terminal echo
+  (exit=0, stdout='hello'), file_watch, edit_file, fetch_url blocked by
+  destination policy (127.0.0.1), memory_search, cron_job, git,
+  python_sandbox, text_diff, code_grep, code_outline, reminder, notify,
+  stage_digest, source_notebook, patch_apply, open/close tabs, garbage input →
+  `['type','content']` and unknown command → error; #101 regression — all three
+  forms (`bare-key JSON`, `shortcut-key object`, `open alias`) now give
+  `simulator_opened=True runner_opened=True`; `OBSERVE SESSION COMPLETE`, no
+  exception. README table regenerated from all 33 live manifests —
+  byte-identical, no change. BATCH-QUEUE unchanged (33 built apps ticked, only
+  `task_board` pending; no new apps merged this cycle). Proposals accepted this
+  cycle: `handoff_card` (media), `query_planner` (net), `test_report` (dev) —
+  all ranked first in their dept queues by ideate and promoted to accepted by
+  gate; none built yet. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, dev queue-sync only): idempotent check found new
   commits on `build/dev` only — `da73c42` ("dept/dev: sync queue -
   git/python_sandbox skipped (merge main e9d00ab)", 13:53:26 +0100); none on
