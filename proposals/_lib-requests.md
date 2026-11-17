@@ -50,6 +50,25 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, mem queue-sync): new commit existed only on
+  `build/mem` (`f0c1001`, "dept/mem: sync queue - merge main fast-forward, all
+  4 apps verified, no pending apps") — none on `build/fs`, `build/net`,
+  `build/dev`, `build/media` or `build/fix`. Latest check verdict PASS:
+  mem-check #5454 (SUCCESS, check_passed=1). Merged `build/mem` cleanly — ort
+  3-way merge (gate merge commit `863a2b2`), no conflict, no branch aborted.
+  The commit only appended a sync-log line to `queues/mem.md`; **no new app
+  dirs** (app set unchanged at 27). Post-merge `sim_observe.py`: exit 0,
+  catalog=27 apps; session start/catalog, open→execute→close, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch/edit_file/memory_search (matches=6)/cron_job (fired=1)/git/
+  python_sandbox/text_diff/code_grep/reminder (fired=1)/notify (delivered=1,
+  webhook_seen=1)/stage_digest/source_notebook observations, and garbage/
+  unknown-command feedback all clean. README table regenerated from all 27
+  live manifests — byte-identical, no change; BATCH-QUEUE checkboxes unchanged
+  (no new apps to tick). Proposals `code_outline` (dev), `data_join` (media) and
+  `evidence_matrix` (net) — ranked first in their dept queues by ideate — were
+  marked accepted by gate (pending build). In-flight ideate queue-ranking edits
+  left uncommitted per the gate/ideate single-writer split.
 - Gate cycle (2026-11-17, net queue-sync run 4): new commit existed only on
   `build/net` (sync run 4, `8172d79`) — none on `build/fs`, `build/mem`,
   `build/dev`, `build/media` or `build/fix`. Latest check verdict PASS:
