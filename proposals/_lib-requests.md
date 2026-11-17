@@ -50,6 +50,30 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, `build/fs` queue-sync run20 only): idempotent check
+  found a new commit on `build/fs` only — `f467ae7` "dept/fs: sync queue - merge
+  main fast-forward (run 20), no pending builds" (`queues/fs.md` only, no app
+  builds); `build/net`, `build/mem`, `build/dev`, `build/media`, `build/fix`:
+  NO-OP. Rule 7 verdict: latest completed `fs-check` PASS (run #5696
+  SUCCESS/exit=0/check_passed=1); a redundant scheduled re-check #5697 was still
+  RUNNING at merge time. Merged via ort as gate merge commit (no conflict, no app
+  dirs touched); no branch aborted. Re-ran `python3 tests/sim_observe.py`
+  post-merge: exit 0, 19 manifests OK, catalog=36 apps; full lifecycle read —
+  session start/catalog, open→execute→close with tab context, write→read
+  (`read_back='written by agent'`), terminal echo (exit=0, stdout='hello'),
+  file_watch diff (added `c_new.txt`, modified `a.txt`), edit_file (2
+  replacements, 'one TWO TWO three'), fetch_url blocked by destination policy
+  (127.0.0.1), memory_search (matches=6, tiers notes/diary/past_actions),
+  cron_job (fired=1, next_in=1), git (status/log/commit success), python_sandbox
+  (stdout='45'; `import os` blocked), text_diff (+1/-1, unchanged, /etc denial,
+  truncation 503), code_grep, code_outline, reminder (fired=1), notify
+  (delivered=1), stage_digest, source_notebook, patch_apply (dry-run/no-confirm
+  gate/confirm written/stale hunk/outside-path denial), open/close-tab,
+  garbage input → `['type','content']`, unknown command → error, #101 forms
+  sim+runner parity; `OBSERVE SESSION COMPLETE`. No app changes → README app
+  table verified against all 36 live manifests (no diff), BATCH-QUEUE unchanged
+  (36 ticked, `task_board` pending), all 12 proposal SPECs already
+  `accepted by gate` — no new acceptance. No `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, mid-run `build/mem` queue-sync): a concurrent
   `build/mem` commit landed during the net cycle — `d8adca6` "dept/mem: sync
   queue - merge main fast-forward (19 behind, 4 apps verified, skip done)"
