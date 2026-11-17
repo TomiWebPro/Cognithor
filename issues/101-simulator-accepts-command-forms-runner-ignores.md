@@ -1,6 +1,6 @@
 # [P0] Simulator accepts three command input forms that AgentRunner silently ignores (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -27,3 +27,10 @@ Observed through both paths: each form produces a real result in the simulator b
 Extract one shared input-normalizer (bare-key quoting + shortcut-key objects + command aliases) used by both `_dispatch` and `_handle_commands_in_order`, or minimally port the three normalizations into the runner immediately before its `json.loads`. Coordinate with #067 (shared block parser) and #091 (affordance rendering) so the shared fix does not conflict. Verify by running all three probe inputs through both paths and confirming identical executed results.
 
 ## Builder notes
+- Fix dept run (build/fix), synced with `git merge main` first (clean fast-forward, no conflicts). Did NOT work the three older open P0s: #088 (net-owned `apps/fetch_url/handler.py`), #095 (fs-owned `apps/sqlite_query/handler.py`) and #099 (dev-owned `apps/python_sandbox/handler.py`) — their suggested fixes live entirely in dept-owned app dirs, forbidden by the hard single-writer rule (COORDINATION.md hard rules 4/23, VISION extension-only). #101 is the oldest open P0 whose fix is outside any dept-owned app dir; core change is unavoidable because the drift is in `sim_agent_service/simulator.py` + `core/agent/runner.py`.
+- Extracted the simulator's three input-normalization layers into a single shared module `core/agent/command_input.py` so the accepted-input set cannot drift again (issue's primary suggestion): `fix_json_keys` (bare-key `{command: "wait"}` quoting), `normalize_item` (shortcut-key objects like `{"open_app": {...}}` -> `{"command": "open", ...}`), and `normalize_command` (`open_app`->`open`, `close_tab`->`close` aliases).
+- `sim_agent_service/simulator.py` now imports these (local `_SHORTCUTS`/`_normalize`/`_fix_json_keys` copies and the inline `command_aliases` map removed; dropped the now-unused `re` import). Behavior is byte-for-byte identical — call sites `_fix_json_keys`/`_normalize` kept as import aliases.
+- `core/agent/runner.py` `_handle_commands_in_order` now applies `normalize_item` + `normalize_command` right after `_parse_json_block`, and `_parse_json_block` applies `fix_json_keys` before `json.loads`. Added `open`/`close` to the recognized set and routed them to `_do_open_app`/`_do_close_tab`. Bare-key JSON, shortcut-key objects and the `open`/`close` aliases are now executed in production exactly as in the simulator (agent.md rule 3).
+- Added an issue-#101 protocol-loop step to `tests/sim_observe.py` that builds an `AgentRunner` from the same services and drives all three previously-simulator-only forms through BOTH `_dispatch` and `_handle_commands_in_order`, reading the effect (an opened labeled tab) on each path.
+- Verified: `python3 tests/sim_observe.py` exit 0, full session healthy, `OBSERVE SESSION COMPLETE`. Observed `### #101 form 'bare-key JSON': simulator_opened=True runner_opened=True`, `### #101 form 'shortcut-key object': simulator_opened=True runner_opened=True`, `### #101 form 'open alias': simulator_opened=True runner_opened=True`. `pytest -q`: 2 passed, 1 pre-existing failure in `test_apps_file_search.py` (stale `alpha.py` interface-wording assertion) reproduced identically on a clean HEAD worktree — unrelated to this fix.
+- Commit: `fix: #101 share command-input normalizer so runner accepts simulator-only forms`.

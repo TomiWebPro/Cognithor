@@ -1,0 +1,77 @@
+"""Shared command-input normalization (simulator <-> AgentRunner contract).
+
+agent.md (Testing rules) makes the simulator the contract: ``_dispatch`` and
+production ``AgentRunner`` must accept exactly the same command input forms.
+Historically these three normalizations lived only in the simulator, so a
+human could drive commands there that the runner silently ignored (issue #101).
+
+This module is the single source of truth for those normalizations:
+
+1. bare-key JSON quoting: ``{command: "wait", duration: 5}`` ->
+   ``{"command": "wait", "duration": 5}``
+2. shortcut-key objects: ``{"open_app": {"app_id": "x"}}`` ->
+   ``{"command": "open", "app_id": "x"}``
+3. command aliases: ``open_app`` -> ``open``, ``close_tab`` -> ``close``
+
+Both ``sim_agent_service.simulator._dispatch`` and
+``core.agent.runner.AgentRunner._handle_commands_in_order`` import these so the
+accepted input set cannot drift again.
+"""
+from __future__ import annotations
+
+import re
+
+# Top-level shortcut key -> (canonical command, value property). Kept identical
+# to the simulator's original _SHORTCUTS table.
+SHORTCUTS = {
+    "open_app": ("open", "app_id"),
+    "close_tab": ("close", "tab_id"),
+    "list_apps": ("apps", None),
+    "list_tabs": ("tabs", None),
+    "context": ("context", None),
+    "create_note": ("create_note", None),
+    "edit_note": ("edit_note", None),
+    "reset_note_lifetime": ("reset_note_lifetime", None),
+    "delete_note": ("delete_note", None),
+    "write_diary": ("write_diary", None),
+    "list_diary": ("list_diary", None),
+    "set_alarm": ("set_alarm", None),
+    "acknowledge_alarm": ("acknowledge_alarm", None),
+    "wait": ("wait", None),
+    "wait_until": ("wait_until", None),
+    "help": ("help", None),
+    "quit": ("quit", None),
+    "exit": ("quit", None),
+}
+
+# ``command`` field aliases (mirrors the simulator's command_aliases map).
+COMMAND_ALIASES = {"open_app": "open", "close_tab": "close"}
+
+_BARE_KEY_RE = re.compile(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:')
+
+
+def fix_json_keys(raw: str) -> str:
+    """Quote bare JSON object keys so ``json.loads`` accepts model shorthand."""
+    return _BARE_KEY_RE.sub(r'\1"\2":', raw)
+
+
+def normalize_item(item: dict) -> dict:
+    """Rewrite a shortcut-key object into a canonical ``{"command": ...}`` dict."""
+    for key, (cmd, prop) in SHORTCUTS.items():
+        if key in item:
+            normalized = {"command": cmd}
+            val = item[key]
+            if isinstance(val, dict):
+                normalized.update(val)
+            if prop and val and not isinstance(val, dict):
+                normalized[prop] = val
+            for k, v in item.items():
+                if k != key:
+                    normalized[k] = v
+            return normalized
+    return item
+
+
+def normalize_command(command: str) -> str:
+    """Apply the shared ``command`` field aliases."""
+    return COMMAND_ALIASES.get(command, command)
