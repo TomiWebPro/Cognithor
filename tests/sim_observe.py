@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "source_notebook", "memory_search", "cron_job", "git", "python_sandbox", "text_diff", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -526,6 +526,41 @@ def main() -> int:
             if r.get("command") == "execute")
         print(f"### stage_digest caps: success={sd_tiny.get('success')} "
               f"tabs={sd_tiny.get('tab_count')} truncated={sd_tiny.get('truncated')}")
+
+        # 5k. source_notebook: per-agent evidence ledger held in tab state (offline)
+        sn_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "source_notebook", "tab_label": "Research",
+             "params": {}})
+            if r.get("command") == "open")
+
+        def _sn(action):
+            act = dict(action)
+            act["tab_label"] = "Research"
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "source_notebook", "action": act})
+                if r.get("command") == "execute")
+
+        sn_add = _sn({"op": "add", "url": "https://Example.org/a/", "title": "Article A",
+                      "claim": "X is true", "quote": "X because Y", "tags": "research"})
+        sn_dup = _sn({"op": "add", "url": "https://example.org/a", "tags": "dup"})
+        _sn({"op": "add", "url": "https://example.org/b", "title": "B", "claim": "B false"})
+        sn_visit = _sn({"op": "visit", "index": 1})
+        sn_bad = _sn({"op": "remove", "index": 99})
+        sn_draft = _sn({"op": "draft", "draft_title": "Findings"})
+        print(f"### source_notebook: open={sn_open['status']} add={sn_add.get('success')} "
+              f"duplicate={sn_dup.get('duplicate')} total={sn_dup.get('total')} "
+              f"visited={sn_visit.get('visited_count')} next={sn_visit.get('next_unvisited')} "
+              f"bad_index_ok={not sn_bad.get('success')} draft={sn_draft.get('success')}")
+        sn_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("source_notebook tab in context", "\n".join(
+            line for line in sn_ctx.splitlines()
+            if "[source_notebook]" in line or "Sources:" in line or "Next:" in line
+            or "Draft:" in line or "Claim:" in line or "Quote:" in line
+        ) or "(no source_notebook lines found)", 20)
+        _sn({"op": "clear"})
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
