@@ -50,6 +50,33 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, mem queue-sync — follow-up to net run 5): new commit
+  existed only on `build/mem` (`3046882`, "dept/mem: sync queue - merge main
+  fast-forward ... all 4 apps verified"), none on `build/fs`, `build/net`,
+  `build/dev`, `build/media` or `build/fix`. This is the branch the prior cycle
+  skipped because its then-latest `mem-check` (#5454, 12:19) predated the commit;
+  the freshly-triggered `mem-check` #5483 (SUCCESS, check_passed=1, started
+  12:50:15+0100) now runs AFTER the 12:48:21 commit, so rule 7 is satisfied.
+  Merged `build/mem` cleanly — ort 3-way merge, gate merge commit `262e611`,
+  no conflict, no branch aborted. The commit only appended a sync-log line to
+  `queues/mem.md`; **no new app dirs** (app set unchanged at 27). Post-merge
+  `sim_observe.py`: exit 0, catalog=27 apps; session start/catalog,
+  open→execute→close, write→read (`read_back='written by agent'`), terminal echo
+  (exit=0, stdout='hello'), file_watch/edit_file/memory_search (matches=6 tiers
+  notes,diary,past_actions)/cron_job (fired=1, next_in=1, wait_hint=1)/
+  git/python_sandbox/text_diff/code_grep/reminder (fired=1, due tab visible)/
+  notify (delivered=1, failed=0, webhook_seen=1)/stage_digest (explicit 4 tabs,
+  missing=['terminal'], live tabs=6, no-source error, caps tabs=2 truncated)/
+  source_notebook observations, and garbage/unknown-command feedback all clean.
+  README table regenerated from all 27 live manifests — byte-identical, no
+  change; BATCH-QUEUE checkboxes unchanged (no new apps to tick). All 9 proposal
+  SPECs already marked accepted by gate; no new acceptance this cycle
+  (code_outline/data_join/evidence_matrix remain accepted/pending build,
+  task_board accepted/queued). `fix-check` latest verdict FAIL (#5422) but
+  `build/fix` had no new commits → no action. In-flight ideate queue-ranking
+  edits (queues/dev.md/media.md/net.md) + audit issues 099-106 preserved via
+  stash around the merge and left uncommitted per the gate/ideate/audit
+  single-writer split.
 - Gate cycle (2026-11-17, net queue-sync run 5): new commit existed only on
   `build/net` (`c5829fc`, "dept/net: sync queue - merge main (8172d79..25e11ac),
   all apps done, re-verified") — none on `build/fs`, `build/mem`, `build/dev`,
