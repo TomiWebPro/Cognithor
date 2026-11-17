@@ -115,6 +115,25 @@ def main() -> int:
         print(f"### execute -> success={executed['success']} "
               f"entries={[e['name'] for e in executed['entries']]}")
 
+        # 3b. labeled-tab open -> execute -> read regression (issue #097).
+        # App results that embed a self-referential _update_tabs payload used to
+        # abort the turn in json.dumps; observe that the tab now updates cleanly.
+        ld_label_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "list_directory", "tab_label": "Labeled",
+             "params": {"path": str(work)}})
+            if r.get("command") == "open")
+        ld_label_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "list_directory", "tab_label": "Labeled",
+             "action": {"path": str(work)}})
+            if r.get("command") == "execute")
+        ld_label_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                            if r.get("type") == "context")
+        print(f"### list_directory labeled-tab execute: open={ld_label_open['status']} "
+              f"success={ld_label_exec.get('success')} entries={len(ld_label_exec.get('entries', []))} "
+              f"tab_in_context={'Labeled' in ld_label_ctx and 'list_directory' in ld_label_ctx}")
+
         # 4. write -> read roundtrip
         target = work / "out.txt"
         w = next(r["data"] for r in dispatch(

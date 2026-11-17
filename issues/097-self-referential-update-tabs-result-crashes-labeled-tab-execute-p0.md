@@ -1,6 +1,6 @@
 # [P0] Self-referential `_update_tabs` result crashes execute on labeled tabs (4 FS apps)
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -56,4 +56,8 @@ Keep the full `result` as the execute return value (for past-action compaction) 
 Observe via the simulator with a labeled tab: `open` an app with `tab_label`, then `execute` with the same `tab_label`, and read the full context — it must show the updated tab and a normal success result, with no exception. Optionally add the labeled-tab open→execute→read case to `tests/sim_observe.py` so this regression is caught by the standard smoke.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Fix dept run (build/fix). The four root-cause handlers are fs-dept-owned dirs (`apps/list_directory`, `file_watch`, `write_to_file`, `edit_file`) which this run is forbidden to touch, so the preferred app-shaped copy-first change could not be applied here. The issue's own core-path analysis identifies the shared failure site: both harnesses funnel `_update_tabs` params through `AppTabManager.process_tab_operations` → `update_tab_params` → `json.dumps` (`core/app/app_manager.py`), which raises `ValueError: Circular reference detected`. Fixed there instead — core change unavoidable under the dept ownership constraint, and it hardens ALL current/future apps at the single choke point shared by simulator and production runner (agent.md rule 3).
+- Added `_json_persist_safe()` in `core/app/app_manager.py`: returns a JSON-serializable, cycle-free deep copy of app-supplied tab params, replacing references back to an ancestor with a `"<circular reference>"` marker and coercing other non-serializable scalars to strings. Applied at both tab-param persistence sites: `open_app()` and `update_tab_params()`. Working apps (already storing a cycle-free copy) are unaffected; the four affected apps now persist a safe result instead of crashing the turn. Full `result` is still returned from `execute()` unchanged, so past-action compaction (which already drops `_update_tabs`) is untouched.
+- Added a labeled-tab open→execute→read regression step to `tests/sim_observe.py` (step 3b) for `list_directory` so the standard human-simulation smoke now exercises the previously-missed path.
+- Verified: reproduction before fix crashed all four apps (`ValueError: Circular reference detected`); after fix all four open+execute without crashing. `python3 tests/sim_observe.py` exit 0; observed `### list_directory labeled-tab execute: open=opened success=True entries=5 tab_in_context=True`, normal write/read, file_watch, edit_file, fetch_url, etc., and `OBSERVE SESSION COMPLETE` with no exception.
+- Commit: `fix: #097 cycle-safe tab param persistence prevents labeled-tab execute crash`.
