@@ -1,6 +1,6 @@
 # Proposal: `html_to_text` (net)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/net and merged to main by gate (2026-11-17); live in `apps/html_to_text/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop is `web_search` → `fetch_url` → read → synthesize. Today

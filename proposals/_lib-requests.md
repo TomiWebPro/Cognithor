@@ -57,7 +57,9 @@ re-checked, timeouts and byte caps enforced.
   cycle: `memory_search` + `cron_job` stay extension-only until the helpers land.
 - App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): accepted.
   `text_diff` (dev) was built earlier this cycle and merged to main — marked built in its SPEC.
-  `html_to_text` (net) and `task_board` (mem) remain accepted/queued, not yet built.
+  `html_to_text` (net) was built by dept/net and merged to main by gate (2026-11-17) —
+  marked built in its SPEC; README table + BATCH-QUEUE refreshed.
+  `task_board` (mem) remains accepted/queued, not yet built.
 - mem queue apps `memory_search` + `cron_job`: built by dept/mem and merged to main by gate
   this cycle (queue items, not formal SPEC proposals — tracked in `queues/mem.md` and
   `BATCH-QUEUE.md`).

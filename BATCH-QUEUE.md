@@ -22,6 +22,6 @@
 - [x] csv_table
 - [x] image_describe
 - [x] workflow
-- [ ] html_to_text
+- [x] html_to_text
 - [x] text_diff
 - [ ] task_board
