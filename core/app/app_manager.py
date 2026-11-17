@@ -659,9 +659,20 @@ class AppTabManager:
 
         return new_interface
 
-    def refresh_interfaces(self, agent_id: str) -> None:
-        for rec in self.list_open_apps(agent_id):
-            self.refresh_interface(rec.id, agent_id=agent_id)
+    def refresh_interfaces(
+        self, agent_id: str, records: Optional[list[AgentOpenAppRecord]] = None
+    ) -> None:
+        """Refresh interfaces for ``records`` (or all of the agent's tabs).
+
+        A caller that already loaded the tab set can pass ``records`` to avoid a
+        second full ``list_open_apps`` scan; the passed records are updated in
+        place with their freshly rendered text (issue #026).
+        """
+        targets = records if records is not None else self.list_open_apps(agent_id)
+        for rec in targets:
+            iface = self.refresh_interface(rec.id, agent_id=agent_id)
+            if iface is not None:
+                rec.interface_text = iface
 
     def sync_notes_tabs(self, agent_id: str, notes_manager) -> None:
         notes = notes_manager.list_notes(agent_id)
@@ -695,7 +706,11 @@ class AppTabManager:
         """Progress state that advances once per agent interaction step.
 
         Note lifetimes are interaction-count based; ticking happens here (not in
-        context rendering) so read/observe calls do not mutate state.
+        context rendering) so read/observe calls do not mutate state. A single
+        sync before the tick adds tabs for newly created notes; the tick itself
+        closes expired note tabs, so the old second sync was redundant (issue
+        #026). Interfaces are regenerated once by the following
+        ``get_agent_context`` call, so no refresh is done here.
         """
         # Turn boundary: drop all cached interface renders so system tabs that
         # read live service state are regenerated for the new turn (issue #018).
@@ -704,7 +719,6 @@ class AppTabManager:
             return
         self.sync_notes_tabs(agent_id, notes_manager)
         self._increment_note_counts(agent_id, notes_manager)
-        self.sync_notes_tabs(agent_id, notes_manager)
 
     def get_agent_context(
         self,
@@ -721,8 +735,11 @@ class AppTabManager:
         self.ensure_persistent_tabs(agent_id, max_past_actions, show_context_window, agent_can_change_max_past_actions, show_notes, show_diary, show_time)
         if notes_manager is not None:
             self.sync_notes_tabs(agent_id, notes_manager)
-        self.refresh_interfaces(agent_id)
+        # Load the tab set once, regenerate interfaces on those same records and
+        # assemble context from them. Previously refresh_interfaces() and the
+        # final list_open_apps() each re-listed the whole set (issue #026).
         records = self.list_open_apps(agent_id)
+        self.refresh_interfaces(agent_id, records=records)
 
         if not records:
             return ""
@@ -826,7 +843,14 @@ class AppTabManager:
 
         return "\n".join(sections)
 
-    def _increment_note_counts(self, agent_id: str, notes_manager) -> None:
+    def _increment_note_counts(self, agent_id: str, notes_manager) -> bool:
+        """Tick note lifetimes once; return whether any note state changed.
+
+        Interface regeneration is deliberately NOT done here (issue #026): that
+        was a hidden full refresh pass on every turn with notes. ``advance_turn``
+        is a state-only boundary; the following ``get_agent_context`` regenerates
+        interfaces once for the whole tab set.
+        """
         changed = False
         for rec in self.list_open_apps(agent_id):
             if rec.app_id == "__note__":
@@ -843,8 +867,7 @@ class AppTabManager:
                             pass
                     else:
                         changed = True
-        if changed:
-            self.refresh_interfaces(agent_id)
+        return changed
 
     def set_tab_persistence(self, tab_id: str, persistent: bool, agent_id: Optional[str] = None) -> None:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
