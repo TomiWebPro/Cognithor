@@ -38,4 +38,5 @@
 - [x] source_rank
 - [x] test_report
 - [x] traceback_explain
+- [x] secret_scan
 - [ ] task_board
