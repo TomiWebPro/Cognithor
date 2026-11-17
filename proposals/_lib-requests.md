@@ -50,6 +50,41 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, dev + fix merges): new commits existed on TWO
+  branches — `build/dev` (`0567107`, "dept/dev: sync queue - merge main
+  fast-forward, git/python_sandbox done (skip)") and `build/fix` (`405f635`,
+  "fix: #018 per-turn interface render cache skips unchanged tab regeneration")
+  — none on `build/fs`, `build/net`, `build/mem` or `build/media`. Latest check
+  verdicts PASS: dev-check #5463 (SUCCESS, check_passed=1, started
+  12:26:06+0100) and fix-check #5487 (SUCCESS, check_passed=1, started
+  12:55:01+0100; supersedes earlier FAIL #5422). Both merged cleanly — ort 3-way
+  merges, gate merge commits `9ed155b` (dev) and `4aa55a5` (fix), no conflict,
+  no branch aborted; app dirs disjoint (dev: `queues/dev.md` sync-log line only;
+  fix: `core/app/app_manager.py` + `issues/018` status flip, no dept-owned app
+  dirs). `build/dev` added only a sync-log line (no new app dirs); `build/fix`
+  landed the #018 per-turn interface render cache (`_interface_cache` +
+  `_interface_render_key()`, cleared each `advance_turn()` and popped on every
+  tab mutation), app set unchanged at 27. Post-merge `python3
+  tests/sim_observe.py`: exit 0, 17 manifests OK, catalog=27 apps; session
+  start/catalog, open→execute→close, write→read (`read_back='written by agent'`),
+  terminal echo (exit=0, stdout='hello'), file_watch (added `c_new.txt`,
+  modified `a.txt`), edit_file (2 replacements), fetch_url (blocked by
+  destination policy), memory_search (matches=6, tiers
+  notes,diary,past_actions — new diary entry "shipped zebra release today"
+  visible), cron_job (fired=1), git (status/log/commit all success),
+  python_sandbox (stdout='45'; blocked `import os` -> sandbox error), text_diff,
+  code_grep, reminder (fired=1, Due tab visible), notify (delivered=1, failed=0,
+  webhook_seen=1), stage_digest (explicit 4 tabs + live tabs=6), source_notebook,
+  and garbage/unknown-command feedback all clean — dynamic tabs still update
+  under the new #018 cache. `OBSERVE SESSION COMPLETE`, no exception. README
+  table regenerated from all 27 live manifests — byte-identical, no change;
+  BATCH-QUEUE checkboxes unchanged (no new apps to tick). All 9 proposal SPECs
+  already marked accepted by gate; no new acceptance this cycle
+  (code_outline/data_join/evidence_matrix remain accepted/pending build,
+  task_board accepted/queued). In-flight ideate queue-ranking edits
+  (queues/dev.md/media.md/net.md) + audit issues 099-106 preserved via stash
+  around the merges and left uncommitted per the gate/ideate/audit
+  single-writer split.
 - Gate cycle (2026-11-17, mem queue-sync — follow-up to net run 5): new commit
   existed only on `build/mem` (`3046882`, "dept/mem: sync queue - merge main
   fast-forward ... all 4 apps verified"), none on `build/fs`, `build/net`,
