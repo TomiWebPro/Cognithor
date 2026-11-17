@@ -64,6 +64,6 @@
 - [x] field_extract
 - [ ] param_bridge
 - [x] test_scaffold
-- [ ] api_diff
+- [x] api_diff
 - [ ] plan_dryrun
 - [x] source_diversity
