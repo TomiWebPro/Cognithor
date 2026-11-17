@@ -60,4 +60,4 @@
 - [ ] context_audit
 - [ ] call_site_audit
 - [ ] run_checkpoint
-- [ ] relevance_score
+- [x] relevance_score
