@@ -1,5 +1,6 @@
 # Queue: dev (developer tools)
-Owned app_ids: git, text_diff, python_sandbox, terminal.
+Owned app_ids: git, text_diff, python_sandbox, terminal, code_grep.
+- [ ] code_grep — bounded literal/regex content search across working-dir files (path guard, file glob, capped files/matches/bytes; stdlib os.walk+re). Fills the coding loop's locate-by-content gap: file_search matches names only. (proposal: proposals/code_grep/SPEC.md); rank first — prerequisite for targeted reads/edits/diffs
 - [x] terminal (hardened: allowlist, no shell)
 - [x] git — status/diff/log/commit scoped to working_dir config (path-guard scoped, shell=False, confirm gate for commit, output capped)
 - [x] text_diff — unified diff of two texts / working-dir files (difflib + path_guard, input/output caps); edit-verify step for coding loops (proposal: proposals/text_diff/SPEC.md)

@@ -50,6 +50,16 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (later 2026-11-17): merged `build/fs` + `build/dev` queue-sync commits
+  and `build/fix` issue-#017 fix into main (all clean, no conflicts; `sim_observe.py`
+  exit 0). `build/mem` (notify + reminder apps) **NOT merged**: latest `mem-check`
+  verdict was FAILURE (#5385) and the branch conflicts with main in
+  `proposals/_lib-requests.md`, `queues/mem.md`, `tests/sim_observe.py` — reported
+  to the mem dept to rebase and re-check. `build/net` + `build/media`: NO-OP.
+- Proposals accepted this cycle: `code_grep` (dev), `source_notebook` (net),
+  `stage_digest` (media) — all ranked into their dept queues by ideate and promoted
+  to accepted by gate; none built yet. The `apps/_lib/tabs.py` preview request
+  (tied to `stage_digest`) was accepted and queued for gate implementation.
 - `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
 - dept/mem `_lib` helper requests (below): **accepted**, queued for gate implementation —
   `apps/_lib/memory.py` + `get_memory_tiers`, `apps/_lib/schedule.py` + `agent_now`/recurring
@@ -123,3 +133,34 @@ Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 Requested by: future `notify` app. Need a capped webhook/SMTP outbox helper so
 `notify` (and `reminder`) can deliver alarm/wait results out of the box without
 each app re-implementing HTTP/SMTP with timeouts and caps.
+
+## REQUEST: `apps/_lib/tabs.py` — supported read-only open-tab access (preview, not yet built)
+
+**Status:** accepted by gate (2026-11-17) — preview request tied to the
+`stage_digest` proposal (`proposals/stage_digest/SPEC.md`); queued for gate
+implementation ahead of `stage_digest`.
+
+Requested by: future `stage_digest` app (media).
+
+Need a supported, read-only way for an app handler to inspect the current
+agent's open tabs (app_id, tab_label, stored result/error, interface_text) so
+the collect/observe step of a composed `workflow` can be built without
+duck-typing core internals.
+
+Why: today the only route is
+`getattr(getattr(ctx, "_agent_app_mgr", None), "list_open_apps", None)` — the
+same brittle core-internal access `memory_search` uses to reach the DB handle.
+Any app that wants to summarize or hand off the state of other tabs must copy
+that duck-typing. A controlled helper makes this extension-only and stable.
+
+Preferred API:
+```python
+# apps/_lib/tabs.py
+def list_open_tabs(agent_id, max_tabs=30) -> list[dict]: ...
+# each row: {app_id, tab_label, result: dict|None, error: str|None,
+#            interface_text: str}  (result reduced to capped key fields)
+```
+plus a controlled `AppHandlerContext.list_open_tabs(agent_id, ...)` method
+(core change owned by gate). `stage_digest` falls back to duck-typing and to an
+explicit `tabs` param until this lands; behaviour must stay identical when it
+migrates.
