@@ -34,6 +34,22 @@ def main() -> int:
     (work / "b.md").write_text("beta")
     (work / "sub").mkdir()
 
+    # local git repo for deterministic git-app observation (offline)
+    import subprocess as _subprocess
+
+    def _git(*args):
+        return _subprocess.run(
+            ["git", "-C", str(work)] + list(args),
+            capture_output=True, text=True,
+        )
+
+    _git("init", "-q")
+    _git("config", "user.email", "observer@example.invalid")
+    _git("config", "user.name", "Observer")
+    (work / "tracked.txt").write_text("v1\n")
+    _git("add", "tracked.txt")
+    _git("commit", "-q", "-m", "initial")
+
     # local HTTP server for deterministic fetch_url observation (offline)
     import http.server
     import threading
@@ -58,7 +74,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "memory_search", "cron_job", "git", "python_sandbox", "text_diff"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -221,6 +237,127 @@ def main() -> int:
         dispatch(services, agent_id, {"command": "execute", "app_id": "cron_job",
                                       "action": {"action": "cancel",
                                                  "job_id": cj_create.get("job", {}).get("id", "")}})
+        # 5e. git: working-dir-scoped status/log, then a confirmed commit
+        g_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "git", "tab_label": "Repo",
+             "params": {"working_dir": str(work)}})
+            if r.get("command") == "open")
+        g_status = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "git", "tab_label": "Repo",
+             "action": {"operation": "status", "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### git status: open={g_open['status']} success={g_status.get('success')} "
+              f"exit={g_status.get('exit_code')} stdout={g_status.get('stdout','').strip()!r}")
+        g_log = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "git",
+             "action": {"operation": "log", "working_dir": str(work), "limit": 3}})
+            if r.get("command") == "execute")
+        print(f"### git log: success={g_log.get('success')} lines={g_log.get('stdout_lines')} "
+              f"stdout={g_log.get('stdout','').strip()!r}")
+        (work / "agent_note.txt").write_text("written by agent\n")
+        g_commit = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "git", "tab_label": "Repo",
+             "action": {"operation": "commit", "working_dir": str(work),
+                        "paths": "agent_note.txt", "message": "add agent note", "confirm": True}})
+            if r.get("command") == "execute")
+        print(f"### git commit: success={g_commit.get('success')} exit={g_commit.get('exit_code')} "
+              f"stdout={g_commit.get('stdout','').strip()!r}")
+        g_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                     if r.get("type") == "context")
+        show("git tab in context", "\n".join(
+            line for line in g_ctx.splitlines()
+            if "[git]" in line or "Working dir" in line or "add agent note" in line.lower()
+            or "Repo" in line
+        ) or "(no git lines found)", 16)
+
+        # 5f. python_sandbox: restricted exec with confirm gate + output cap
+        ps_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "python_sandbox", "tab_label": "Calc",
+             "params": {"code": "print(sum(range(10)))"}})
+            if r.get("command") == "open")
+        ps_denied = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox",
+             "action": {"code": "print(1+1)"}})
+            if r.get("command") == "execute")
+        ps_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox", "tab_label": "Calc",
+             "action": {"code": "print(sum(range(10)))", "confirm": True}})
+            if r.get("command") == "execute")
+        ps_blocked = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox",
+             "action": {"code": "import os; print(os.getcwd())", "confirm": True}})
+            if r.get("command") == "execute")
+        print(f"### python_sandbox: open={ps_open['status']} no_confirm={ps_denied.get('success')} "
+              f"success={ps_exec.get('success')} stdout={ps_exec.get('stdout','').strip()!r} "
+              f"timeout={ps_exec.get('timeout_ms')}")
+        print(f"### python_sandbox blocked import: success={ps_blocked.get('success')} "
+              f"stdout={ps_blocked.get('stdout','').strip()!r}")
+        ps_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("python_sandbox tab in context", "\n".join(
+            line for line in ps_ctx.splitlines()
+            if "[python_sandbox]" in line or "sum(range" in line or "Exit code" in line
+            or "Calc" in line
+        ) or "(no python_sandbox lines found)", 16)
+
+        # 5g. text_diff: unified diff of two inline texts, unchanged case, file paths, path guard, truncation
+        td_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "text_diff", "tab_label": "Verify",
+             "params": {"a_label": "v1", "b_label": "v2"}})
+            if r.get("command") == "open")
+        td_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "text_diff", "tab_label": "Verify",
+             "action": {"a": "hello\nworld\n", "b": "hello\nthere\n", "a_label": "v1", "b_label": "v2"}})
+            if r.get("command") == "execute")
+        print(f"### text_diff inline: open={td_open['status']} success={td_exec.get('success')} "
+              f"changed={td_exec.get('changed')} +{td_exec.get('lines_added')}/-{td_exec.get('lines_removed')} "
+              f"hunks={td_exec.get('hunk_count')} diff={td_exec.get('diff','').strip()!r}")
+        td_same = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "text_diff",
+             "action": {"a": "same\n", "b": "same\n"}})
+            if r.get("command") == "execute")
+        print(f"### text_diff unchanged: success={td_same.get('success')} changed={td_same.get('changed')} "
+              f"+{td_same.get('lines_added')}/-{td_same.get('lines_removed')}")
+        (work / "old.txt").write_text("alpha\nbeta\n")
+        (work / "new.txt").write_text("alpha\nBETA\n")
+        td_files = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "text_diff",
+             "action": {"a_path": str(work / "old.txt"), "b_path": str(work / "new.txt")}})
+            if r.get("command") == "execute")
+        print(f"### text_diff files: success={td_files.get('success')} changed={td_files.get('changed')} "
+              f"+{td_files.get('lines_added')}/-{td_files.get('lines_removed')} diff={td_files.get('diff','').strip()!r}")
+        td_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "text_diff",
+             "action": {"a_path": "/etc/passwd", "b": "x"}})
+            if r.get("command") == "execute")
+        print(f"### text_diff outside path: success={td_outside.get('success')} error={td_outside.get('error')!r}")
+        td_big = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "text_diff",
+             "action": {"a": "", "b": "x\n" * 500, "max_lines": 8}})
+            if r.get("command") == "execute")
+        print(f"### text_diff truncation: success={td_big.get('success')} truncated={td_big.get('truncated')} "
+              f"diff_lines={td_big.get('diff_lines')}")
+        td_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("text_diff tab in context", "\n".join(
+            line for line in td_ctx.splitlines()
+            if "[text_diff]" in line or "-world" in line or "+there" in line
+            or "Verify" in line or "Changed:" in line
+        ) or "(no text_diff lines found)", 16)
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})

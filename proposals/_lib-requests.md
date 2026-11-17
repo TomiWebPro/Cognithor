@@ -6,7 +6,9 @@ multiple apps currently reimplement locally. Gate may promote these into
 
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 
-**Status:** proposed (dept/net)
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation of
+`apps/_lib/net.py`; the three net handlers migrate off their local copies once
+it lands (behaviour must stay identical).
 **Duplicated in:** `apps/fetch_url/handler.py`, `apps/feed_reader/handler.py`,
 `apps/http_api/handler.py`.
 
@@ -99,3 +101,10 @@ Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 Requested by: future `notify` app. Need a capped webhook/SMTP outbox helper so
 `notify` (and `reminder`) can deliver alarm/wait results out of the box without
 each app re-implementing HTTP/SMTP with timeouts and caps.
+
+## Gate acceptance log — 2026-11-17
+
+- `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
+- App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): accepted.
+  `text_diff` (dev) was built this cycle and merged to main — marked built in its SPEC.
+  `html_to_text` (net) and `task_board` (mem) remain accepted/queued, not yet built.

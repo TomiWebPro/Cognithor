@@ -1,0 +1,93 @@
+MANIFEST = {
+    "app_id": "git",
+    "name": "Git",
+    "description": "Run read-only git commands (status/diff/log) or a scoped commit against a single working directory. "
+                   "The repo path is resolved through the shared path guard, so it must live inside the agent's allowed roots "
+                   "(per-agent config: working_dir + allowed_roots). shell=False, argument lists only, output capped, "
+                   "and the commit operation requires confirm=true.",
+    "version": "1.0.0",
+    "author": "system",
+    "icon": "🌿",
+    "parameters": [
+        {
+            "name": "operation",
+            "type": "string",
+            "description": "Operation: status, diff, log, or commit",
+            "required": True,
+            "default": "status",
+            "enum": ["status", "diff", "log", "commit"],
+        },
+        {
+            "name": "working_dir",
+            "type": "string",
+            "description": "Repository directory (falls back to per-agent working_dir config, then '.'). Must be inside allowed roots.",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "limit",
+            "type": "integer",
+            "description": "Number of log entries for the log operation (1-50)",
+            "required": False,
+            "default": 10,
+        },
+        {
+            "name": "message",
+            "type": "string",
+            "description": "Commit message (required for the commit operation)",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "paths",
+            "type": "string",
+            "description": "Comma-separated paths to stage before commit (must resolve inside working_dir). Omit to stage tracked modifications with -a.",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "Must be true to perform the commit operation",
+            "required": False,
+            "default": False,
+        },
+        {
+            "name": "timeout_seconds",
+            "type": "integer",
+            "description": "Per-command timeout in seconds (capped at 15)",
+            "required": False,
+            "default": 10,
+        },
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when git exited 0", "required": True},
+        {"name": "operation", "type": "string", "description": "Operation that ran", "required": True},
+        {"name": "working_dir", "type": "string", "description": "Resolved repository directory", "required": False},
+        {"name": "exit_code", "type": "integer", "description": "git exit code", "required": False},
+        {"name": "stdout", "type": "string", "description": "Capped standard output", "required": False},
+        {"name": "stderr", "type": "string", "description": "Capped standard error", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "Whether output was capped", "required": False},
+        {"name": "error", "type": "string", "description": "Error/policy message on failure", "required": False},
+    ],
+    "requires_confirmation": True,
+    "timeout_seconds": 30,
+    "config_schema": [
+        {
+            "name": "working_dir",
+            "type": "string",
+            "label": "Working Directory",
+            "description": "Default repository directory used when a command does not supply one.",
+            "required": False,
+            "default": ".",
+        },
+        {
+            "name": "allowed_roots",
+            "type": "string",
+            "label": "Allowed Roots",
+            "description": "Optional comma-separated roots the working_dir/paths must resolve under (workspace + temp are allowed by default).",
+            "required": False,
+            "default": "",
+        },
+    ],
+}

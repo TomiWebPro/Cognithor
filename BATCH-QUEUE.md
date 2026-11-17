@@ -10,15 +10,18 @@
 - [x] sqlite_query
 - [x] fetch_url
 - [x] web_search
-- [ ] feed_reader
+- [x] feed_reader
 - [ ] memory_search
 - [ ] cron_job
 - [ ] reminder
 - [ ] notify
-- [ ] git
-- [ ] python_sandbox
-- [ ] http_api
-- [ ] pdf_reader
-- [ ] csv_table
-- [ ] image_describe
-- [ ] workflow
+- [x] git
+- [x] python_sandbox
+- [x] http_api
+- [x] pdf_reader
+- [x] csv_table
+- [x] image_describe
+- [x] workflow
+- [ ] html_to_text
+- [x] text_diff
+- [ ] task_board
