@@ -206,7 +206,7 @@ def _handle_close(args: dict, services: dict, agent_id: str) -> Optional[dict]:
 
     app_tab_mgr = services["app_tab_mgr"]
     try:
-        if app_tab_mgr.close_tab(tab_id):
+        if app_tab_mgr.close_tab(tab_id, agent_id=agent_id):
             return {"tab_id": tab_id, "status": "closed"}
         return {"error": f"Tab '{tab_id}' not found"}
     except ValueError as e:
@@ -664,7 +664,7 @@ def _dispatch(
                                 tp = _j.loads(tab.params) if tab.params else {}
                                 if tp.get("note_id") == note_id:
                                     try:
-                                        services["app_tab_mgr"].close_tab(tab.id)
+                                        services["app_tab_mgr"].close_tab(tab.id, agent_id=agent_id)
                                     except ValueError:
                                         pass
                         result = {"success": True, "type": "notes", "action": "deleted", "note_id": note_id}

@@ -282,8 +282,8 @@ async def toggle_tab_persistence(
     if record is None:
         raise HTTPException(status_code=404, detail="Tab not found")
     persistent = payload.get("persistent", True)
-    app_tab_mgr.set_tab_persistence(tab_id, bool(persistent))
-    app_tab_mgr.refresh_interface(tab_id)
+    app_tab_mgr.set_tab_persistence(tab_id, bool(persistent), agent_id=record.agent_id)
+    app_tab_mgr.refresh_interface(tab_id, agent_id=record.agent_id)
     return {"tab_id": tab_id, "is_persistent": bool(persistent)}
 
 

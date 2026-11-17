@@ -369,15 +369,33 @@ class AppTabManager:
 
         return tab_id, interface
 
-    def close_tab(self, tab_id: str) -> bool:
-        existing = self._svc.query_one(
-            "SELECT id, is_persistent FROM agent_open_apps WHERE id = ?", (tab_id,)
-        )
+    def close_tab(self, tab_id: str, agent_id: Optional[str] = None) -> bool:
+        """Close a tab, optionally enforcing that it belongs to ``agent_id``.
+
+        Both the existence check and the delete are scoped when ``agent_id`` is
+        given, so a foreign/mistyped tab id reports "not found" and mutates
+        nothing (issue #027).
+        """
+        if agent_id is None:
+            existing = self._svc.query_one(
+                "SELECT id, is_persistent FROM agent_open_apps WHERE id = ?", (tab_id,)
+            )
+        else:
+            existing = self._svc.query_one(
+                "SELECT id, is_persistent FROM agent_open_apps WHERE id = ? AND agent_id = ?",
+                (tab_id, agent_id),
+            )
         if existing is None:
             return False
         if existing["is_persistent"]:
             raise ValueError("Cannot close a persistent tab")
-        self._svc.execute("DELETE FROM agent_open_apps WHERE id = ?", (tab_id,))
+        if agent_id is None:
+            self._svc.execute("DELETE FROM agent_open_apps WHERE id = ?", (tab_id,))
+        else:
+            self._svc.execute(
+                "DELETE FROM agent_open_apps WHERE id = ? AND agent_id = ?",
+                (tab_id, agent_id),
+            )
         self._interface_cache.pop(tab_id, None)
         return True
 
@@ -433,10 +451,22 @@ class AppTabManager:
                 grouped[aid].append(self._row_to_record(r))
         return grouped
 
-    def get_open_app(self, tab_id: str) -> Optional[AgentOpenAppRecord]:
-        row = self._svc.query_one(
-            "SELECT * FROM agent_open_apps WHERE id = ?", (tab_id,)
-        )
+    def get_open_app(self, tab_id: str, agent_id: Optional[str] = None) -> Optional[AgentOpenAppRecord]:
+        """Fetch a tab by id, optionally scoped to its owning agent.
+
+        Passing ``agent_id`` enforces ownership at the query so one agent can
+        never observe another agent's tab by id (issue #027). Omitting it keeps
+        the legacy unscoped behaviour for internal/maintenance paths.
+        """
+        if agent_id is None:
+            row = self._svc.query_one(
+                "SELECT * FROM agent_open_apps WHERE id = ?", (tab_id,)
+            )
+        else:
+            row = self._svc.query_one(
+                "SELECT * FROM agent_open_apps WHERE id = ? AND agent_id = ?",
+                (tab_id, agent_id),
+            )
         if row is None:
             return None
         return self._row_to_record(row)
@@ -570,11 +600,11 @@ class AppTabManager:
                 tab_spec.get("tab_label"),
             )
             if existing is not None:
-                self.update_tab_params(existing.id, tab_spec.get("params", {}))
-                self.refresh_interface(existing.id)
+                self.update_tab_params(existing.id, tab_spec.get("params", {}), agent_id=agent_id)
+                self.refresh_interface(existing.id, agent_id=agent_id)
 
-    def refresh_interface(self, tab_id: str) -> Optional[str]:
-        record = self.get_open_app(tab_id)
+    def refresh_interface(self, tab_id: str, agent_id: Optional[str] = None) -> Optional[str]:
+        record = self.get_open_app(tab_id, agent_id=agent_id)
         if record is None:
             return None
 
@@ -608,7 +638,7 @@ class AppTabManager:
 
     def refresh_interfaces(self, agent_id: str) -> None:
         for rec in self.list_open_apps(agent_id):
-            self.refresh_interface(rec.id)
+            self.refresh_interface(rec.id, agent_id=agent_id)
 
     def sync_notes_tabs(self, agent_id: str, notes_manager) -> None:
         notes = notes_manager.list_notes(agent_id)
@@ -753,8 +783,9 @@ class AppTabManager:
             self.update_tab_params(
                 cw_record.id,
                 {"used_tokens": used_tokens, "max_tokens": context_window},
+                agent_id=agent_id,
             )
-            cw_interface = self.refresh_interface(cw_record.id)
+            cw_interface = self.refresh_interface(cw_record.id, agent_id=agent_id)
             if cw_interface:
                 if sections:
                     sections.append("")
@@ -783,7 +814,7 @@ class AppTabManager:
                     expired = notes_manager._check_and_delete_expired(note_id)
                     if expired:
                         try:
-                            self.close_tab(rec.id)
+                            self.close_tab(rec.id, agent_id=agent_id)
                             changed = True
                         except ValueError:
                             pass
@@ -792,12 +823,18 @@ class AppTabManager:
         if changed:
             self.refresh_interfaces(agent_id)
 
-    def set_tab_persistence(self, tab_id: str, persistent: bool) -> None:
+    def set_tab_persistence(self, tab_id: str, persistent: bool, agent_id: Optional[str] = None) -> None:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        self._svc.execute(
-            "UPDATE agent_open_apps SET is_persistent = ?, updated_at = ? WHERE id = ?",
-            (int(persistent), now, tab_id),
-        )
+        if agent_id is None:
+            self._svc.execute(
+                "UPDATE agent_open_apps SET is_persistent = ?, updated_at = ? WHERE id = ?",
+                (int(persistent), now, tab_id),
+            )
+        else:
+            self._svc.execute(
+                "UPDATE agent_open_apps SET is_persistent = ?, updated_at = ? WHERE id = ? AND agent_id = ?",
+                (int(persistent), now, tab_id, agent_id),
+            )
         self._interface_cache.pop(tab_id, None)
 
     def _find_tab_by_app_and_label(self, agent_id: str, app_id: str, tab_label: str) -> Optional[AgentOpenAppRecord]:
@@ -806,22 +843,37 @@ class AppTabManager:
                 return rec
         return None
 
-    def update_tab_params(self, tab_id: str, params: dict) -> None:
+    def update_tab_params(self, tab_id: str, params: dict, agent_id: Optional[str] = None) -> None:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        existing = self._svc.query_one(
-            "SELECT params FROM agent_open_apps WHERE id = ?", (tab_id,)
-        )
+        if agent_id is None:
+            existing = self._svc.query_one(
+                "SELECT params FROM agent_open_apps WHERE id = ?", (tab_id,)
+            )
+        else:
+            existing = self._svc.query_one(
+                "SELECT params FROM agent_open_apps WHERE id = ? AND agent_id = ?",
+                (tab_id, agent_id),
+            )
+        if existing is None:
+            # No owned tab with that id: never create/alter a foreign tab.
+            return
         merged = {}
-        if existing and existing["params"]:
+        if existing["params"]:
             try:
                 merged.update(json.loads(existing["params"]))
             except (json.JSONDecodeError, TypeError):
                 pass
         merged.update(params)
-        self._svc.execute(
-            "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(_json_persist_safe(merged)), now, tab_id),
-        )
+        if agent_id is None:
+            self._svc.execute(
+                "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(_json_persist_safe(merged)), now, tab_id),
+            )
+        else:
+            self._svc.execute(
+                "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ? AND agent_id = ?",
+                (json.dumps(_json_persist_safe(merged)), now, tab_id, agent_id),
+            )
         self._interface_cache.pop(tab_id, None)
 
     def _row_to_record(self, row) -> AgentOpenAppRecord:
