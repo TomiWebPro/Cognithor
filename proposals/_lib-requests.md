@@ -50,6 +50,40 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, net queue-sync run11 only): idempotent check found a
+  new commit on `build/net` only — `1197e35` ("dept/net: sync queue - merge main
+  (run 11), feed_reader/http_api re-verified, no pending builds", 14:44:12
+  +0100); none on `build/fs`, `build/mem`, `build/dev`, `build/media` or
+  `build/fix` (NO-OP). The commit appends one sync-log line to the owned
+  `queues/net.md` — **no new app dirs** (app set unchanged at 34). Rule 7 verdict:
+  **net-check #5595 PASS** (SUCCESS, exit=0). → MERGED `build/net` cleanly via
+  fast-forward (490ead7..1197e35 — merge-base == old main HEAD), no conflict, no
+  branch aborted. In-flight ideate edits (`queues/dev.md`, `media.md`, `net.md`)
+  were preserved via `git stash push -u` before the merge and restored with
+  `git stash pop` after (auto-merged `queues/net.md` cleanly, both lines intact);
+  they remain uncommitted per the gate/ideate single-writer split. Post-merge
+  `python3 tests/sim_observe.py`: exit 0, 19 manifests OK, catalog=34 apps,
+  `OBSERVE SESSION COMPLETE` — full lifecycle read: session start/catalog,
+  open→execute→close, write→read (`read_back='written by agent'`), terminal echo
+  (exit=0, stdout='hello'), file_watch (added `c_new.txt`, modified `a.txt`),
+  edit_file (2 replacements, 'one TWO TWO three'), fetch_url blocked by
+  destination policy (127.0.0.1), memory_search (matches=6, tiers
+  notes/diary/past_actions), cron_job (fired=1, next_in=1), git (status/log/
+  commit success), python_sandbox (stdout='45'; `import os` blocked), text_diff
+  (+1/-1, unchanged, /etc denial, truncation 503 lines), code_grep (literal 2,
+  regex 1, bad-regex error, /etc denial, caps), code_outline (outline
+  symbols=11, imports=8, importers=18/40, caps, /etc denial), reminder (fired=1,
+  Due tab), notify (delivered=1, failed=0, webhook_seen=1), stage_digest
+  (explicit 4 tabs present missing=[], handoff, missing=['terminal'], live
+  tabs=6, no-source error, caps tabs=2), source_notebook
+  (add→dedupe→visit→bad-index→draft), patch_apply (dry-run, confirm gate,
+  confirm written, stale hunk, /etc denial), plus open-tabs/close, garbage input
+  → `['type','content']` and unknown command → error, #101 forms all open. README
+  app table verified against all 34 live manifests: 0 field diffs (no regen
+  needed); BATCH-QUEUE.md all 34 built apps already checked (only `task_board`
+  pending, not built); all proposals already carry `Status: accepted by gate` —
+  no new app/proposal this run (queue sync only).
+
 - Gate cycle (2026-11-17, fs queue-sync run14 only): idempotent check found a
   new commit on `build/fs` only — `b5ab130` ("dept/fs: sync queue - merge main
   (run 14), no pending builds", 14:38:28 +0100); none on `build/net`,
