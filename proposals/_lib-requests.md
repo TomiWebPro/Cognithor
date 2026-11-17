@@ -50,6 +50,25 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, net queue-sync run 4): new commit existed only on
+  `build/net` (sync run 4, `8172d79`) — none on `build/fs`, `build/mem`,
+  `build/dev`, `build/media` or `build/fix`. Latest check verdict PASS:
+  net-check #5451 (SUCCESS, check_passed=1, ran 12:16 after the 12:14 commit).
+  Merged `build/net` cleanly — ort merge, gate merge commit `17c95d0`, no
+  conflict, no branch aborted. The commit only appended a sync-log line to
+  `queues/net.md`; **no new app dirs** (app set unchanged at 27). Post-merge
+  `sim_observe.py`: exit 0, catalog=27 apps; session start/catalog,
+  open→execute→close, write→read (`read_back='written by agent'`), terminal
+  echo (exit=0, stdout='hello'), file_watch/edit_file/memory_search/cron_job/
+  git/python_sandbox/text_diff/code_grep/reminder/notify/stage_digest/
+  source_notebook observations, and garbage/unknown-command feedback all clean.
+  README table regenerated from all 27 live manifests — byte-identical, no
+  change; BATCH-QUEUE checkboxes unchanged (no new apps to tick); no proposal
+  SPEC status changes (nothing built this cycle — code_outline/data_join/
+  evidence_matrix remain ideate-proposed, pending acceptance). In-flight ideate
+  work (queues/dev.md, media.md, net.md rankings + new code_outline/data_join/
+  evidence_matrix proposals) preserved via stash around the merge and left
+  uncommitted per the gate/ideate single-writer split.
 - Gate cycle (2026-11-17, queue-sync only): new commits existed on `build/fs`
   (sync runs 6-7), `build/net` (sync run 3), `build/mem` (sync) and
   `build/media` (sync run 2) — none on `build/dev` or `build/fix`. Latest check
