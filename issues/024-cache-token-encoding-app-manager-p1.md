@@ -1,6 +1,6 @@
 # [P1] Cache tiktoken encoding in `AppTabManager` token counting (avoid repeated import/lookup per rebuild)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -32,4 +32,22 @@ One-session, minimal core-safe change:
 Inventive/optional (only if trivial): memoize counts for identical `(id(text)/hash)` within a single `get_agent_context` build is unnecessary; the encoding cache alone is sufficient.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed by caching the tokenizer at module scope in `core/app/app_manager.py`.
+Added `_TIKTOKEN_ENCODING` + `_TIKTOKEN_AVAILABLE` lazy state and a
+`_get_tiktoken_encoding()` helper; `_count_tokens()` now reuses the cached
+`cl100k_base` encoder (and caches the "tiktoken absent" result so the failed
+import isn't retried each call). The `len(text)//4` ImportError fallback and all
+token counts are unchanged; simple lazy global is adequate for single-process
+use (a harmless double-init is possible under threads).
+
+Core change was unavoidable: the hot path lives entirely in fix-owned core
+(`core/app/app_manager.py:_count_tokens`); there is no app-shaped equivalent
+and no dept-owned app dir or gate-owned `apps/_lib/` was touched.
+
+Verified (observe, don't assert): `python3 tests/sim_observe.py` exit 0, full
+output read — session completes, `__context_window__` tab renders
+`Tokens: 538 / 4,096`. A direct probe confirmed counts are identical across
+repeated calls, the encoder object is reused (no per-call re-fetch), and the
+tiktoken-unavailable fallback returns `len//4` without crashing.
+
+Commit: `fix: #024 cache tiktoken encoding in AppTabManager token count hot path`
