@@ -52,10 +52,16 @@ re-checked, timeouts and byte caps enforced.
 
 - Gate cycle (later 2026-11-17): merged `build/fs` + `build/dev` queue-sync commits
   and `build/fix` issue-#017 fix into main (all clean, no conflicts; `sim_observe.py`
-  exit 0). `build/mem` (notify + reminder apps) **NOT merged**: latest `mem-check`
-  verdict was FAILURE (#5385) and the branch conflicts with main in
-  `proposals/_lib-requests.md`, `queues/mem.md`, `tests/sim_observe.py` — reported
-  to the mem dept to rebase and re-check. `build/net` + `build/media`: NO-OP.
+  exit 0). `build/mem` (notify + reminder apps) was initially **NOT merged** because
+  the latest `mem-check` verdict was FAILURE (#5385) with conflicts in
+  `proposals/_lib-requests.md`, `queues/mem.md`, `tests/sim_observe.py` — reported to
+  the mem dept to rebase and re-check. mem merged main and re-ran the check (verdict
+  **PASS #5401**, after the branch HEAD commit); this gate cycle therefore merged
+  `build/mem` cleanly — `notify` + `reminder` landed in main (7 files, no conflicts).
+  Post-merge `sim_observe.py`: exit 0, all four mem apps observed open→execute→READ
+  context (memory_search 6 matches, cron_job fired=1, reminder fired=1, notify
+  delivered=1). README table + BATCH-QUEUE refreshed (notify/reminder ticked).
+  `build/net` + `build/media`: NO-OP this cycle.
 - Proposals accepted this cycle: `code_grep` (dev), `source_notebook` (net),
   `stage_digest` (media) — all ranked into their dept queues by ideate and promoted
   to accepted by gate; none built yet. The `apps/_lib/tabs.py` preview request
@@ -70,9 +76,10 @@ re-checked, timeouts and byte caps enforced.
   `html_to_text` (net) was built by dept/net and merged to main by gate (2026-11-17) —
   marked built in its SPEC; README table + BATCH-QUEUE refreshed.
   `task_board` (mem) remains accepted/queued, not yet built.
-- mem queue apps `memory_search` + `cron_job`: built by dept/mem and merged to main by gate
-  this cycle (queue items, not formal SPEC proposals — tracked in `queues/mem.md` and
-  `BATCH-QUEUE.md`).
+- mem queue apps `memory_search` + `cron_job` + `reminder` + `notify`: built by dept/mem and
+  merged to main by gate (queue items, not formal SPEC proposals — tracked in `queues/mem.md`
+  and `BATCH-QUEUE.md`). All four carry a PASS `mem-check` verdict and are observed
+  open→execute→READ context in `tests/sim_observe.py`.
 
 ## REQUESTS from dept/mem (memory_search, cron_job)
 
