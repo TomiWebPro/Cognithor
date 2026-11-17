@@ -8,6 +8,7 @@ import qrcode
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
+from ..auth import get_current_user
 from ..dependencies import get_config_mgr
 from ..database import ApiConfigManager
 
@@ -50,6 +51,7 @@ def _generate_qr(text: str) -> bytes:
 
 @router.get("/onboarding/passkey")
 async def get_onboarding_passkey(
+    _: str = Depends(get_current_user),
     config_mgr: ApiConfigManager = Depends(get_config_mgr),
 ):
     data = _get_passkey_data(config_mgr)
@@ -63,6 +65,7 @@ async def get_onboarding_passkey(
 
 @router.get("/onboarding/passkey.qr", response_class=Response)
 async def get_onboarding_passkey_qr(
+    _: str = Depends(get_current_user),
     config_mgr: ApiConfigManager = Depends(get_config_mgr),
 ):
     data = _get_passkey_data(config_mgr)

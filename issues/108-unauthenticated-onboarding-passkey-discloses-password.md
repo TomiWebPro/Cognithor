@@ -1,6 +1,6 @@
 # [P0] Unauthenticated `/onboarding/passkey` discloses the live API login password
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -32,4 +32,33 @@ VISION.md:8 "security is JWT + AES-256-GCM…", VISION.md:27 "Safe by default…
 A core-layer fix is unavoidable (the leak is in the API auth surface, not an app). Require `Depends(get_current_user)` on both onboarding endpoints, **or** replace the reusable password with a short-lived, single-use setup token exchanged once via `/token`. At minimum bind the endpoint to loopback and stop embedding the persistent login password. Note `api_service/` is "frozen" per VISION.md:13-15, but an auth-layer credential leak cannot be fixed app-shaped — flag the exception in the builder notes.
 
 ## Builder notes
+
+- Fix applied in `api_service/routers/onboarding_router.py`: added
+  `_: str = Depends(get_current_user)` to both `/onboarding/passkey` and
+  `/onboarding/passkey.qr` (and imported `get_current_user` from `..auth`).
+  The credential-bearing passkey is no longer reachable anonymously — both
+  endpoints now carry the same auth guard as every other mounted router in
+  `api_service/main.py`.
+- Core-layer change was unavoidable (per Suggested fix): the leak is in the
+  API auth surface, not an app, so no app-shaped fix exists. `api_service/`
+  is "frozen" per VISION.md:13-15, but an auth-layer credential disclosure
+  cannot be fixed extension-only — flagging the documented exception.
+- Left `api_service/middleware.py` `EXCLUDED_PREFIXES` untouched: that setting
+  governs encryption, not authorization; removing it would break the no-body
+  passkey responses. Kept the change minimal and focused on the auth gap.
+- Bootstrap preserved: the local CLI onboarding (`cli_service/interactive.py`
+  `cmd_connection_info` + its own QR-server path) generates the passkey from
+  local config directly and does not call these API endpoints, so requiring
+  auth here does not strand a fresh client. Authenticated callers still get
+  the passkey by design (that is its purpose); residual note: a valid-JWT
+  holder can still read the configured password, which is accepted here since
+  they are already authenticated.
+- Verification (observe, don't assert): `python3 tests/sim_observe.py` exit 0
+  — full session ran clean, all manifests OK, no regressions. Focused
+  FastAPI TestClient observation on a temp DB: anonymous GET to both endpoints
+  → 401 `Not authenticated`, no credentials in body; bogus Bearer token → 401
+  `Could not validate credentials`; valid Bearer token → 200 with decodable
+  passkey (host/port/username/password) + PNG QR. (`jose`/`qrcode` shimmed with
+  installed PyJWT / a stub QR in this dev env — production deps absent here.)
+- No dept-owned app dirs (fs/net/mem/dev/media) touched.
 
