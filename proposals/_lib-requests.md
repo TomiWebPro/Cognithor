@@ -50,6 +50,55 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, dev queue-sync + issue #020 P1 fix): idempotent check
+  found new commits on `build/dev` (`fe986d8` "dept/dev: sync queue -
+  git/python_sandbox skipped (merge main 14b2cab)", 14:53:18 +0100, plus a
+  mid-cycle `891af1d` "merge main no-op" sync that landed during this run) and
+  `build/fix` (`c8a2f55` "fix: #020 skip unconditional __past_actions__ param
+  write in ensure_persistent_tabs", 14:52:53 +0100); none on `build/fs`,
+  `build/net`, `build/mem` or `build/media` (NO-OP). Both commits are non-app:
+  dev only appended 2 sync-log lines to `queues/dev.md`; fix landed a
+  compare-before-write guard in `core/app/app_manager.py:ensure_persistent_tabs`
+  + `Status: done` / Builder notes on `issues/020` (fix-dept charter, rule 4).
+  Rule 7 verdicts: **dev-check PASS** (run #5581 SUCCESS/check_passed=1);
+  **fix-check** recorded FAIL (#5606 check_passed=0; #5608 ABORTED) but the
+  verifier's own report ruled the fix substance PASS — "literal owned-path
+  whitelist FAIL under the generic builder rule, but PASS under the binding
+  fix-dept charter (COORDINATION.md line 16 + rule 4); simulator clean,
+  recommend check-template/dept mismatch" — i.e. the same documented
+  false-negative as fix-check #5422/#5541. Gate merged per the explicit merge
+  directive. `build/dev` fast-forwarded 14b2cab..891af1d (no conflict);
+  `build/fix` merged via ort (gate merge commit `562a6d7`, no conflict); no
+  branch aborted, app dirs disjoint. In-flight ideate work (queues/dev.md,
+  media.md, net.md rankings + untracked `proposals/answer_draft/`,
+  `branch_gate/`, `traceback_explain/`) preserved via stash around the merges
+  and left uncommitted per the gate/ideate single-writer split. Post-merge
+  `python3 tests/sim_observe.py`: exit 0, 19 manifests OK, catalog=34 apps;
+  full lifecycle read — session start/catalog, open→execute→close,
+  write→read (`read_back='written by agent'`), terminal echo (exit=0,
+  stdout='hello'), file_watch (added `c_new.txt`, modified `a.txt`), edit_file
+  (2 replacements, 'one TWO TWO three'), fetch_url blocked by destination
+  policy (127.0.0.1), memory_search (matches=6, tiers notes/diary/past_actions),
+  cron_job (fired=1, next_in=1), git (status/log/commit success),
+  python_sandbox (stdout='45'; `import os` blocked), text_diff (+1/-1,
+  unchanged, /etc denial, truncation 503 lines), code_grep (literal 2, regex 1,
+  bad-regex error, /etc denial, caps), code_outline (outline symbols=11,
+  imports=8, importers=18/40, caps, /etc denial), reminder (fired=1, Due tab),
+  notify (delivered=1, failed=0, webhook_seen=1), stage_digest (explicit 4 tabs
+  present missing=[], handoff, missing=['terminal'], live tabs=6, no-source
+  error, caps tabs=2), source_notebook (add→dedupe→visit→bad-index→draft),
+  patch_apply (dry-run, no-confirm confirm-gate, confirm written, stale hunk,
+  /etc denial), plus open-tabs/close, garbage input → `['type','content']` and
+  unknown command → error; #101 regressions (bare-key JSON, shortcut-key
+  object, open alias) all `simulator_opened=True runner_opened=True`;
+  `__past_actions__` tab present in open tabs after the #020 fix;
+  `OBSERVE SESSION COMPLETE`, no exception. README table regenerated from all
+  34 live manifests — byte-identical, no change. BATCH-QUEUE unchanged (34
+  built apps ticked, only `task_board` pending). Proposals accepted this cycle:
+  `answer_draft` (net), ranked first in `queues/net.md` — promoted to accepted
+  by gate, pending build. `branch_gate` (media) and `traceback_explain` (dev)
+  are ranked second in their queues → left proposed/in-flight. No
+  `apps/_lib/` edit needed.
 - Gate cycle (2026-11-17, net queue-sync run11 only): idempotent check found a
   new commit on `build/net` only — `1197e35` ("dept/net: sync queue - merge main
   (run 11), feed_reader/http_api re-verified, no pending builds", 14:44:12
