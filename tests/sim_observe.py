@@ -34,6 +34,22 @@ def main() -> int:
     (work / "b.md").write_text("beta")
     (work / "sub").mkdir()
 
+    # local git repo for deterministic git-app observation (offline)
+    import subprocess as _subprocess
+
+    def _git(*args):
+        return _subprocess.run(
+            ["git", "-C", str(work)] + list(args),
+            capture_output=True, text=True,
+        )
+
+    _git("init", "-q")
+    _git("config", "user.email", "observer@example.invalid")
+    _git("config", "user.name", "Observer")
+    (work / "tracked.txt").write_text("v1\n")
+    _git("add", "tracked.txt")
+    _git("commit", "-q", "-m", "initial")
+
     # local HTTP server for deterministic fetch_url observation (offline)
     import http.server
     import threading
@@ -58,7 +74,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "fetch_url", "git"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -163,6 +179,43 @@ def main() -> int:
             line for line in fu_ctx.splitlines()
             if "fetch_url" in line.lower() or "http://127.0.0.1" in line or "hello from local fetch" in line
         ) or "(no fetch_url lines found)", 20)
+
+        # 5e. git: working-dir-scoped status/log, then a confirmed commit
+        g_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "git", "tab_label": "Repo",
+             "params": {"working_dir": str(work)}})
+            if r.get("command") == "open")
+        g_status = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "git", "tab_label": "Repo",
+             "action": {"operation": "status", "working_dir": str(work)}})
+            if r.get("command") == "execute")
+        print(f"### git status: open={g_open['status']} success={g_status.get('success')} "
+              f"exit={g_status.get('exit_code')} stdout={g_status.get('stdout','').strip()!r}")
+        g_log = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "git",
+             "action": {"operation": "log", "working_dir": str(work), "limit": 3}})
+            if r.get("command") == "execute")
+        print(f"### git log: success={g_log.get('success')} lines={g_log.get('stdout_lines')} "
+              f"stdout={g_log.get('stdout','').strip()!r}")
+        (work / "agent_note.txt").write_text("written by agent\n")
+        g_commit = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "git", "tab_label": "Repo",
+             "action": {"operation": "commit", "working_dir": str(work),
+                        "paths": "agent_note.txt", "message": "add agent note", "confirm": True}})
+            if r.get("command") == "execute")
+        print(f"### git commit: success={g_commit.get('success')} exit={g_commit.get('exit_code')} "
+              f"stdout={g_commit.get('stdout','').strip()!r}")
+        g_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                     if r.get("type") == "context")
+        show("git tab in context", "\n".join(
+            line for line in g_ctx.splitlines()
+            if "[git]" in line or "Working dir" in line or "add agent note" in line.lower()
+            or "Repo" in line
+        ) or "(no git lines found)", 16)
 
         # 6. tabs + close
         tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
