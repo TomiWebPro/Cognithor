@@ -1,6 +1,8 @@
 # Queue: dev (developer tools)
-Owned app_ids: git, text_diff, python_sandbox, terminal.
+Owned app_ids: git, text_diff, python_sandbox, terminal, code_grep.
+- [ ] code_grep — bounded literal/regex content search across working-dir files (path guard, file glob, capped files/matches/bytes; stdlib os.walk+re). Fills the coding loop's locate-by-content gap: file_search matches names only. (proposal: proposals/code_grep/SPEC.md); rank first — prerequisite for targeted reads/edits/diffs
 - [x] terminal (hardened: allowlist, no shell)
 - [x] git — status/diff/log/commit scoped to working_dir config (path-guard scoped, shell=False, confirm gate for commit, output capped)
 - [x] text_diff — unified diff of two texts / working-dir files (difflib + path_guard, input/output caps); edit-verify step for coding loops (proposal: proposals/text_diff/SPEC.md)
 - [x] python_sandbox — restricted exec (isolated child, restricted builtins/imports, CPU+mem limits), timeout + stdout cap; confirm gate + per-agent timeout/output caps
+- [x] Sync 2026-11-17: `git merge main` clean fast-forward (0445993..5a3dc2c). Brought in gate-merged mem/net apps (`memory_search`, `cron_job`, `html_to_text`), refreshed `README.md`/`BATCH-QUEUE.md`, updated `tests/sim_observe.py` (git/python_sandbox/text_diff/memory_search/cron_job observation sections), `proposals/_lib-requests.md`, `proposals/html_to_text/SPEC.md`, `queues/mem.md` + `queues/net.md`. No conflicts; dev app dirs (git/python_sandbox/text_diff/terminal) untouched. No app builds this run (skip done): all 4 owned app_ids already present with manifest.py+handler.py and fully spec-compliant. `tests/sim_observe.py` ran clean (exit 0); dev apps git + python_sandbox observed OK in open→execute→READ context (git status/log/confirmed commit, restricted-import block + capped output). Builder idle until ideate ranks a new app into `queues/dev.md`.

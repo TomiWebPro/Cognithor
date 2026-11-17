@@ -11,8 +11,8 @@
 - [x] fetch_url
 - [x] web_search
 - [x] feed_reader
-- [ ] memory_search
-- [ ] cron_job
+- [x] memory_search
+- [x] cron_job
 - [ ] reminder
 - [ ] notify
 - [x] git
@@ -22,6 +22,6 @@
 - [x] csv_table
 - [x] image_describe
 - [x] workflow
-- [ ] html_to_text
+- [x] html_to_text
 - [x] text_diff
 - [ ] task_board

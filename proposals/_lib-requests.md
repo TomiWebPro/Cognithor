@@ -48,6 +48,32 @@ loopback/private/link-local/multicast/reserved/unspecified blocked by default,
 explicit `allowed_hosts` opt-in honored, all DNS results checked, redirects
 re-checked, timeouts and byte caps enforced.
 
+## Gate acceptance log — 2026-11-17
+
+- Gate cycle (later 2026-11-17): merged `build/fs` + `build/dev` queue-sync commits
+  and `build/fix` issue-#017 fix into main (all clean, no conflicts; `sim_observe.py`
+  exit 0). `build/mem` (notify + reminder apps) **NOT merged**: latest `mem-check`
+  verdict was FAILURE (#5385) and the branch conflicts with main in
+  `proposals/_lib-requests.md`, `queues/mem.md`, `tests/sim_observe.py` — reported
+  to the mem dept to rebase and re-check. `build/net` + `build/media`: NO-OP.
+- Proposals accepted this cycle: `code_grep` (dev), `source_notebook` (net),
+  `stage_digest` (media) — all ranked into their dept queues by ideate and promoted
+  to accepted by gate; none built yet. The `apps/_lib/tabs.py` preview request
+  (tied to `stage_digest`) was accepted and queued for gate implementation.
+- `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
+- dept/mem `_lib` helper requests (below): **accepted**, queued for gate implementation —
+  `apps/_lib/memory.py` + `get_memory_tiers`, `apps/_lib/schedule.py` + `agent_now`/recurring
+  alarm API, and the preview `apps/_lib/outbox.py` request. No core/`_lib` edit made this
+  cycle: `memory_search` + `cron_job` stay extension-only until the helpers land.
+- App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): accepted.
+  `text_diff` (dev) was built earlier this cycle and merged to main — marked built in its SPEC.
+  `html_to_text` (net) was built by dept/net and merged to main by gate (2026-11-17) —
+  marked built in its SPEC; README table + BATCH-QUEUE refreshed.
+  `task_board` (mem) remains accepted/queued, not yet built.
+- mem queue apps `memory_search` + `cron_job`: built by dept/mem and merged to main by gate
+  this cycle (queue items, not formal SPEC proposals — tracked in `queues/mem.md` and
+  `BATCH-QUEUE.md`).
+
 ## REQUESTS from dept/mem (memory_search, cron_job)
 
 Filed by dept/mem while building `memory_search` and `cron_job`. Both are
@@ -56,6 +82,8 @@ off the injected `AppHandlerContext` (`ctx._agent_app_mgr._svc`) because no
 supported helper exposes it. That couples apps to core internals and is brittle.
 
 ### 1. `apps._lib.memory` — read an agent's memory tiers
+
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation.
 
 Requested by: `memory_search`.
 
@@ -79,6 +107,8 @@ gate), then `memory_search` drops its private `svc` access.
 
 ### 2. `apps._lib.schedule` — agent clock + recurring job store
 
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation.
+
 Requested by: `cron_job` (and future `reminder`).
 
 Need:
@@ -96,7 +126,10 @@ scheduler can. A shared recurring-alarm helper would let `cron_job` and
 
 Preferred owner: gate (core `AppHandlerContext` + `apps/_lib/schedule.py`).
 
-### 3. `apps._lib.outbox` (preview, not yet built)
+### 3. `apps._lib.outbox` (notify built; helper still pending)
+
+**Status:** accepted by gate (2026-11-17) — queued for gate implementation;
+`notify` is already built extension-only (see `apps/notify/`).
 
 Requested by: `notify` (built 2026-11-17). Need a capped webhook/SMTP outbox
 helper so `notify` (and `reminder`) can deliver alarm/wait results out of the
@@ -113,9 +146,33 @@ request above (and `feed_reader`/`fetch_url`/`http_api`). When gate lands
 carrying a local copy; the shared outbox helper should then own the queue/flush
 and SMTP sides. Behaviour must stay identical.
 
-## Gate acceptance log — 2026-11-17
+## REQUEST: `apps/_lib/tabs.py` — supported read-only open-tab access (preview, not yet built)
 
-- `apps/_lib/net.py` helper request (above): **accepted**, queued for implementation.
-- App proposals `html_to_text` (net), `task_board` (mem), `text_diff` (dev): accepted.
-  `text_diff` (dev) was built this cycle and merged to main — marked built in its SPEC.
-  `html_to_text` (net) and `task_board` (mem) remain accepted/queued, not yet built.
+**Status:** accepted by gate (2026-11-17) — preview request tied to the
+`stage_digest` proposal (`proposals/stage_digest/SPEC.md`); queued for gate
+implementation ahead of `stage_digest`.
+
+Requested by: future `stage_digest` app (media).
+
+Need a supported, read-only way for an app handler to inspect the current
+agent's open tabs (app_id, tab_label, stored result/error, interface_text) so
+the collect/observe step of a composed `workflow` can be built without
+duck-typing core internals.
+
+Why: today the only route is
+`getattr(getattr(ctx, "_agent_app_mgr", None), "list_open_apps", None)` — the
+same brittle core-internal access `memory_search` uses to reach the DB handle.
+Any app that wants to summarize or hand off the state of other tabs must copy
+that duck-typing. A controlled helper makes this extension-only and stable.
+
+Preferred API:
+```python
+# apps/_lib/tabs.py
+def list_open_tabs(agent_id, max_tabs=30) -> list[dict]: ...
+# each row: {app_id, tab_label, result: dict|None, error: str|None,
+#            interface_text: str}  (result reduced to capped key fields)
+```
+plus a controlled `AppHandlerContext.list_open_tabs(agent_id, ...)` method
+(core change owned by gate). `stage_digest` falls back to duck-typing and to an
+explicit `tabs` param until this lands; behaviour must stay identical when it
+migrates.

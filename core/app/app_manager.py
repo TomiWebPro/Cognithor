@@ -562,14 +562,57 @@ class AppTabManager:
         context_without_cw = "\n".join(sections)
 
         if cw_record is not None:
+            cw_index = len(filtered_records) + 1
+            cw_is_system = self._is_system_app(cw_record.app_id)
+            cw_app_record = None if cw_is_system else self._app_registry.get_app(cw_record.app_id)
+
+            def _render_cw_section(used: int) -> str:
+                """Render the CW section for a candidate count without any DB writes."""
+                iface = self._generate_interface(
+                    cw_record.app_id,
+                    {"used_tokens": used, "max_tokens": context_window},
+                    tab_label=cw_record.tab_label,
+                    app_record=cw_app_record,
+                    tab_id=cw_record.id,
+                    is_persistent=cw_record.is_persistent,
+                )
+                if not iface:
+                    return ""
+                secs = list(sections)
+                if secs:
+                    secs.append("")
+                secs.append(_format_section(
+                    AgentOpenAppRecord(
+                        id=cw_record.id,
+                        agent_id=cw_record.agent_id,
+                        app_id=cw_record.app_id,
+                        interface_text=iface,
+                        is_persistent=cw_record.is_persistent,
+                    ),
+                    cw_index,
+                ))
+                return "\n".join(secs)
+
+            # The CW tab's own rendered text is part of the assembled context, so
+            # the figure it displays should include itself. Estimate from the other
+            # tabs first, then adjust once with the CW section present (issue #017:
+            # at most one extra recalculation per build, no extra refresh passes).
+            # Rendering the candidate via the handler avoids intermediate DB writes.
             used_tokens = _count_tokens(context_without_cw)
-            cw_params = {"used_tokens": used_tokens, "max_tokens": context_window}
-            self.update_tab_params(cw_record.id, cw_params)
+            with_cw = _render_cw_section(used_tokens)
+            if with_cw:
+                used_tokens = _count_tokens(with_cw)
+
+            # Persist the finalized count and refresh the stored interface exactly
+            # once so the displayed, stored and returned values agree.
+            self.update_tab_params(
+                cw_record.id,
+                {"used_tokens": used_tokens, "max_tokens": context_window},
+            )
             cw_interface = self.refresh_interface(cw_record.id)
             if cw_interface:
                 if sections:
                     sections.append("")
-                cw_index = len(filtered_records) + 1
                 cw_text = _format_section(
                     AgentOpenAppRecord(
                         id=cw_record.id,
