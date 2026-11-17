@@ -50,6 +50,41 @@ re-checked, timeouts and byte caps enforced.
 
 ## Gate acceptance log — 2026-11-17
 
+- Gate cycle (2026-11-17, fs queue-sync run14 only): idempotent check found a
+  new commit on `build/fs` only — `b5ab130` ("dept/fs: sync queue - merge main
+  (run 14), no pending builds", 14:38:28 +0100); none on `build/net`,
+  `build/mem`, `build/dev`, `build/media` or `build/fix` (NO-OP). The commit
+  appends one sync-log line to the owned `queues/fs.md` — **no new app dirs**
+  (app set unchanged at 34). Rule 7 verdict: **fs-check #5588 PASS** (SUCCESS,
+  check_passed=1, started 14:39:31 +0100 — 63s AFTER the commit); #5591 was
+  still running. → MERGED `build/fs` cleanly via fast-forward
+  (5b3abe8..b5ab130 — b5ab130's parent was exactly main HEAD), no conflict, no
+  branch aborted. In-flight ideate edits (`queues/dev.md`, `media.md`, `net.md`)
+  were not touched by the fast-forward and remain uncommitted per the
+  gate/ideate single-writer split. Post-merge `python3 tests/sim_observe.py`:
+  exit 0, 19 manifests OK, catalog=34 apps; full lifecycle read — session
+  start/catalog, open→execute→close, write→read (`read_back='written by agent'`),
+  terminal echo (exit=0, stdout='hello'), file_watch (added `c_new.txt`,
+  modified `a.txt`), edit_file (2 replacements, 'one TWO TWO three'), fetch_url
+  blocked by destination policy (127.0.0.1), memory_search (matches=6, tiers
+  notes/diary/past_actions), cron_job (fired=1, next_in=1), git (status/log/
+  commit success), python_sandbox (stdout='45'; `import os` blocked), text_diff
+  (+1/-1, unchanged, /etc denial, truncation 503 lines), code_grep (literal 2,
+  regex 1, bad-regex error, /etc denial, caps), code_outline (outline
+  symbols=11, imports=8, importers=18/40, caps, /etc denial), reminder
+  (fired=1, Due tab), notify (delivered=1, failed=0, webhook_seen=1),
+  stage_digest (explicit 4 tabs present missing=[], handoff, missing=['terminal'],
+  live tabs=6, no-source error, caps tabs=2), source_notebook
+  (add→dedupe→visit→bad-index→draft), patch_apply (dry-run, no-confirm
+  confirm-gate, confirm written, stale hunk, /etc denial), plus open-tabs/close,
+  garbage input → `['type','content']` and unknown command → error; #101
+  regressions (bare-key JSON, shortcut-key object, open alias) all
+  `simulator_opened=True runner_opened=True`; `OBSERVE SESSION COMPLETE`, no
+  exception. README table regenerated from all 34 live manifests —
+  byte-identical, no change. BATCH-QUEUE unchanged (34 built apps ticked, only
+  `task_board` pending). All 15 proposal SPECs already `accepted by gate` — no
+  new acceptance this cycle (merged commit built no new app). No `apps/_lib/`
+  edit needed.
 - Gate cycle (2026-11-17, media queue-sync run9 re-verify only): idempotent
   check found a new commit on `build/media` only — `6a93448` ("dept/media:
   sync queue - merge main run9, 4 apps re-verified", 14:29:21 +0100); none on
