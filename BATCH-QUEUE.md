@@ -39,4 +39,8 @@
 - [x] test_report
 - [x] traceback_explain
 - [x] secret_scan
+- [x] handoff_card
+- [x] branch_gate
+- [x] loop_control
+- [x] plan_validate
 - [ ] task_board

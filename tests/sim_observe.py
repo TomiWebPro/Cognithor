@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "traceback_explain", "secret_scan", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -785,6 +785,116 @@ def main() -> int:
         ) or "(no secret_scan lines found)", 16)
         print(f"### secret_scan single tab: gate_tabs={len(ss_gate_tabs)}")
         dispatch(services, agent_id, {"command": "close", "tab_id": ss_open.get("tab_id", "")})
+
+        # 5g7. commit_message: read-only unified-diff -> capped conventional commit
+        # message + ready safety gate (explicit text or path-guarded file), read context.
+        cm_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "commit_message", "tab_label": "Draft",
+             "params": {}})
+            if r.get("command") == "open")
+        cm_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("commit_message tab (not executed)", "\n".join(
+            line for line in cm_ctx0.splitlines()
+            if "[commit_message]" in line or "Not executed yet" in line
+        ) or "(no commit_message lines found)", 6)
+        cm_diff = (
+            "diff --git a/src/core.py b/src/core.py\n"
+            "+++ b/src/core.py\n"
+            "@@ -1,3 +1,7 @@\n"
+            " def existing():\n"
+            "     pass\n"
+            "+def calculate_total(a, b):\n"
+            "+    return a + b\n"
+            "+    # add support for totals\n"
+            "diff --git a/tests/test_core.py b/tests/test_core.py\n"
+            "+++ b/tests/test_core.py\n"
+            "@@ -0,0 +1,3 @@\n"
+            "+def test_calculate_total():\n"
+            "+    assert calculate_total(1, 2) == 3\n"
+        )
+        cm_draft = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message", "tab_label": "Draft",
+             "action": {"text": cm_diff}})
+            if r.get("command") == "execute")
+        print(f"### commit_message draft: open={cm_open['status']} "
+              f"success={cm_draft.get('success')} ready={cm_draft.get('ready')} "
+              f"type={cm_draft.get('type')} scope={cm_draft.get('scope')!r} "
+              f"subject={cm_draft.get('subject')!r} hunks={cm_draft.get('hunks')} "
+              f"files={[f['path'] for f in cm_draft.get('files_changed', [])]}")
+        print(f"### commit_message message: {cm_draft.get('message')!r}")
+        cm_readme = (
+            "diff --git a/README.md b/README.md\n"
+            "+++ b/README.md\n"
+            "@@ -1,2 +1,3 @@\n"
+            " # Project\n"
+            "+Add usage section.\n"
+        )
+        cm_hint = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": {"text": cm_readme, "type_hint": "docs", "scope": "readme"}})
+            if r.get("command") == "execute")
+        print(f"### commit_message hint/scope: success={cm_hint.get('success')} "
+              f"head={cm_hint.get('message', '').splitlines()[0] if cm_hint.get('message') else ''!r}")
+        cm_unsafe = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": {"text": cm_diff, "secret_ok": False}})
+            if r.get("command") == "execute")
+        print(f"### commit_message unsafe: ready={cm_unsafe.get('ready')} "
+              f"footer={cm_unsafe.get('footer')!r}")
+        cm_file = work / "change.diff"
+        cm_file.write_text(cm_diff)
+        cm_path = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": {"path": str(cm_file)}})
+            if r.get("command") == "execute")
+        print(f"### commit_message path: success={cm_path.get('success')} "
+              f"source={cm_path.get('source')} head={cm_path.get('message', '').splitlines()[0] if cm_path.get('message') else ''!r}")
+        cm_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": {"path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### commit_message outside path: success={cm_outside.get('success')} "
+              f"error={cm_outside.get('error')!r}")
+        cm_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": {"text": cm_diff, "max_files": 1}})
+            if r.get("command") == "execute")
+        print(f"### commit_message caps: success={cm_cap.get('success')} "
+              f"files={len(cm_cap.get('files_changed', []))} truncated={cm_cap.get('truncated')}")
+        cm_none = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message", "action": {}})
+            if r.get("command") == "execute")
+        cm_junk = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": {"text": "just some random prose with no diff"}})
+            if r.get("command") == "execute")
+        print(f"### commit_message no input: success={cm_none.get('success')} "
+              f"error={cm_none.get('error')!r}")
+        print(f"### commit_message junk: success={cm_junk.get('success')} "
+              f"error={cm_junk.get('error')!r}")
+        cm_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                       if r.get("command") == "tabs")
+        cm_draft_tabs = [t for t in cm_tabs
+                         if t.get("app_id") == "commit_message" and "Draft" in str(t.get("tab_label"))]
+        cm_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("commit_message tab in context", "\n".join(
+            line for line in cm_ctx.splitlines()
+            if "[commit_message]" in line or "Draft" in line or "Ready:" in line
+            or "feat(" in line
+        ) or "(no commit_message lines found)", 16)
+        print(f"### commit_message single tab: draft_tabs={len(cm_draft_tabs)}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": cm_open.get("tab_id", "")})
 
         # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
         r_open = next(r["data"] for r in dispatch(
