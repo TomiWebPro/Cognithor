@@ -1,6 +1,6 @@
 # [P1] `open_app` paths bypass per-agent install/enable gating
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -41,4 +41,25 @@ Centralize install/enable enforcement for non-system `open_app` operations in `A
 4. Manually observe in `python main.py -s` that `open` for an uninstalled/disabled app is rejected in the same spirit as `execute`, and that installed/enabled apps still open normally.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `core/app/app_manager.py` (core change unavoidable: the bypass is in
+`AppTabManager.open_app` itself, the single choke point shared by runner,
+simulator and app-emitted `_open_tabs`; no app-shaped fix possible).
+
+- `open_app`: for non-system apps, when `agent_app_mgr` is present, require an
+  installed + enabled `AgentApp` record before inserting a tab row; raise a
+  clear `ValueError` otherwise (system `__*` apps and contexts without a
+  manager keep prior behavior).
+- `process_tab_operations`: wrap app-emitted `_open_tabs` in `try/except
+  ValueError` so an unauthorized tab request is logged and skipped instead of
+  aborting the turn. Runner `_do_open_app` and simulator `_handle_open` already
+  catch `ValueError` and surface it as an error result / past action, so both
+  harnesses stay consistent with no further edits.
+
+Verification (observe, don't assert): `python3 tests/sim_observe.py` (exit 0,
+524 lines) — all installed apps still open (`open=opened`), fired `cron_job`/
+`reminder` tabs and system tabs intact, no regressions. Direct dispatch
+observation: uninstalled app -> `{'error': "App 'sqlite_query' is not installed
+..."}`, after install -> `status: opened`, after disable -> `{'error': "... is
+disabled ..."}`, execute path still gated.
+
+Commit: `fix: #034 gate open_app by per-agent install/enable`.

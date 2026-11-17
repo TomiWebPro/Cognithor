@@ -334,6 +334,22 @@ class AppTabManager:
             app_record = self._app_registry.get_app(app_id)
             if app_record is None:
                 raise ValueError(f"App '{app_id}' not found in registry")
+            # #034: opening a tab is the first half of the open->execute loop
+            # and exposes live interface state, so enforce the same per-agent
+            # install/enable policy the execute path already applies. This is
+            # the single choke point for every caller (runner, simulator and
+            # app-emitted _open_tabs). Contexts without an agent_app_mgr have
+            # no policy to enforce and keep the legacy open behavior.
+            if self._agent_app_mgr is not None:
+                agent_app = self._agent_app_mgr.get_agent_app(agent_id, app_id)
+                if agent_app is None:
+                    raise ValueError(
+                        f"App '{app_id}' is not installed for agent {agent_id}"
+                    )
+                if not agent_app.is_enabled:
+                    raise ValueError(
+                        f"App '{app_id}' is disabled for agent {agent_id}"
+                    )
 
         tab_id = self._ensure_unique_tab_id()
         params_dict = dict(params or {})
@@ -587,12 +603,19 @@ class AppTabManager:
 
     def process_tab_operations(self, result: dict, agent_id: str) -> None:
         for tab_spec in result.get("_open_tabs", []):
-            self.open_app(
-                agent_id=agent_id,
-                app_id=tab_spec.get("app_id", ""),
-                tab_label=tab_spec.get("tab_label"),
-                params=tab_spec.get("params"),
-            )
+            # #034: a model/app-emitted _open_tabs request may target an app
+            # that is not installed or enabled for this agent. open_app now
+            # rejects it with ValueError; skip that tab instead of letting an
+            # unauthorized request abort the whole turn.
+            try:
+                self.open_app(
+                    agent_id=agent_id,
+                    app_id=tab_spec.get("app_id", ""),
+                    tab_label=tab_spec.get("tab_label"),
+                    params=tab_spec.get("params"),
+                )
+            except ValueError as e:
+                logger.warning("Rejected app-emitted _open_tabs request: %s", e)
         for tab_spec in result.get("_update_tabs", []):
             existing = self._find_tab_by_app_and_label(
                 agent_id,
