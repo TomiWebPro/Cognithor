@@ -1,0 +1,56 @@
+MANIFEST = {
+    "app_id": "code_outline",
+    "name": "Code Outline",
+    "description": "Bounded, read-only structural outline of source files (AST symbols + imports/reverse imports, path-guarded): map code by structure, not raw text. "
+                   "Read-only, stdlib-only (ast + os.walk), no execution, no shell, no writes, no network. "
+                   "Per-agent config: working_dir + allowed_roots + exclude_dirs.",
+    "version": "1.0.0",
+    "author": "ideate",
+    "icon": "🗺️",
+    "parameters": [
+        {"name": "mode", "type": "string", "description": "outline|imports|importers (default outline).", "required": False, "default": "outline", "enum": ["outline", "imports", "importers"]},
+        {"name": "path", "type": "string", "description": "File for outline/imports, or dir root for importers; resolved through the path guard (default working_dir).", "required": False, "default": ""},
+        {"name": "target", "type": "string", "description": "importers mode only: module name or filename stem whose importers to list (empty = all imported modules, reverse index).", "required": False, "default": ""},
+        {"name": "max_files", "type": "integer", "description": "Max files scanned for importers (cap 300).", "required": False, "default": 100},
+        {"name": "max_symbols", "type": "integer", "description": "Max symbol rows returned (cap 200).", "required": False, "default": 60},
+        {"name": "max_imports", "type": "integer", "description": "Max import rows returned (cap 200).", "required": False, "default": 60},
+        {"name": "max_file_bytes", "type": "integer", "description": "Skip files larger than this (cap 512000).", "required": False, "default": 200000},
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when an outline/import scan was produced.", "required": True},
+        {"name": "mode", "type": "string", "description": "Mode run.", "required": False},
+        {"name": "path", "type": "string", "description": "Resolved file or dir root.", "required": False},
+        {"name": "symbols", "type": "list", "description": "Capped [{file, line, kind, name, signature}] outline rows.", "required": False},
+        {"name": "imports", "type": "list", "description": "Capped [{module, names, line}] rows for mode=imports.", "required": False},
+        {"name": "importers", "type": "list", "description": "Capped [{file, line, module}] rows that import the target, for mode=importers.", "required": False},
+        {"name": "files_scanned", "type": "integer", "description": "Number of files scanned (importers mode).", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "Whether files/symbols/imports/bytes were capped.", "required": False},
+        {"name": "error", "type": "string", "description": "Error for missing path, syntax error, bad mode or path-guard denial.", "required": False},
+    ],
+    "config_schema": [
+        {
+            "name": "working_dir",
+            "type": "string",
+            "label": "Working Directory",
+            "description": "Default path root; relative paths resolve against it.",
+            "required": False,
+            "default": ".",
+        },
+        {
+            "name": "allowed_roots",
+            "type": "string",
+            "label": "Allowed Roots",
+            "description": "Comma-separated roots the path must stay inside (workspace + temp by default).",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "exclude_dirs",
+            "type": "string",
+            "label": "Excluded Directories",
+            "description": "Comma-separated directory names to prune (defaults include .git, __pycache__, node_modules, .venv).",
+            "required": False,
+            "default": "",
+        },
+    ],
+}

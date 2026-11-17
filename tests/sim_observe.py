@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -448,6 +448,68 @@ def main() -> int:
             if "[code_grep]" in line or "AppHandler" in line or "Matches:" in line
             or "Find" in line
         ) or "(no code_grep lines found)", 16)
+
+        # 5g3. code_outline: bounded read-only AST symbol outline + imports/reverse
+        # index (path-guarded, stdlib-only, no execution), then READ context.
+        _co_root = Path(__file__).resolve().parent.parent
+        _co_py = str(_co_root / "apps" / "workflow" / "handler.py")
+        _co_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "code_outline", "tab_label": "Map",
+             "params": {"mode": "outline", "path": _co_py}})
+            if r.get("command") == "open")
+        _co_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("code_outline tab (not executed)", "\n".join(
+            line for line in _co_ctx0.splitlines()
+            if "[code_outline]" in line or "Not executed yet" in line
+        ) or "(no code_outline lines found)", 6)
+        _co_outline = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_outline", "tab_label": "Map",
+             "action": {"mode": "outline", "path": _co_py}})
+            if r.get("command") == "execute")
+        print(f"### code_outline outline: open={_co_open['status']} success={_co_outline.get('success')} "
+              f"symbols={len(_co_outline.get('symbols', []))} truncated={_co_outline.get('truncated')} "
+              f"sample={[s['name'] for s in _co_outline.get('symbols', [])][:3]}")
+        _co_imports = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_outline",
+             "action": {"mode": "imports", "path": _co_py}})
+            if r.get("command") == "execute")
+        print(f"### code_outline imports: success={_co_imports.get('success')} "
+              f"imports={len(_co_imports.get('imports', []))} "
+              f"sample={[i['module'] for i in _co_imports.get('imports', [])][:5]}")
+        _co_importers = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_outline",
+             "action": {"mode": "importers", "path": str(_co_root / "apps"),
+                        "target": "AppHandler", "max_files": 40}})
+            if r.get("command") == "execute")
+        print(f"### code_outline importers: success={_co_importers.get('success')} "
+              f"importers={len(_co_importers.get('importers', []))} "
+              f"files={_co_importers.get('files_scanned')} "
+              f"sample={[i['file'] for i in _co_importers.get('importers', [])][:3]}")
+        _co_capped = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_outline",
+             "action": {"mode": "outline", "path": _co_py, "max_symbols": 2}})
+            if r.get("command") == "execute")
+        print(f"### code_outline caps: success={_co_capped.get('success')} "
+              f"symbols={len(_co_capped.get('symbols', []))} truncated={_co_capped.get('truncated')}")
+        _co_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "code_outline",
+             "action": {"mode": "outline", "path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### code_outline outside path: success={_co_outside.get('success')} "
+              f"error={_co_outside.get('error')!r}")
+        _co_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("code_outline tab in context", "\n".join(
+            line for line in _co_ctx.splitlines()
+            if "[code_outline]" in line or "Map" in line or "Symbols:" in line
+        ) or "(no code_outline lines found)", 16)
 
         # 5h. reminder: set 'in: 1s' reminder, let it come due, check + read context
         r_open = next(r["data"] for r in dispatch(
