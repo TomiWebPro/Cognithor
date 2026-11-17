@@ -61,3 +61,6 @@
 - [x] call_site_audit
 - [ ] run_checkpoint
 - [x] relevance_score
+- [ ] field_extract
+- [ ] param_bridge
+- [ ] test_scaffold
