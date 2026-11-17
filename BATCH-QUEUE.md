@@ -33,4 +33,5 @@
 - [x] code_outline
 - [x] data_join
 - [x] recipe_book
+- [x] query_planner
 - [ ] task_board

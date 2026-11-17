@@ -1,6 +1,6 @@
 # Proposal: `query_planner` (net)
 
-Status: accepted by gate (2026-11-17) — ranked first in `queues/net.md`; pending build. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/net and merged to main by gate (2026-11-17); live in `apps/query_planner/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop now has an app for every *step after* a query is chosen —
