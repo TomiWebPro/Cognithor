@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+import math
+import subprocess
+import sys
+from typing import Optional
+
+from apps._lib.output import truncate_lines
+from core.app.app_manager import AppHandler
+
+_DEFAULT_TIMEOUT_MS = 3000
+_MAX_TIMEOUT_MS = 30000
+_DEFAULT_MAX_TIMEOUT_MS = 10000
+_DEFAULT_MAX_OUTPUT_CHARS = 8000
+_MAX_MAX_OUTPUT_CHARS = 16000
+_DEFAULT_MAX_LINES = 50
+_MAX_LINES = 200
+_SANDBOX_MEMORY_BYTES = 256 * 1024 * 1024
+
+# Trusted runner. Executed in an isolated (-I -S -B) child interpreter with
+# resource limits. User code is read from stdin and runs with restricted builtins.
+_RUNNER = r'''
+import sys, builtins, resource, io, contextlib
+
+cpu = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+mem = int(sys.argv[2]) if len(sys.argv) > 2 else (256 * 1024 * 1024)
+
+def _limit(res_id, soft, hard=None):
+    if res_id is None:
+        return
+    try:
+        resource.setrlimit(res_id, (soft, hard if hard is not None else soft))
+    except Exception:
+        pass
+
+_limit(resource.RLIMIT_CPU, cpu, cpu + 1)
+_limit(resource.RLIMIT_AS, mem)
+_limit(resource.RLIMIT_FSIZE, 0)
+_limit(resource.RLIMIT_CORE, 0)
+_limit(getattr(resource, "RLIMIT_NPROC", None), 0, 0)
+
+_ALLOWED = {
+    "math", "json", "re", "statistics", "itertools", "functools", "collections",
+    "datetime", "decimal", "fractions", "string", "textwrap", "random", "heapq",
+    "bisect", "operator", "copy",
+}
+_real_import = builtins.__import__
+def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
+    if level or name.split(".")[0] not in _ALLOWED:
+        raise ImportError("module %r is not allowed in python_sandbox" % name)
+    return _real_import(name, globals, locals, fromlist, level)
+
+_SAFE_NAMES = (
+    "abs", "all", "any", "bin", "bool", "bytearray", "bytes", "callable", "chr",
+    "complex", "dict", "divmod", "enumerate", "filter", "float", "format",
+    "frozenset", "hash", "hex", "int", "isinstance", "issubclass", "iter", "len",
+    "list", "map", "max", "min", "next", "object", "oct", "ord", "pow", "print",
+    "range", "repr", "reversed", "round", "set", "slice", "sorted", "str", "sum",
+    "tuple", "type", "zip", "dir", "True", "False", "None", "__build_class__",
+    "Exception", "BaseException", "ValueError", "TypeError", "KeyError",
+    "IndexError", "ZeroDivisionError", "NameError", "RuntimeError", "StopIteration",
+    "AssertionError", "ImportError", "OverflowError", "AttributeError",
+    "ArithmeticError", "LookupError", "OSError", "Warning", "ExceptionGroup",
+)
+_SAFE = {name: getattr(builtins, name) for name in _SAFE_NAMES if hasattr(builtins, name)}
+_SAFE["__import__"] = _safe_import
+
+code = sys.stdin.read()
+buf = io.StringIO()
+ns = {"__builtins__": _SAFE, "__name__": "__python_sandbox__"}
+failed = False
+with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+    try:
+        exec(compile(code, "<python_sandbox>", "exec"), ns, ns)
+    except BaseException as exc:
+        failed = True
+        buf.write("\n[sandbox error] %s: %s" % (type(exc).__name__, exc))
+sys.stdout.write(buf.getvalue())
+sys.stdout.flush()
+if failed:
+    sys.exit(3)
+'''
+
+
+def _coerce_int(value, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "y", "on")
+    return bool(value)
+
+
+def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:
+    cfg = params.get("_app_config")
+    if isinstance(cfg, dict):
+        return cfg
+    if handler is not None:
+        try:
+            loaded = handler.ctx.get_app_config(params.get("agent_id", ""), "python_sandbox")
+            if isinstance(loaded, dict):
+                return loaded
+        except Exception:
+            pass
+    return {}
+
+
+def _fail(error: str, **extra) -> dict:
+    result = {
+        "success": False,
+        "stdout": "",
+        "exit_code": -1,
+        "timed_out": False,
+        "truncated": False,
+        "lines": 0,
+        "chars": 0,
+        "error": error,
+        "past_action_summary": f"python_sandbox failed: {error}",
+    }
+    result.update(extra)
+    return result
+
+
+def execute_python(
+    code,
+    timeout_ms=None,
+    max_lines=_DEFAULT_MAX_LINES,
+    max_chars=None,
+    confirm=False,
+    app_config=None,
+) -> dict:
+    cfg = app_config if isinstance(app_config, dict) else {}
+    if not isinstance(code, str) or not code.strip():
+        return _fail("'code' is required")
+
+    max_timeout_ms = _coerce_int(
+        cfg.get("max_timeout_ms", _DEFAULT_MAX_TIMEOUT_MS),
+        _DEFAULT_MAX_TIMEOUT_MS, 1, _MAX_TIMEOUT_MS,
+    )
+    default_timeout_ms = _coerce_int(
+        cfg.get("default_timeout_ms", _DEFAULT_TIMEOUT_MS),
+        _DEFAULT_TIMEOUT_MS, 1, max_timeout_ms,
+    )
+    if timeout_ms in (None, ""):
+        timeout_ms = default_timeout_ms
+    timeout_ms = _coerce_int(timeout_ms, default_timeout_ms, 1, max_timeout_ms)
+
+    hard_chars = _coerce_int(
+        cfg.get("max_output_chars", _DEFAULT_MAX_OUTPUT_CHARS),
+        _DEFAULT_MAX_OUTPUT_CHARS, 1, _MAX_MAX_OUTPUT_CHARS,
+    )
+    if max_chars in (None, ""):
+        max_chars = min(_DEFAULT_MAX_OUTPUT_CHARS, hard_chars)
+    max_chars = _coerce_int(max_chars, _DEFAULT_MAX_OUTPUT_CHARS, 1, hard_chars)
+    max_lines = _coerce_int(max_lines, _DEFAULT_MAX_LINES, 1, _MAX_LINES)
+
+    if not _as_bool(confirm):
+        return _fail(
+            "Code execution is a state change: set confirm=true to proceed",
+            timeout_ms=timeout_ms, max_lines=max_lines, max_chars=max_chars,
+        )
+
+    cpu_seconds = max(1, math.ceil(timeout_ms / 1000.0))
+    cmd = [
+        sys.executable, "-I", "-S", "-B", "-c", _RUNNER,
+        str(cpu_seconds), str(_SANDBOX_MEMORY_BYTES),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            shell=False,
+            input=code,
+            capture_output=True,
+            text=True,
+            timeout=max(1, math.ceil(timeout_ms / 1000.0)),
+        )
+        timed_out = False
+        stdout = proc.stdout or ""
+        exit_code = proc.returncode
+    except subprocess.TimeoutExpired as e:
+        timed_out = True
+        exit_code = -1
+        raw = e.stdout or ""
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="replace")
+        stdout = raw
+    except Exception as e:
+        return _fail(f"Sandbox launch failed: {e}", timeout_ms=timeout_ms)
+
+    shown, truncated, total_lines, total_chars = truncate_lines(
+        stdout, max_lines=max_lines, max_chars=max_chars
+    )
+    ok = (not timed_out) and exit_code == 0
+    result = {
+        "success": ok,
+        "stdout": shown,
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "truncated": truncated,
+        "lines": total_lines,
+        "chars": total_chars,
+        "timeout_ms": timeout_ms,
+        "max_lines": max_lines,
+        "max_chars": max_chars,
+    }
+    if timed_out:
+        result["error"] = f"Sandbox timed out after {timeout_ms}ms"
+    elif exit_code == 3:
+        result["error"] = "Snippet raised an exception (see stdout)"
+    elif exit_code != 0:
+        result["error"] = f"Sandbox exited {exit_code}"
+    result["past_action_summary"] = (
+        f"python_sandbox -> exit {exit_code}"
+        + (" (timed out)" if timed_out else "")
+        + (f", {total_lines} lines / {total_chars} chars"
+           + (" truncated" if truncated else ""))
+    )
+    return result
+
+
+def generate_python_sandbox_interface(
+    params: dict,
+    tab_label: Optional[str] = None,
+    result: Optional[dict] = None,
+) -> str:
+    from apps._lib.interface import build_interface
+
+    if result is None:
+        result = params.get("result") or params.get("last_result")
+
+    code = params.get("code") or (result or {}).get("code") or ""
+    request_lines: list[str] = []
+    if code:
+        code_lines = str(code).splitlines()
+        request_lines.append("  Code:")
+        for line in code_lines[:8]:
+            request_lines.append("    " + line)
+        if len(code_lines) > 8:
+            request_lines.append(f"    ... ({len(code_lines) - 8} more code lines)")
+
+    max_lines = _coerce_int(
+        params.get("max_lines", (result or {}).get("max_lines", _DEFAULT_MAX_LINES)),
+        _DEFAULT_MAX_LINES, 1, _MAX_LINES,
+    )
+    max_chars = _coerce_int(
+        params.get("max_chars", (result or {}).get("max_chars", _DEFAULT_MAX_OUTPUT_CHARS)),
+        _DEFAULT_MAX_OUTPUT_CHARS, 1, _MAX_MAX_OUTPUT_CHARS,
+    )
+
+    def success_lines(res: dict):
+        lines = [
+            f"  Exit code: {res.get('exit_code')}"
+            + (" (timed out)" if res.get("timed_out") else ""),
+            f"  Timeout: {res.get('timeout_ms')}ms",
+        ]
+        shown, truncated, total_lines, total_chars = truncate_lines(
+            res.get("stdout") or "", max_lines=max_lines, max_chars=max_chars
+        )
+        lines.append("")
+        if shown.strip():
+            for line in shown.splitlines():
+                lines.append("  " + line)
+        else:
+            lines.append("  (no output)")
+        if truncated:
+            lines.append(f"  ... (output truncated: {total_lines} lines, {total_chars} chars)")
+        return lines
+
+    return build_interface(
+        "python_sandbox",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"code": "print(...)" , "confirm": true}.',
+    )
+
+
+class PythonSandboxHandler(AppHandler):
+    def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
+        return generate_python_sandbox_interface(params, tab_label=tab_label)
+
+    def execute(self, params: dict) -> dict:
+        app_config = _app_config_from(params, self)
+        result = execute_python(
+            code=params.get("code", ""),
+            timeout_ms=params.get("timeout_ms"),
+            max_lines=params.get("max_lines", _DEFAULT_MAX_LINES),
+            max_chars=params.get("max_chars"),
+            confirm=params.get("confirm", False),
+            app_config=app_config,
+        )
+
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if tab_label:
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            stored["code"] = str(params.get("code", ""))
+            result["_update_tabs"] = [
+                {
+                    "app_id": "python_sandbox",
+                    "tab_label": tab_label,
+                    "params": {"result": stored, "agent_id": params.get("agent_id", "")},
+                }
+            ]
+        return result
+
+    def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        if result.get("past_action_summary"):
+            return result["past_action_summary"]
+        if not result.get("success"):
+            return f"python_sandbox failed: {result.get('error', 'unknown error')}"
+        return f"python_sandbox exited {result.get('exit_code')}"
