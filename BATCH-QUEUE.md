@@ -27,4 +27,5 @@
 - [x] stage_digest
 - [x] source_notebook
 - [x] code_grep
+- [x] patch_apply
 - [ ] task_board
