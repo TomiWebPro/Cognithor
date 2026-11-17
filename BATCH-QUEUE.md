@@ -56,8 +56,11 @@
 - [ ] failure_recovery
 - [x] search_pool
 - [x] source_compare
-- [ ] scope_guard
+- [x] scope_guard
 - [ ] context_audit
-- [ ] call_site_audit
+- [x] call_site_audit
 - [ ] run_checkpoint
 - [x] relevance_score
+- [ ] field_extract
+- [ ] param_bridge
+- [ ] test_scaffold

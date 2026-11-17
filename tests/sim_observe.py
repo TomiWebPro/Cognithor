@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "scope_guard", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -848,6 +848,243 @@ def main() -> int:
         ) or "(no diff_review lines found)", 16)
         dispatch(services, agent_id,
                  {"command": "close", "tab_id": _dr_open.get("tab_id", "")})
+
+        # 5g4c. call_site_audit: read-only AST call-site auditor -> classify each
+        # call against a new signature, safe flag + focus hint, then READ context.
+        _csa_mod = work / "mod.py"
+        _csa_mod.write_text(
+            "def process(a, b=1, *, c=2):\n"
+            "    return a + b + c\n"
+            "\n"
+            "def run(args):\n"
+            "    process(1, 2, c=3)   # ok\n"
+            "    process(1, 2, 3)     # too_many_positional\n"
+            "    process()            # missing_required\n"
+            "    process(1, d=4)      # unknown_keyword\n"
+            "    process(*args)       # unresolved\n"
+            "    other.process(1)     # filtered by module\n"
+        )
+        _csa_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "call_site_audit", "tab_label": "Audit",
+             "params": {"func": "process"}})
+            if r.get("command") == "open")
+        _csa_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("call_site_audit tab (not executed)", "\n".join(
+            line for line in _csa_ctx0.splitlines()
+            if "[call_site_audit]" in line or "Not executed yet" in line
+        ) or "(no call_site_audit lines found)", 6)
+        _csa_action = {"func": "process", "required_pos": 1, "optional_pos": 1,
+                       "keywords": ["b", "c"], "paths": "mod.py", "working_dir": str(work)}
+        _csa_audit = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action)})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit audit: open={_csa_open['status']} success={_csa_audit.get('success')} "
+              f"safe={_csa_audit.get('safe')} calls={_csa_audit.get('call_count')} "
+              f"ok={_csa_audit.get('ok_count')} unsafe={_csa_audit.get('unsafe_count')} "
+              f"statuses={[f['status'] for f in _csa_audit.get('findings', [])]} "
+              f"files={_csa_audit.get('unsafe_files')} hint={_csa_audit.get('focus_hint')!r}")
+        _csa_reqkw = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, required_keywords=["c"])})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit required_keywords: success={_csa_reqkw.get('success')} "
+              f"unsafe={_csa_reqkw.get('unsafe_count')} "
+              f"rows={[(f['line'], f['status']) for f in _csa_reqkw.get('findings', [])]}")
+        _csa_mod_only = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, module="mod")})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit module=mod: calls={_csa_mod_only.get('call_count')} "
+              f"(bare process() calls kept, other.process excluded)")
+        _csa_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, paths="/etc/passwd")})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit outside path: success={_csa_outside.get('success')} "
+              f"error={_csa_outside.get('error')!r}")
+        _csa_nofunc = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": {"func": ""}})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit no func: success={_csa_nofunc.get('success')} "
+              f"error={_csa_nofunc.get('error')!r}")
+        _csa_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "call_site_audit", "tab_label": "Audit",
+             "action": dict(_csa_action, max_findings=1)})
+            if r.get("command") == "execute")
+        print(f"### call_site_audit caps: success={_csa_cap.get('success')} "
+              f"findings={len(_csa_cap.get('findings', []))} truncated={_csa_cap.get('truncated')}")
+        _csa_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("call_site_audit tab in context", "\n".join(
+            line for line in _csa_ctx.splitlines()
+            if "[call_site_audit]" in line or "Audit" in line or "Calls:" in line
+            or "mod.py" in line
+        ) or "(no call_site_audit lines found)", 16)
+        _csa_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+        print(f"### call_site_audit single tab: audit_tabs={len([t for t in _csa_tabs if t.get('app_id') == 'call_site_audit'])}")
+
+        # 5g4d. scope_guard: read-only named-scope change gate -> classify each
+        # diff path in/out of scope with a clean flag + focus hint, then READ context.
+        _sg_diff_in = (
+            "diff --git a/apps/git/handler.py b/apps/git/handler.py\n"
+            "--- a/apps/git/handler.py\n"
+            "+++ b/apps/git/handler.py\n"
+            "@@ -1,2 +1,3 @@\n"
+            " def run():\n"
+            "+    return 1\n"
+            "diff --git a/tests/test_git.py b/tests/test_git.py\n"
+            "--- a/tests/test_git.py\n"
+            "+++ b/tests/test_git.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            "+def test_git():\n"
+        )
+        _sg_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "scope_guard", "tab_label": "Scope",
+             "params": {}})
+            if r.get("command") == "open")
+        _sg_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("scope_guard tab (not executed)", "\n".join(
+            line for line in _sg_ctx0.splitlines()
+            if "[scope_guard]" in line or "Not executed yet" in line
+        ) or "(no scope_guard lines found)", 6)
+        _sg_define = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "define", "scope_id": "fix",
+                        "allow_globs": ["apps/**", "tests/**"]}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard define: open={_sg_open['status']} success={_sg_define.get('success')} "
+              f"scope={_sg_define.get('scope_id')} allow={_sg_define.get('allow_globs')} "
+              f"deny={_sg_define.get('deny_globs')}")
+        _sg_clean = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "fix", "text": _sg_diff_in}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard clean check: success={_sg_clean.get('success')} "
+              f"clean={_sg_clean.get('clean')} files={_sg_clean.get('changed_count')} "
+              f"in={_sg_clean.get('in_scope_count')} out={_sg_clean.get('out_scope_count')} "
+              f"rules={[f['rule'] for f in _sg_clean.get('findings', [])]}")
+        _sg_dirty_diff = _sg_diff_in + (
+            "diff --git a/out/scratch.txt b/out/scratch.txt\n"
+            "--- a/out/scratch.txt\n"
+            "+++ b/out/scratch.txt\n"
+            "@@ -0,0 +1,1 @@\n"
+            "+scratch\n"
+            "diff --git a/build/cache.pyc b/build/cache.pyc\n"
+            "--- a/build/cache.pyc\n"
+            "+++ b/build/cache.pyc\n"
+            "@@ -0,0 +1,1 @@\n"
+            "+BYTECODE\n"
+        )
+        _sg_dirty = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "fix", "text": _sg_dirty_diff}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard out-of-scope: success={_sg_dirty.get('success')} "
+              f"clean={_sg_dirty.get('clean')} out={_sg_dirty.get('out_scope_count')} "
+              f"out_paths={_sg_dirty.get('out_paths')} "
+              f"rows={[(f['path'], f['rule']) for f in _sg_dirty.get('findings', [])]} "
+              f"hint={_sg_dirty.get('focus_hint')!r}")
+        _sg_trav = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "fix", "text": (
+                 "diff --git a/../../etc/passwd b/../../etc/passwd\n"
+                 "+++ b/../../etc/passwd\n"
+                 "@@ -0,0 +1,1 @@\n"
+                 "+x\n"
+                 "--- a/tmp/x\n"
+                 "+++ b//tmp/x\n"
+                 "@@ -0,0 +1,1 @@\n"
+                 "+y\n")}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard traversal: success={_sg_trav.get('success')} "
+              f"clean={_sg_trav.get('clean')} "
+              f"rows={[(f['path'], f['rule']) for f in _sg_trav.get('findings', [])]}")
+        _sg_loose_def = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "define", "scope_id": "loose",
+                        "allow_globs": [], "deny_globs": []}})
+            if r.get("command") == "execute")
+        _sg_loose = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "loose", "text": _sg_diff_in}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard no-globs scope: define={_sg_loose_def.get('success')} "
+              f"clean={_sg_loose.get('clean')} "
+              f"rules={[f['rule'] for f in _sg_loose.get('findings', [])]}")
+        _sg_file = work / "change.diff"
+        _sg_file.write_text(_sg_dirty_diff)
+        _sg_path = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "fix", "path": str(_sg_file)}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard file: success={_sg_path.get('success')} "
+              f"source={_sg_path.get('source')} out={_sg_path.get('out_scope_count')}")
+        _sg_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "fix", "path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard outside path: success={_sg_outside.get('success')} "
+              f"error={_sg_outside.get('error')!r}")
+        _sg_junk = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "text": "just some prose"}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard junk: success={_sg_junk.get('success')} "
+              f"error={_sg_junk.get('error')!r}")
+        _sg_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "list"}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard list: scopes={[s['scope_id'] for s in _sg_list.get('scopes', [])]}")
+        _sg_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "check", "scope_id": "fix", "text": _sg_dirty_diff, "max_findings": 1}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard caps: success={_sg_cap.get('success')} "
+              f"findings={len(_sg_cap.get('findings', []))} truncated={_sg_cap.get('truncated')}")
+        _sg_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("scope_guard tab in context", "\n".join(
+            line for line in _sg_ctx.splitlines()
+            if "[scope_guard]" in line or "Scope" in line or "Clean:" in line
+            or "out/" in line
+        ) or "(no scope_guard lines found)", 16)
+        _sg_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### scope_guard single tab: scope_tabs={len([t for t in _sg_tabs if t.get('app_id') == 'scope_guard'])}")
+        dispatch(services, agent_id,
+                 {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+                  "action": {"op": "clear", "scope_id": "fix"}})
+        _sg_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "scope_guard", "tab_label": "Scope",
+             "action": {"op": "list"}})
+            if r.get("command") == "execute")
+        print(f"### scope_guard after clear: scopes={[s['scope_id'] for s in _sg_clear.get('scopes', [])]}")
 
         # 5g5. traceback_explain: read-only traceback parser -> exception + ordered
         # frames with path-guarded source + focus + read_params, then READ context.
