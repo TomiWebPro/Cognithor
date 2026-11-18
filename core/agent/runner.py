@@ -109,11 +109,16 @@ class AgentRunner:
             show_time=getattr(agent, "show_time", True),
             notes_manager=self.notes_manager,
         )
-        if self.agent_mgr:
-            self.agent_mgr.save_agent_context(agent_id, ctx)
-
+        # Issue #082: persist the *delivered* turn context, not the pre-alarm
+        # snapshot. The [Alarm Ringing!] banner is prepended below before the
+        # prompt is built, so save it in the same single source of truth the
+        # model receives — otherwise inspected/stored context omits the alarm
+        # state the agent actually saw on this turn.
         if alarm_notification:
             ctx = alarm_notification + "\n\n" + ctx if ctx else alarm_notification
+
+        if self.agent_mgr:
+            self.agent_mgr.save_agent_context(agent_id, ctx)
 
         agent_info = json.dumps({
             "type": "session",

@@ -1,6 +1,6 @@
 # [P1] Runner persists agent context without alarm notification banner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit
 - App/core paths: `core/agent/runner.py:76-92`
@@ -27,4 +27,8 @@ Breaks human/simulator observability of what the agent actually saw (VISION.md "
 In `AgentRunner.run()`, compose the final turn context in the same order the model receives it (including `alarm_notification` when present) before calling `agent_mgr.save_agent_context`. Keep a single source for the delivered context so persistence matches the prompt. Verify with a scripted simulator/runner observation path that a triggered alarm appears both in the LLM-bound context and in saved agent context for that turn.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Fixes applied in `core/agent/runner.py` (app-shaped/core-local, no dept-owned app dirs touched): moved the `agent_mgr.save_agent_context(agent_id, ctx)` call to *after* the `alarm_notification` prepend in `AgentRunner.run()`. The saved snapshot now uses the same single `ctx` that is delivered to the model, so a freshly-triggered `[Alarm Ringing!]` / outstanding-alarm reminder banner is persisted instead of being omitted. No changes to alarm, tab, or past-action semantics.
+- Observation added to `tests/sim_observe.py` (pattern of #076): drives a production `AgentRunner.run()` turn with a fresh triggered alarm, then READs both the LLM-bound message and `agents.last_context`.
+- Observed (exit 0): `#082 alarm banner in LLM-bound prompt: True`, `#082 alarm banner in saved agent context: True`, saved-context head starts with `[Alarm Ringing!]` — model prompt and persisted context now agree.
+- Note on ordering: the three older open P0s (#088 fetch_url, #095 sqlite_query, #099 python_sandbox) all target dept-owned apps (net/fs/dev) and the oldest P1 #015 targets gate-owned `apps/_lib/` + dept apps; per COORDINATION.md "never touch dept-owned app dirs" / "gate is sole editor of `apps/_lib/`", the oldest in-scope open issue is this one (#082, core-only).
+- Commit: `fix: #082 persist delivered alarm-notification context in runner` on build/fix.
