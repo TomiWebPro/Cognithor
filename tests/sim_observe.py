@@ -2556,6 +2556,48 @@ def main() -> int:
                   f"title={_after_ctl['title']!r} "
                   f"results={[r.get('type') for r in _ctl]}")
 
+        # 5L. issue #041: soft assembled-context budget with deterministic,
+        # ephemeral compaction of the largest non-persistent app tabs. Persistent
+        # /system tabs and tab ids are preserved; stored interface_text is not
+        # touched, so restoring the budget restores the full context.
+        _mgr = services["app_tab_mgr"]
+        _orig_budget = _mgr.context_char_budget
+        _ctx_default = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                            if r.get("type") == "context")
+        _test_budget = 22000  # above the protected persistent/system-tab floor
+        _mgr.context_char_budget = _test_budget
+        _ctx_budgeted = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                             if r.get("type") == "context")
+        _mgr.context_char_budget = _orig_budget
+        _ctx_restored = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                             if r.get("type") == "context")
+        def _cw(text):
+            return next((ln.strip() for ln in text.splitlines() if "Tokens:" in ln), "(none)")
+
+        print(f"### #041 context budget: default_len={len(_ctx_default)} "
+              f"budgeted_len={len(_ctx_budgeted)} (budget={_test_budget}) "
+              f"restored_len={len(_ctx_restored)} | "
+              f"markers default/budgeted/restored="
+              f"{_ctx_default.count('[compacted:')}/{_ctx_budgeted.count('[compacted:')}/"
+              f"{_ctx_restored.count('[compacted:')}")
+        print(f"### #041 context-window usage (post-compaction should drop): "
+              f"default={_cw(_ctx_default)!r} budgeted={_cw(_ctx_budgeted)!r} "
+              f"restored={_cw(_ctx_restored)!r}")
+        _bl = _ctx_budgeted.splitlines()
+        _pair = []
+        for _i, _ln in enumerate(_bl):
+            if "[compacted:" in _ln:
+                if _i > 0:
+                    _pair.append(_bl[_i - 1])
+                _pair.append(_ln)
+        show("#041 compacted tabs (header + marker)", "\n".join(_pair[:12])
+             or "(no compacted lines found)", 12)
+        show("#041 persistent tabs kept intact under budget", "\n".join(
+            line for line in _ctx_budgeted.splitlines()
+            if "persistent tab" in line or "[Notes]" in line or "[Diary]" in line
+            or "[Time]" in line or "[Past Actions]" in line
+        ) or "(no persistent tab lines found)", 14)
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
