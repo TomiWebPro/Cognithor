@@ -1,0 +1,65 @@
+MANIFEST = {
+    "app_id": "change_brief",
+    "name": "Change Brief",
+    "description": (
+        "Deterministic offline change-review packet assembler for the coding "
+        "loop: join a capped diff, call-site impact, test results and gate "
+        "verdicts with a free-text why into a compact review brief with fixed "
+        "risk heuristics, untested symbols, failed gates, residual risks and "
+        "ready-to-paste commit_message / change_scorecard / run_report / "
+        "test_selector handoffs. Stdlib, tab-state, no I/O."
+    ),
+    "version": "1.0.0",
+    "author": "ideate",
+    "icon": "📝",
+    "parameters": [
+        {"name": "op", "type": "string", "description": "assemble|list|clear (default assemble).", "required": False, "default": "assemble", "enum": ["assemble", "list", "clear"]},
+        {"name": "name", "type": "string", "description": "Brief name for assemble/list/clear (default 'default').", "required": False, "default": "default"},
+        {"name": "why", "type": "string", "description": "Free-text intent of the change (<=600 chars) — the Summary section.", "required": False, "default": ""},
+        {"name": "diff_json", "type": "string", "description": "JSON list of {path,added?,removed?,hunks?} (diff_review/scope_guard shape).", "required": False, "default": "[]"},
+        {"name": "impact_json", "type": "string", "description": "JSON list of {symbol,path?,callers?,kind?} (change_impact/call_site_audit shape).", "required": False, "default": "[]"},
+        {"name": "tests_json", "type": "string", "description": "JSON list of {name,status,reason?} (test_report shape).", "required": False, "default": "[]"},
+        {"name": "gates_json", "type": "string", "description": "JSON list of {name,verdict,severity?,reason?} (change_scorecard/sast_scan shape).", "required": False, "default": "[]"},
+        {"name": "regression_json", "type": "string", "description": "Optional regression_proof-shaped {verified?,proven?,reason?}; verified=false blocks.", "required": False, "default": ""},
+        {"name": "required_gates", "type": "string", "description": "Comma-separated gate names expected to be present (default 'lint,tests,secret'); missing ones => needs_gates.", "required": False, "default": "lint,tests,secret"},
+        {"name": "max_changes", "type": "integer", "description": "Max diff/impact rows (1-40, default 20).", "required": False, "default": 20},
+        {"name": "max_tests", "type": "integer", "description": "Max test rows consumed (1-60, default 30).", "required": False, "default": 30},
+        {"name": "max_chars", "type": "integer", "description": "Per path/reason/hint char cap (1-500, default 200).", "required": False, "default": 200},
+        {"name": "state_json", "type": "string", "description": "Capped JSON seed/transplant of the brief registry; wins over tab state when supplied.", "required": False},
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when the op ran (a blocked/needs_* verdict is a valid result).", "required": True},
+        {"name": "op", "type": "string", "description": "Operation applied.", "required": False},
+        {"name": "name", "type": "string", "description": "Brief name used/affected.", "required": False},
+        {"name": "verdict", "type": "string", "description": "ready_to_review|needs_tests|needs_gates|blocked|unknown.", "required": True},
+        {"name": "reason", "type": "string", "description": "Fixed reason for the verdict.", "required": False},
+        {"name": "change_count", "type": "integer", "description": "Diff rows summarized.", "required": False},
+        {"name": "impact_count", "type": "integer", "description": "Impacted symbols summarized.", "required": False},
+        {"name": "test_count", "type": "integer", "description": "Test rows consumed.", "required": False},
+        {"name": "gate_count", "type": "integer", "description": "Gate verdicts consumed.", "required": False},
+        {"name": "failed_count", "type": "integer", "description": "Gates with a failing verdict.", "required": False},
+        {"name": "untested_count", "type": "integer", "description": "Impacted symbols with no matching test.", "required": False},
+        {"name": "changes", "type": "list", "description": "Capped [{path,added,removed,risk,reason}] rows.", "required": False},
+        {"name": "impact", "type": "list", "description": "Capped [{symbol,path,kind,callers}] rows.", "required": False},
+        {"name": "tests", "type": "list", "description": "Capped [{name,status,reason}] rows.", "required": False},
+        {"name": "untested_symbols", "type": "list", "description": "Capped [{symbol,path,reason}] rows.", "required": False},
+        {"name": "failed_gates", "type": "list", "description": "Capped [{name,verdict,severity,reason}] rows.", "required": False},
+        {"name": "residual_risks", "type": "list", "description": "Capped [{item,severity,reason}] rows (high-risk paths, red tests, failed gates).", "required": False},
+        {"name": "brief", "type": "string", "description": "Capped review packet: Summary/Scope/Impact/Verification/Risks/Verdict.", "required": False},
+        {"name": "commit_hint", "type": "string", "description": "Ready-to-paste commit_message params from why + scope.", "required": False},
+        {"name": "scorecard_hint", "type": "string", "description": "Ready-to-paste change_scorecard params from gate rows.", "required": False},
+        {"name": "report_hint", "type": "string", "description": "Ready-to-paste run_report params sketch from the verdict and risks.", "required": False},
+        {"name": "test_hints", "type": "string", "description": "Ready-to-paste test_selector/test_scaffold params for untested symbols, one per line.", "required": False},
+        {"name": "briefs", "type": "list", "description": "Capped [{name,verdict}] rows for op=list.", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "True when rows/chars were capped.", "required": False},
+        {"name": "error", "type": "string", "description": "Clean error on malformed JSON, bad op/caps or all-empty evidence.", "required": False},
+        {"name": "agent_id", "type": "string", "description": "Agent that assembled the brief (runner-injected).", "required": False},
+        {"name": "state_json", "type": "string", "description": "Full capped brief registry; pass back via state_json for the offline path.", "required": False},
+    ],
+    "config_schema": [
+        {"name": "required_gates", "type": "string", "label": "Required Gates", "description": "Comma-separated gate names expected to be present.", "required": False, "default": "lint,tests,secret"},
+        {"name": "max_changes", "type": "integer", "label": "Max Changes", "description": "Max diff/impact rows (1-40).", "required": False, "default": 20},
+        {"name": "max_tests", "type": "integer", "label": "Max Tests", "description": "Max test rows (1-60).", "required": False, "default": 30},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per path/reason/hint char cap (1-500).", "required": False, "default": 200},
+    ],
+}
