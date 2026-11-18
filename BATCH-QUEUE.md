@@ -101,3 +101,4 @@
 - [x] step_orderer
 - [x] dup_code_scan
 - [x] sast_scan
+- [x] complexity_audit
