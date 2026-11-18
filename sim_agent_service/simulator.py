@@ -21,6 +21,7 @@ from cli_service.display import console, print_banner, print_error, print_warnin
 
 from core.agent.command_input import (
     normalize_command,
+    normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
     normalize_item as _normalize,
     strip_reserved_action_keys as _strip_reserved_action_keys,
@@ -713,7 +714,7 @@ def _dispatch(
             else:
                 alarm_time = item.get("time", "")
                 message = item.get("message", "")
-                time_type = item.get("time_type", "agent")
+                time_type = _normalize_time_type(item.get("time_type", "agent"))
                 if not alarm_time:
                     err = {"error": "time required for set_alarm"}
                     results.append({"type": "error", "data": err})
@@ -781,9 +782,7 @@ def _dispatch(
             else:
                 try:
                     _dt = __import__('datetime')
-                    time_type = item.get("time_type", "agent")
-                    if time_type not in ("agent", "real"):
-                        time_type = "agent"
+                    time_type = _normalize_time_type(item.get("time_type", "agent"))
                     target_dt = _dt.datetime.fromisoformat(target)
                     if time_type == "agent" and time_svc is not None:
                         now = time_svc.now()

@@ -1821,6 +1821,38 @@ def main() -> int:
             dispatch(services, agent_id, {"command": "acknowledge_alarm",
                                           "alarm_id": r_check["fired"][0].get("alarm_id", "")})
 
+        # 5h2. issue #125: simulator set_alarm must normalize `time_type` exactly
+        # like the runner (bogus / non-string -> "agent"), never crash at the
+        # SQLite bind. Drive the simulator, then READ the persisted column.
+        from core.agent.command_input import normalize_time_type as _ntt
+        _tt_future = "2099-01-01T00:00:00+00:00"
+        _tt_cases = [
+            ("tt-valid-real", "real"),
+            ("tt-valid-agent", "agent"),
+            ("tt-bogus", "bogus"),
+            ("tt-list", ["agent"]),
+            ("tt-dict", {"x": 1}),
+        ]
+        for _tt_msg, _tt_val in _tt_cases:
+            try:
+                _tt_res = dispatch(services, agent_id, {
+                    "command": "set_alarm", "time": _tt_future,
+                    "time_type": _tt_val, "message": _tt_msg,
+                })
+                print(f"### #125 set_alarm {_tt_msg}: raw={_tt_val!r} "
+                      f"normalized={_ntt(_tt_val)!r} "
+                      f"types={[r.get('type') for r in _tt_res]}")
+            except Exception as _tt_exc:
+                print(f"### #125 set_alarm {_tt_msg}: CRASH "
+                      f"{type(_tt_exc).__name__}: {_tt_exc}")
+        _tt_rows = services["alarm_svc"]._svc.query(
+            "SELECT message, time_type FROM agent_alarms WHERE agent_id = ? "
+            "AND message LIKE 'tt-%' ORDER BY message", (agent_id,)
+        )
+        for _tt_row in _tt_rows:
+            print(f"### #125 persisted {_tt_row['message']}: "
+                  f"time_type={_tt_row['time_type']!r}")
+
         # 5i. notify: configure local webhook, send, flush, list + read context
         import json as _json
         services["agent_app_mgr"].set_app_config(agent_id, "notify", _json.dumps({

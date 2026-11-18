@@ -77,6 +77,21 @@ def normalize_command(command: str) -> str:
     return COMMAND_ALIASES.get(command, command)
 
 
+def normalize_time_type(value) -> str:
+    """Normalize a ``time_type`` to the only two values the time services accept.
+
+    Both ``AgentRunner`` and the simulator persist ``time_type`` to the same
+    SQLite column via ``AlarmService``. A model-supplied bogus string (or a
+    non-string value such as a list/dict) must be coerced to ``"agent"`` in
+    *both* paths: the runner did this inline while the simulator passed the raw
+    value straight through, so identical input produced divergent persisted
+    state and a hostile non-string value could crash the SQLite bind in the
+    rehearsal path (issue #125). Keeping the definition here makes that contract
+    impossible to drift again.
+    """
+    return value if value in ("agent", "real") else "agent"
+
+
 # Keys the harness owns on an ``execute`` action. A model-supplied action dict
 # must never set these: ``agent_id`` scopes per-agent data, ``_tab_label`` and
 # ``_app_config`` carry trusted dispatch state, and handlers treat any other

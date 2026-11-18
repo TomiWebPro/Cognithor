@@ -1,6 +1,6 @@
 # [P0] Simulator `set_alarm` does not validate `time_type` while runner does
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -50,4 +50,12 @@ the #102 message clamp separate. Observe one `set_alarm` smoke in
 identical persisted state to the runner.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/fix` (commit: `fix: #125 normalize set_alarm time_type in simulator via shared helper`).
+
+- Root cause: runner normalized `time_type` inline in 4 places; simulator `set_alarm` passed the raw value through, so `bogus` persisted as `"bogus"` and a non-string (list/dict) value crashed the SQLite bind in `AlarmService`. Shared normalization was unavoidable here — this drift lives in `core/` + `sim_agent_service/`, not any dept-owned app dir.
+- Added `normalize_time_type(value) -> str` to `core/agent/command_input.py` (returns `"agent"/"real"` verbatim, everything else → `"agent"`; `in` on a tuple of strings safely handles non-strings).
+- Replaced all 4 inline runner normalizations (`core/agent/runner.py` set_alarm ×2, wait_until ×2) with the shared helper; wired simulator `set_alarm` and `wait_until` (`sim_agent_service/simulator.py`) to the same helper. The #102 message clamp and all other behavior left unchanged.
+- Baseline repro confirmed the bug: `bogus` persisted as `"bogus"`, list/dict values raised `ProgrammingError` at the SQLite bind. After fix all five forms dispatch cleanly.
+- Added a `#125` observation block to `tests/sim_observe.py` (valid/invalid/non-string `time_type` + persisted-column readback).
+- Observed via `python3 tests/sim_observe.py` (EXIT=0): all five `set_alarm` forms returned `['result','context']` with no crash; persisted `time_type` was `real`→`real`, `agent`→`agent`, `bogus`→`agent`, `["agent"]`→`agent`, `{"x":1}`→`agent`. A direct runner-path check persisted the identical values — simulator/runner parity confirmed. Full observation session completed with no exceptions.
