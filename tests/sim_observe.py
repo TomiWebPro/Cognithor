@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1427,6 +1427,126 @@ def main() -> int:
         _ep_clear = _ep_exec({"op": "clear"})
         print(f"### edit_plan clear: success={_ep_clear.get('success')} steps={_ep_clear.get('step_count')}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _ep_open.get("tab_id", "")})
+
+        # 5g4c-4. dead_symbol_scan: read-only AST dead-symbol detector ->
+        # whole-tree reference index + rooted kept list + risk/hand-off, then READ context.
+        _dss = work / "dead_symbol_fixtures"
+        (_dss / "pkg").mkdir(parents=True, exist_ok=True)
+        (_dss / "scan_a.py").write_text(
+            "def used(x):\n"
+            "    return x\n\n"
+            "def unused(x):\n"
+            "    return x + 1\n\n"
+            "def _helper(x):\n"
+            "    return x - 1\n\n"
+            "def main():\n"
+            "    w = Widget()\n"
+            "    return w.run() + used(1)\n\n"
+            "class Widget:\n"
+            "    def run(self):\n"
+            "        return 1\n\n"
+            "def test_thing():\n"
+            "    return True\n"
+        )
+        (_dss / "scan_b.py").write_text(
+            "from scan_a import used\n"
+            "result = used(3)\n"
+        )
+        (_dss / "pkg" / "__init__.py").write_text(
+            "def exported():\n"
+            "    return 42\n"
+        )
+        (_dss / "str_only.py").write_text("name = '_helper'\n")
+        (_dss / "allmod.py").write_text(
+            "__all__ = ['unused']\n"
+            "def unused():\n"
+            "    return 1\n"
+        )
+        (_dss / "broken.py").write_text("def broken(:\n    pass\n")
+        (_dss / "binary.py").write_bytes(b"\x00\x01binary")
+
+        _dss_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "dead_symbol_scan", "tab_label": "Scan", "params": {}})
+            if r.get("command") == "open")
+        _dss_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("dead_symbol_scan tab (not executed)", "\n".join(
+            line for line in _dss_ctx0.splitlines()
+            if "[dead_symbol_scan]" in line or "Not executed yet" in line
+        ) or "(no dead_symbol_scan lines found)", 6)
+
+        def _dss_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "dead_symbol_scan", "tab_label": "Scan",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _dss_scan = _dss_exec({"paths": '["scan_a.py","scan_b.py","pkg/__init__.py"]',
+                               "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan scan: open={_dss_open['status']} "
+              f"success={_dss_scan.get('success')} files={_dss_scan.get('files_scanned')} "
+              f"defs={_dss_scan.get('definitions')} dead={_dss_scan.get('symbol_count')} "
+              f"public={_dss_scan.get('public_count')} safe={_dss_scan.get('safe_delete')}")
+        print(f"### dead_symbol_scan dead rows: "
+              f"{[(r['name'], r['risk'], r['refs']) for r in _dss_scan.get('dead', [])]}")
+        print(f"### dead_symbol_scan kept: {_dss_scan.get('kept')} "
+              f"focus={_dss_scan.get('focus_params')} impact={_dss_scan.get('impact_params')}")
+
+        _dss_str_on = _dss_exec({"paths": '["str_only.py","scan_a.py"]',
+                                 "string_refs": True, "working_dir": str(_dss)})
+        _dss_str_off = _dss_exec({"paths": '["str_only.py","scan_a.py"]',
+                                  "string_refs": False, "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan string_refs: on dead="
+              f"{[r['name'] for r in _dss_str_on.get('dead', [])]} "
+              f"off dead={[r['name'] for r in _dss_str_off.get('dead', [])]}")
+
+        _dss_all = _dss_exec({"paths": '["allmod.py"]', "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan __all__: dead="
+              f"{[r['name'] for r in _dss_all.get('dead', [])]} kept={_dss_all.get('kept')}")
+        _dss_entry = _dss_exec({"paths": '["scan_a.py"]',
+                                "entry_names": "main,execute,generate_interface,setup,teardown,unused",
+                                "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan extra entry: unused in dead="
+              f"{'unused' in [r['name'] for r in _dss_entry.get('dead', [])]} "
+              f"kept={_dss_entry.get('kept')}")
+
+        _dss_outside = _dss_exec({"paths": '["/etc/passwd"]', "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan outside path: success={_dss_outside.get('success')} "
+              f"error={_dss_outside.get('error')!r}")
+        _dss_bad = _dss_exec({"paths": "not json", "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan bad JSON: success={_dss_bad.get('success')} "
+              f"error={_dss_bad.get('error')!r}")
+        _dss_skip = _dss_exec({"paths": '["broken.py","binary.py"]', "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan skipped: success={_dss_skip.get('success')} "
+              f"skipped={_dss_skip.get('skipped')}")
+
+        _dss_cap = _dss_exec({"paths": '["scan_a.py","scan_b.py","pkg/__init__.py"]',
+                              "working_dir": str(_dss),
+                              "max_files": 1, "max_symbols": 1, "max_chars": 20})
+        print(f"### dead_symbol_scan caps: success={_dss_cap.get('success')} "
+              f"files={_dss_cap.get('files_scanned')} dead={len(_dss_cap.get('dead', []))} "
+              f"truncated={_dss_cap.get('truncated')}")
+        _dss_list = _dss_exec({"op": "list", "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan list: success={_dss_list.get('success')} "
+              f"dead={_dss_list.get('symbol_count')} public={_dss_list.get('public_count')}")
+        _dss_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("dead_symbol_scan tab in context", "\n".join(
+            line for line in _dss_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[dead_symbol_scan]" in line or "Dead:" in line
+                 or " Next:" in line or "kept:" in line or "high " in line)
+        ) or "(no dead_symbol_scan lines found)", 16)
+        _dss_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+        print(f"### dead_symbol_scan single tab: scan_tabs="
+              f"{len([t for t in _dss_tabs if t.get('app_id') == 'dead_symbol_scan'])}")
+        _dss_clear = _dss_exec({"op": "clear", "working_dir": str(_dss)})
+        print(f"### dead_symbol_scan clear: success={_dss_clear.get('success')} "
+              f"dead={_dss_clear.get('symbol_count')}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _dss_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
