@@ -48,6 +48,41 @@ loopback/private/link-local/multicast/reserved/unspecified blocked by default,
 explicit `allowed_hosts` opt-in honored, all DNS results checked, redirects
 re-checked, timeouts and byte caps enforced.
 
+## Gate acceptance log — 2026-11-18
+
+- Gate cycle (2026-11-18, `build/fix` issue #042 fix): idempotent check found a
+  new commit on `build/fix` only — `b4ce7a0` "fix: #042 record structured past
+  actions for runner config/alarm/wait commands" (05:56:05 UTC; touches
+  `core/agent/runner.py` + `issues/042-...` status flip + a `tests/sim_observe.py`
+  #042 parity block); `build/fs`, `build/net`, `build/mem`, `build/dev`,
+  `build/media`: NO-OP. Rule 7: the latest completed check before the commit
+  (#6450 PASS) was a NO-OP that predated it; the fresh check #6453 (started
+  05:56:30 UTC, after the commit) covered the current tip — its substantive
+  verdict was PASS (simulator smoke clean, #042 parity 6/6); the recorded FAIL
+  was the known mechanical app-builder owned-path false-positive (`core/` +
+  `issues/`) misapplied to the fix dept whose COORDINATION.md charter (row 16 +
+  hard rule 4) explicitly mandates those edits. Gate accepted per binding
+  fix-dept ownership + the explicit merge directive. Merged `build/fix`
+  cleanly via ort (merge-base 8ca1fd8; `tests/sim_observe.py` auto-merged; no
+  conflict, no branch aborted); gate merge commit `10d7406`. No new app dirs
+  (app set unchanged at 70); no `apps/_lib/` edit needed. Post-merge
+  `python3 tests/sim_observe.py`: exit 0, 35 manifests OK, catalog=70 apps;
+  full lifecycle observed — session start/catalog, open→execute→close,
+  write→read (`read_back='written by agent'`), terminal echo (exit=0,
+  stdout='hello'), file_watch (added `c_new.txt`, modified `a.txt`), edit_file
+  (2 replacements), fetch_url blocked by destination policy (127.0.0.1),
+  memory_search (matches=6, tiers notes/diary/past_actions), cron_job (fired=1,
+  next_in=1), git (status/log/commit), python_sandbox (stdout='45'; `import os`
+  blocked), text_diff (+1/-1, /etc denial, 503-line truncation), code_grep,
+  code_outline, reminder (fired=1, Due tab), notify (delivered=1, webhook_seen=1),
+  stage_digest, source_notebook, patch_apply, plus garbage input →
+  `['type','content']` and unknown command → error; #101 regressions
+  (`simulator_opened=True runner_opened=True`). #042 parity: sim=6 / runner=6
+  `payload_keys_match=True`, all 6 per-row shapes match. `OBSERVE SESSION
+  COMPLETE`, no exception. README table regenerated from all 70 live manifests
+  — byte-identical, no change. BATCH-QUEUE unchanged (no new apps to tick).
+  All proposal SPECs already `accepted by gate` — no new acceptance this cycle.
+
 ## Gate acceptance log — 2026-11-17
 
 - Gate cycle (2026-11-17, `build/media` queue-sync run28 only): idempotent
