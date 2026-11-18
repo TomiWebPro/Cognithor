@@ -70,3 +70,6 @@
 - [x] test_coverage_map
 - [ ] contract_ledger
 - [x] metric_reconcile
+- [ ] contract_diff
+- [ ] dep_guard
+- [ ] provenance_check

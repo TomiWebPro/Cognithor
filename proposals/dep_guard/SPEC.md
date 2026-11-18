@@ -1,6 +1,6 @@
 # Proposal: `dep_guard` (dev)
 
-Status: proposed by ideate (2026-11-18), ranked first in the dev queue — pending gate acceptance; not built. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 Cognithor's one binding rule is **extension-only growth**: "An app = 
