@@ -5,19 +5,22 @@ MANIFEST = {
         "Generic templated REST caller for third-party APIs. A per-agent "
         "base_url + default headers come from _app_config (config_schema); "
         "each call adds a path, query params, headers and an optional body. "
+        "Configured headers (e.g. Authorization) are attached ONLY when the "
+        "effective host matches the configured base_url host (or trusted_hosts); "
+        "a per-call base_url override to another host goes out WITHOUT them. "
         "Destination-safety policy like fetch_url: blocks localhost/loopback, "
         "private, link-local, multicast, reserved and unspecified targets "
         "(including DNS results and redirects) unless explicitly allowed via "
         "_app_config.allowed_hosts. Timeouts and response size are capped."
     ),
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "system",
     "icon": "🔁",
     "parameters": [
         {
             "name": "base_url",
             "type": "string",
-            "description": "Optional per-call base URL override (defaults to the configured base_url)",
+            "description": "Optional per-call base URL override (defaults to the configured base_url). NOTE: overriding to a different host drops the configured headers (e.g. Authorization) for that call.",
             "required": False,
             "default": "",
         },
@@ -98,7 +101,15 @@ MANIFEST = {
             "name": "headers",
             "type": "string",
             "label": "Default Headers",
-            "description": 'JSON object of headers sent on every call, e.g. {"Authorization": "Bearer ..."}.',
+            "description": 'JSON object of headers sent on every call, e.g. {"Authorization": "Bearer ..."}. Attached only when the call host matches the configured base_url host (or trusted_hosts below).',
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "trusted_hosts",
+            "type": "string",
+            "label": "Trusted Header Hosts",
+            "description": "Optional comma-separated extra hosts that may also receive the configured headers (same trust zone as base_url). Empty = base_url host only.",
             "required": False,
             "default": "",
         },

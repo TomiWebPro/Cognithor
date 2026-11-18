@@ -334,7 +334,19 @@ class HttpApiHandler(AppHandler):
         app_config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
 
         base_url = params.get("base_url") or app_config.get("base_url") or ""
-        config_headers = _parse_config_headers(app_config.get("headers"))
+        # Issue #135: the configured `headers` typically carry a bearer token
+        # or API key. Never let a model-chosen per-call base_url smuggle them
+        # to another host: attach them only when the effective host matches
+        # the configured base_url host (or an explicit trusted_hosts entry).
+        # Otherwise the call goes out with model-supplied headers only.
+        configured_host = (urllib.parse.urlparse(app_config.get("base_url") or "").hostname or "").lower().rstrip(".")
+        effective_host = (urllib.parse.urlparse(base_url).hostname or "").lower().rstrip(".")
+        trusted_hosts = _normalize_allowed_hosts(app_config.get("trusted_hosts"))
+        same_trust_zone = bool(configured_host) and (
+            effective_host == configured_host
+            or _host_matches_allowlist(effective_host, trusted_hosts)
+        )
+        config_headers = _parse_config_headers(app_config.get("headers")) if same_trust_zone else {}
         call_headers = params.get("headers") if isinstance(params.get("headers"), dict) else {}
         headers = dict(config_headers)
         headers.update({str(k): str(v) for k, v in call_headers.items() if k is not None and v is not None})
