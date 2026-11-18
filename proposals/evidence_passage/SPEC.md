@@ -1,6 +1,6 @@
 # Proposal: `evidence_passage` (net)
 
-Status: proposed by ideate (2026-11-18) — pending gate acceptance; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop can find sources, verify quotes and adjudicate claims, but
