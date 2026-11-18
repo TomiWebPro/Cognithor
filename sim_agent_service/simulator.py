@@ -21,10 +21,14 @@ from rich import box as rich_box
 from cli_service.display import console, print_banner, print_error, print_warning, print_hint
 
 from core.agent.command_input import (
+    clamp_max_past_actions,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
+    MAX_PAST_ACTIONS_CAP,
+    MIN_PAST_ACTIONS,
     normalize_item as _normalize,
+    past_actions_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
 )
 
@@ -233,7 +237,7 @@ def _handle_input(
         parsed = {"raw": content}
 
     app_tab_mgr = services["app_tab_mgr"]
-    max_pa = getattr(agent, "max_past_actions", 15) if agent else 15
+    max_pa = clamp_max_past_actions(getattr(agent, "max_past_actions", 15) if agent else 15)
     scw = getattr(agent, "show_context_window", False) if agent else False
     cw = getattr(agent, "context_window", 4096) if agent else 4096
     acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
@@ -337,7 +341,7 @@ def _dispatch(
     past_actions_svc = services.get("past_actions_svc")
     notes_manager = services.get("notes_manager")
     diary_svc = services.get("diary_svc")
-    max_pa = getattr(agent, "max_past_actions", 15) if agent else 15
+    max_pa = clamp_max_past_actions(getattr(agent, "max_past_actions", 15) if agent else 15)
     scw = getattr(agent, "show_context_window", False) if agent else False
     cw = getattr(agent, "context_window", 4096) if agent else 4096
     acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
@@ -574,8 +578,12 @@ def _dispatch(
                     new_max = int(new_max)
                 except (ValueError, TypeError):
                     new_max = -1
-                if new_max < 3:
-                    err = {"error": f"max_past_actions must be at least 3, got {new_max}"}
+                range_error = past_actions_error(new_max)
+                if range_error:
+                    # Same shared range check the production runner uses, so
+                    # oversized values are rejected identically in both paths
+                    # and cannot inflate every rebuilt context (issue #058).
+                    err = {"error": range_error}
                     results.append({"type": "error", "data": err})
                     if past_actions_svc:
                         past_actions_svc.record_action(
@@ -857,7 +865,7 @@ def _dispatch(
                 "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
                 "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
                 "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
-                "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": "Change agent's max past actions limit (min 3)"},
+                "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
                 "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
                 "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
                 "reset_note_lifetime": {"usage": '{"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}', "description": "Reset note lifetime (resets counter)"},
@@ -941,7 +949,7 @@ def simulation_main() -> None:
     print(f"Selected: {agent.name} ({agent_id})")
     print()
 
-    max_pa = agent.max_past_actions if hasattr(agent, "max_past_actions") else 15
+    max_pa = clamp_max_past_actions(agent.max_past_actions if hasattr(agent, "max_past_actions") else 15)
     scw = agent.show_context_window if hasattr(agent, "show_context_window") else False
     cw = agent.context_window if hasattr(agent, "context_window") else 4096
     acc = agent.agent_can_change_max_past_actions if hasattr(agent, "agent_can_change_max_past_actions") else False

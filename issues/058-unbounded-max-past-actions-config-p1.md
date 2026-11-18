@@ -1,6 +1,6 @@
 # [P1] `config max_past_actions` has no upper bound, enabling context bloat
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -28,4 +28,22 @@ Extension-leaning fix with aligned behavior in runner and simulator (one session
 4. Add/adjust no heavy tests; verify by direct simulator observation that oversized values are bounded/rejected consistently in both paths (preserves runner/simulator contract).
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Core change was unavoidable: the bug lives in the core `config` command handler
+  and the simulator dispatch path — there is no app-shaped surface to fix.
+- Added shared `MIN_PAST_ACTIONS = 3`, `MAX_PAST_ACTIONS_CAP = 200`,
+  `past_actions_error()` and `clamp_max_past_actions()` to
+  `core/agent/command_input.py` as the single source of truth (keeps simulator
+  = production contract, no drift).
+- Enforced the cap in `core/agent/runner.py` (unified config handler + the legacy
+  handler) and `sim_agent_service/simulator.py` config branch; the existing
+  "at least 3" message is unchanged, an oversized value now yields an observable
+  `{"error": "max_past_actions must be at most 200, got N"}` in both paths.
+- Clamped the *effective* value used for trimming/context assembly in
+  `runner.run()` and all simulator context paths, so pre-existing stored values
+  cannot re-inflate rebuilt context. Updated simulator `help` range text.
+- Added an issue #058 observation to `tests/sim_observe.py` driving both paths.
+- Verified with `python3 tests/sim_observe.py` (exit 0). Observed tail:
+  `sim config(20) -> stored=20`; `sim config(1) -> error at-least-3, stored=20`;
+  `sim config(999999999) -> error at-most-200, stored=20`; runner parity identical
+  for all three values; `#042 parity ... payload_keys_match=True` still holds.
+- Commit: `fix: #058 bound config max_past_actions in runner + simulator`.

@@ -8,10 +8,12 @@ from typing import Optional
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
+    clamp_max_past_actions,
     fix_json_keys,
     normalize_command,
     normalize_item,
     normalize_time_type,
+    past_actions_error,
     strip_reserved_action_keys,
 )
 from core.past_action.past_actions import PastActionsService
@@ -80,10 +82,11 @@ class AgentRunner:
             alarm_lines.append("")
             alarm_notification = "\n".join(alarm_lines)
 
+        max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
         self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager)
         ctx = self.app_tab_mgr.get_agent_context(
             agent_id,
-            max_past_actions=agent.max_past_actions or 15,
+            max_past_actions=max_pa,
             show_context_window=agent.show_context_window,
             context_window=agent.context_window or 4096,
             agent_can_change_max_past_actions=agent.agent_can_change_max_past_actions,
@@ -104,7 +107,7 @@ class AgentRunner:
                 "name": agent.name,
                 "agent_id": agent.agent_id,
                 "context_window": agent.context_window,
-                "max_past_actions": agent.max_past_actions or 15,
+                "max_past_actions": max_pa,
                 "agent_can_change_max_past_actions": agent.agent_can_change_max_past_actions,
             },
         }, indent=2)
@@ -155,7 +158,7 @@ class AgentRunner:
                     summary="response",
                     time_svc=self.time_svc,
                 )
-            self.past_actions_svc.trim_actions(agent_id, agent.max_past_actions or 15)
+            self.past_actions_svc.trim_actions(agent_id, max_pa)
 
         t5 = time.perf_counter()
 
@@ -255,12 +258,13 @@ class AgentRunner:
                     new_val = int(raw_max)
                 except (TypeError, ValueError):
                     new_val = -1  # mirrors simulator's non-int rejection (issue #042)
-                if new_val < 3:
+                range_error = past_actions_error(new_val)
+                if range_error:
                     # Mirror the simulator's structured error so the outcome is
-                    # observable in __past_actions__ instead of log-only.
-                    self._record_command_outcome(
-                        agent_id, {"error": f"max_past_actions must be at least 3, got {new_val}"})
-                    logger.warning("Config command rejected: max_past_actions %d is below minimum 3", new_val)
+                    # observable in __past_actions__ instead of log-only. Both
+                    # bounds come from the shared command_input contract (#058).
+                    self._record_command_outcome(agent_id, {"error": range_error})
+                    logger.warning("Config command rejected: %s", range_error)
                     i = end
                     continue
                 if not getattr(agent, "agent_can_change_max_past_actions", False):
@@ -499,8 +503,9 @@ class AgentRunner:
                 except (TypeError, ValueError):
                     i = end
                     continue
-                if new_val < 3:
-                    logger.warning("Config command rejected: max_past_actions %d is below minimum 3", new_val)
+                range_error = past_actions_error(new_val)
+                if range_error:
+                    logger.warning("Config command rejected: %s", range_error)
                     i = end
                     continue
                 if not getattr(agent, "agent_can_change_max_past_actions", False):
