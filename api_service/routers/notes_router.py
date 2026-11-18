@@ -67,10 +67,13 @@ async def create_note(
 @router.get("/notes/{note_id}")
 async def get_note(
     note_id: str,
+    # Issue #144: bare-id routes must name the owning agent; access is
+    # scoped to that owner's rows (foreign id -> 404, same as unknown).
+    agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
     _: str = Depends(get_current_user),
 ):
-    note = notes_manager.get_note(note_id)
+    note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
     return {
@@ -89,28 +92,32 @@ async def get_note(
 async def update_note(
     note_id: str,
     payload: dict,
+    # Issue #144: owner scoping (see GET above).
+    agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
     _: str = Depends(get_current_user),
 ):
-    note = notes_manager.get_note(note_id)
+    note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
     content = payload.get("content", "")
     title = payload.get("title")
-    notes_manager.update_note(note_id, content=content, title=title)
+    notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
     return {"note_id": note_id, "content": content, "title": title}
 
 
 @router.delete("/notes/{note_id}")
 async def delete_note(
     note_id: str,
+    # Issue #144: owner scoping (see GET above).
+    agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
     _: str = Depends(get_current_user),
 ):
-    note = notes_manager.get_note(note_id)
+    note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
-    notes_manager.delete_note(note_id)
+    notes_manager.delete_note(note_id, agent_id=agent_id)
     return {"note_id": note_id, "status": "deleted"}
 
 
@@ -118,12 +125,14 @@ async def delete_note(
 async def extend_note(
     note_id: str,
     payload: dict,
+    # Issue #144: owner scoping (see GET above).
+    agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
     _: str = Depends(get_current_user),
 ):
-    note = notes_manager.get_note(note_id)
+    note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
     max_interactions = payload.get("max_interactions", 10)
-    notes_manager.extend_note(note_id, max_interactions=max_interactions)
+    notes_manager.extend_note(note_id, max_interactions=max_interactions, agent_id=agent_id)
     return {"note_id": note_id, "max_interactions": max_interactions, "status": "extended"}

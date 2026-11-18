@@ -188,6 +188,11 @@ def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
     app_id = args.get("app_id") or args.get("_raw")
     tab_label = args.get("tab_label")
     params = args.get("params")
+    # Issue #144: stamp the TRUSTED acting agent_id into __note__ tab params
+    # (overwrites any spoofed value) — NoteTabHandler scopes its read to it.
+    if app_id == "__note__":
+        params = dict(params) if isinstance(params, dict) else {}
+        params["agent_id"] = agent_id
 
     app_tab_mgr = services["app_tab_mgr"]
     app_registry = services["app_registry"]
@@ -628,12 +633,14 @@ def _dispatch(
                     err = {"error": "note_id required for edit_note"}
                     results.append({"type": "error", "data": err})
                 else:
-                    note = notes_manager.get_note(note_id)
+                    # Issue #144: owner-scoped read — a foreign id looks
+                    # exactly like an unknown id (same "not found" error).
+                    note = notes_manager.get_note(note_id, agent_id)
                     if note is None:
                         err = {"error": f"Note '{note_id}' not found"}
                         results.append({"type": "error", "data": err})
                     else:
-                        notes_manager.update_note(note_id, content=content, title=title)
+                        notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "updated", "note_id": note_id}
                         results.append({"type": "result", "command": "edit_note", "data": result})
                         if past_actions_svc:
@@ -653,12 +660,13 @@ def _dispatch(
                     err = {"error": "note_id required for reset_note_lifetime"}
                     results.append({"type": "error", "data": err})
                 else:
-                    note = notes_manager.get_note(note_id)
+                    # Issue #144: owner-scoped read (see edit_note above).
+                    note = notes_manager.get_note(note_id, agent_id)
                     if note is None:
                         err = {"error": f"Note '{note_id}' not found"}
                         results.append({"type": "error", "data": err})
                     else:
-                        notes_manager.extend_note(note_id, max_interactions=max_int)
+                        notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "extended", "note_id": note_id, "max_interactions": max_int}
                         results.append({"type": "result", "command": "reset_note_lifetime", "data": result})
                         if past_actions_svc:
@@ -677,12 +685,13 @@ def _dispatch(
                     err = {"error": "note_id required for delete_note"}
                     results.append({"type": "error", "data": err})
                 else:
-                    note = notes_manager.get_note(note_id)
+                    # Issue #144: owner-scoped read (see edit_note above).
+                    note = notes_manager.get_note(note_id, agent_id)
                     if note is None:
                         err = {"error": f"Note '{note_id}' not found"}
                         results.append({"type": "error", "data": err})
                     else:
-                        notes_manager.delete_note(note_id)
+                        notes_manager.delete_note(note_id, agent_id=agent_id)
                         for tab in services["app_tab_mgr"].list_open_apps(agent_id):
                             if tab.app_id == "__note__":
                                 import json as _j

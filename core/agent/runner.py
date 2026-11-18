@@ -407,11 +407,15 @@ class AgentRunner:
                 title = cmd_obj.get("title")
                 if note_id is not None and content is not None:
                     note_id = str(note_id)
-                    self.notes_manager.update_note(note_id, content=str(content), title=title)
-                    tab = self._find_note_tab(agent_id, note_id)
-                    if tab:
-                        self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
-                    logger.info("Agent %s wrote to note %s", agent_id, note_id)
+                    # Issue #144: only mutate notes owned by the acting agent;
+                    # foreign/unknown ids are ignored (simulator surfaces the
+                    # matching "not found" error on its path).
+                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                        self.notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
+                        tab = self._find_note_tab(agent_id, note_id)
+                        if tab:
+                            self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
+                        logger.info("Agent %s wrote to note %s", agent_id, note_id)
                     consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
@@ -423,24 +427,28 @@ class AgentRunner:
                         max_int = None
                 if note_id is not None and max_int is not None:
                     note_id = str(note_id)
-                    self.notes_manager.extend_note(note_id, max_interactions=max_int)
-                    tab = self._find_note_tab(agent_id, note_id)
-                    if tab:
-                        self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
-                    logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
+                    # Issue #144: owner-scoped like edit_note above.
+                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                        self.notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
+                        tab = self._find_note_tab(agent_id, note_id)
+                        if tab:
+                            self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
+                        logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
                     consumed = True
             elif command == "delete_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
                 if note_id is not None:
                     note_id = str(note_id)
-                    self.notes_manager.delete_note(note_id)
-                    tab = self._find_note_tab(agent_id, note_id)
-                    if tab:
-                        try:
-                            self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
-                        except ValueError:
-                            pass
-                    logger.info("Agent %s deleted note %s", agent_id, note_id)
+                    # Issue #144: owner-scoped like edit_note above.
+                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                        self.notes_manager.delete_note(note_id, agent_id=agent_id)
+                        tab = self._find_note_tab(agent_id, note_id)
+                        if tab:
+                            try:
+                                self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
+                            except ValueError:
+                                pass
+                        logger.info("Agent %s deleted note %s", agent_id, note_id)
                     consumed = True
             elif command == "write_diary" and self.diary_svc is not None:
                 content = cmd_obj.get("content")
@@ -742,6 +750,12 @@ class AgentRunner:
         app_id = cmd.get("app_id", "")
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
+        # Issue #144: __note__ tabs render their note body, so stamp the
+        # TRUSTED acting agent_id into tab params (overwrites any spoofed
+        # value) — NoteTabHandler scopes its read to this owner.
+        if app_id == "__note__":
+            params = dict(params) if isinstance(params, dict) else {}
+            params["agent_id"] = agent_id
 
         try:
             tab_id, interface = self.app_tab_mgr.open_app(

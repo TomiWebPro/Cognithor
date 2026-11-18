@@ -961,8 +961,9 @@ class AppTabManager:
                 params = json.loads(rec.params) if rec.params else {}
                 note_id = params.get("note_id", "")
                 if note_id:
-                    notes_manager._increment_count(note_id)
-                    expired = notes_manager._check_and_delete_expired(note_id)
+                    # Issue #144: tick only the tab owner's rows.
+                    notes_manager._increment_count(note_id, agent_id)
+                    expired = notes_manager._check_and_delete_expired(note_id, agent_id)
                     if expired:
                         try:
                             self.close_tab(rec.id, agent_id=agent_id)
