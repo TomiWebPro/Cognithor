@@ -76,3 +76,6 @@
 - [x] change_impact
 - [x] evidence_passage
 - [ ] step_check
+- [ ] capability_match
+- [ ] claim_cluster
+- [ ] edit_plan
