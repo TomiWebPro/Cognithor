@@ -360,7 +360,22 @@ class AgentRunner:
             elif command == "write_diary" and self.diary_svc is not None:
                 content = cmd_obj.get("content")
                 if content is not None:
-                    self.diary_svc.append_diary(agent_id, str(content), time_svc=self.time_svc)
+                    result = self.diary_svc.append_diary(
+                        agent_id, str(content), time_svc=self.time_svc)
+                    # Issue #074: the simulator surfaces append_diary's result
+                    # in-turn and records it as a past action; production used
+                    # to swallow it. Mirror that here so a human stepping
+                    # through sees the same outcome in both paths. append_diary
+                    # returns only success/date/type/summary (no entry content),
+                    # so the injected text and past action stay bounded.
+                    if self.past_actions_svc is not None:
+                        self.past_actions_svc.record_action(
+                            agent_id, "assistant", _json.dumps(result),
+                            app_id="__diary__", time_svc=self.time_svc,
+                        )
+                    visible_results.append({"command": "write_diary", "data": result})
+                    injected = "[write_diary result] " + _json.dumps(result, ensure_ascii=False)
+                    injected_markers.append(injected)
                     logger.info("Agent %s wrote diary entry", agent_id)
                     consumed = True
             elif command == "list_diary" and self.diary_svc is not None:

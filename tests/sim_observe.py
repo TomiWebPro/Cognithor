@@ -3798,6 +3798,34 @@ def main() -> int:
               f"entries_visible={_i63_run_visible} result_only={_i63_result_only} "
               f"new_past_actions={_i63_after - _i63_before}")
 
+        # 8b2. issue #074: write_diary must be observable in BOTH paths. The
+        # simulator emits a {"type":"result"} payload from append_diary and
+        # records it; the runner must now capture that result, surface it
+        # in-turn (injected response + command_results) and record one compact
+        # past action — with no duplicate free-form "response" row. READ both.
+        _i74_agent = services["agent_mgr"].create_agent(name="i74-parity").agent_id
+        _i74_sim = dispatch(services, _i74_agent,
+                            {"command": "write_diary", "content": "issue074 parity sentinel"})
+        _i74_sim_data = next((r["data"] for r in _i74_sim
+                              if r.get("command") == "write_diary"), {})
+        _i74_pa = services.get("past_actions_svc")
+        _i74_before = _i74_pa.count_actions(_i74_agent) if _i74_pa else 0
+        _i74_agent_obj = services["agent_mgr"].get_agent(_i74_agent)
+        _i74_resp, _i74_wait, _i74_cmd_results, _i74_result_only = \
+            _i63_runner._handle_commands_in_order(
+                '{"command":"write_diary","content":"issue074 runner sentinel"}',
+                _i74_agent_obj, _i74_agent)
+        _i74_after = _i74_pa.count_actions(_i74_agent) if _i74_pa else 0
+        _i74_visible = any(
+            c.get("command") == "write_diary" and c.get("data", {}).get("success")
+            for c in _i74_cmd_results)
+        print(f"### #074 simulator write_diary: result={_i74_sim_data}")
+        print(f"### #074 runner write_diary: in_response={'write_diary result' in _i74_resp} "
+              f"command_results={[c.get('command') for c in _i74_cmd_results]} "
+              f"outcome_visible={_i74_visible} result_only={_i74_result_only} "
+              f"new_past_actions={_i74_after - _i74_before}")
+        print(f"### #074 runner response: {_i74_resp!r}")
+
         # 8c. issue #067: the brace-delimited JSON command scanner must be ONE
         # shared implementation used by both the simulator and the production
         # runner, so protocol parsing cannot drift. Drive embedded/multiple

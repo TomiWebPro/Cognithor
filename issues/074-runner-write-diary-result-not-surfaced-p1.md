@@ -1,6 +1,6 @@
 # [P1] Runner consumes `write_diary` without surfacing result to the agent (simulator returns it)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #manual)
 - App/core paths:
@@ -45,4 +45,8 @@ Make `write_diary` outcomes observable in runner with parity to simulator, while
 4. Verify parity by observing the same `write_diary` command in `python main.py -s` and the production runner path: both should expose a clear success/error outcome for that turn.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `core/agent/runner.py` (`_handle_commands_in_order`, the `write_diary` branch — the issue's second site `_handle_note_diary_commands` no longer exists, removed by fix #068). The runner now captures `diary_svc.append_diary(...)`'s return value, surfaces it in-turn via the existing #063 observability channel (`visible_results` → `command_results` plus a compact `"[write_diary result] …"` injected response marker), and records one structured assistant past action (`app_id="__diary__"`, no summary) so it is visible in the rebuilt `__past_actions__` tab. `result_only` handling (from #063) prevents a duplicate free-form "response" row on a pure-command turn. The result payload is already bounded by `DiaryService.append_diary` (`success`/`date`/`type`/`past_action_summary`, no entry content), so this adds no per-turn bloat; error-shaped returns would be surfaced identically. Write semantics, `str(content)` coercion and command stripping are unchanged. No dept-owned app dirs and no `apps/_lib/` touched.
+
+Verified by READing `python3 tests/sim_observe.py` output (exit 0, no tracebacks): `### #074 simulator write_diary: result={'success': True, 'date': '2026-11-18', 'type': 'diary', 'past_action_summary': 'Appended to diary (2026-11-18)'}`; `### #074 runner write_diary: in_response=True command_results=['write_diary'] outcome_visible=True result_only=True new_past_actions=1`; runner response is the same bounded JSON. `#063` list_diary parity lines remain green (no regression). Added a permanent #074 both-path observation to `tests/sim_observe.py`.
+
+Commit: `fix: #074 surface write_diary result in runner (simulator parity)`
