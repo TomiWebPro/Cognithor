@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -4413,6 +4413,120 @@ def main() -> int:
         print(f"### complexity_audit single tab: tabs="
               f"{len([t for t in _cx_tabs if t.get('app_id') == 'complexity_audit'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _cx_open.get("tab_id", "")})
+
+        # 5g5i. dependency_audit: deterministic offline advisory dependency-hygiene
+        # gate — parse manifest/lockfile text or a deps list, flag unpinned versions,
+        # direct refs, prereleases, duplicate aliases, license policy and caller
+        # risky names, hand verification to web_search and a change_scorecard sketch.
+        _da_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "dependency_audit", "tab_label": "Audit", "params": {}})
+            if r.get("command") == "open")
+        _da_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("dependency_audit tab (not executed)", "\n".join(
+            line for line in _da_ctx0.splitlines()
+            if "[dependency_audit]" in line or "Not executed yet" in line
+        ) or "(no dependency_audit lines found)", 6)
+
+        def _da_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "dependency_audit", "tab_label": "Audit",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _da_reqs = ("requests==2.31.0\nflask>=2.0\nnumpy*\n"
+                    "git+https://example.com/pkg.git\nlegacy==1.0rc1\n")
+        _da_audit = _da_exec({"deps_text": _da_reqs})
+        print(f"### dependency_audit python requirements: open={_da_open['status']} "
+              f"success={_da_audit.get('success')} deps={_da_audit.get('dep_count')} "
+              f"findings={_da_audit.get('finding_count')} high={_da_audit.get('high')} "
+              f"med={_da_audit.get('medium')} low={_da_audit.get('low')} "
+              f"clean={_da_audit.get('clean')} truncated={_da_audit.get('truncated')}")
+        print(f"### dependency_audit findings: "
+              f"{[(f['severity'], f['name'], f['issue']) for f in _da_audit.get('findings', [])]}")
+        # Verify handoff is a paste-ready verification REQUEST, not a fabricated CVE.
+        _da_verify = _obs_json.loads(_da_audit["verify_hint"])
+        _da_scorecard = _paste(_da_audit["scorecard_hint"])
+        print(f"### dependency_audit verify_hint: app={_da_verify.get('app_id')} "
+              f"query={_da_verify.get('action', {}).get('query')!r}")
+        print(f"### dependency_audit -> change_scorecard: success={_da_scorecard.get('success')} "
+              f"ready={_da_scorecard.get('ready')} score={_da_scorecard.get('score')!r}")
+        _da_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("dependency_audit tab in context (findings)", "\n".join(
+            line for line in _da_ctx1.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[dependency_audit]" in line or "Deps:" in line or "Findings:" in line
+                 or "high " in line or "medium " in line or "low " in line
+                 or "Next:" in line)
+        ) or "(no dependency_audit lines found)", 16)
+
+        _da_alias = _da_exec({"deps_json": _obs_json.dumps([
+            {"name": "foo-bar", "version": "1.0"}, {"name": "foo_bar", "version": "2.0"}])})
+        print(f"### dependency_audit alias conflict: success={_da_alias.get('success')} "
+              f"findings={[(f['name'], f['issue']) for f in _da_alias.get('findings', [])]}")
+        _da_policy = _da_exec({
+            "deps_json": _obs_json.dumps([
+                {"name": "gplpkg", "version": "1.0", "license": "GPL-3.0"},
+                {"name": "nopin"}]),
+            "policy_json": _obs_json.dumps(
+                {"licenses_deny": ["GPL-3.0"], "require_pinned": True})})
+        print(f"### dependency_audit policy deny: success={_da_policy.get('success')} "
+              f"high={_da_policy.get('high')} "
+              f"findings={[(f['name'], f['issue']) for f in _da_policy.get('findings', [])]}")
+        _da_allow = _da_exec({
+            "deps_json": _obs_json.dumps([{"name": "odd", "version": "1.0", "license": "AGPL-3.0"}]),
+            "policy_json": _obs_json.dumps({"licenses_allow": ["MIT", "Apache-2.0"]})})
+        print(f"### dependency_audit license allow: "
+              f"findings={[(f['name'], f['issue']) for f in _da_allow.get('findings', [])]}")
+        _da_advisory = _da_exec({
+            "deps_json": _obs_json.dumps([{"name": "reqeusts", "version": "1.0"}]),
+            "advisory_json": _obs_json.dumps(
+                {"risky_names": ["reqeusts"], "notes": {"reqeusts": "typosquat"}})})
+        print(f"### dependency_audit risky name: "
+              f"findings={[(f['severity'], f['name'], f['reason']) for f in _da_advisory.get('findings', [])]}")
+        _da_node = _da_exec({"deps_text": '{"dependencies":{"left-pad":"^1.0.0","x":"latest"}}'})
+        print(f"### dependency_audit node path: success={_da_node.get('success')} "
+              f"deps={_da_node.get('dep_count')} "
+              f"findings={[(f['name'], f['issue']) for f in _da_node.get('findings', [])]}")
+        _da_caps = _da_exec({"deps_text": _da_reqs, "max_deps": 2,
+                             "max_findings": 1, "max_chars": 6})
+        print(f"### dependency_audit caps: success={_da_caps.get('success')} "
+              f"deps={_da_caps.get('dep_count')} findings={_da_caps.get('finding_count')} "
+              f"truncated={_da_caps.get('truncated')}")
+        for _da_label, _da_action in (
+            ("bad-json", {"deps_json": "{nope"}),
+            ("empty", {}),
+            ("bad-eco", {"deps_text": "x==1", "ecosystem": "ruby"}),
+            ("bad-op", {"op": "nope"}),
+            ("bad-policy", {"deps_text": "x==1", "policy_json": "[not an object]"}),
+        ):
+            _da_bad = _da_exec(_da_action)
+            print(f"### dependency_audit {_da_label}: success={_da_bad.get('success')} "
+                  f"error={_da_bad.get('error')!r}")
+        _da_clean = _da_exec({"deps_json": _obs_json.dumps(
+            [{"name": "safe", "version": "1.2.3", "license": "MIT"}])})
+        print(f"### dependency_audit clean: success={_da_clean.get('success')} "
+              f"findings={_da_clean.get('finding_count')} clean={_da_clean.get('clean')} "
+              f"verify_hint={_da_clean.get('verify_hint')!r} "
+              f"next={_da_clean.get('next_action')!r}")
+        _da_set = _da_exec({"op": "set", "name": "web",
+                            "manifest": _obs_json.dumps({
+                                "name": "web", "text": "requests==2.31.0\nflask>=2.0\n"})})
+        _da_run = _da_exec({"op": "run", "name": "web"})
+        _da_list = _da_exec({"op": "list"})
+        _da_clear = _da_exec({"op": "clear"})
+        print(f"### dependency_audit state: set={_da_set.get('success')} "
+              f"deps={_da_set.get('dep_count')} run={_da_run.get('success')} "
+              f"rfindings={_da_run.get('finding_count')} "
+              f"list={_da_list.get('manifest_names')} clear={_da_clear.get('success')}")
+        _da_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### dependency_audit single tab: tabs="
+              f"{len([t for t in _da_tabs if t.get('app_id') == 'dependency_audit'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _da_open.get("tab_id", "")})
 
         # #064: no-op tab interface/params updates must skip the DB write.
         # Spy on UPDATE statements around the two hot paths so the *absence*
