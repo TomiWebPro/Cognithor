@@ -1,6 +1,6 @@
 # Proposal: `error_path_audit` (dev)
 
-Status: accepted by gate (2026-11-18) — ranked in `queues/dev.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built and merged to main (2026-11-18, gate: error_path_audit/⚠️). See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop can locate, author, select, run and review tests, but it cannot

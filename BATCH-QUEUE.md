@@ -82,3 +82,5 @@
 - [x] answer_seed
 - [ ] data_profile
 - [x] dead_symbol_scan
+- [x] temporal_audit
+- [x] error_path_audit

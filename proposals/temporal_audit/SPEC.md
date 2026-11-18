@@ -1,6 +1,6 @@
 # Proposal: `temporal_audit` (net)
 
-Status: accepted by gate (2026-11-18) — ranked in `queues/net.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built and merged to main (2026-11-18, gate: temporal_audit/🕰️). See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop now checks almost every dimension of an answer *except time*.
