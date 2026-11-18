@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from typing import Any, Optional
 
 from core.app.app_manager import AppHandler
@@ -9,6 +10,23 @@ from core.app.app_manager import AppHandler
 
 _CELL_MAX = 200
 _TOTAL_TEXT_MAX = 8000
+
+# Issue #095: sqlite3.connect(timeout=...) is only the lock-acquisition wait,
+# not a statement-execution deadline. Bound execution with a VM progress
+# handler so a pathological plan aborts instead of hanging the agent turn.
+_DEFAULT_TIMEOUT_SECONDS = 2.0
+_MIN_TIMEOUT_SECONDS = 1.0
+_MAX_TIMEOUT_SECONDS = 15.0
+_MAX_QUERY_CHARS = 8000
+_PROGRESS_OPS = 1000
+
+
+def _clamp_timeout_seconds(value) -> float:
+    try:
+        seconds = float(value) if value not in (None, "") else _DEFAULT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        seconds = _DEFAULT_TIMEOUT_SECONDS
+    return min(_MAX_TIMEOUT_SECONDS, max(_MIN_TIMEOUT_SECONDS, seconds))
 
 
 def _truncate_cell(value: Any) -> Any:
@@ -24,12 +42,20 @@ def execute_sqlite_query(
     query: str,
     query_params: Optional[list | tuple] = None,
     max_rows: int = 50,
+    timeout_seconds=None,
 ) -> dict:
     query = (query or "").strip()
     if not db_path:
         return {"success": False, "error": "dbPath is required"}
     if not query:
         return {"success": False, "error": "query is required"}
+    if len(query) > _MAX_QUERY_CHARS:
+        return {
+            "success": False,
+            "error": f"query too long ({len(query)} chars, max {_MAX_QUERY_CHARS})",
+        }
+
+    timeout_seconds = _clamp_timeout_seconds(timeout_seconds)
 
     try:
         max_rows = int(max_rows)
@@ -52,9 +78,22 @@ def execute_sqlite_query(
         return {"success": False, "error": f"Is a directory: {db_abs}", "dbPath": db_abs}
 
     conn = None
+    start = time.perf_counter()
+    state = {"timed_out": False}
+
+    def _progress() -> int:
+        if time.perf_counter() - start > timeout_seconds:
+            state["timed_out"] = True
+            return 1
+        return 0
+
+    def _elapsed_ms() -> int:
+        return int((time.perf_counter() - start) * 1000)
+
     try:
         conn = sqlite3.connect(db_abs, timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.set_progress_handler(_progress, _PROGRESS_OPS)
         cur = conn.cursor()
         cur.execute(query, tuple(query_params))
 
@@ -86,6 +125,7 @@ def execute_sqlite_query(
                 "rows": rows,
                 "row_count": len(rows),
                 "truncated": truncated,
+                "elapsed_ms": _elapsed_ms(),
             })
         else:
             conn.commit()
@@ -95,15 +135,36 @@ def execute_sqlite_query(
                 "row_count": 0,
                 "changes": cur.rowcount if cur.rowcount is not None else 0,
                 "last_row_id": cur.lastrowid,
+                "elapsed_ms": _elapsed_ms(),
             })
 
         return result
     except sqlite3.Error as e:
-        return {"success": False, "error": f"SQLite error: {e}", "dbPath": db_abs, "query": query}
+        if state["timed_out"] or "interrupted" in str(e).lower():
+            return {
+                "success": False,
+                "error": f"query timed out after {int(timeout_seconds * 1000)}ms",
+                "dbPath": db_abs,
+                "query": query,
+                "elapsed_ms": _elapsed_ms(),
+                "past_action_summary": f"sqlite_query timed out after {int(timeout_seconds * 1000)}ms",
+            }
+        return {
+            "success": False,
+            "error": f"SQLite error: {e}",
+            "dbPath": db_abs,
+            "query": query,
+            "elapsed_ms": _elapsed_ms(),
+        }
     except Exception as e:
-        return {"success": False, "error": str(e), "dbPath": db_abs, "query": query}
+        return {"success": False, "error": str(e), "dbPath": db_abs, "query": query,
+                "elapsed_ms": _elapsed_ms()}
     finally:
         if conn is not None:
+            try:
+                conn.set_progress_handler(None, 0)
+            except Exception:
+                pass
             try:
                 conn.close()
             except Exception:
@@ -134,6 +195,8 @@ def generate_sqlite_query_interface(
         lines.append(f"  Query: {q_preview}")
 
     if result and result.get("success"):
+        if result.get("elapsed_ms") is not None:
+            lines.append(f"  Query time: {result.get('elapsed_ms')} ms")
         if result.get("columns"):
             cols = result.get("columns", [])
             rows = result.get("rows", [])
@@ -176,6 +239,7 @@ class SqliteQueryHandler(AppHandler):
             params.get("query", ""),
             query_params=params.get("queryParams"),
             max_rows=params.get("max_rows", 50),
+            timeout_seconds=params.get("timeout_seconds"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
