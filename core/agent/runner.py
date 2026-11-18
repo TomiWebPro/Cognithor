@@ -11,6 +11,7 @@ from core.agent.command_input import (
     fix_json_keys,
     normalize_command,
     normalize_item,
+    normalize_time_type,
     strip_reserved_action_keys,
 )
 from core.past_action.past_actions import PastActionsService
@@ -351,9 +352,7 @@ class AgentRunner:
                     # Match simulator: message is optional (defaults to "").
                     # Clamp so a long model echo cannot bloat the alarm row.
                     message = str(cmd_obj.get("message", "") or "")[:500]
-                    time_type = cmd_obj.get("time_type", "agent")
-                    if time_type not in ("agent", "real"):
-                        time_type = "agent"
+                    time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:
                         logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
@@ -380,9 +379,7 @@ class AgentRunner:
                 target_str = cmd_obj.get("time")
                 if target_str is not None:
                     target_str = str(target_str)
-                    time_type = cmd_obj.get("time_type", "agent")
-                    if time_type not in ("agent", "real"):
-                        time_type = "agent"
+                    time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     try:
                         target_dt = _datetime.datetime.fromisoformat(target_str)
                         if time_type == "agent" and self.time_svc is not None:
@@ -630,9 +627,7 @@ class AgentRunner:
                     # Match simulator: message is optional (defaults to "").
                     # Clamp so a long model echo cannot bloat the alarm row.
                     message = str(cmd_obj.get("message", "") or "")[:500]
-                    time_type = cmd_obj.get("time_type", "agent")
-                    if time_type not in ("agent", "real"):
-                        time_type = "agent"
+                    time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:
                         logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
@@ -659,9 +654,7 @@ class AgentRunner:
                 target_str = cmd_obj.get("time")
                 if target_str is not None:
                     target_str = str(target_str)
-                    time_type = cmd_obj.get("time_type", "agent")
-                    if time_type not in ("agent", "real"):
-                        time_type = "agent"
+                    time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     try:
                         target_dt = _datetime.datetime.fromisoformat(target_str)
                         if time_type == "agent" and self.time_svc is not None:
