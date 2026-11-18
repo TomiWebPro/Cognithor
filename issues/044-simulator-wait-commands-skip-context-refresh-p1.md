@@ -1,6 +1,6 @@
 # [P1] Simulator `wait`/`wait_until` branches omit post-command context refresh (inconsistent command loop behavior)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -39,4 +39,22 @@ In one session, make simulator wait handling consistent with other command branc
 3. Observe in `python main.py -s` that `wait` and `wait_until` now return a context snapshot like other commands and that behavior remains coherent.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `sim_agent_service/simulator.py` `_dispatch`: both the `wait` and
+`wait_until` branches now append a refreshed `{"type":"context","content":_ctx()}`
+snapshot after their result/error payload, matching every other state-changing
+command branch. Added on both success and error paths. No payload shapes,
+wait semantics, or past-action recording were changed (only output sequencing),
+per the issue's Suggested fix. No core/ or dept-owned app dirs touched.
+
+Added a focused observation block to `tests/sim_observe.py` (issue #044) that
+drives four wait paths and prints their result-stream types.
+
+Verified via `python3 tests/sim_observe.py` (exit 0, no tracebacks). Observed:
+```
+### #044 wait(0.01) -> types=['result', 'context'] has_context=True
+### #044 wait(0) -> types=['error', 'context'] has_context=True
+### #044 wait_until(2099-01-01T00:00:00+00:00) -> types=['result', 'context'] has_context=True
+### #044 wait_until(not-a-time) -> types=['error', 'context'] has_context=True
+### #042 parity: sim_rows=6 runner_rows=6 payload_keys_match=True
+```
+Commit: `fix: 044 simulator wait/wait_until now append refreshed context`.

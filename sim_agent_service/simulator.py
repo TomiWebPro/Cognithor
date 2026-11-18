@@ -783,6 +783,7 @@ def _dispatch(
                 results.append({"type": "result", "command": "wait", "data": result})
                 if past_actions_svc:
                     past_actions_svc.record_action(agent_id, "assistant", json.dumps(result), time_svc=time_svc)
+            results.append({"type": "context", "content": _ctx()})
         elif command in ("wait_until",):
             target = item.get("time", "")
             payload = None
@@ -821,6 +822,7 @@ def _dispatch(
                 results.append({"type": "result", "command": "wait_until", "data": payload})
             if past_actions_svc and payload is not None:
                 past_actions_svc.record_action(agent_id, "assistant", json.dumps(payload), time_svc=time_svc)
+            results.append({"type": "context", "content": _ctx()})
         elif command in ("help",):
             help_data = {
                 "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
