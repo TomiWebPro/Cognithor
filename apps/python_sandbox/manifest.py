@@ -2,10 +2,11 @@ MANIFEST = {
     "app_id": "python_sandbox",
     "name": "Python Sandbox",
     "description": "Execute short Python snippets in a restricted child interpreter. No open(), no os/sys/subprocess/network imports, "
-                   "no file writes, no forking, CPU/memory limits, wall-clock timeout and stdout cap. "
+                   "no file reads outside the standard library, no dunder introspection (object-escape gadgets blocked), "
+                   "scrubbed environment, no file writes, no forking, CPU/memory limits, wall-clock timeout and stdout cap. "
                    "Use print(...) for output. State-changing execution requires confirm=true. "
                    "Useful for deterministic calculations the agent can observe through a tab.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "system",
     "icon": "🐍",
     "parameters": [

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import math
 import subprocess
 import sys
@@ -17,10 +18,71 @@ _DEFAULT_MAX_LINES = 50
 _MAX_LINES = 200
 _SANDBOX_MEMORY_BYTES = 256 * 1024 * 1024
 
+# Minimal child environment (issue #099): the gadget family can read
+# os.environ once it reaches any loaded module, and environ may carry host
+# secrets (tokens, keys). The child needs nothing from the environment
+# (-I -S ignores most of it; UTF-8 mode is on), so scrub to a fixed minimum.
+_SANDBOX_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
+
+# Calls that can only be used for sandbox escape: getattr/setattr/delattr drive
+# the introspection gadgets, eval/exec/compile/__import__ rebuild code or fetch
+# modules outside the import hook, breakpoint drops into pdb. None of them can
+# appear in legitimate calculator-style snippets.
+_BLOCKED_CALL_NAMES = frozenset({
+    "getattr", "setattr", "delattr",
+    "eval", "exec", "compile", "__import__", "breakpoint",
+})
+
+
+def _check_code_policy(code: str) -> Optional[str]:
+    """Parent-side static gate (issue #099).
+
+    Auditing alone cannot stop introspection gadgets: os.open/os.read raise no
+    audit event, so once `().__class__.__base__.__subclasses__()` reaches an
+    already-loaded module the file read succeeds. Block the traversal itself:
+    any dunder attribute access, plus calls that rebuild attribute access or
+    code objects. Returns an error message, or None when the code may run.
+    """
+    try:
+        tree = ast.parse(code, "<python_sandbox>", "exec")
+    except SyntaxError as exc:
+        return f"Syntax error: {exc}"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            attr = node.attr
+            if attr.startswith("__") and attr.endswith("__"):
+                return (
+                    f"Blocked: dunder attribute {attr!r} is not allowed "
+                    "in python_sandbox (introspection escape)"
+                )
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _BLOCKED_CALL_NAMES:
+                return (
+                    f"Blocked: {func.id}(...) is not allowed "
+                    "in python_sandbox (introspection escape)"
+                )
+    return None
+
 # Trusted runner. Executed in an isolated (-I -S -B) child interpreter with
 # resource limits. User code is read from stdin and runs with restricted builtins.
+#
+# Hardening (issue #099): restricted builtins + import hook alone cannot stop
+# object-introspection gadgets (`().__class__.__base__.__subclasses__()` reaches
+# already-loaded modules such as os, and os.open/os.read raise NO audit event),
+# so this runner layers three independent controls:
+#   1. Parent-side AST gate (see _check_code_policy): rejects dunder attribute
+#      access and getattr/eval/exec/compile calls before the child even spawns.
+#   2. sys.addaudithook deny-list below: backstop for anything that slips past
+#      (1) — file opens outside the stdlib, any post-startup import, runtime
+#      compile, socket/subprocess/ctypes/os.* activity. All _ALLOWED modules
+#      are pre-imported BEFORE the hook installs, so legit `import math` hits
+#      sys.modules and fires no event, while every uncached import is denied.
+#   3. The parent passes a scrubbed minimal env, so even repr-only leaks
+#      (e.g. via "...".format attribute traversal, which can only yield strings)
+#      expose no host secrets.
 _RUNNER = r'''
-import sys, builtins, resource, io, contextlib
+import sys, builtins, resource, io, contextlib, importlib
 
 cpu = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 mem = int(sys.argv[2]) if len(sys.argv) > 2 else (256 * 1024 * 1024)
@@ -65,13 +127,65 @@ _SAFE_NAMES = (
 _SAFE = {name: getattr(builtins, name) for name in _SAFE_NAMES if hasattr(builtins, name)}
 _SAFE["__import__"] = _safe_import
 
+# Pre-import every allowed module (plus transitive deps) BEFORE the audit hook
+# below is installed, so legit imports are served from sys.modules silently.
+for _mod in sorted(_ALLOWED):
+    try:
+        importlib.import_module(_mod)
+    except Exception:
+        pass
+
+import os as _os
+_LIB_PATHS = tuple(
+    _os.path.realpath(p) for p in sys.path if isinstance(p, str) and p
+)
+
+def _under_lib(path):
+    try:
+        rp = _os.path.realpath(path)
+    except Exception:
+        return False
+    return any(rp == lp or rp.startswith(lp + _os.sep) for lp in _LIB_PATHS)
+
+def _deny(event, args):
+    if event == "open":
+        try:
+            path, mode = args[0], args[1]
+        except Exception:
+            raise RuntimeError("sandbox: file access is blocked")
+        if isinstance(path, str) and mode == "r" and _under_lib(path):
+            return
+        raise RuntimeError("sandbox: file access outside the standard library is blocked")
+    if event == "import":
+        raise RuntimeError("sandbox: import of %r is not allowed" % (args[0],))
+    if event == "compile":
+        raise RuntimeError("sandbox: runtime code compilation is blocked")
+    if event == "os.listdir":
+        try:
+            target = args[0]
+        except Exception:
+            raise RuntimeError("sandbox: directory listing is blocked")
+        if isinstance(target, str) and _under_lib(target):
+            return
+        raise RuntimeError("sandbox: directory listing is blocked")
+    head = event.split(".")[0]
+    if head in ("socket", "subprocess", "ctypes", "signal", "pty", "mmap") or head == "os":
+        raise RuntimeError("sandbox: %s is blocked" % event)
+    if event == "pickle.find_class":
+        raise RuntimeError("sandbox: pickle globals are blocked")
+
 code = sys.stdin.read()
+# Compile BEFORE installing the hook: the runner's own compile must not trip
+# the runtime-compile deny rule that guards user code below.
+compiled = compile(code, "<python_sandbox>", "exec")
+sys.addaudithook(_deny)
+
 buf = io.StringIO()
 ns = {"__builtins__": _SAFE, "__name__": "__python_sandbox__"}
 failed = False
 with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
     try:
-        exec(compile(code, "<python_sandbox>", "exec"), ns, ns)
+        exec(compiled, ns, ns)
     except BaseException as exc:
         failed = True
         buf.write("\n[sandbox error] %s: %s" % (type(exc).__name__, exc))
@@ -140,6 +254,10 @@ def execute_python(
     if not isinstance(code, str) or not code.strip():
         return _fail("'code' is required")
 
+    policy_error = _check_code_policy(code)
+    if policy_error:
+        return _fail(policy_error)
+
     max_timeout_ms = _coerce_int(
         cfg.get("max_timeout_ms", _DEFAULT_MAX_TIMEOUT_MS),
         _DEFAULT_MAX_TIMEOUT_MS, 1, _MAX_TIMEOUT_MS,
@@ -180,6 +298,7 @@ def execute_python(
             capture_output=True,
             text=True,
             timeout=max(1, math.ceil(timeout_ms / 1000.0)),
+            env=_SANDBOX_ENV,
         )
         timed_out = False
         stdout = proc.stdout or ""
