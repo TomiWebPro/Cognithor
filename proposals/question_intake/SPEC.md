@@ -1,6 +1,6 @@
 # Proposal: `question_intake` (net)
 
-Status: accepted by gate (2026-11-18) — ranked first in `queues/net.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 3f18fcf, net-check #6661 PASS) and merged to main by gate (2026-11-18); live in `apps/question_intake/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop has an app for nearly every step *after* a goal is fixed:
