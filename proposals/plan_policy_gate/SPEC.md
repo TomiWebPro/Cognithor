@@ -1,6 +1,6 @@
 # Proposal: `plan_policy_gate` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md`; not built yet.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit b1d67c1) and merged to main by gate (2026-11-18, merge e3457f2); live in `apps/plan_policy_gate/`, checked off in `BATCH-QUEUE.md` and listed in README (102 apps). media-check #6891 PASS verified manifest/handler + open→execute→READ context with no simulator drift; gate's post-merge `tests/sim_observe.py` ran clean (exit 0, all manifests OK, 102-app catalog incl. plan_policy_gate) as final proof. See `proposals/README.md`.
 See `proposals/README.md`.
 
 ## Purpose (the weakness)

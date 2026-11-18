@@ -1,8 +1,6 @@
 # Proposal: `rollback_plan` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md` directly
-after `effect_audit` (whose report it consumes) and ahead of the remaining recipe
-backlog; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit 78c068c) and merged to main by gate (2026-11-18, merge e3457f2); live in `apps/rollback_plan/`, checked off in `BATCH-QUEUE.md` and listed in README (102 apps). media-check #6891 PASS verified manifest/handler + open→execute→READ context with no simulator drift; gate's post-merge `tests/sim_observe.py` ran clean (exit 0, all manifests OK, 102-app catalog incl. rollback_plan) as final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 

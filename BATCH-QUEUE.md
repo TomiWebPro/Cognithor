@@ -57,7 +57,7 @@
 - [x] search_pool
 - [x] source_compare
 - [x] scope_guard
-- [ ] context_audit
+- [x] context_audit
 - [x] call_site_audit
 - [x] run_checkpoint
 - [x] relevance_score
@@ -102,3 +102,6 @@
 - [x] dup_code_scan
 - [x] sast_scan
 - [x] complexity_audit
+- [x] goal_gate
+- [x] plan_policy_gate
+- [x] rollback_plan
