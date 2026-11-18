@@ -1,6 +1,6 @@
 # Proposal: `change_scorecard` (dev)
 
-Status: accepted by gate (2026-11-18) — ranked first in `queues/dev.md` and queued in `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit 90e2b8c; dev-check #6693 owned-path advisory on the `tests/sim_observe.py` extension resolved by gate as a non-substantive convention) and merged to main by gate (2026-11-18, merge e0b2621); live in `apps/change_scorecard/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop ends with a wall of independent gates and no single verdict.
