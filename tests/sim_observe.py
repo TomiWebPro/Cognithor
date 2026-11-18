@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2523,6 +2523,185 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### patch_sketch single tab: sketch_tabs="
               f"{len([t for t in _ps_tabs if t.get('app_id') == 'patch_sketch'])}")
+
+        # 5g5e. flaky_detector: read-only offline cross-run test-stability
+        # classifier -> classify tests across runs (flaky / deterministic_fail /
+        # new_fail / intermittent_error / stable_pass / single_run), trustworthy
+        # flag + ready-to-paste next actions, never execute; READ context.
+        import json as _fd_json
+        _fd_obs = lambda *pairs: [{"name": n, "status": s} for n, s in pairs]
+        _fd_fail_b = {"name": "test_b", "reason": "ValueError: expected 3 got 2",
+                      "snippet": "    assert add(1, 2) == 3"}
+        _fd_runs = [
+            {"label": "r1", "ok": False,
+             "observations": _fd_obs(("test_a", "pass"), ("test_b", "fail"),
+                                     ("test_c", "pass"), ("test_d", "pass")),
+             "failures": [_fd_fail_b]},
+            {"label": "r2", "ok": False,
+             "observations": _fd_obs(("test_a", "fail"), ("test_b", "fail"),
+                                     ("test_c", "pass"), ("test_d", "pass")),
+             "failures": [_fd_fail_b]},
+            {"label": "r3", "ok": False,
+             "observations": _fd_obs(("test_a", "pass"), ("test_b", "fail"),
+                                     ("test_c", "fail"), ("test_d", "pass")),
+             "failures": [_fd_fail_b,
+                          {"name": "test_c", "reason": "KeyError: missing key",
+                           "snippet": "    return cfg[key]"}]},
+        ]
+        _fd_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "flaky_detector", "tab_label": "Flaky",
+             "params": {}})
+            if r.get("command") == "open")
+        _fd_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("flaky_detector tab (not executed)", "\n".join(
+            line for line in _fd_ctx0.splitlines()
+            if "[flaky_detector]" in line or "Not executed yet" in line
+        ) or "(no flaky_detector lines found)", 6)
+        _fd_main = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector", "tab_label": "Flaky",
+             "action": {"runs": _fd_runs}})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector classify: open={_fd_open['status']} "
+              f"success={_fd_main.get('success')} runs={_fd_main.get('run_count')} "
+              f"tests={_fd_main.get('test_count')} counts={_fd_main.get('counts')} "
+              f"trustworthy={_fd_main.get('trustworthy_run')} partial={_fd_main.get('partial')}")
+        print(f"### flaky_detector buckets: flaky={_fd_main.get('flaky')} "
+              f"deterministic={_fd_main.get('deterministic_fail')} "
+              f"new={_fd_main.get('new_fail')} stable={_fd_main.get('stable_pass')} "
+              f"flips={[(r['name'], r['flips']) for r in _fd_main.get('tests', []) if r['status'] == 'flaky']}")
+        _fd_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("flaky_detector tab in context (classified)", "\n".join(
+            line for line in _fd_ctx1.splitlines()
+            if "[flaky_detector]" in line or "Runs:" in line or "Trusted" in line
+            or "Trustworthy:" in line or "— flaky" in line or "— deterministic" in line
+            or "— new_fail" in line or "— stable" in line or "Next:" in line
+        ) or "(no flaky_detector lines found)", 12)
+        print(f"### flaky_detector rerun_hint: {_fd_main.get('rerun_hint')!r}")
+        print(f"### flaky_detector change_hint: {_fd_main.get('change_hint')!r}")
+        print(f"### flaky_detector diagnose_params: {_fd_main.get('diagnose_params')!r}")
+        print(f"### flaky_detector select_params (short names): {_fd_main.get('select_params')!r}")
+        # Hand-off: paste diagnose_params straight into bug_repro.build.
+        _fd_diag = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": _fd_json.loads(_fd_main["diagnose_params"])})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector -> bug_repro: success={_fd_diag.get('success')} "
+              f"exception={_fd_diag.get('exception_type')!r} "
+              f"focus={(str(_fd_diag.get('focus')) if 'focus' in _fd_diag else _fd_diag.get('focus_line'))!r}")
+        # File-like names should yield ready-to-paste test_selector paths.
+        _fd_paths = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": [
+                 {"observations": _fd_obs(("tests/test_a.py::test_a", "pass"),
+                                          ("tests/test_c.py::test_c", "pass"))},
+                 {"observations": _fd_obs(("tests/test_a.py::test_a", "fail"),
+                                          ("tests/test_c.py::test_c", "pass"))},
+                 {"observations": _fd_obs(("tests/test_a.py::test_a", "pass"),
+                                          ("tests/test_c.py::test_c", "fail"))},
+             ]}})
+            if r.get("command") == "execute")
+        _fd_sel = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_selector",
+             "action": _fd_json.loads(_fd_paths["select_params"])})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector -> test_selector: select={_fd_paths.get('select_params')!r} "
+              f"success={_fd_sel.get('success')} mapped={len(_fd_sel.get('rows', []))} "
+              f"paths_used={_fd_sel.get('path_count', _fd_sel.get('sources_count', 'n/a'))!r}")
+        # A clean run with no flips => trustworthy, stable_pass filled.
+        _fd_clean = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": [
+                 {"ok": True, "observations": _fd_obs(("test_p", "pass"), ("test_q", "pass"))},
+                 {"ok": True, "observations": _fd_obs(("test_p", "pass"), ("test_q", "pass"))},
+             ]}})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector clean: success={_fd_clean.get('success')} "
+              f"trustworthy={_fd_clean.get('trustworthy_run')} "
+              f"flaky={_fd_clean.get('flaky')} stable={_fd_clean.get('stable_pass')}")
+        # Failures-only runs => partial=true, no false pass counts.
+        _fd_partial = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": [
+                 {"failures": [{"name": "test_z", "reason": "AssertionError: boom"}]},
+                 {"failures": [{"name": "test_z", "reason": "timeout waiting"}]},
+             ]}})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector partial: success={_fd_partial.get('success')} "
+              f"partial={_fd_partial.get('partial')} "
+              f"rows={[(r['name'], r['status'], r['pass_count']) for r in _fd_partial.get('tests', [])]}")
+        # min_flips=2 drops a single-flip test out of flaky.
+        _fd_flip_runs = [
+            {"observations": _fd_obs(("test_x", "pass"), ("test_y", "pass"))},
+            {"observations": _fd_obs(("test_x", "fail"), ("test_y", "pass"))},
+            {"observations": _fd_obs(("test_x", "fail"), ("test_y", "pass"))},
+        ]
+        _fd_mf1 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": _fd_flip_runs}})
+            if r.get("command") == "execute")
+        _fd_mf2 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": _fd_flip_runs, "min_flips": 2}})
+            if r.get("command") == "execute")
+        _fd_rerun5 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": _fd_flip_runs, "rerun_count": 5}})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector min_flips: default={_fd_mf1.get('flaky')} "
+              f"min2={_fd_mf2.get('flaky')} "
+              f"rerun_hint={_fd_rerun5.get('rerun_hint')!r}")
+        # Caps + error paths.
+        _fd_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector",
+             "action": {"runs": [{"observations": _fd_obs(
+                 *[(f"test_{i}", "fail") for i in range(8)])}],
+                        "max_tests": 2, "max_rows": 1, "max_chars": 5}})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector caps: success={_fd_cap.get('success')} "
+              f"tests={_fd_cap.get('test_count')} rows={len(_fd_cap.get('tests', []))} "
+              f"truncated={_fd_cap.get('truncated')}")
+        for _fd_label, _fd_action in (
+            ("empty runs", {"runs": []}),
+            ("bad json", {"runs": "not json"}),
+            ("bad op", {"op": "nope"}),
+        ):
+            _fd_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "flaky_detector", "action": _fd_action})
+                if r.get("command") == "execute")
+            print(f"### flaky_detector {_fd_label}: success={_fd_bad.get('success')} "
+                  f"error={_fd_bad.get('error')!r}")
+        _fd_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "flaky_detector", "tab_label": "Flaky",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        print(f"### flaky_detector clear: success={_fd_clear.get('success')} "
+              f"op={_fd_clear.get('op')}")
+        _fd_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("flaky_detector tab in context", "\n".join(
+            line for line in _fd_ctx.splitlines()
+            if "[flaky_detector]" in line or "Not executed yet" in line
+            or "Runs:" in line
+        ) or "(no flaky_detector lines found)", 8)
+        _fd_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### flaky_detector single tab: detector_tabs="
+              f"{len([t for t in _fd_tabs if t.get('app_id') == 'flaky_detector'])}")
 
         # 5g6. secret_scan: read-only credential scanner -> capped redacted
         # findings + ok git gate (explicit text or path-guarded files), read context.
