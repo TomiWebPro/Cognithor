@@ -45,7 +45,7 @@
 - [x] plan_validate
 - [x] commit_message
 - [x] claim_verdict
-- [ ] task_board
+- [x] task_board
 - [x] answer_review
 - [ ] run_log
 - [x] test_selector
@@ -121,3 +121,4 @@
 - [x] goal_decompose
 - [x] agent_mail
 - [x] repo_map
+- [x] agent_chat

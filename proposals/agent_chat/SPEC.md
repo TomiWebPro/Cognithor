@@ -1,7 +1,6 @@
 # Proposal: `agent_chat` (mem)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/mem.md`; not built yet.
-See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/mem (commit 1c5a383) and merged to main by gate (2026-11-18, merge cdf1a0f); live in `apps/agent_chat/`, checked off in `BATCH-QUEUE.md` and listed in README (120 apps). mem-check #7065 PASS verified manifest/handler + open→execute→READ context; gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 120-app catalog incl. agent_chat; open=opened sent=True id=000000000001-874f607f peer_new=1 peer_msgs=['amLuCc: endpoint changed to /v2'] second_new=0 wait_hint=True wait_s=30 reply=True a_new=1, bad recipient → success=False "Invalid recipient: 'bad id!'", single tab) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
