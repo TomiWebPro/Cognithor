@@ -1,6 +1,6 @@
 # Proposal: `answer_seed` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net and merged to main by gate (2026-11-18); live in `apps/answer_seed/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop has strong mining and verification tools but a **lossy last
