@@ -5064,6 +5064,61 @@ def main() -> int:
         if _i76_id:
             _i76_alarms.acknowledge_alarm(_i76_id)
 
+        # #082: the context persisted via save_agent_context must carry the
+        # same [Alarm Ringing!] banner the model was actually shown. Drive a
+        # fresh production AgentRunner turn with a triggered alarm, then READ
+        # both the LLM-bound message and the saved agents.last_context row.
+        import datetime as _i82_dt
+
+        _i82_agent = services["agent_mgr"].create_agent(name="i082-saved-ctx").agent_id
+        _i82_time = services["time_svc"]
+        _i82_alarms = services["alarm_svc"]
+
+        class _I82Endpoint:
+            def __init__(self):
+                self.last_content = None
+                self.tracker = self
+
+            def chat(self, messages, **kwargs):
+                self.last_content = messages[0].content
+                return "", None
+
+            def record_run(self, **kwargs):
+                pass
+
+        _i82_ep = _I82Endpoint()
+        _i82_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=_i82_ep,
+            agent_mgr=services["agent_mgr"],
+            past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"),
+            diary_svc=services.get("diary_svc"), alarm_svc=_i82_alarms,
+            agent_app_mgr=services.get("agent_app_mgr"), time_svc=_i82_time)
+
+        _i82_now = _i82_time.now()
+        _i82_id = _i82_alarms.set_alarm(
+            _i82_agent, (_i82_now + _i82_dt.timedelta(seconds=60)).isoformat(),
+            "agent", "i082 saved-context alarm")
+        _i82_old_epoch = _i82_time._agent_epoch
+        _i82_time.set_config(
+            agent_epoch=(_i82_old_epoch + _i82_dt.timedelta(seconds=120)).isoformat())
+        try:
+            _i82_runner.run(_i82_agent)
+        finally:
+            _i82_time.set_config(agent_epoch=_i82_old_epoch.isoformat())
+            if _i82_id:
+                _i82_alarms.acknowledge_alarm(_i82_id)
+
+        _i82_bound = _i82_ep.last_content or ""
+        _i82_saved_row = services["svc"].query_one(
+            "SELECT last_context FROM agents WHERE agent_id = ?", (_i82_agent,))
+        _i82_saved = (_i82_saved_row["last_context"] if _i82_saved_row else "") or ""
+        print(f"### #082 alarm banner in LLM-bound prompt: "
+              f"{'[Alarm Ringing!]' in _i82_bound}")
+        print(f"### #082 alarm banner in saved agent context: "
+              f"{'[Alarm Ringing!]' in _i82_saved}")
+        print(f"### #082 saved-context head: {_i82_saved.splitlines()[:3]!r}")
+
         # failure_cluster: deterministic offline failure-signature grouping for
         # the coding loop (open -> execute -> READ context). One missing module
         # fails several tests; this groups them into one bug with member tests,
