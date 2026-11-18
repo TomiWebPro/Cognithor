@@ -1,6 +1,6 @@
 # [P1] Diary system tab renders full today's entry every turn without truncation
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit
 - App/core paths:
@@ -32,4 +32,20 @@ Keep diary fully stored and accessible, but make the tab rendering lean (one ses
 4. Observe via `python main.py -s`: after multiple `write_diary` appends, the `[Diary]` tab stays compact each turn while `list_diary` still reveals full history.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed by build/fix. Core change was unavoidable: the unbounded rendering lives
+in the persistent `[Diary]` system tab produced by `core/diary/diary_handler.py`
+(no dept-owned app dir involved). `DiaryHandler.generate_interface` now renders
+only a bounded tail of today's append-only entry (last 12 lines / 1200 chars)
+plus a marker `... (earlier entry truncated: N lines, N chars total; full
+content via list_diary)`. Storage, `append_diary`, and `list_diary` are untouched
+so full content is never lost; command hint retained. Constants
+`_DIARY_TAB_MAX_LINES` / `_DIARY_TAB_MAX_CHARS` added at module level.
+
+Added an #048 observation block to `tests/sim_observe.py` (no assertions) that
+appends a 69-line/~4.9k-char diary body and reads the tab back. Verified via
+`python3 tests/sim_observe.py` (exit 0): the `[Diary]` tab stayed compact
+(last 12 lines + truncation marker: "70 lines, 4926 chars total") while
+`list_diary` returned the full 4926-char entry (`has_first_line=True`,
+`has_last_line=True`). Full session completed cleanly (no regressions).
+
+Commit: `fix: #048 cap [Diary] system tab rendering to a bounded tail`

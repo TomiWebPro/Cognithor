@@ -4,6 +4,13 @@ from typing import TYPE_CHECKING, Optional
 
 from core.app.app_manager import AppHandler
 
+# Issue #048: [Diary] is a persistent system tab rebuilt on every turn, and
+# today's entry is append-only (it grows all day). Render only a bounded tail
+# here so the growing body is not repaid in prompt tokens each turn. Full text
+# stays in storage and remains available through `list_diary`.
+_DIARY_TAB_MAX_LINES = 12
+_DIARY_TAB_MAX_CHARS = 1200
+
 if TYPE_CHECKING:
     from core.diary.diary_service import DiaryService
     from core.time import TimeService
@@ -34,8 +41,21 @@ class DiaryHandler(AppHandler):
             f"  Today: {today}",
         ]
         if entry and entry.content:
+            content = entry.content
+            all_lines = content.split("\n")
+            total_lines = len(all_lines)
+            total_chars = len(content)
+            # Prefer the most recent tail (diary is append-only).
+            preview = "\n".join(all_lines[-_DIARY_TAB_MAX_LINES:])
+            if len(preview) > _DIARY_TAB_MAX_CHARS:
+                preview = preview[-_DIARY_TAB_MAX_CHARS:]
             lines.append("  Entry:")
-            for line in entry.content.split("\n"):
+            if total_lines > _DIARY_TAB_MAX_LINES or total_chars > _DIARY_TAB_MAX_CHARS:
+                lines.append(
+                    f"  ... (earlier entry truncated: {total_lines} lines, {total_chars} chars "
+                    f"total; full content via list_diary)"
+                )
+            for line in preview.split("\n"):
                 lines.append(f"  {line}")
         else:
             lines.append("  (no entry yet today)")

@@ -236,6 +236,30 @@ def main() -> int:
             or "notes]" in line or "diary]" in line
         ) or "(no memory_search lines found)", 20)
 
+        # 5e2. issue #048: the persistent [Diary] tab must stay compact while
+        # today's append-only entry grows. Append a large body, then READ the
+        # [Diary] tab in context and confirm list_diary still holds full text.
+        _i48_body = "\n".join(
+            f"line {i:03d}: " + "x" * 60 for i in range(1, 70)
+        )
+        dispatch(services, agent_id, {"command": "write_diary", "content": _i48_body})
+        _i48_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        _i48_block = "\n".join(
+            ln for ln in _i48_ctx.splitlines()
+            if "[Diary]" in ln or "Entry:" in ln or "earlier entry truncated" in ln
+            or "chars total" in ln or "line 0" in ln or "full content via" in ln
+        )
+        show("#048 [Diary] tab (compact tail + totals)",
+             _i48_block or "(no [Diary] lines found)", 24)
+        _i48_list = next(r["data"] for r in dispatch(services, agent_id, {"command": "list_diary"})
+                         if r.get("command") == "list_diary")
+        _i48_full = max((e.get("content", "") for e in _i48_list.get("entries", [])),
+                        key=len, default="")
+        print(f"### #048 list_diary retains full entry: chars={len(_i48_full)} "
+              f"has_first_line={'line 001:' in _i48_full} has_last_line={'line 069:' in _i48_full} "
+              f"diary_tab_lines={len(_i48_block.splitlines())}")
+
         # 5f. cron_job: create a 1s recurring job, let it fire, check + read context
         cj_open = next(r["data"] for r in dispatch(
             services, agent_id, {"command": "open", "app_id": "cron_job",
