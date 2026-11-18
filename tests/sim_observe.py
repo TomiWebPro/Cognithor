@@ -3680,6 +3680,33 @@ def main() -> int:
                   f"types={[r.get('type') for r in _rs]} "
                   f"has_context={any(r.get('type') == 'context' for r in _rs)}")
 
+        # 11c. issue #058: `config max_past_actions` must bound the value in
+        # BOTH the simulator (the contract) and the production runner, so an
+        # agent cannot inflate every rebuilt context. Drive both paths with the
+        # same three values and READ the observable outcomes (don't assert).
+        _i58_cmds = [
+            {"command": "config", "max_past_actions": 20},          # valid
+            {"command": "config", "max_past_actions": 1},           # below min
+            {"command": "config", "max_past_actions": 999999999},   # above cap
+        ]
+        _i58_sim_agent = _i42_new_agent("issue058-sim")
+        for _c in _i58_cmds:
+            _rs = dispatch(services, _i58_sim_agent, _c)
+            _payload = next((r.get("data") for r in _rs
+                             if r.get("type") in ("result", "error")), None)
+            _stored = services["agent_mgr"].get_agent(_i58_sim_agent).max_past_actions
+            print(f"### #058 sim config({_c['max_past_actions']}) -> "
+                  f"types={[r.get('type') for r in _rs]} payload={_payload} stored={_stored}")
+
+        _i58_run_agent = _i42_new_agent("issue058-runner")
+        _i58_run_obj = services["agent_mgr"].get_agent(_i58_run_agent)
+        for _c in _i58_cmds:
+            runner._handle_commands_in_order(_i42_json.dumps(_c), _i58_run_obj, _i58_run_agent)
+            _rows = _i42_pa.get_recent_actions(_i58_run_agent, 1)
+            _last = _rows[0].content if _rows else None
+            print(f"### #058 runner config({_c['max_past_actions']}) -> "
+                  f"stored={_i58_run_obj.max_past_actions} last_outcome={_last}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
