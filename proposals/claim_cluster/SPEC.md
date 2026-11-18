@@ -1,6 +1,6 @@
 # Proposal: `claim_cluster` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net and merged to main by gate (2026-11-18); live in `apps/claim_cluster/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop can mine claims, weigh a single claim's evidence and map a

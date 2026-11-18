@@ -77,5 +77,5 @@
 - [x] evidence_passage
 - [ ] step_check
 - [ ] capability_match
-- [ ] claim_cluster
+- [x] claim_cluster
 - [ ] edit_plan
