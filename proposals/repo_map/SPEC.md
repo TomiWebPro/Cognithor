@@ -1,6 +1,6 @@
 # Proposal: `repo_map` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit 423db54) and merged to main by gate (2026-11-18, merge 7574dfa); live in `apps/repo_map/`, checked off in `BATCH-QUEUE.md` and listed in README (118 apps). dev-check #7047 PASS verified manifest/handler + open→execute→READ context; gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 118-app catalog incl. repo_map; offline map files=4/dirs=2/modules=4/entries=2 clean=True with cli/core/test/module roles + entry points + layers, disk map + handoffs to code_outline/read_from_file/change_impact/call_site_audit all success, syntax-skip + import classes + errors/caps/state-restore/clear + single-tab observed; session start, catalog, open/execute/close, write->read, terminal and garbage feedback all observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
