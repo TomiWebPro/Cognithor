@@ -9,10 +9,10 @@ from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     clamp_max_past_actions,
-    fix_json_keys,
     normalize_command,
     normalize_item,
     normalize_time_type,
+    parse_json_block as _parse_json_block_shared,
     past_actions_error,
     strip_reserved_action_keys,
 )
@@ -784,31 +784,9 @@ class AgentRunner:
 
     @staticmethod
     def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
-        depth = 0
-        in_string = False
-        escape = False
-        i = start
-        while i < len(text):
-            ch = text[i]
-            if in_string:
-                if escape:
-                    escape = False
-                elif ch == '\\':
-                    escape = True
-                elif ch == '"':
-                    in_string = False
-            else:
-                if ch == '{':
-                    depth += 1
-                elif ch == '}':
-                    depth -= 1
-                    if depth == 0:
-                        block = fix_json_keys(text[start:i + 1])
-                        return json.loads(block), i + 1
-                elif ch == '"':
-                    in_string = True
-            i += 1
-        raise ValueError("Unmatched opening brace")
+        # Delegate to the shared scanner (issue #067). The runner historically
+        # quoted bare keys here, so opt in to that behavior explicitly.
+        return _parse_json_block_shared(text, start, fix_keys=True)
 
     def _handle_app_commands(self, response: str, agent_id: str) -> str:
         blocks = []

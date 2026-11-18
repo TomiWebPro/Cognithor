@@ -3702,6 +3702,72 @@ def main() -> int:
               f"entries_visible={_i63_run_visible} result_only={_i63_result_only} "
               f"new_past_actions={_i63_after - _i63_before}")
 
+        # 8c. issue #067: the brace-delimited JSON command scanner must be ONE
+        # shared implementation used by both the simulator and the production
+        # runner, so protocol parsing cannot drift. Drive embedded/multiple
+        # commands, escaped quotes and malformed blocks through the shared
+        # helper and both dispatch paths, then READ the results below.
+        from core.agent.command_input import parse_json_block as _i67_parse
+        from core.agent import runner as _i67_runner_mod
+        from sim_agent_service import simulator as _i67_sim_mod
+        import inspect as _i67_inspect
+
+        # (a) single source of truth: both paths delegate to the shared helper.
+        _i67_runner_parse = _i67_runner_mod.AgentRunner._parse_json_block
+        _i67_sim_parse = _i67_sim_mod._parse_json_block
+        print(f"### #067 shared scanner module={_i67_inspect.getsourcefile(_i67_parse)} "
+              f"runner_delegates={'_parse_json_block_shared(' in _i67_inspect.getsource(_i67_runner_parse)} "
+              f"sim_delegates={'_parse_json_block_shared(' in _i67_inspect.getsource(_i67_sim_parse)}")
+
+        # (b) direct scan: multiple blocks, a '}' inside a quoted string,
+        # escaped quotes, and a malformed block — historical behavior retained.
+        _i67_text = ('lead {"command":"open_app","tab_label":"I67-A"} '
+                     '{"command":"open_app","tab_label":"I67-B","note":"a } and \\"q\\""} tail')
+        _i67_pos, _i67_seen = 0, []
+        while True:
+            _i67_b = _i67_text.find('{', _i67_pos)
+            if _i67_b == -1:
+                break
+            try:
+                _i67_obj, _i67_pos = _i67_parse(_i67_text, _i67_b)
+                _i67_seen.append(_i67_obj)
+            except Exception:
+                _i67_pos = _i67_b + 1
+        print(f"### #067 embedded scan: blocks={len(_i67_seen)} "
+              f"labels={[o.get('tab_label') for o in _i67_seen]} "
+              f"note_with_brace_and_quote={_i67_seen[1].get('note') if len(_i67_seen) > 1 else None!r}")
+        try:
+            _i67_parse('{"broken": ', 0)
+            _i67_mal_res = 'parsed'
+        except Exception as _e:
+            _i67_mal_res = type(_e).__name__
+        print(f"### #067 malformed block -> {_i67_mal_res} (no crash)")
+
+        # (c) both dispatch paths accept the SAME embedded/multiple command
+        # forms. Use the main agent (apps installed) and read opened labels.
+        def _i67_labels():
+            _tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+            return {t.get("tab_label") for t in _tabs}
+
+        _i67_raw = ('prefix {"command":"open_app","app_id":"list_directory","tab_label":"I67Sim1"} '
+                    'mid {"command":"open_app","app_id":"read_from_file","tab_label":"I67Sim2"} end')
+        dispatch(services, agent_id, _i67_raw)
+        _i67_sim_labels = _i67_labels()
+        _i67_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=None,
+            agent_mgr=services["agent_mgr"], past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"), diary_svc=services.get("diary_svc"),
+            alarm_svc=services.get("alarm_svc"), agent_app_mgr=services.get("agent_app_mgr"),
+            time_svc=services.get("time_svc"))
+        _i67_agent_obj = services["agent_mgr"].get_agent(agent_id)
+        _i67_runner._handle_commands_in_order(_i67_raw.replace("I67Sim", "I67Run"),
+                                              _i67_agent_obj, agent_id)
+        _i67_run_labels = _i67_labels()
+        print(f"### #067 both-path embedded multipart: "
+              f"simulator={sorted(l for l in _i67_sim_labels if l and l.startswith('I67Sim'))} "
+              f"runner={sorted(l for l in _i67_run_labels if l and l.startswith('I67Run'))}")
+
         # 9. issue #107: a model-supplied execute action must NOT override the
         # harness-owned keys (agent_id, _app_config, _tab_label, any _-prefixed
         # key). Drive BOTH dispatch paths with a capture handler and read the

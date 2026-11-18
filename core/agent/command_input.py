@@ -19,6 +19,7 @@ accepted input set cannot drift again.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Optional
 
@@ -54,6 +55,51 @@ _BARE_KEY_RE = re.compile(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:')
 def fix_json_keys(raw: str) -> str:
     """Quote bare JSON object keys so ``json.loads`` accepts model shorthand."""
     return _BARE_KEY_RE.sub(r'\1"\2":', raw)
+
+
+def parse_json_block(text: str, start: int, *, fix_keys: bool = False) -> tuple[dict, int]:
+    """Scan a brace-delimited JSON object from ``start``; return ``(obj, end)``.
+
+    Single source of truth for the brace/string state machine shared by the
+    production ``AgentRunner`` and the simulation ``_dispatch`` (issue #067).
+    Both paths used to carry a near-identical copy of this scanner, so any fix
+    to escaping, brace handling or error behavior had to be applied twice and
+    could silently drift. ``end`` is the index just past the closing brace so
+    callers can resume scanning for multiple embedded blocks.
+
+    ``fix_keys`` preserves each path's historical behavior: the runner applied
+    :func:`fix_json_keys` to the extracted block before ``json.loads`` while the
+    simulator fed the raw block straight through. Keeping it as an explicit flag
+    makes this a behavior-preserving refactor — neither path's accepted input
+    changes, but the fragile scanning logic now lives in exactly one place.
+    """
+    depth = 0
+    in_string = False
+    escape = False
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == '\\':
+                escape = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    block = text[start:i + 1]
+                    if fix_keys:
+                        block = fix_json_keys(block)
+                    return json.loads(block), i + 1
+            elif ch == '"':
+                in_string = True
+        i += 1
+    raise ValueError("Unmatched opening brace")
 
 
 def normalize_item(item: dict) -> dict:
