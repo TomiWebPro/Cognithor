@@ -1,6 +1,9 @@
 # MERGE SPEC: `answer` chain (C)
 
-Status: draft for gate/ideate review. No code edits, no new apps — SPEC only.
+Status: IMPLEMENTED — survivor `apps/answer/` built (stage param, one shared
+registry, review-only release gate), sim smoke passed per §5, bloat gate PASS
+(`bloat_check.py answer answer_seed,answer_outline,answer_draft,answer_review`).
+Also supersedes the 4 folded app dirs (`apps/answer_{seed,outline,draft,review}`).
 Scope: fold the 4-app delivery chain `answer_seed` → `answer_outline` →
 `answer_draft` → `answer_review` into ONE survivor app `answer` with a `stage`
 param.
