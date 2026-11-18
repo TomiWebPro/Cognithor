@@ -675,13 +675,20 @@ class AppTabManager:
             record.app_id, params, tab_label=record.tab_label, app_record=app_record,
             tab_id=tab_id, is_persistent=record.is_persistent,
         )
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self._interface_cache[tab_id] = render_key
 
+        if new_interface == record.interface_text:
+            # The regenerated text is byte-for-byte what is already persisted.
+            # Skip the UPDATE so idle turns do not churn updated_at or pay for
+            # a redundant write (issue #064). The render key is still cached so
+            # later calls this turn keep skipping regeneration (issue #018).
+            return new_interface
+
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self._svc.execute(
             "UPDATE agent_open_apps SET interface_text = ?, updated_at = ? WHERE id = ?",
             (new_interface, now, tab_id),
         )
-        self._interface_cache[tab_id] = render_key
 
         return new_interface
 
@@ -963,7 +970,6 @@ class AppTabManager:
         return None
 
     def update_tab_params(self, tab_id: str, params: dict, agent_id: Optional[str] = None) -> None:
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if agent_id is None:
             existing = self._svc.query_one(
                 "SELECT params FROM agent_open_apps WHERE id = ?", (tab_id,)
@@ -976,22 +982,34 @@ class AppTabManager:
         if existing is None:
             # No owned tab with that id: never create/alter a foreign tab.
             return
-        merged = {}
+        old_params = {}
         if existing["params"]:
             try:
-                merged.update(json.loads(existing["params"]))
+                old_params = json.loads(existing["params"])
             except (json.JSONDecodeError, TypeError):
                 pass
+        merged = {}
+        merged.update(old_params)
         merged.update(params)
+        persisted = _json_persist_safe(merged)
+        if persisted == _json_persist_safe(old_params):
+            # The merge is a no-op versus what is already stored: skip the
+            # UPDATE so unchanged params do not churn updated_at or pay for a
+            # redundant JSON serialize + write (issue #064). Still invalidate
+            # the interface cache exactly as a real update does, preserving
+            # the refresh side effect callers rely on.
+            self._interface_cache.pop(tab_id, None)
+            return
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if agent_id is None:
             self._svc.execute(
                 "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ?",
-                (json.dumps(_json_persist_safe(merged)), now, tab_id),
+                (json.dumps(persisted), now, tab_id),
             )
         else:
             self._svc.execute(
                 "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ? AND agent_id = ?",
-                (json.dumps(_json_persist_safe(merged)), now, tab_id, agent_id),
+                (json.dumps(persisted), now, tab_id, agent_id),
             )
         self._interface_cache.pop(tab_id, None)
 

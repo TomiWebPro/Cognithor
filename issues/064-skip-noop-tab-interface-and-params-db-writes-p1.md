@@ -1,6 +1,6 @@
 # [P1] Skip no-op tab interface/params DB writes on every context rebuild
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -33,4 +33,40 @@ Concrete, one-session core optimization (no behavior change intended, observable
 4. (Inventive, nobody asked) add a tiny fast-path/dirty-check mindset here so future per-turn refresh work only pays for real state changes; verify manually via `python main.py -s` that normal tab updates still appear while idle turns avoid redundant writes.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fix dept run (build/fix). Synced first via `git merge main` — clean fast-forward
+(a47ca14..b656b23), no conflicts, nothing to keep.
+
+Selection: all three open P0s are app-local in dept-owned dirs (#088 net
+ `apps/fetch_url`, #095 fs `apps/sqlite_query`, #099 dev `apps/python_sandbox`)
+ — off-limits to fix per COORDINATION.md hard rule 4 / dept ownership. The
+ older open P1s are out of scope too: #015 (gate-owned `apps/_lib/` + fs apps),
+ #023/#030/#031/#046/#051 (fs apps), #053 (fs apps + `_lib`), #056/#061 (net
+ `fetch_url`), #057/#059 (fs `sqlite_query`). #064 is the oldest open P1 whose
+ defect lives in fix-owned code, so it was worked here. No dept-owned
+ `apps/<id>/` dir (fs/net/mem/dev/media) was touched.
+
+Core change is unavoidable here: the defect *is* the core tab-persistence hot
+path (`core/app/app_manager.py::AppTabManager`), reached from every turn's
+`get_agent_context` via `refresh_interfaces`. There is no app-shaped fix for a
+redundant core DB write.
+
+Implemented (one `core/app/app_manager.py` file, no behavior change intended):
+- `refresh_interface`: after `_generate_interface`, cache the render key and,
+  when the regenerated text equals `record.interface_text`, return it WITHOUT
+  the `UPDATE` — so `updated_at` is preserved on idle turns. The #018 render
+  cache is still populated, so later calls this turn keep skipping generation.
+- `update_tab_params`: load the stored params once, merge, run the result
+  through `_json_persist_safe`, and compare against the persisted form. On a
+  no-op merge, skip the `UPDATE` (and the `datetime.now()`/JSON serialization)
+  but still pop the interface cache, preserving the refresh side effect callers
+  rely on. Genuine changes write exactly as before.
+- Callers, command semantics, tab ownership scoping and context output unchanged.
+
+Verified (observe, don't assert) by READING the full `python3 tests/sim_observe.py`
+output (exit 0, all manifests OK, whole session completes, no regression):
+```
+### #064 no-op write skip: params_updates=0 interface_updates=0 (both should be 0); real_param_change_updates=1 (should be >=1) total_agent_open_apps_updates=3
+OBSERVE SESSION COMPLETE — read the above as the agent would.
+```
+Added a focused write-spy block to `tests/sim_observe.py` for this observation.
+Commit: `fix: #064 skip no-op tab interface/params DB writes`.

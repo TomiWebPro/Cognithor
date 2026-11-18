@@ -4138,6 +4138,55 @@ def main() -> int:
               f"{len([t for t in _cx_tabs if t.get('app_id') == 'complexity_audit'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _cx_open.get("tab_id", "")})
 
+        # #064: no-op tab interface/params updates must skip the DB write.
+        # Spy on UPDATE statements around the two hot paths so the *absence*
+        # of redundant writes is directly observable (no assertions).
+        _n64_mgr = services["app_tab_mgr"]
+        _n64_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "text_diff", "tab_label": "NoopWrite"})
+            if r.get("command") == "open")
+        _n64_tid = _n64_open["tab_id"]
+        _n64_svc = _n64_mgr._svc
+        _n64_real_execute = _n64_svc.execute
+        _n64_updates = []
+
+        def _n64_spy(sql, params=None):
+            if sql.lstrip().upper().startswith("UPDATE AGENT_OPEN_APPS"):
+                _n64_updates.append(sql.split()[1].upper())
+            return _n64_real_execute(sql, params)
+
+        _n64_svc.execute = _n64_spy
+        try:
+            # Establish a persisted params value and a persisted interface.
+            _n64_mgr.update_tab_params(_n64_tid, {"a_label": "v1"}, agent_id=agent_id)
+            _n64_mgr._interface_cache.pop(_n64_tid, None)
+            _n64_mgr.refresh_interface(_n64_tid, agent_id=agent_id)
+            _n64_base = len(_n64_updates)
+
+            # Two identical no-op param merges + two identical re-renders.
+            _n64_mgr.update_tab_params(_n64_tid, {"a_label": "v1"}, agent_id=agent_id)
+            _n64_mgr.update_tab_params(_n64_tid, {"a_label": "v1"}, agent_id=agent_id)
+            _n64_noop_params = len(_n64_updates) - _n64_base
+            _n64_mark = len(_n64_updates)
+            _n64_mgr._interface_cache.pop(_n64_tid, None)
+            _n64_mgr.refresh_interface(_n64_tid, agent_id=agent_id)
+            _n64_mgr._interface_cache.pop(_n64_tid, None)
+            _n64_mgr.refresh_interface(_n64_tid, agent_id=agent_id)
+            _n64_noop_iface = len(_n64_updates) - _n64_mark
+
+            # A genuine change must still write.
+            _n64_mark = len(_n64_updates)
+            _n64_mgr.update_tab_params(_n64_tid, {"a_label": "v2"}, agent_id=agent_id)
+            _n64_real_param = len(_n64_updates) - _n64_mark
+        finally:
+            _n64_svc.execute = _n64_real_execute
+
+        print(f"### #064 no-op write skip: params_updates={_n64_noop_params} "
+              f"interface_updates={_n64_noop_iface} (both should be 0); "
+              f"real_param_change_updates={_n64_real_param} (should be >=1) "
+              f"total_agent_open_apps_updates={len(_n64_updates)}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
