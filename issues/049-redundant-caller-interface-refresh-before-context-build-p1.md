@@ -1,6 +1,6 @@
 # [P1] Redundant full `refresh_interfaces` pass before `get_agent_context` in runner and simulator
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit
 - App/core paths:
@@ -33,4 +33,30 @@ Consolidate refresh responsibility so each turn does the minimum necessary work 
 3. Manually observe via `python main.py -s` and compare with production runner behavior expectations: opening apps, executing handlers that update tabs, and note/diary/time interactions should show the same context after each step without the extra pre-refresh.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Verified already fixed in code; no new code change required. The caller-side
+`refresh_interfaces(agent_id)` pre-pass named in the issue is gone from both
+paths: `core/agent/runner.py::run` now does `advance_turn(...)` then
+`get_agent_context(...)` directly, and `sim_agent_service/simulator.py`
+(`_handle_input` → `_context` → `get_agent_context`) has no pre-refresh.
+`AppTabManager.get_agent_context()` (`core/app/app_manager.py:791`) is the
+single refresh/context-build entry point (`self.refresh_interfaces(agent_id,
+records=records)` after ensure/sync). The redundant pass was removed in the
+checkpoint commit (f83f747, which replaced it with `advance_turn`); the issue
+was filed against stale line refs. This mirrors prior "already fixed and
+verified" fixes (#036, #021).
+
+Observation (READ, not asserted): `python3 tests/sim_observe.py` exited 0
+(1240 lines, no tracebacks). Read the full session: manifests OK; open →
+execute → read context showed current interfaces after state changes
+(list_directory/edit_file/fetch_url/memory_search tabs); protocol-loop parity
+(#101 bare-key/shortcut/open-alias all simulator=runner=True); runner vs
+simulator past-actions parity (#042 sim_rows=6 runner_rows=6
+payload_keys_match=True); wait/wait_until and config context responses all
+carry refreshed context. No duplicate pre-refresh surface observable; context
+is rebuilt once per turn through `get_agent_context` in both paths.
+
+Selection note: the three open P0s (088 fetch_url/net, 095 sqlite_query/fs,
+099 python_sandbox/dev) all require edits inside dept-owned app dirs, which
+the fix role must not touch, so I fell through to the oldest workable P1.
+
+Commit: `fix: #049 redundant caller interface refresh already fixed and verified`
