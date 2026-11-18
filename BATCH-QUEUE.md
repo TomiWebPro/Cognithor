@@ -73,3 +73,6 @@
 - [ ] contract_diff
 - [x] dep_guard
 - [x] provenance_check
+- [ ] change_impact
+- [ ] evidence_passage
+- [ ] step_check
