@@ -107,3 +107,7 @@
 - [x] rollback_plan
 - [x] evidence_saturation
 - [x] evidence_sufficiency
+- [x] regression_proof
+- [x] toolchain_probe
+- [x] plan_drift
+- [x] criterion_trace

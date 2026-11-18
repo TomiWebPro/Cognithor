@@ -25,6 +25,7 @@ from core.agent.command_input import (
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
+    parse_json_block as _parse_json_block_shared,
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
@@ -270,31 +271,10 @@ def _handle_input(
 
 
 def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
-    depth = 0
-    in_string = False
-    escape = False
-    i = start
-    while i < len(text):
-        ch = text[i]
-        if in_string:
-            if escape:
-                escape = False
-            elif ch == '\\':
-                escape = True
-            elif ch == '"':
-                in_string = False
-        else:
-            if ch == '{':
-                depth += 1
-            elif ch == '}':
-                depth -= 1
-                if depth == 0:
-                    block = text[start:i + 1]
-                    return json.loads(block), i + 1
-            elif ch == '"':
-                in_string = True
-        i += 1
-    raise ValueError("Unmatched opening brace")
+    # Delegate to the shared scanner (issue #067). The simulator feeds the raw
+    # block to json.loads (no bare-key fixing), which is the shared helper's
+    # default, so behavior here is unchanged.
+    return _parse_json_block_shared(text, start)
 
 
 _RECOGNIZED_EMBEDDED_COMMANDS = {
