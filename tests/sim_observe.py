@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1547,6 +1547,113 @@ def main() -> int:
         print(f"### dead_symbol_scan clear: success={_dss_clear.get('success')} "
               f"dead={_dss_clear.get('symbol_count')}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _dss_open.get("tab_id", "")})
+
+        # 5g4c-5. error_path_audit: read-only AST error-path coverage auditor ->
+        # raise/except/finally vs pytest/unittest raises tests, READ context, hand-off.
+        _epa = work / "error_path_fixtures"
+        (_epa / "src").mkdir(parents=True, exist_ok=True)
+        for _d in ("tests_happy", "tests_py", "tests_u", "syntax", "empty"):
+            (_epa / _d).mkdir(parents=True, exist_ok=True)
+        (_epa / "src" / "mod.py").write_text(
+            "def f(x):\n"
+            "    if x < 0:\n"
+            "        raise ValueError('bad')\n"
+            "    return x\n\n"
+            "def g(x):\n"
+            "    try:\n"
+            "        return x\n"
+            "    except OSError:\n"
+            "        return 0\n"
+            "    finally:\n"
+            "        pass\n\n"
+            "def h(x):\n"
+            "    raise RuntimeError('boom')\n"
+        )
+        (_epa / "tests_happy" / "test_mod.py").write_text(
+            "from mod import f\n\n"
+            "def test_f():\n    assert f(1) == 1\n"
+        )
+        (_epa / "tests_py" / "test_mod.py").write_text(
+            "import pytest\nfrom mod import f\n\n"
+            "def test_f_raises():\n    with pytest.raises(ValueError):\n        f(-1)\n"
+        )
+        (_epa / "tests_u" / "test_mod.py").write_text(
+            "import unittest\nfrom mod import f\n\n"
+            "def test_f_raises_u():\n    assertRaises(ValueError, f, -1)\n"
+        )
+        (_epa / "syntax" / "good.py").write_text("def fine():\n    return 1\n")
+        (_epa / "syntax" / "broken.py").write_text("def broken(:\n    pass\n")
+
+        _epa_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "error_path_audit", "tab_label": "Audit", "params": {}})
+            if r.get("command") == "open")
+        _epa_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("error_path_audit tab (not executed)", "\n".join(
+            line for line in _epa_ctx0.splitlines()
+            if "[error_path_audit]" in line or "Not executed yet" in line
+        ) or "(no error_path_audit lines found)", 6)
+
+        def _epa_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "error_path_audit", "tab_label": "Audit",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _epa_base = {"source_paths": str(_epa / "src"), "working_dir": str(_epa)}
+        _epa_happy = _epa_exec(dict(_epa_base, test_paths=str(_epa / "tests_happy")))
+        print(f"### error_path_audit happy-only: open={_epa_open['status']} "
+              f"success={_epa_happy.get('success')} src={_epa_happy.get('source_files')} "
+              f"tests={_epa_happy.get('test_files')} symbols={_epa_happy.get('symbol_count')} "
+              f"errpaths={_epa_happy.get('error_path_count')} covered={_epa_happy.get('covered_count')} "
+              f"untested={_epa_happy.get('untested_count')} pct={_epa_happy.get('coverage_pct')}")
+        print(f"### error_path_audit happy rows: "
+              f"{[(r['symbol'], r['covered'], r['error_kinds']) for r in _epa_happy.get('rows', [])]}")
+        print(f"### error_path_audit scaffold={_epa_happy.get('scaffold_params')}")
+
+        _epa_py = _epa_exec(dict(_epa_base, test_paths=str(_epa / "tests_py"), framework="pytest"))
+        print(f"### error_path_audit pytest-raises: covered={_epa_py.get('covered_count')} "
+              f"untested={_epa_py.get('untested_count')} pct={_epa_py.get('coverage_pct')} "
+              f"rows={[(r['symbol'], r['covered'], r['evidence']) for r in _epa_py.get('rows', [])]}")
+
+        _epa_u_on = _epa_exec(dict(_epa_base, test_paths=str(_epa / "tests_u"), framework="unittest"))
+        _epa_u_off = _epa_exec(dict(_epa_base, test_paths=str(_epa / "tests_u"), framework="pytest"))
+        print(f"### error_path_audit framework filter: unittest covered={_epa_u_on.get('covered_count')} "
+              f"| pytest covered={_epa_u_off.get('covered_count')} "
+              f"f_status_u={[r['covered'] for r in _epa_u_on.get('rows', []) if r['symbol'] == 'f']}")
+
+        _epa_outside = _epa_exec(dict(_epa_base, source_paths="/etc/passwd",
+                                      test_paths=str(_epa / "tests_py")))
+        print(f"### error_path_audit outside path: success={_epa_outside.get('success')} "
+              f"error={_epa_outside.get('error')!r}")
+        _epa_syntax = _epa_exec({"source_paths": str(_epa / "syntax"),
+                                 "test_paths": str(_epa / "empty"), "working_dir": str(_epa)})
+        print(f"### error_path_audit syntax+no-tests: success={_epa_syntax.get('success')} "
+              f"issues={_epa_syntax.get('issues')}")
+        _epa_cap = _epa_exec(dict(_epa_base, test_paths=str(_epa / "tests_py"),
+                                  max_symbols=1, max_rows=1, max_chars=20))
+        print(f"### error_path_audit caps: success={_epa_cap.get('success')} "
+              f"rows={len(_epa_cap.get('rows', []))} truncated={_epa_cap.get('truncated')}")
+        _epa_clear = _epa_exec(dict(_epa_base, op="clear"))
+        print(f"### error_path_audit clear: success={_epa_clear.get('success')} "
+              f"op={_epa_clear.get('op')} symbols={_epa_clear.get('symbol_count')}")
+        _epa_final = _epa_exec(dict(_epa_base, test_paths=str(_epa / "tests_py"), framework="pytest"))
+
+        _epa_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("error_path_audit tab in context", "\n".join(
+            line for line in _epa_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[error_path_audit]" in line or "Symbols:" in line
+                 or " [covered]" in line or " [untested]" in line or " Next:" in line)
+        ) or "(no error_path_audit lines found)", 16)
+        _epa_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+        print(f"### error_path_audit single tab: audit_tabs="
+              f"{len([t for t in _epa_tabs if t.get('app_id') == 'error_path_audit'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _epa_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
