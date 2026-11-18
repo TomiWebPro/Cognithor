@@ -1,6 +1,6 @@
 # Proposal: `context_audit` (media)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media (commit 41cde9d) and merged to main by gate (2026-11-18, merge e3457f2); live in `apps/context_audit/`, checked off in `BATCH-QUEUE.md` and listed in README (102 apps). media-check #6891 PASS verified manifest/handler + open→execute→READ context with no simulator drift; gate's post-merge `tests/sim_observe.py` ran clean (exit 0, all manifests OK, 102-app catalog incl. context_audit) as final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 Cognithor rebuilds the agent's whole world from `generate_interface()` every
