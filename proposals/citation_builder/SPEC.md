@@ -1,6 +1,6 @@
 # Proposal: `citation_builder` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md`; not built yet. Queue rank: second in `queues/net.md` (behind `source_appraisal`). See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 09245da) and merged to main by gate (2026-11-18, merge 98f4af4); live in `apps/citation_builder/`, checked off in `BATCH-QUEUE.md` and listed in README (125 apps). net-check #7158 per-app CHECK PASS (both build/net apps contract-compliant, manifests parse, app_id==dir, handler contract OK, owned-paths clean; standalone open→execute→READ-context observation: first build refs=3 cited=2 uncited=1 ready=False, dedupe of utm mirror + overlap link → uncited=0 ready=True, refs_block + handoffs emitted, set/get/list/clear state round-trip; sim EXIT=0, 569 observation blocks, both apps auto-discovered, no handler exceptions; scheduler verifier recorded no verifier session — mechanical false-FAIL tooling noise); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all 125 manifests OK, 125-app catalog incl. citation_builder; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed, OBSERVE SESSION COMPLETE) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 

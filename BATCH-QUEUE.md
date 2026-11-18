@@ -125,3 +125,5 @@
 - [x] branch_merge
 - [x] run_report
 - [x] plan_readiness
+- [x] source_appraisal
+- [x] citation_builder
