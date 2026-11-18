@@ -1,6 +1,6 @@
 # [P1] Runner consumes `list_diary` without returning entries to the agent (simulator returns them)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #manual)
 - App/core paths:
@@ -29,4 +29,29 @@ Make `list_diary` outcomes agent-observable in runner with parity to simulator, 
 **Inventive optimization (nobody asked for):** define a small shared helper/contract for "command result feedback" used by runner command handlers (`list_diary`, and later other read/query commands) that returns `(new_response, past_action_payload, visible_payload)` so visibility, past-action logging, and truncation policy stay consistent across commands and future parity fixes become one-line changes instead of ad-hoc string surgery.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in the ACTIVE unified path `core/agent/runner.py::_handle_commands_in_order`
+(the issue's line refs point at the now-dead `_handle_notes_diary_commands`, which
+`run()` no longer calls). No dept-owned app dirs touched; no changes to frozen
+`core/` interfaces beyond `runner.py` itself.
+
+- `list_diary` now records the compact JSON result as an assistant past action
+  WITHOUT `summary="list_diary"`, so the entries actually render in the rebuilt
+  `__past_actions__` tab (a summary would hide them behind that literal word).
+- The consumed command block is replaced in-turn with a clearly delimited
+  `[list_diary result] {"entries": ...}` marker in the returned `response`, and
+  `_handle_commands_in_order` now also returns structured `visible_results`
+  that `run()` exposes as `result["command_results"]` — the runner analogue of
+  the simulator's `{"type":"result","command":"list_diary","data":...}` payload.
+  Per-entry `content[:2000]` truncation preserved.
+- Added a `result_only` return flag so a turn made solely of injected command
+  results does NOT also get a duplicate free-form `"response"` past action
+  (issue #035); mixed free-text + command turns still record the free text.
+- Added a both-paths parity observation (#063 block) to `tests/sim_observe.py`.
+
+Verified by READING `python3 tests/sim_observe.py` output (exit 0, no crashes):
+```
+### #063 simulator list_diary: result_payload=True entries_visible=True
+### #063 runner list_diary: in_response=True command_results=['list_diary'] entries_visible=True result_only=True new_past_actions=1
+```
+Both paths surface the entries in-turn; exactly one past action per path (no
+duplicate). Commit: `fix: #063 surface list_diary results in runner (simulator parity)`.

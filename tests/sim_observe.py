@@ -3453,6 +3453,45 @@ def main() -> int:
             run_opened = run_label in _open_labels()
             print(f"### #101 form '{name}': simulator_opened={sim_opened} runner_opened={run_opened}")
 
+        # 8b. issue #063: list_diary must be observable in BOTH paths. The
+        # simulator emits a {"type":"result"} payload; the runner must surface
+        # the same entries in-turn (injected response + command_results) without
+        # adding a duplicate free-form "response" past action. READ both below.
+        import json as _i63_json
+        # Fresh agent so the diary entry stays short and inside the runner's
+        # intentional content[:2000] cap (see issue #073 for the sim truncation
+        # drift); that keeps this parity observation deterministic.
+        _i63_agent = services["agent_mgr"].create_agent(name="i63-parity").agent_id
+        _i63_diary = services.get("diary_svc")
+        _i63_diary.append_diary(
+            _i63_agent, "issue063 parity sentinel", time_svc=services.get("time_svc"))
+        _i63_sim = dispatch(services, _i63_agent, {"command": "list_diary"})
+        _i63_sim_data = next((r["data"] for r in _i63_sim
+                              if r.get("command") == "list_diary"), {})
+        _i63_sim_visible = "issue063 parity sentinel" in _i63_json.dumps(
+            _i63_sim_data.get("entries", []))
+        _i63_pa = services.get("past_actions_svc")
+        _i63_before = _i63_pa.count_actions(_i63_agent) if _i63_pa else 0
+        _i63_agent_obj = services["agent_mgr"].get_agent(_i63_agent)
+        _i63_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=None,
+            agent_mgr=services["agent_mgr"], past_actions_svc=_i63_pa,
+            notes_manager=services.get("notes_manager"), diary_svc=_i63_diary,
+            alarm_svc=services.get("alarm_svc"), agent_app_mgr=services.get("agent_app_mgr"),
+            time_svc=services.get("time_svc"))
+        _i63_resp, _i63_wait, _i63_cmd_results, _i63_result_only = \
+            _i63_runner._handle_commands_in_order('{"command":"list_diary"}',
+                                                  _i63_agent_obj, _i63_agent)
+        _i63_after = _i63_pa.count_actions(_i63_agent) if _i63_pa else 0
+        _i63_run_visible = ("issue063 parity sentinel" in _i63_resp) or any(
+            "issue063 parity sentinel" in _i63_json.dumps(c) for c in _i63_cmd_results)
+        print(f"### #063 simulator list_diary: result_payload={bool(_i63_sim_data)} "
+              f"entries_visible={_i63_sim_visible}")
+        print(f"### #063 runner list_diary: in_response={'issue063 parity sentinel' in _i63_resp} "
+              f"command_results={[c.get('command') for c in _i63_cmd_results]} "
+              f"entries_visible={_i63_run_visible} result_only={_i63_result_only} "
+              f"new_past_actions={_i63_after - _i63_before}")
+
         # 9. issue #107: a model-supplied execute action must NOT override the
         # harness-owned keys (agent_id, _app_config, _tab_label, any _-prefixed
         # key). Drive BOTH dispatch paths with a capture handler and read the

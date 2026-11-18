@@ -140,7 +140,8 @@ class AgentRunner:
         )
         t2 = time.perf_counter()
 
-        response, wait_seconds = self._handle_commands_in_order(response, agent, agent_id)
+        response, wait_seconds, command_results, result_only = self._handle_commands_in_order(
+            response, agent, agent_id)
         t3 = time.perf_counter()
         t4 = time.perf_counter()
 
@@ -152,7 +153,7 @@ class AgentRunner:
             # it would add an empty duplicate row that eats max_past_actions
             # budget on every subsequent rebuilt context. Only record the final
             # assistant entry when meaningful non-command text remains.
-            if response and response.strip():
+            if response and response.strip() and not result_only:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant", response,
                     summary="response",
@@ -185,6 +186,8 @@ class AgentRunner:
             logger.exception("Failed to record agent run stats for %s", agent_id)
 
         result = {"response": response}
+        if command_results:
+            result["command_results"] = command_results
         if wait_seconds is not None:
             result["wait"] = wait_seconds
         return result
@@ -210,11 +213,22 @@ class AgentRunner:
 
         Unified pass to keep runner execution order aligned with simulator
         (P0 drift fix 062). Multiple wait/wait_until commands: last wins.
+
+        Returns (response, wait_seconds, visible_results, result_only):
+        ``visible_results`` mirrors the simulator's ``{"type":"result"}``
+        payloads (issue #063); ``result_only`` is True when the turn contained
+        nothing but those injected results, so ``run()`` can avoid writing a
+        duplicate free-form "response" past action.
         """
         import datetime as _datetime
         import json as _json
 
         wait_seconds: Optional[float] = None
+        # Issue #063: command outcomes that the simulator surfaces as explicit
+        # result payloads must also be observable in the runner's returned
+        # response/result, so a human stepping through sees the same data.
+        visible_results: list[dict] = []
+        injected_markers: list[str] = []
         recognized = {
             "config",
             "create_note", "edit_note", "reset_note_lifetime", "delete_note",
@@ -246,6 +260,7 @@ class AgentRunner:
                 continue
 
             consumed = False
+            injected: Optional[str] = None
 
             if command == "config":
                 raw_max = cmd_obj.get("max_past_actions")
@@ -364,12 +379,21 @@ class AgentRunner:
                     })
                 result = {"entries": data}
                 if self.past_actions_svc is not None:
+                    # No summary: the JSON payload itself is the observable
+                    # content in the rebuilt __past_actions__ tab (summary
+                    # would hide it behind the literal word "list_diary").
                     self.past_actions_svc.record_action(
                         agent_id, "assistant", _json.dumps(result),
                         app_id="__diary__",
-                        summary="list_diary",
                         time_svc=self.time_svc,
                     )
+                # Issue #063: mirror the simulator's {"type":"result"} payload
+                # so the listed entries are observable in-turn instead of
+                # vanishing with the consumed command. Per-entry content[:2000]
+                # truncation is kept, so this stays bounded.
+                visible_results.append({"command": "list_diary", "data": result})
+                injected = "[list_diary result] " + _json.dumps(result, ensure_ascii=False)
+                injected_markers.append(injected)
                 logger.info("Agent %s listed diary entries%s", agent_id, f" for {date}" if date else "")
                 consumed = True
 
@@ -472,13 +496,24 @@ class AgentRunner:
                 consumed = True
 
             if consumed:
-                stripped = response[:brace_pos].rstrip() + response[end:]
-                response = stripped.strip() if stripped.strip() else stripped
+                head = response[:brace_pos].rstrip()
+                if injected:
+                    replacement = head + ("\n" if head else "") + injected
+                else:
+                    replacement = head
+                response = (replacement + response[end:]).strip()
                 i = brace_pos
                 continue
             i = end
 
-        return response, wait_seconds
+        # Issue #063: a turn made only of injected command results must not also
+        # be recorded as a free-form "response" row (issue #035) — the dedicated
+        # past actions above already carry the observable payload.
+        residual = response
+        for marker in injected_markers:
+            residual = residual.replace(marker, "", 1)
+        result_only = bool(injected_markers) and not residual.strip()
+        return response, wait_seconds, visible_results, result_only
 
     def _handle_config_command(self, response: str, agent) -> str:
         i = 0
