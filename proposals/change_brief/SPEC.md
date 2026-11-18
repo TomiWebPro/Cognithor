@@ -1,6 +1,6 @@
 # Proposal: `change_brief` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet. Queue rank: second in `queues/dev.md` (behind `failure_cluster`). See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit f671064) and merged to main by gate (2026-11-18, merge 492cd58); live in `apps/change_brief/`, checked off in `BATCH-QUEUE.md` and listed in README (127 apps). dev-check #7175 per-app CHECK PASS (both dev apps contract-compliant, manifests parse, app_id==dir, handler contract OK, owned-paths clean; sim exit 0; scheduler verifier recorded no verifier session — mechanical false-FAIL tooling noise); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all 127 manifests OK, 127-app catalog incl. change_brief; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed, OBSERVE SESSION COMPLETE) is the final proof. Observed: assemble verdict=ready_to_review (changes=3, impact=1, tests=2, gates=3, untested=0), five-section brief with high/low risk rows, ready-to-paste commit_message/change_scorecard/run_report handoffs, untested→needs_tests, red-test/regression/failed-gate → blocked, bad-json/empty/bad-op clean errors, caps + clear, single tab. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 

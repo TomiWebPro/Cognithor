@@ -1,6 +1,6 @@
 # Proposal: `failure_cluster` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet. Queue rank: first in `queues/dev.md`. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit dc11a8a) and merged to main by gate (2026-11-18, merge 492cd58); live in `apps/failure_cluster/`, checked off in `BATCH-QUEUE.md` and listed in README (127 apps). dev-check #7175 per-app CHECK PASS (both dev apps contract-compliant, manifests parse, app_id==dir, handler contract OK, owned-paths clean; sim exit 0; scheduler verifier recorded no verifier session — mechanical false-FAIL tooling noise); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all 127 manifests OK, 127-app catalog incl. failure_cluster; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed, OBSERVE SESSION COMPLETE) is the final proof. Observed: 6 normalized failures → 3 distinct causes (import/assertion/timeout), grouped=5 singletons=1, deterministic threshold-driven grouping, ready-to-paste bug_repro/traceback_explain/test_selector handoffs, record/list/offline parity, caps + clear, single tab. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
