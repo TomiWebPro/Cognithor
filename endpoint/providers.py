@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import threading
 import time
 from string import Template
 from typing import TYPE_CHECKING, Optional
@@ -102,6 +103,12 @@ class HttpProvider:
     def __init__(self, record: ProviderRecord, log_service: Optional[LogService] = None):
         self.record = record
         self.log = log_service or LogService()
+        # One lazily-created, reusable httpx.Client per provider instance. The
+        # client is keyed to its immutable connection settings so a changed
+        # provider record transparently gets a fresh client (issue #039).
+        self._client = None
+        self._client_key = None
+        self._client_lock = threading.Lock()
 
     def chat(
         self,
@@ -134,7 +141,7 @@ class HttpProvider:
             )
             raise
 
-        client = self._build_client()
+        client = self._get_client()
         url = self.record.endpoint_path
         max_bytes = DEFAULT_MAX_RESPONSE_BYTES
 
@@ -184,15 +191,53 @@ class HttpProvider:
 
         return content, info
 
-    def _build_client(self):
-        import httpx
+    def _resolved_timeout_seconds(self) -> int:
         try:
             ts = int(self.record.timeout_seconds or 60)
         except Exception:
             ts = 60
-        ts = max(1, min(ts, MAX_TIMEOUT_SECONDS))
+        return max(1, min(ts, MAX_TIMEOUT_SECONDS))
+
+    def _connection_key(self):
+        # Only connection-level settings belong here: base_url and the clamped
+        # timeout. Auth/headers/body are applied per request in chat(), so a
+        # change to those needs no client rebuild.
+        return (self.record.base_url, self._resolved_timeout_seconds())
+
+    def _build_client(self):
+        import httpx
+        ts = self._resolved_timeout_seconds()
         timeout = httpx.Timeout(connect=min(10.0, float(ts)), read=float(ts), write=float(ts), pool=float(ts))
         return httpx.Client(base_url=self.record.base_url, timeout=timeout)
+
+    def _get_client(self):
+        """Return the shared client, rebuilding only if connection settings changed."""
+        key = self._connection_key()
+        with self._client_lock:
+            if self._client is not None and self._client_key == key:
+                return self._client
+            old = self._client
+            self._client = self._build_client()
+            self._client_key = key
+        if old is not None:
+            self._close_client(old)
+        return self._client
+
+    @staticmethod
+    def _close_client(client) -> None:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        """Release the pooled client. Safe to call more than once."""
+        with self._client_lock:
+            client = self._client
+            self._client = None
+            self._client_key = None
+        if client is not None:
+            self._close_client(client)
 
     def _request_target(self, path: str) -> str:
         base = (self.record.base_url or "").rstrip("/")
