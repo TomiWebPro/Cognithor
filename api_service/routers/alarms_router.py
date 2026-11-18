@@ -57,9 +57,12 @@ async def create_alarm(
 @router.delete("/alarms/{alarm_id}")
 async def cancel_alarm(
     alarm_id: str,
+    # Issue #145: bare-id route must name the owning agent; the cancel is
+    # scoped to that owner's rows (foreign id -> 404, same as unknown).
+    agent_id: str,
     alarm_svc: AlarmService = Depends(_get_alarm_svc),
     _: str = Depends(get_current_user),
 ):
-    if not alarm_svc.cancel_alarm(alarm_id):
+    if not alarm_svc.cancel_alarm(alarm_id, agent_id):
         raise HTTPException(status_code=404, detail="Alarm not found or already triggered")
     return {"alarm_id": alarm_id, "status": "cancelled"}

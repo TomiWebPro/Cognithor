@@ -33,11 +33,12 @@ class NotesManager:
         """)
 
     def _generate_note_id(self) -> str:
-        import random
+        import secrets
         import string
         chars = string.ascii_lowercase + string.digits
         for _ in range(100):
-            nid = ''.join(random.choices(chars, k=8))
+            # Issue #144: crypto-random ids (were random.choices — guessable).
+            nid = ''.join(secrets.choice(chars) for _ in range(8))
             existing = self._svc.query_one(
                 "SELECT id FROM agent_notes WHERE id = ?", (nid,)
             )
@@ -62,9 +63,18 @@ class NotesManager:
         )
         return note_id
 
-    def get_note(self, note_id: str):
+    # Issue #144: every row accessor takes an optional agent_id. When given,
+    # the query is scoped with AND agent_id = ? so one agent can never
+    # read/mutate another agent's rows. Callers must pass the TRUSTED acting
+    # agent_id (run-loop/dispatch context), never a model-supplied value.
+    def get_note(self, note_id: str, agent_id: Optional[str] = None):
+        if agent_id is None:
+            return self._svc.query_one(
+                "SELECT * FROM agent_notes WHERE id = ?", (note_id,)
+            )
         return self._svc.query_one(
-            "SELECT * FROM agent_notes WHERE id = ?", (note_id,)
+            "SELECT * FROM agent_notes WHERE id = ? AND agent_id = ?",
+            (note_id, agent_id),
         )
 
     def list_notes(self, agent_id: str) -> list:
@@ -89,47 +99,81 @@ class NotesManager:
         return grouped
 
     def update_note(
-        self, note_id: str, content: str, title: Optional[str] = None
+        self, note_id: str, content: str, title: Optional[str] = None,
+        agent_id: Optional[str] = None,
     ) -> None:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        scope = " AND agent_id = ?" if agent_id is not None else ""
+        extra = (agent_id,) if agent_id is not None else ()
         if title is not None:
             self._svc.execute(
-                "UPDATE agent_notes SET content = ?, title = ?, updated_at = ? WHERE id = ?",
-                (content, title, now, note_id),
+                "UPDATE agent_notes SET content = ?, title = ?, updated_at = ? WHERE id = ?" + scope,
+                (content, title, now, note_id) + extra,
             )
         else:
             self._svc.execute(
-                "UPDATE agent_notes SET content = ?, updated_at = ? WHERE id = ?",
-                (content, now, note_id),
+                "UPDATE agent_notes SET content = ?, updated_at = ? WHERE id = ?" + scope,
+                (content, now, note_id) + extra,
             )
 
-    def delete_note(self, note_id: str) -> None:
-        self._svc.execute("DELETE FROM agent_notes WHERE id = ?", (note_id,))
+    def delete_note(self, note_id: str, agent_id: Optional[str] = None) -> None:
+        if agent_id is None:
+            self._svc.execute("DELETE FROM agent_notes WHERE id = ?", (note_id,))
+        else:
+            self._svc.execute(
+                "DELETE FROM agent_notes WHERE id = ? AND agent_id = ?",
+                (note_id, agent_id),
+            )
 
-    def extend_note(self, note_id: str, max_interactions: int) -> None:
+    def extend_note(
+        self, note_id: str, max_interactions: int,
+        agent_id: Optional[str] = None,
+    ) -> None:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        self._svc.execute(
-            "UPDATE agent_notes SET max_interactions = ?, interaction_count = 0, updated_at = ? WHERE id = ?",
-            (max_interactions, now, note_id),
-        )
+        if agent_id is None:
+            self._svc.execute(
+                "UPDATE agent_notes SET max_interactions = ?, interaction_count = 0, updated_at = ? WHERE id = ?",
+                (max_interactions, now, note_id),
+            )
+        else:
+            self._svc.execute(
+                "UPDATE agent_notes SET max_interactions = ?, interaction_count = 0, updated_at = ? WHERE id = ? AND agent_id = ?",
+                (max_interactions, now, note_id, agent_id),
+            )
 
-    def _increment_count(self, note_id: str) -> None:
-        self._svc.execute(
-            "UPDATE agent_notes SET interaction_count = interaction_count + 1 WHERE id = ?",
-            (note_id,),
-        )
+    def _increment_count(
+        self, note_id: str, agent_id: Optional[str] = None
+    ) -> None:
+        if agent_id is None:
+            self._svc.execute(
+                "UPDATE agent_notes SET interaction_count = interaction_count + 1 WHERE id = ?",
+                (note_id,),
+            )
+        else:
+            self._svc.execute(
+                "UPDATE agent_notes SET interaction_count = interaction_count + 1 WHERE id = ? AND agent_id = ?",
+                (note_id, agent_id),
+            )
 
-    def _check_and_delete_expired(self, note_id: str) -> bool:
-        row = self._svc.query_one(
-            "SELECT interaction_count, max_interactions FROM agent_notes WHERE id = ?",
-            (note_id,),
-        )
+    def _check_and_delete_expired(
+        self, note_id: str, agent_id: Optional[str] = None
+    ) -> bool:
+        if agent_id is None:
+            row = self._svc.query_one(
+                "SELECT interaction_count, max_interactions FROM agent_notes WHERE id = ?",
+                (note_id,),
+            )
+        else:
+            row = self._svc.query_one(
+                "SELECT interaction_count, max_interactions FROM agent_notes WHERE id = ? AND agent_id = ?",
+                (note_id, agent_id),
+            )
         if row is None:
             return True
         max_int = int(row["max_interactions"] or 10)
         count = int(row["interaction_count"] or 0)
         if count >= max_int:
-            self._svc.execute("DELETE FROM agent_notes WHERE id = ?", (note_id,))
+            self.delete_note(note_id, agent_id)
             return True
         return False
 
@@ -185,7 +229,13 @@ class NoteTabHandler(AppHandler):
         if not note_id:
             return "[Note]\n  Status: Open\n\n  (no note specified)"
 
-        row = self._notes_manager.get_note(note_id)
+        # Issue #144: scope the render to the tab owner's agent_id (stamped
+        # into tab params by the trusted open paths). A foreign note_id
+        # renders as removed instead of leaking the other agent's body.
+        # Tabs created before this fix carry no agent_id and keep the legacy
+        # unscoped read (their tab list is already per-agent).
+        owner = params.get("agent_id")
+        row = self._notes_manager.get_note(note_id, owner) if owner else self._notes_manager.get_note(note_id)
         if row is None:
             return "[Note]\n  Status: Open\n\n  (this note has been removed)"
 

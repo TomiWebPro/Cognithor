@@ -1,6 +1,6 @@
 # [P1] Notes rows and note commands are keyed by bare `note_id` with no `agent_id` scoping (cross-agent read/tamper/delete)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18-v2)
 - App/core paths:
@@ -34,4 +34,22 @@ VISION.md: "Safe by default … no secrets in code" and the security audit lens;
 Core change unavoidable (the data layer is frozen `core/`; gate owns it). Thread `agent_id` into every `NotesManager` row accessor and add `AND agent_id = ?` to each `SELECT`/`UPDATE`/`DELETE` (or reject on owner mismatch with a clear error). Update the runner, simulator and notes routes to pass the trusted `agent_id` (never a model-supplied one) and surface `{"success": false, "error": "note not found"}` for a foreign/unknown id. Keep result shapes and note-tab rendering identical. Observe via `python main.py -s`: agent A cannot read, edit or delete agent B's note by id; an owned note still round-trips create→edit→extend→delete.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #144 ...` (core/notes/notes_handler.py,
+core/agent/runner.py, sim_agent_service/simulator.py,
+core/app/app_manager.py, api_service/routers/notes_router.py).
+`NotesManager` row accessors (`get_note`, `update_note`, `delete_note`,
+`extend_note`, `_increment_count`, `_check_and_delete_expired`) take an
+optional `agent_id` and add `AND agent_id = ?` when given; runner and
+simulator note commands pass the trusted acting `agent_id`, so a foreign
+id behaves exactly like an unknown id (`{"error": "Note '<id>' not found"}`).
+`NoteTabHandler` scopes its render to the tab owner's `agent_id`, and both
+`open` dispatch paths stamp the trusted acting `agent_id` into `__note__`
+tab params (overwriting spoofed values), closing the render-by-id vector.
+Bare `/notes/{note_id}` API routes now require an `agent_id` query param and
+scope all accessors to it (foreign id -> 404). `_generate_note_id` uses
+`secrets.choice` instead of `random.choices`. Result shapes unchanged.
+Observed via simulator `_dispatch` (open/execute/context): agent A edit /
+extend / delete of agent B's note all return "not found"; A opening
+`__note__` with B's id renders "(this note has been removed)" with no body
+leak; B's own edit round-trip and A's own create->edit->delete round-trip
+succeed.
