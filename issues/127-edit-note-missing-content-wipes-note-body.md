@@ -1,6 +1,6 @@
 # [P0] Simulator `edit_note` with no `content` erases the note body; runner no-ops
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -50,4 +50,22 @@ branch, including the title update). Preferably add a shared
 runner.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in the simulator only (`sim_agent_service/simulator.py`, `edit_note` branch):
+`content` no longer defaults to `""`. A missing/`None` `content` is now a full
+no-op — no body erase and no title change — matching the production
+`AgentRunner` guard (`content is None`). No core change was needed: the runner
+already encodes the canonical "no edit" semantics, so a one-path simulator fix
+removes the drift without touching frozen `core/`. The issue's "preferably"
+shared `normalize_edit_note` helper in `core/agent/command_input.py` was
+deliberately skipped because it is not unavoidable here and would widen the
+change into core (binding fix-loop rule: prefer app-shaped fix, core only if
+unavoidable).
+
+Added a #127 smoke observation to `tests/sim_observe.py` (title-only edit driven
+through both simulator and runner, plus a with-content control).
+
+Observed `python3 tests/sim_observe.py` (exit 0, full output read):
+- `### #127 edit_note no-content: before='body to preserve' sim_body='body to preserve' sim_title='Original' runner_body='body to preserve' runner_title='Original' sim_results=[]`
+- `### #127 edit_note with content: body='new body' title='Real edit' results=['result', 'context']`
+
+Commit: `fix: #127 simulator edit_note with no content is a no-op, not body erase`

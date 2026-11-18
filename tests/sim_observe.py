@@ -2408,6 +2408,34 @@ def main() -> int:
                 print(f"### #126 non-string command {_nc_val!r}: CRASH "
                       f"{type(_nc_exc).__name__}: {_nc_exc}")
 
+        # 5k. issue #127: a title-only edit_note (no ``content``) must be a
+        # no-op in BOTH paths — the note body is preserved. The simulator used
+        # to default content to "" and erase it while the runner no-oped.
+        _nm = services.get("notes_manager")
+        if _nm is not None:
+            _nid = _nm.create_note(agent_id, title="Original", content="body to preserve")
+            _before = _nm.get_note(_nid)["content"]
+            # simulator path: no "content" key at all (title-only edit)
+            _sim_res = dispatch(services, agent_id, {"command": "edit_note", "note_id": _nid,
+                                                      "title": "Sim-only title"})
+            _after_sim = _nm.get_note(_nid)
+            # production runner path: same command shape, JSON string
+            runner._handle_commands_in_order(
+                '{"command":"edit_note","note_id":"%s","title":"Runner-only title"}' % _nid,
+                agent_obj, agent_id)
+            _after_run = _nm.get_note(_nid)
+            print(f"### #127 edit_note no-content: before={_before!r} "
+                  f"sim_body={_after_sim['content']!r} sim_title={_after_sim['title']!r} "
+                  f"runner_body={_after_run['content']!r} runner_title={_after_run['title']!r} "
+                  f"sim_results={[r.get('type') for r in _sim_res]}")
+            # control: a real edit with content still applies in both paths
+            _ctl = dispatch(services, agent_id, {"command": "edit_note", "note_id": _nid,
+                                                 "content": "new body", "title": "Real edit"})
+            _after_ctl = _nm.get_note(_nid)
+            print(f"### #127 edit_note with content: body={_after_ctl['content']!r} "
+                  f"title={_after_ctl['title']!r} "
+                  f"results={[r.get('type') for r in _ctl]}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
