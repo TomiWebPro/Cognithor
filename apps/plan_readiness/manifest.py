@@ -1,0 +1,130 @@
+MANIFEST = {
+    "app_id": "plan_readiness",
+    "name": "Plan Readiness",
+    "description": (
+        "Deterministic offline pre-flight input-readiness gate for composed "
+        "plans: resolve every required step input to a literal, an earlier "
+        "step's output, a named handoff_card card or an available field; flag "
+        "unbound inputs and forward references; emit per-step rows, a ready "
+        "verdict, resolved params and ready-to-paste handoff_card / "
+        "param_bridge / plan_validate / workflow / task_board params. Stdlib, "
+        "tab-state, no I/O."
+    ),
+    "version": "1.0.0",
+    "author": "media",
+    "icon": "🚦",
+    "parameters": [
+        {
+            "name": "op",
+            "type": "string",
+            "description": "check|set|run|list|clear (default check). check scores supplied data; set stores a named snapshot; run re-checks stored data.",
+            "required": False,
+            "default": "check",
+            "enum": ["check", "set", "run", "list", "clear"],
+        },
+        {
+            "name": "name",
+            "type": "string",
+            "description": "Snapshot name for set/run/list/clear (default 'default').",
+            "required": False,
+            "default": "default",
+        },
+        {
+            "name": "steps_json",
+            "type": "string",
+            "description": "JSON list of {label,app_id?,params?,needs?,required?,produces?} (workflow/plan_validate shape). needs/required may also be {name,source?} maps.",
+            "required": False,
+            "default": "[]",
+        },
+        {
+            "name": "cards_json",
+            "type": "string",
+            "description": "JSON list of {name,value?} named cards (handoff_card shape).",
+            "required": False,
+            "default": "[]",
+        },
+        {
+            "name": "available_json",
+            "type": "string",
+            "description": "JSON list of field names already available in context (stage_digest shape).",
+            "required": False,
+            "default": "[]",
+        },
+        {
+            "name": "require_produces",
+            "type": "boolean",
+            "description": "When true (default), a need produced only by a LATER step is blocking; when false it is a forward_ref warning only.",
+            "required": False,
+            "default": True,
+        },
+        {
+            "name": "snapshot",
+            "type": "string",
+            "description": "For set: JSON {name?,steps,cards?,available?,require_produces?} stored in tab state.",
+            "required": False,
+        },
+        {
+            "name": "state_json",
+            "type": "string",
+            "description": "Capped JSON seed/transplant of the snapshot registry; wins over tab state when supplied.",
+            "required": False,
+        },
+        {
+            "name": "max_steps",
+            "type": "integer",
+            "description": "Max steps checked (1-40, default 16).",
+            "required": False,
+            "default": 16,
+        },
+        {
+            "name": "max_fields",
+            "type": "integer",
+            "description": "Max required fields resolved per step (1-40, default 20).",
+            "required": False,
+            "default": 20,
+        },
+        {
+            "name": "max_chars",
+            "type": "integer",
+            "description": "Per field/reason/hint char cap (1-500, default 200).",
+            "required": False,
+            "default": 200,
+        },
+        {
+            "name": "timeout_seconds",
+            "type": "integer",
+            "description": "Soft wall-clock budget for the readiness check (1-30, default 5).",
+            "required": False,
+            "default": 5,
+        },
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when the op ran (a blocked check is a valid result).", "required": True},
+        {"name": "op", "type": "string", "description": "Operation applied."},
+        {"name": "name", "type": "string", "description": "Snapshot name used/affected."},
+        {"name": "step_count", "type": "integer", "description": "Steps checked after caps."},
+        {"name": "ready_count", "type": "integer", "description": "Steps with all required inputs bound."},
+        {"name": "blocked_count", "type": "integer", "description": "Steps with >=1 unbound required input."},
+        {"name": "unbound_count", "type": "integer", "description": "Total unbound required fields."},
+        {"name": "ready", "type": "boolean", "description": "True when >=1 step and no step is blocked.", "required": True},
+        {"name": "rows", "type": "list", "description": "Capped [{step,label,ready,unbound,sources,reason}] rows."},
+        {"name": "blocking_steps", "type": "list", "description": "Capped [{step,label,unbound}] rows."},
+        {"name": "forward_refs", "type": "list", "description": "Capped [{step,field,produced_by}] rows (need produced only by a later step)."},
+        {"name": "resolved_params_json", "type": "string", "description": "Capped JSON {label: {param: value}} with card values substituted into params."},
+        {"name": "card_hint", "type": "string", "description": "Ready-to-paste handoff_card.capture params for unbound fields."},
+        {"name": "bridge_hint", "type": "string", "description": "Ready-to-paste param_bridge source_json for resolved fields."},
+        {"name": "validate_hint", "type": "string", "description": "Ready-to-paste plan_validate params for the checked step list."},
+        {"name": "workflow_hint", "type": "string", "description": "Ready-to-paste workflow(recipe=custom) params when ready."},
+        {"name": "task_hint", "type": "string", "description": "Ready-to-paste task_board.add lines for unbound fields, one per line."},
+        {"name": "truncated", "type": "boolean", "description": "True when steps/fields/rows/chars were capped."},
+        {"name": "error", "type": "string", "description": "Clean error on malformed JSON, empty steps, bad op/flags/caps."},
+        {"name": "agent_id", "type": "string", "description": "Agent that checked the plan (runner-injected)."},
+        {"name": "state_json", "type": "string", "description": "Full capped snapshot registry; pass back via state_json for the offline path."},
+    ],
+    "config_schema": [
+        {"name": "require_produces", "type": "boolean", "label": "Require Produces", "description": "Forward references block when true (default).", "required": False, "default": True},
+        {"name": "max_steps", "type": "integer", "label": "Max Steps", "description": "Maximum steps checked (1-40).", "required": False, "default": 16},
+        {"name": "max_fields", "type": "integer", "label": "Max Fields", "description": "Maximum required fields per step (1-40).", "required": False, "default": 20},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per field/reason/hint char cap (1-500).", "required": False, "default": 200},
+    ],
+}
