@@ -120,3 +120,4 @@
 - [x] fetch_queue
 - [x] goal_decompose
 - [x] agent_mail
+- [x] repo_map
