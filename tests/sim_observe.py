@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2078,6 +2078,164 @@ def main() -> int:
             if "[traceback_explain]" in line or "Explain" in line or "Frames:" in line
             or "ValueError" in line or "crash.py" in line
         ) or "(no traceback_explain lines found)", 16)
+
+        # 5g5b. bug_repro: read-only reproduction-sketch builder -> AST focus, stub
+        # inference, inert repro snippet + ready-to-paste hand-off params; READ context.
+        import json as _br_json
+        _br_src = (
+            "def inner(value):\n"
+            "    return int(value)\n"
+        )
+        _br_tb = _br_json.dumps({
+            "exception_type": "ValueError", "message": "bad input 'x'",
+            "frames": [
+                {"file": "crash.py", "line": 1, "func": "outer"},
+                {"file": "crash.py", "line": 4, "func": "inner"},
+            ],
+            "focus_index": -1,
+        })
+        _br_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "bug_repro", "tab_label": "Repro",
+             "params": {}})
+            if r.get("command") == "open")
+        _br_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("bug_repro tab (not executed)", "\n".join(
+            line for line in _br_ctx0.splitlines()
+            if "[bug_repro]" in line or "Not executed yet" in line
+        ) or "(no bug_repro lines found)", 6)
+        _br_val = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro", "tab_label": "Repro",
+             "action": {"traceback_json": _br_tb, "source": _br_src}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro ValueError: open={_br_open['status']} "
+              f"success={_br_val.get('success')} type={_br_val.get('exception_type')!r} "
+              f"focus={_br_val.get('focus')!r} ready={_br_val.get('ready')} "
+              f"stubs={_br_val.get('stubs')} needs={len(_br_val.get('needs', []))} "
+              f"truncated={_br_val.get('truncated')}")
+        print(f"### bug_repro repro code:\n{_br_val.get('code')}")
+        _br_ctx_val = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                           if r.get("type") == "context")
+        show("bug_repro tab in context (after build)", "\n".join(
+            line for line in _br_ctx_val.splitlines()
+            if "[bug_repro]" in line or "Exception:" in line or "Failing:" in line
+            or "Ready:" in line or "Repro:" in line
+        ) or "(no bug_repro lines found)", 12)
+        # Hand-off proof: run the emitted sketch through python_sandbox and READ
+        # that it reproduces the same ValueError (sandbox_params carries confirm).
+        _br_handoff = _br_json.loads(_br_val["sandbox_params"])
+        _br_replay = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "python_sandbox", "action": _br_handoff})
+            if r.get("command") == "execute")
+        print(f"### bug_repro -> python_sandbox hand-off: success={_br_replay.get('success')} "
+              f"exit={_br_replay.get('exit_code')} "
+              f"stdout={_br_replay.get('stdout', '').strip().splitlines()[-1:]}")
+        _br_src_idx = (
+            "def get(items):\n"
+            "    return items[3]\n"
+        )
+        _br_tb_idx = _br_json.dumps({
+            "exception_type": "IndexError", "message": "list index out of range",
+            "frames": [{"file": "c.py", "line": 2, "func": "get"}],
+        })
+        _br_idx = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb_idx, "source": _br_src_idx}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro IndexError: success={_br_idx.get('success')} "
+              f"stubs={_br_idx.get('stubs')} ready={_br_idx.get('ready')} "
+              f"shrink={_br_idx.get('shrink_hints')}")
+        _br_src_need = (
+            "def mystery(unknown_arg):\n"
+            "    return int(unknown_arg)\n"
+        )
+        _br_tb_need = _br_json.dumps({
+            "exception_type": "ValueError", "message": "invalid",
+            "frames": [{"file": "c.py", "line": 2, "func": "mystery"}],
+        })
+        _br_need = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb_need, "source": _br_src_need}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro needs: success={_br_need.get('success')} "
+              f"ready={_br_need.get('ready')} needs={_br_need.get('needs')} "
+              f"sandbox_params={_br_need.get('sandbox_params')!r}")
+        _br_file = work / "bug_repro_src.py"
+        _br_file.write_text(
+            "# helper module\n\n\n"
+            "def inner(value):\n    return int(value)\n\n\n"
+            + "".join(f"filler_{i} = {i}\n" for i in range(20))
+        )
+        _br_path = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb, "path": str(_br_file)}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro path read: success={_br_path.get('success')} "
+              f"focus={_br_path.get('focus')!r} ready={_br_path.get('ready')}")
+        _br_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb, "path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro outside path: success={_br_outside.get('success')} "
+              f"error={_br_outside.get('error')!r}")
+        _br_focus0 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb, "source": _br_src, "focus_index": 0}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro focus_index=0: success={_br_focus0.get('success')} "
+              f"focus={_br_focus0.get('focus')!r}")
+        _br_pytest = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb, "source": _br_src, "style": "pytest"}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro pytest: success={_br_pytest.get('success')} "
+              f"raises={'pytest.raises' in _br_pytest.get('code', '')} "
+              f"scaffold_params={_br_pytest.get('scaffold_params')}")
+        for _br_label, _br_action in (
+            ("bad json", {"traceback_json": "not json"}),
+            ("no line", {"exception_type": "ValueError"}),
+            ("bad style", {"traceback_json": _br_tb, "source": _br_src, "style": "nope"}),
+            ("syntax error", {"traceback_json": _br_tb, "source": "def broken(:\n"}),
+        ):
+            _br_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "bug_repro", "action": _br_action})
+                if r.get("command") == "execute")
+            print(f"### bug_repro {_br_label}: success={_br_bad.get('success')} "
+                  f"error={_br_bad.get('error')!r}")
+        _br_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro",
+             "action": {"traceback_json": _br_tb, "path": str(_br_file), "max_source_lines": 3}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro caps: success={_br_cap.get('success')} "
+              f"truncated={_br_cap.get('truncated')}")
+        _br_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "bug_repro", "tab_label": "Repro",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        print(f"### bug_repro clear: success={_br_clear.get('success')} op={_br_clear.get('op')}")
+        _br_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("bug_repro tab in context", "\n".join(
+            line for line in _br_ctx.splitlines()
+            if "[bug_repro]" in line or "Repro" in line or "Exception:" in line
+            or "Failing:" in line or "Ready:" in line
+        ) or "(no bug_repro lines found)", 12)
+        _br_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### bug_repro single tab: repro_tabs="
+              f"{len([t for t in _br_tabs if t.get('app_id') == 'bug_repro'])}")
 
         # 5g6. secret_scan: read-only credential scanner -> capped redacted
         # findings + ok git gate (explicit text or path-guarded files), read context.
