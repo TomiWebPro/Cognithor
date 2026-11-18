@@ -86,3 +86,4 @@
 - [x] error_path_audit
 - [x] prompt_injection_scan
 - [x] bug_repro
+- [x] generality_audit
