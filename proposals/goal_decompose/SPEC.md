@@ -1,6 +1,6 @@
 # Proposal: `goal_decompose` (mem)
 
-Status: proposed by ideate (2026-11-18) — pending gate acceptance / not queued/built yet.
+Status: accepted by gate (2026-11-18) — queued in `queues/mem.md`; not built yet.
 See `proposals/README.md`.
 
 ## Purpose (the weakness)
