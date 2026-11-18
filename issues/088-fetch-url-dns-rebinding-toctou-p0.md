@@ -1,6 +1,6 @@
 # [P0] fetch_url destination validation is vulnerable to DNS rebinding (TOCTOU between check and connect)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -35,4 +35,21 @@ App-local hardening in `apps/fetch_url/handler.py` (no core change expected), in
 4. Verify via the simulator execute path (`python main.py -s` / app execute) that public fetches still work and that hostnames resolving to non-public targets are rejected consistently (including redirect cases), while keeping behavior observable.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #088 ...` (apps/fetch_url/handler.py only).
+True pinning (option 1 in the issue), not the weaker re-resolve: `_validate_`
+destination` now delegates DNS to `_resolve_public_ips` (all-or-nothing public
+check, unchanged messages); `execute_fetch_url` resolves once per hop and
+connects with `http.client` directly to the validated IP. `Host` header and
+TLS SNI carry the original hostname (`_PinnedHTTPSConnection` wraps the socket
+with `server_hostname=hostname`, default CA context, so cert verification is
+against the real name). Redirects are followed manually (max 5, GET/HEAD only):
+each hop re-validates policy AND re-pins. urllib opener/`_SafeRedirectHandler`
+removed (no behavior relied on env proxies — the old opener had no
+ProxyHandler either). Result shapes unchanged (success/ok/status/final_url/
+body/error/past_action_summary).
+Observed via simulator (open/execute/context): real https://example.com and
+http://example.com fetch 200 with body (SNI/cert path works); HEAD 200 empty;
+127.0.0.1/169.254.169.254/localhost blocked by policy; allowlisted 127.0.0.1
+local server fetched 200 through the pinned path; /r -> /hello redirect
+followed with correct final_url; redirect to 169.254.169.254 blocked at the
+redirect hop with clean policy error and no internal response leak.

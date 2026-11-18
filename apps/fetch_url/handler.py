@@ -1,11 +1,10 @@
 from __future__ import annotations
 
+import http.client
 import ipaddress
-import json
 import socket
-import urllib.error
+import ssl
 import urllib.parse
-import urllib.request
 from typing import Optional
 
 from core.app.app_manager import AppHandler
@@ -15,6 +14,8 @@ _MAX_TIMEOUT = 30
 _DEFAULT_MAX_BYTES = 65536
 _MAX_MAX_BYTES = 262144
 _BODY_PREVIEW_CHARS = 4000
+_MAX_REDIRECTS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -82,6 +83,40 @@ def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
     )
 
 
+def _resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None]:
+    """Resolve once; all-or-nothing public-address check.
+
+    Returns (addresses, None) on success or ([], error) when any resolved
+    address is non-public/unparseable or resolution fails. Callers pin the
+    actual connection to one of the returned addresses, so the address that
+    was validated is the address that is connected to (no check/connect skew).
+    """
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return [], f"Could not resolve host: {hostname}"
+    except Exception:
+        return [], f"Could not resolve host: {hostname}"
+
+    addrs: list[str] = []
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        addrs.append(sockaddr[0])
+    if not addrs:
+        return [], f"Could not resolve host: {hostname}"
+
+    for addr in addrs:
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return [], f"Blocked destination host/IP (unparseable resolved address): {hostname}"
+        if _is_blocked_ip(ip):
+            return [], f"Blocked destination host/IP (not public): {hostname}"
+    return addrs, None
+
+
 def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) -> str | None:
     allowed_hosts = allowed_hosts or set()
     try:
@@ -109,46 +144,75 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) ->
     except ValueError:
         pass
 
-    # DNS resolution: all resolved addresses must be public
+    # DNS resolution: all resolved addresses must be public.
+    # The addresses themselves are returned to the caller for connection
+    # pinning (issue #088); validation-only callers ignore them.
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    _, error = _resolve_public_ips(hostname, port)
+    return error
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection to a pinned IP with SNI/certs for the real hostname.
+
+    Issue #088: resolving a hostname and then letting the HTTP stack resolve
+    it AGAIN at connect time re-opens DNS-rebinding TOCTOU. We connect to the
+    already-validated IP but present the original hostname via Host/SNI so
+    virtual hosting and certificate verification keep working.
+    """
+
+    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
+        super().__init__(host, *args, **kwargs)
+        self._sni_host = sni_host or host
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self.host, self.port), self.timeout, self.source_address
+        )
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
+
+
+def _single_pinned_request(
+    parsed: urllib.parse.ParseResult,
+    pinned_ip: str,
+    method: str,
+    req_headers: dict,
+    timeout_seconds: int,
+) -> tuple[int, str, object, http.client.HTTPMessage]:
+    """One HTTP transaction against a pinned IP. Returns (status, reason, body_reader, headers)."""
+    scheme = parsed.scheme
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if scheme == "https" else 80)
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+
+    default_port = 443 if scheme == "https" else 80
+    host_header = host if port == default_port else f"{host}:{port}"
+
+    if scheme == "https":
+        conn = _PinnedHTTPSConnection(
+            pinned_ip, port, timeout=timeout_seconds,
+            context=ssl.create_default_context(), sni_host=host,
+        )
+    else:
+        conn = http.client.HTTPConnection(pinned_ip, port, timeout=timeout_seconds)
     try:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
-        return f"Could not resolve host: {hostname}"
+        conn.putrequest(method, path, skip_host=True)
+        conn.putheader("Host", host_header)
+        for k, v in req_headers.items():
+            if k.lower() == "host":
+                continue
+            conn.putheader(k, v)
+        conn.endheaders()
+        resp = conn.getresponse()
+        return resp.status, resp.reason, resp, resp.headers
     except Exception:
-        return f"Could not resolve host: {hostname}"
-
-    addrs = []
-    for info in infos:
-        sockaddr = info[4]
-        if not sockaddr:
-            continue
-        addr = sockaddr[0]
-        addrs.append(addr)
-    if not addrs:
-        return f"Could not resolve host: {hostname}"
-
-    for addr in addrs:
         try:
-            ip = ipaddress.ip_address(addr)
-        except ValueError:
-            return f"Blocked destination host/IP (unparseable resolved address): {hostname}"
-        if _is_blocked_ip(ip):
-            return f"Blocked destination host/IP (not public): {hostname}"
-    return None
-
-
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, allowed_hosts: Optional[set[str]] = None):
-        self.allowed_hosts = allowed_hosts or set()
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # Resolve relative redirects against current URL
-        newurl = urllib.parse.urljoin(req.full_url, newurl)
-        err = _validate_destination(newurl, self.allowed_hosts)
-        if err:
-            raise urllib.error.URLError(err)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+            conn.close()
+        except Exception:
+            pass
+        raise
 
 
 def execute_fetch_url(
@@ -191,76 +255,133 @@ def execute_fetch_url(
                 continue
             req_headers[str(k)] = str(v)
 
-    req = urllib.request.Request(url, headers=req_headers, method=method)
-    opener = urllib.request.build_opener(_SafeRedirectHandler(allowed_hosts))
+    # Resolve once per hop and connect to the validated address (issue #088).
+    # Every redirect hop re-validates policy AND re-pins, so a rebinding
+    # hostname cannot smuggle the connection onto an internal address.
+    current_url = url
+    final_url = url
+    hops = 0
     try:
-        with opener.open(req, timeout=timeout_seconds) as resp:
-            status = getattr(resp, "status", None) or resp.getcode()
-            final_url = resp.geturl()
-            # Re-check final destination (defense in depth)
-            final_policy_error = _validate_destination(final_url, allowed_hosts)
-            if final_policy_error:
+        while True:
+            parsed = urllib.parse.urlparse(current_url)
+            hostname = parsed.hostname or ""
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+            hop_error = _validate_destination(current_url, allowed_hosts)
+            if hop_error:
                 return {
                     "success": False,
                     "ok": False,
                     "url": url,
-                    "final_url": final_url,
-                    "error": final_policy_error,
+                    "final_url": current_url,
+                    "error": hop_error,
                     "past_action_summary": f"Fetch blocked by destination policy for {url}",
                 }
-            content_type = resp.headers.get("Content-Type", "")
-            body_bytes = b""
-            truncated = False
-            if method != "HEAD":
-                body_bytes = resp.read(max_bytes + 1)
-                if len(body_bytes) > max_bytes:
-                    truncated = True
-                    body_bytes = body_bytes[:max_bytes]
-            body_text = _decode_body(body_bytes, content_type) if body_bytes else ""
-            if len(body_text) > _BODY_PREVIEW_CHARS:
-                body_text = body_text[:_BODY_PREVIEW_CHARS] + f"\n... ({len(body_text) - _BODY_PREVIEW_CHARS} more chars truncated)"
-                truncated = True
 
-            ok = 200 <= int(status) < 300
-            result = {
-                "success": True,
-                "ok": ok,
-                "status": int(status),
-                "url": url,
-                "final_url": final_url,
-                "content_type": content_type,
-                "body": body_text,
-                "body_bytes_read": len(body_bytes),
-                "truncated": truncated,
-            }
-            result["past_action_summary"] = f"Fetched {url} -> {status}" + (" (truncated)" if truncated else "")
-            return result
-    except urllib.error.HTTPError as e:
-        try:
-            err_body = e.read(max_bytes) or b""
-        except Exception:
-            err_body = b""
-        body_text = _decode_body(err_body, e.headers.get("Content-Type", "") if e.headers else "")
-        if len(body_text) > _BODY_PREVIEW_CHARS:
-            body_text = body_text[:_BODY_PREVIEW_CHARS] + "\n... (truncated)"
-        return {
-            "success": True,
-            "ok": False,
-            "status": int(getattr(e, "code", 0) or 0),
-            "url": url,
-            "final_url": getattr(e, "url", url),
-            "content_type": e.headers.get("Content-Type", "") if e.headers else "",
-            "body": body_text,
-            "body_bytes_read": len(err_body),
-            "truncated": False,
-            "error": f"HTTP {getattr(e, 'code', '?')}: {getattr(e, 'reason', 'error')}",
-            "past_action_summary": f"Fetched {url} -> HTTP {getattr(e, 'code', '?')}",
-        }
+            if _host_matches_allowlist(hostname, allowed_hosts):
+                # Explicitly trusted host: still resolve for connection, but
+                # skip the public-address requirement.
+                try:
+                    infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+                    pinned = [info[4][0] for info in infos if info[4]]
+                except Exception:
+                    pinned = []
+                if not pinned:
+                    return {
+                        "success": False,
+                        "ok": False,
+                        "url": url,
+                        "final_url": current_url,
+                        "error": f"Could not resolve host: {hostname}",
+                        "past_action_summary": f"Fetch failed for {url}",
+                    }
+            else:
+                pinned, resolve_error = _resolve_public_ips(hostname, port)
+                if resolve_error:
+                    return {
+                        "success": False,
+                        "ok": False,
+                        "url": url,
+                        "final_url": current_url,
+                        "error": resolve_error,
+                        "past_action_summary": f"Fetch blocked by destination policy for {url}",
+                    }
+
+            status, reason, resp, resp_headers = _single_pinned_request(
+                parsed, pinned[0], method, req_headers, timeout_seconds
+            )
+            try:
+                final_url = current_url
+                location = resp_headers.get("Location", "")
+                if (
+                    status in _REDIRECT_STATUSES
+                    and location
+                    and method in ("GET", "HEAD")
+                ):
+                    hops += 1
+                    if hops > _MAX_REDIRECTS:
+                        return {
+                            "success": False,
+                            "ok": False,
+                            "url": url,
+                            "final_url": current_url,
+                            "error": f"Too many redirects (>{_MAX_REDIRECTS})",
+                            "past_action_summary": f"Fetch failed for {url}",
+                        }
+                    current_url = urllib.parse.urljoin(current_url, location)
+                    continue
+
+                content_type = resp_headers.get("Content-Type", "")
+                body_bytes = b""
+                truncated = False
+                if method != "HEAD":
+                    body_bytes = resp.read(max_bytes + 1)
+                    if len(body_bytes) > max_bytes:
+                        truncated = True
+                        body_bytes = body_bytes[:max_bytes]
+                body_text = _decode_body(body_bytes, content_type) if body_bytes else ""
+                if len(body_text) > _BODY_PREVIEW_CHARS:
+                    body_text = body_text[:_BODY_PREVIEW_CHARS] + f"\n... ({len(body_text) - _BODY_PREVIEW_CHARS} more chars truncated)"
+                    truncated = True
+
+                if 200 <= int(status) < 300:
+                    result = {
+                        "success": True,
+                        "ok": True,
+                        "status": int(status),
+                        "url": url,
+                        "final_url": final_url,
+                        "content_type": content_type,
+                        "body": body_text,
+                        "body_bytes_read": len(body_bytes),
+                        "truncated": truncated,
+                    }
+                    result["past_action_summary"] = f"Fetched {url} -> {status}" + (" (truncated)" if truncated else "")
+                    return result
+                return {
+                    "success": True,
+                    "ok": False,
+                    "status": int(status),
+                    "url": url,
+                    "final_url": final_url,
+                    "content_type": content_type,
+                    "body": body_text,
+                    "body_bytes_read": len(body_bytes),
+                    "truncated": truncated,
+                    "error": f"HTTP {status}: {reason}",
+                    "past_action_summary": f"Fetched {url} -> HTTP {status}",
+                }
+            finally:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
     except Exception as e:
         return {
             "success": False,
             "ok": False,
             "url": url,
+            "final_url": final_url,
             "error": str(e),
             "past_action_summary": f"Fetch failed for {url}",
         }
