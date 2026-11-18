@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 import logging
-import random
 import string
 from typing import TYPE_CHECKING, Optional
 
@@ -15,8 +14,10 @@ logger = logging.getLogger(__name__)
 
 
 def _generate_alarm_id() -> str:
+    import secrets
     chars = string.ascii_lowercase + string.digits
-    return ''.join(random.choices(chars, k=8))
+    # Issue #145: crypto-random ids (were random.choices — guessable).
+    return ''.join(secrets.choice(chars) for _ in range(8))
 
 
 class AlarmService:
@@ -98,13 +99,29 @@ class AlarmService:
             })
         return results
 
-    def acknowledge_alarm(self, alarm_id: str) -> bool:
-        existing = self._svc.query_one(
-            "SELECT id FROM agent_alarms WHERE id = ?", (alarm_id,)
-        )
+    # Issue #145: both destructive accessors take an optional agent_id. When
+    # given, the existence check AND the DELETE are scoped with
+    # AND agent_id = ? so one agent can never clear another agent's alarms.
+    # Callers must pass the TRUSTED acting agent_id, never model-supplied.
+    def acknowledge_alarm(self, alarm_id: str, agent_id: Optional[str] = None) -> bool:
+        if agent_id is None:
+            existing = self._svc.query_one(
+                "SELECT id FROM agent_alarms WHERE id = ?", (alarm_id,)
+            )
+        else:
+            existing = self._svc.query_one(
+                "SELECT id FROM agent_alarms WHERE id = ? AND agent_id = ?",
+                (alarm_id, agent_id),
+            )
         if existing is None:
             return False
-        self._svc.execute("DELETE FROM agent_alarms WHERE id = ?", (alarm_id,))
+        if agent_id is None:
+            self._svc.execute("DELETE FROM agent_alarms WHERE id = ?", (alarm_id,))
+        else:
+            self._svc.execute(
+                "DELETE FROM agent_alarms WHERE id = ? AND agent_id = ?",
+                (alarm_id, agent_id),
+            )
         return True
 
     def get_triggered_alarms(self, agent_id: str) -> list[dict]:
@@ -184,12 +201,25 @@ class AlarmService:
                 })
         return grouped
 
-    def cancel_alarm(self, alarm_id: str) -> bool:
-        existing = self._svc.query_one(
-            "SELECT id FROM agent_alarms WHERE id = ? AND triggered = 0",
-            (alarm_id,),
-        )
+    def cancel_alarm(self, alarm_id: str, agent_id: Optional[str] = None) -> bool:
+        if agent_id is None:
+            existing = self._svc.query_one(
+                "SELECT id FROM agent_alarms WHERE id = ? AND triggered = 0",
+                (alarm_id,),
+            )
+        else:
+            # Issue #145: owner-scoped (see acknowledge_alarm above).
+            existing = self._svc.query_one(
+                "SELECT id FROM agent_alarms WHERE id = ? AND agent_id = ? AND triggered = 0",
+                (alarm_id, agent_id),
+            )
         if existing is None:
             return False
-        self._svc.execute("DELETE FROM agent_alarms WHERE id = ?", (alarm_id,))
+        if agent_id is None:
+            self._svc.execute("DELETE FROM agent_alarms WHERE id = ?", (alarm_id,))
+        else:
+            self._svc.execute(
+                "DELETE FROM agent_alarms WHERE id = ? AND agent_id = ?",
+                (alarm_id, agent_id),
+            )
         return True

@@ -1,6 +1,6 @@
 # [P1] `AlarmService.acknowledge_alarm` / `cancel_alarm` are keyed by bare `alarm_id` (cross-agent alarm deletion)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18-v2)
 - App/core paths:
@@ -34,4 +34,18 @@ VISION.md: "Time is simulated (agent-own clock + alarms)" and "Time is cognition
 Core change unavoidable (frozen `core/`; gate owns it). Add `agent_id` to `acknowledge_alarm` and `cancel_alarm`, filter both the existence check and the `DELETE` by `agent_id`, and pass the trusted acting `agent_id` from the runner, simulator and alarms router. Return `False` / `{"error": "Alarm not found"}` for a foreign id so behavior is observable. Keep result shapes. Observe via `python main.py -s`: agent A cannot acknowledge agent B's alarm by id; an owned alarm still rings and acknowledges normally.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #145 ...` (core/time/alarm_service.py,
+core/agent/runner.py, sim_agent_service/simulator.py,
+api_service/routers/alarms_router.py). `acknowledge_alarm` and
+`cancel_alarm` take an optional `agent_id` and scope both the existence
+check and the `DELETE` with `AND agent_id = ?` when given; runner and
+simulator pass the trusted acting `agent_id`, so a foreign id behaves
+exactly like an unknown id (`False` / `{"error": "Alarm '<id>' not found"}`).
+`DELETE /alarms/{alarm_id}` now requires an `agent_id` query param and
+scopes the cancel to it (foreign id -> 404, message unchanged).
+`_generate_alarm_id` uses `secrets.choice` instead of `random.choices`.
+Result shapes unchanged.
+Observed via simulator `_dispatch` (open/execute/context): B sets an alarm;
+A acknowledging it returns "not found"; B acknowledging it returns
+`acknowledged`; service-level `cancel_alarm` returns False for a foreign
+agent and True for the owner, leaving zero residual alarms.

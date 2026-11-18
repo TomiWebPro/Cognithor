@@ -535,7 +535,8 @@ class AgentRunner:
                     self._record_command_outcome(agent_id, {"error": "alarm_id required"})
                 else:
                     alarm_id = str(alarm_id)
-                    if self.alarm_svc.acknowledge_alarm(alarm_id):
+                    # Issue #145: only the owning agent can acknowledge.
+                    if self.alarm_svc.acknowledge_alarm(alarm_id, agent_id):
                         logger.info("Agent %s acknowledged alarm %s", agent_id, alarm_id)
                         self._record_command_outcome(agent_id, {
                             "success": True, "alarm_id": alarm_id, "status": "acknowledged",

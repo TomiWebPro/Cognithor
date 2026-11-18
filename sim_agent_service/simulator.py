@@ -789,7 +789,9 @@ def _dispatch(
                 if not alarm_id:
                     err = {"error": "alarm_id required"}
                     results.append({"type": "error", "data": err})
-                elif alarm_svc.acknowledge_alarm(alarm_id):
+                # Issue #145: only the owning agent can acknowledge; a foreign
+                # id behaves exactly like an unknown id (same error shape).
+                elif alarm_svc.acknowledge_alarm(alarm_id, agent_id):
                     result = {"success": True, "alarm_id": alarm_id, "status": "acknowledged"}
                     results.append({"type": "result", "command": "acknowledge_alarm", "data": result})
                 else:
