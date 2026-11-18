@@ -116,3 +116,4 @@
 - [x] source_dedup
 - [x] dependency_audit
 - [x] replan
+- [x] metric_recompute

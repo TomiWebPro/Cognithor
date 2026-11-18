@@ -1,6 +1,6 @@
 # Proposal: `metric_recompute` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commits ba9df04 + 9c236b7) and merged to main by gate (2026-11-18, merges ffe568f + a3264db); live in `apps/metric_recompute/`, checked off in `BATCH-QUEUE.md` and listed in README (114 apps). Gate's post-merge `tests/sim_observe.py` (exit 0, all manifests OK, catalog includes metric_recompute; session start, catalog, open/execute/close, write->read, terminal and garbage feedback all observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
