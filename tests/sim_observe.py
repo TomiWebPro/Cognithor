@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2236,6 +2236,166 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### bug_repro single tab: repro_tabs="
               f"{len([t for t in _br_tabs if t.get('app_id') == 'bug_repro'])}")
+
+        # 5g5c. assertion_audit: read-only AST test-quality gate -> classify test_*
+        # functions by assertion strength (no_assert/placeholder/trivial/broad_raises/
+        # ok), never execute the parsed source; READ context.
+        import json as _aa_json
+        _aa_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "assertion_audit", "tab_label": "Audit",
+             "params": {}})
+            if r.get("command") == "open")
+        _aa_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("assertion_audit tab (not executed)", "\n".join(
+            line for line in _aa_ctx0.splitlines()
+            if "[assertion_audit]" in line or "Not executed yet" in line
+        ) or "(no assertion_audit lines found)", 6)
+        _aa_ok = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit", "tab_label": "Audit",
+             "action": {"source": "def add(a, b):\n    return a + b\n\ndef test_add():\n    assert add(1, 2) == 3\n"}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit ok: open={_aa_open['status']} "
+              f"success={_aa_ok.get('success')} tests={_aa_ok.get('tests_scanned')} "
+              f"trustworthy={_aa_ok.get('trustworthy')} ok={_aa_ok.get('ok_count')} "
+              f"rows={[(r['test'], r['verdict'], r['assertions']) for r in _aa_ok.get('rows', [])]} "
+              f"hints={(bool(_aa_ok.get('read_params')), bool(_aa_ok.get('scaffold_params')))}")
+        _aa_ctx_ok = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                          if r.get("type") == "context")
+        show("assertion_audit tab in context (ok)", "\n".join(
+            line for line in _aa_ctx_ok.splitlines()
+            if "[assertion_audit]" in line or "Trustworthy:" in line
+            or "✓" in line or "✗" in line
+        ) or "(no assertion_audit lines found)", 10)
+        _aa_noassert = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": "def test_blank():\n    pass\n\ndef test_call():\n    add(1, 2)\n"}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit no_assert: success={_aa_noassert.get('success')} "
+              f"tests={_aa_noassert.get('tests_scanned')} trustworthy={_aa_noassert.get('trustworthy')} "
+              f"no_assert={_aa_noassert.get('no_assert_count')} "
+              f"rows={[(r['test'], r['verdict']) for r in _aa_noassert.get('rows', [])]} "
+              f"read_params={_aa_noassert.get('read_params')!r}")
+        _aa_trivial = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": (
+                 "def test_true():\n    assert True\n"
+                 "def test_self():\n    x = 1\n    assert x == x\n"
+                 "def test_lit():\n    assert 1\n")}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit trivial: success={_aa_trivial.get('success')} "
+              f"trivial={_aa_trivial.get('trivial_count')} "
+              f"rows={[(r['test'], r['verdict'], r['reason']) for r in _aa_trivial.get('rows', [])]}")
+        _aa_ph = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": (
+                 "def test_add_happy():\n    # TODO: arrange inputs for add\n"
+                 "    result = add(1, 2)\n    assert result == TODO  # TODO: expected\n")}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit placeholder: success={_aa_ph.get('success')} "
+              f"placeholders={_aa_ph.get('placeholder_count')} "
+              f"rows={[(r['test'], r['verdict'], r['issues']) for r in _aa_ph.get('rows', [])]} "
+              f"scaffold_params={_aa_ph.get('scaffold_params')}")
+        _aa_raises = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": (
+                 "import pytest\n"
+                 "def test_broad():\n    with pytest.raises(Exception):\n        int('x')\n"
+                 "def test_concrete():\n    with pytest.raises(ValueError):\n        int('x')\n")}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit raises: success={_aa_raises.get('success')} "
+              f"broad={_aa_raises.get('broad_raises_count')} ok={_aa_raises.get('ok_count')} "
+              f"rows={[(r['test'], r['verdict']) for r in _aa_raises.get('rows', [])]}")
+        _aa_unittest = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": (
+                 "import unittest\nclass T(unittest.TestCase):\n"
+                 "    def test_in_class(self):\n        self.assertEqual(1, 1)\n")}})
+            if r.get("command") == "execute")
+        _aa_no_unittest = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": (
+                 "import unittest\nclass T(unittest.TestCase):\n"
+                 "    def test_in_class(self):\n        self.assertEqual(1, 1)\n"),
+                 "include_unittest": False}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit unittest: on_tests={_aa_unittest.get('tests_scanned')} "
+              f"off_tests={_aa_no_unittest.get('tests_scanned')}")
+        _aa_file = work / "assertion_audit_tests.py"
+        _aa_file.write_text("def test_from_file():\n    assert True\n")
+        _aa_path = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"path": str(_aa_file)}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit path: success={_aa_path.get('success')} "
+              f"tests={_aa_path.get('tests_scanned')} read_params={_aa_path.get('read_params')!r}")
+        _aa_outside = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"path": "/etc/passwd"}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit outside path: success={_aa_outside.get('success')} "
+              f"error={_aa_outside.get('error')!r}")
+        _aa_multi = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"tests_json": _aa_json.dumps([
+                 {"path": "tests/test_a.py", "source": "def test_a():\n    assert add(1, 2) == 3\n"},
+                 {"source": "def test_b():\n    pass\n"},
+             ])}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit tests_json: success={_aa_multi.get('success')} "
+              f"tests={_aa_multi.get('tests_scanned')} "
+              f"rows={[(r['file'], r['test'], r['verdict']) for r in _aa_multi.get('rows', [])]} "
+              f"read_params={_aa_multi.get('read_params')!r}")
+        for _aa_label, _aa_action in (
+            ("no input", {}),
+            ("bad json", {"tests_json": "not json"}),
+            ("syntax error", {"source": "def broken(:\n"}),
+            ("bad op", {"op": "nope"}),
+        ):
+            _aa_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "assertion_audit", "action": _aa_action})
+                if r.get("command") == "execute")
+            print(f"### assertion_audit {_aa_label}: success={_aa_bad.get('success')} "
+                  f"error={_aa_bad.get('error')!r}")
+        _aa_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit",
+             "action": {"source": "\n".join(f"def test_{i}():\n    pass" for i in range(6)),
+                        "max_rows": 1}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit caps: success={_aa_cap.get('success')} "
+              f"tests={_aa_cap.get('tests_scanned')} rows={len(_aa_cap.get('rows', []))} "
+              f"truncated={_aa_cap.get('truncated')}")
+        _aa_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "assertion_audit", "tab_label": "Audit",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        print(f"### assertion_audit clear: success={_aa_clear.get('success')} "
+              f"op={_aa_clear.get('op')}")
+        _aa_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("assertion_audit tab in context", "\n".join(
+            line for line in _aa_ctx.splitlines()
+            if "[assertion_audit]" in line or "Tests:" in line
+            or "✓" in line or "✗" in line or "Next:" in line
+        ) or "(no assertion_audit lines found)", 13)
+        _aa_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### assertion_audit single tab: audit_tabs="
+              f"{len([t for t in _aa_tabs if t.get('app_id') == 'assertion_audit'])}")
 
         # 5g6. secret_scan: read-only credential scanner -> capped redacted
         # findings + ok git gate (explicit text or path-guarded files), read context.
