@@ -1,0 +1,130 @@
+MANIFEST = {
+    "app_id": "branch_merge",
+    "name": "Branch Merge",
+    "description": (
+        "Deterministic offline post-run branch-result reconciler for composed "
+        "runs: gather each field's values from successful branches with "
+        "provenance, resolve conflicts by a declared strategy (all_agree / "
+        "majority / first_success / by_label / prefer / union), emit a merged "
+        "value map with a conflict audit trail, an unresolved list, a ready "
+        "flag and ready-to-paste handoff_card / param_bridge / answer_draft / "
+        "change_scorecard params. Stdlib, tab-state, no I/O."
+    ),
+    "version": "1.0.0",
+    "author": "media",
+    "icon": "🧬",
+    "parameters": [
+        {
+            "name": "op",
+            "type": "string",
+            "description": "merge|set|run|list|clear (default merge). merge reconciles supplied branches; set stores a named snapshot; run re-reconciles stored data.",
+            "required": False,
+            "default": "merge",
+            "enum": ["merge", "set", "run", "list", "clear"],
+        },
+        {
+            "name": "branches_json",
+            "type": "string",
+            "description": "JSON list of {label,app_id?,status?,result?} (stage_digest/run_log shape). A JSON string is also accepted.",
+            "required": False,
+            "default": "[]",
+        },
+        {
+            "name": "fields_json",
+            "type": "string",
+            "description": "Optional JSON list of {name,source_path?,strategy?,required?,default?,priority?,labels?} field rules. When empty, the union of top-level result keys is used.",
+            "required": False,
+            "default": "[]",
+        },
+        {
+            "name": "strategy",
+            "type": "string",
+            "description": "Default strategy for fields that omit one: all_agree|majority|first_success|by_label|prefer|union (default all_agree).",
+            "required": False,
+            "default": "all_agree",
+            "enum": ["all_agree", "majority", "first_success", "by_label", "prefer", "union"],
+        },
+        {
+            "name": "success_statuses",
+            "type": "string",
+            "description": "Comma-separated branch status values counted as success (default 'ok,done,success,passed'); a branch with no status counts as success.",
+            "required": False,
+            "default": "ok,done,success,passed",
+        },
+        {
+            "name": "snapshot",
+            "type": "string",
+            "description": "For set: JSON {name?,branches,fields?,strategy?,success_statuses?} stored in tab state.",
+            "required": False,
+        },
+        {
+            "name": "name",
+            "type": "string",
+            "description": "Snapshot name for set/run/list/clear (empty = current).",
+            "required": False,
+            "default": "",
+        },
+        {
+            "name": "state_json",
+            "type": "string",
+            "description": "Capped JSON seed/transplant of the snapshot registry {snapshots,current}; wins over tab state when supplied.",
+            "required": False,
+        },
+        {
+            "name": "max_branches",
+            "type": "integer",
+            "description": "Max branches consumed (1-20, default 8).",
+            "required": False,
+            "default": 8,
+        },
+        {
+            "name": "max_fields",
+            "type": "integer",
+            "description": "Max fields reconciled (1-40, default 16).",
+            "required": False,
+            "default": 16,
+        },
+        {
+            "name": "max_chars",
+            "type": "integer",
+            "description": "Per reason/path/hint char cap (1-500, default 200).",
+            "required": False,
+            "default": 200,
+        },
+        {
+            "name": "timeout_seconds",
+            "type": "integer",
+            "description": "Soft wall-clock budget for the reconciliation (1-30, default 5).",
+            "required": False,
+            "default": 5,
+        },
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "description": "True when the op ran (a conflicted/unresolved merge is a valid result).", "required": True},
+        {"name": "op", "type": "string", "description": "Operation applied.", "required": False},
+        {"name": "snapshot_name", "type": "string", "description": "Snapshot reconciled (or empty for inline merge).", "required": False},
+        {"name": "branch_count", "type": "integer", "description": "Branches consumed.", "required": False},
+        {"name": "success_count", "type": "integer", "description": "Branches counted as successful.", "required": False},
+        {"name": "field_count", "type": "integer", "description": "Fields reconciled.", "required": False},
+        {"name": "conflict_count", "type": "integer", "description": "Fields with more than one distinct value.", "required": False},
+        {"name": "resolved_count", "type": "integer", "description": "Conflicts resolved by a strategy (incl. default applied).", "required": False},
+        {"name": "ready", "type": "boolean", "description": "True when >=1 successful branch and no unresolved field.", "required": True},
+        {"name": "merged_json", "type": "string", "description": "Capped JSON {field: value} map of the chosen authoritative values.", "required": False},
+        {"name": "conflicts", "type": "list", "description": "Capped [{field,values:[{label,value}],strategy,resolved,winner_label?,reason}] rows, one per conflicted field.", "required": False},
+        {"name": "unresolved", "type": "list", "description": "Capped field names with no consensus and no explicit default (never a fabricated winner).", "required": False},
+        {"name": "failed_labels", "type": "list", "description": "Capped labels of excluded (failed) branches.", "required": False},
+        {"name": "card_hint", "type": "string", "description": "Ready-to-paste handoff_card.capture params for merged scalar fields.", "required": False},
+        {"name": "bridge_hint", "type": "string", "description": "Ready-to-paste param_bridge params for the merged result object.", "required": False},
+        {"name": "downstream_hint", "type": "string", "description": "Ready-to-paste answer_draft / change_scorecard params sketch for the merged fields.", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "True when branches/fields/rows/chars were capped.", "required": False},
+        {"name": "error", "type": "string", "description": "Clean error on malformed JSON, empty branches, bad caps or unknown op.", "required": False},
+        {"name": "agent_id", "type": "string", "description": "Agent that ran the merge (runner-injected).", "required": False},
+        {"name": "state_json", "type": "string", "description": "Full capped JSON snapshot registry; pass back via state_json for the offline path.", "required": False},
+    ],
+    "config_schema": [
+        {"name": "strategy", "type": "string", "label": "Default Strategy", "description": "all_agree|majority|first_success|by_label|prefer|union.", "required": False, "default": "all_agree"},
+        {"name": "max_branches", "type": "integer", "label": "Max Branches", "description": "Maximum branches consumed (1-20).", "required": False, "default": 8},
+        {"name": "max_fields", "type": "integer", "label": "Max Fields", "description": "Maximum fields reconciled (1-40).", "required": False, "default": 16},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per reason/path/hint char cap (1-500).", "required": False, "default": 200},
+    ],
+}
