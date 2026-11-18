@@ -1,6 +1,6 @@
 # Proposal: `capability_match` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit 51b9e34; media-check #6754 PASS) and merged to main by gate (2026-11-18, merge ada199e); live in `apps/capability_match/`, checked off in `BATCH-QUEUE.md` and listed in README. Gate's post-merge `tests/sim_observe.py` (exit 0, all manifests OK, 89 catalog apps) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 "Composing existing apps" is where agents are weakest, and with 60+ apps the

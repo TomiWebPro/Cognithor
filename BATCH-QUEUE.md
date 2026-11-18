@@ -75,8 +75,8 @@
 - [x] provenance_check
 - [x] change_impact
 - [x] evidence_passage
-- [ ] step_check
-- [ ] capability_match
+- [x] step_check
+- [x] capability_match
 - [x] claim_cluster
 - [x] edit_plan
 - [x] answer_seed
