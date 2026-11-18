@@ -1,6 +1,6 @@
 # Proposal: `change_impact` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit cf146fe) and merged to main by gate (2026-11-18); live in `apps/change_impact/`, queued in `queues/dev.md` and `BATCH-QUEUE.md`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop is strong at locating code and at gating a finished diff, but
