@@ -1,6 +1,6 @@
 # Proposal: `claim_drift` (net)
 
-Status: accepted by gate (2026-11-18) — ranked first in `queues/net.md` and queued in `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 2bf8218) and merged to main by gate (2026-11-18); live in `apps/claim_drift/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop can score, cluster and verdict every claim, but it has no

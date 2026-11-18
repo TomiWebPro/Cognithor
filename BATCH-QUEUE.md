@@ -93,5 +93,5 @@
 - [x] flaky_detector
 - [x] question_intake
 - [ ] change_scorecard
-- [ ] claim_drift
+- [x] claim_drift
 - [ ] effect_audit
