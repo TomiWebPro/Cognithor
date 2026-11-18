@@ -1,6 +1,6 @@
 # [P1] Dead legacy command handlers in `AgentRunner` duplicate and diverge from unified parser
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -38,4 +38,17 @@ One-session cleanup with no behavior change:
 3. If any helper is only used by removed code, remove it too; otherwise leave behavior identical. Manually sanity-check via `python main.py -s` that config/note/diary/alarm/wait/app commands still behave as before.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Removed the four dead legacy handlers from `core/agent/runner.py`:
+`_handle_config_command`, `_handle_notes_diary_commands`,
+`_handle_alarm_wait_commands`, `_handle_app_commands` (288 lines).
+Verified via repo-wide grep that none were referenced by any production path —
+`run()` dispatches exclusively through `_handle_commands_in_order`. Kept all
+shared helpers/imports still used by the active path (`_find_note_tab`,
+`_parse_json_block`, `_do_execute/_do_open_app/_do_close_tab`,
+`past_actions_error`, `normalize_*`), so no other code changed and behavior is
+identical. `py_compile` clean; `sim_observe.py` observation matches baseline
+modulo nondeterministic ids/timestamps; direct observation of the runner's
+active path confirmed config/note/diary/alarm/wait commands still dispatch and
+record past actions. No core behavior change (dead-code removal only).
+
+Commit: `fix: #068 remove dead legacy AgentRunner command handlers`
