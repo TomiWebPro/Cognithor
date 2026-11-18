@@ -1,6 +1,6 @@
 # Proposal: `toolchain_probe` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit 67b00e9; dev-check #6948 PASS) and merged to main by gate (2026-11-18); live in `apps/toolchain_probe/`, checked off in `BATCH-QUEUE.md` and listed in README (108 apps). See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
