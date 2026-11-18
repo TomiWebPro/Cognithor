@@ -1,6 +1,6 @@
 # Proposal: `metric_reconcile` (net)
 
-Status: proposed by ideate (2026-11-18) — not yet gate-accepted / not built. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit c93e22d) and merged to main by gate (2026-11-18); live in `apps/metric_reconcile/`, queued in `queues/net.md` and `BATCH-QUEUE.md`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop has a gate for almost every *kind* of claim except a
