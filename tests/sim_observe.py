@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2702,6 +2702,176 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### flaky_detector single tab: detector_tabs="
               f"{len([t for t in _fd_tabs if t.get('app_id') == 'flaky_detector'])}")
+
+        # 5g5f. change_scorecard: read-only deterministic pre-commit gate
+        # aggregator -> normalize capped gate results into pass/fail/unknown
+        # rows + blocking + ready + score, with paste-ready commit_message / git
+        # / read_from_file next actions; never execute; READ context.
+        import json as _cs_json
+        _CS_GREEN = {
+            "test_report": {"ok": True},
+            "flaky_detector": {"trustworthy_run": True},
+            "lint_report": {"ok": True},
+            "secret_scan": {"ok": True},
+            "diff_review": {"ready": True},
+            "scope_guard": {"clean": True},
+            "dep_guard": {"clean": True},
+            "api_diff": {"safe": True},
+        }
+        _cs_diff = ("--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1 @@\n"
+                    "-old\n+alpha\n")
+        _cs_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "change_scorecard", "tab_label": "Score",
+             "params": {}})
+            if r.get("command") == "open")
+        _cs_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("change_scorecard tab (not executed)", "\n".join(
+            line for line in _cs_ctx0.splitlines()
+            if "[change_scorecard]" in line or "Not executed yet" in line
+        ) or "(no change_scorecard lines found)", 6)
+        _cs_green = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard", "tab_label": "Score",
+             "action": {"results": _CS_GREEN,
+                        "diff_stats": {"subject": "feat: tracked", "diff_text": _cs_diff,
+                                       "additions": 1, "deletions": 1}}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard all-green: open={_cs_open['status']} "
+              f"success={_cs_green.get('success')} gates={_cs_green.get('gate_count')} "
+              f"pass={_cs_green.get('passed')} fail={_cs_green.get('failed')} "
+              f"unknown={_cs_green.get('unknown')} ready={_cs_green.get('ready')} "
+              f"score={_cs_green.get('score')!r} blocking={_cs_green.get('blocking')}")
+        print(f"### change_scorecard green git_hint: {_cs_green.get('git_hint')!r}")
+        print(f"### change_scorecard green commit_message_params: "
+              f"{_cs_green.get('commit_message_params')!r}")
+        _cs_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("change_scorecard tab in context (all green)", "\n".join(
+            line for line in _cs_ctx1.splitlines()
+            if "[change_scorecard]" in line or "Gates:" in line or "Score:" in line
+            or "— pass" in line
+        ) or "(no change_scorecard lines found)", 12)
+        # Hand-off: paste commit_message_params straight into commit_message.
+        _cs_cm = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "commit_message",
+             "action": _cs_json.loads(_cs_green["commit_message_params"])})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard -> commit_message: success={_cs_cm.get('success')} "
+              f"ready={_cs_cm.get('ready')} subject={_cs_cm.get('subject')!r}")
+        # Two required gates fail; one carries a file/line detail for focus_hint.
+        _cs_red = dict(_CS_GREEN)
+        _cs_red["scope_guard"] = {"clean": False,
+                                  "detail": {"file": str(work / "tracked.txt"), "line": 1}}
+        _cs_red["api_diff"] = {"safe": False}
+        _cs_bad = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard", "tab_label": "Score",
+             "action": {"results": _cs_red}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard red: success={_cs_bad.get('success')} "
+              f"fail={_cs_bad.get('failed')} ready={_cs_bad.get('ready')} "
+              f"score={_cs_bad.get('score')!r} blocking={_cs_bad.get('blocking')}")
+        print(f"### change_scorecard red git_hint: {_cs_bad.get('git_hint')!r}")
+        print(f"### change_scorecard red focus_hint: {_cs_bad.get('focus_hint')!r}")
+        print(f"### change_scorecard red rows(order): "
+              f"{[(r['gate'], r['status']) for r in _cs_bad.get('rows', [])]}")
+        _cs_ctx2 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("change_scorecard tab in context (red)", "\n".join(
+            line for line in _cs_ctx2.splitlines()
+            if "change_scorecard" in line or "Gates:" in line or "Blocking:" in line
+            or "— fail" in line or "not ready" in line
+        ) or "(no change_scorecard lines found)", 12)
+        # Hand-off: paste focus_hint straight into read_from_file.
+        _cs_read = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "read_from_file",
+             "action": _cs_json.loads(_cs_bad["focus_hint"])})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard -> read_from_file: success={_cs_read.get('success')} "
+              f"path={_cs_read.get('path')!r}")
+        # A lucky green (test_report ok, flaky untrustworthy) must not pass.
+        _cs_lucky = dict(_CS_GREEN)
+        _cs_lucky["flaky_detector"] = {"trustworthy_run": False}
+        _cs_lucky_r = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": {"results": _cs_lucky}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard lucky-green: fail={_cs_lucky_r.get('failed')} "
+              f"blocking={_cs_lucky_r.get('blocking')} ready={_cs_lucky_r.get('ready')}")
+        # Unknown: omit api_diff (required) + supply a gate with no flag.
+        _cs_unknown = {k: v for k, v in _CS_GREEN.items() if k != "api_diff"}
+        _cs_unknown["mystery_gate"] = {"note": "no verdict"}
+        _cs_unk_r = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": {"results": _cs_unknown}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard unknown: unknown={_cs_unk_r.get('unknown')} "
+              f"blocking={_cs_unk_r.get('blocking')} "
+              f"reasons={[(r['gate'], r['reason']) for r in _cs_unk_r.get('rows', []) if r['status'] == 'unknown']}")
+        # flag_overrides flips a gate; custom `required` keys readiness only to it.
+        _cs_ov = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": {"results": _CS_GREEN, "flag_overrides": {"secret_scan": False}}})
+            if r.get("command") == "execute")
+        _cs_custom = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": {"results": {"test_report": {"ok": True}, "other": {"ok": False}},
+                        "required": ["test_report"]}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard override/custom: "
+              f"override_fail={_cs_ov.get('failed')} override_blocking={_cs_ov.get('blocking')} "
+              f"custom_ready={_cs_custom.get('ready')} custom_blocking={_cs_custom.get('blocking')}")
+        # Caps + flat gates row + error paths + clear.
+        _cs_many = [{"name": f"gate_{i}", "ok": True} for i in range(20)]
+        _cs_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": {"gates": _cs_many, "max_gates": 16}})
+            if r.get("command") == "execute")
+        _cs_flat = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": {"gates": [{"name": "flat_gate", "ok": False, "detail": "nope"}]}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard caps/flat: gates={_cs_cap.get('gate_count')} "
+              f"truncated={_cs_cap.get('truncated')} "
+              f"flat={[(r['gate'], r['status']) for r in _cs_flat.get('rows', []) if r['gate'] == 'flat_gate']}")
+        for _cs_label, _cs_action in (
+            ("empty", {"results": {}}),
+            ("bad json", {"results": "not json"}),
+            ("bad op", {"op": "nope"}),
+        ):
+            _cs_bad_r = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "change_scorecard", "action": _cs_action})
+                if r.get("command") == "execute")
+            print(f"### change_scorecard {_cs_label}: success={_cs_bad_r.get('success')} "
+                  f"error={_cs_bad_r.get('error')!r}")
+        _cs_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard", "tab_label": "Score",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        print(f"### change_scorecard clear: success={_cs_clear.get('success')} "
+              f"op={_cs_clear.get('op')}")
+        _cs_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("change_scorecard tab in context (cleared)", "\n".join(
+            line for line in _cs_ctx.splitlines()
+            if "[change_scorecard]" in line or "Not executed yet" in line
+        ) or "(no change_scorecard lines found)", 6)
+        _cs_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### change_scorecard single tab: scorecard_tabs="
+              f"{len([t for t in _cs_tabs if t.get('app_id') == 'change_scorecard'])}")
 
         # 5g6. secret_scan: read-only credential scanner -> capped redacted
         # findings + ok git gate (explicit text or path-guarded files), read context.
