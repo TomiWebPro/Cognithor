@@ -9,6 +9,7 @@ Usage: python main.py -s
 from __future__ import annotations
 
 import json
+import logging
 import shlex
 import sys
 from pathlib import Path
@@ -26,6 +27,8 @@ from core.agent.command_input import (
     normalize_item as _normalize,
     strip_reserved_action_keys as _strip_reserved_action_keys,
 )
+
+logger = logging.getLogger(__name__)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "cognithor.db"
@@ -519,21 +522,44 @@ def _dispatch(
                     )
                 results.append({"type": "context", "content": _ctx()})
             else:
-                result = handler.execute(action)
-                results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
-                _process_tab_operations(result, services, agent_id)
-                if past_actions_svc:
-                    summary = result.get("past_action_summary")
-                    try:
-                        from apps._lib.output import compact_for_past_action
-                        pa_content = json.dumps(compact_for_past_action(result))
-                    except Exception:
-                        pa_content = json.dumps({"app_id": app_id, "success": result.get("success"), "summary": summary})
-                    past_actions_svc.record_action(
-                        agent_id, "assistant", pa_content,
-                        app_id=app_id, summary=summary, time_svc=time_svc,
-                    )
-                results.append({"type": "context", "content": _ctx()})
+                try:
+                    result = handler.execute(action)
+                except Exception as exc:
+                    # Mirror the runner (issue #047): isolate handler faults so
+                    # the human's observe loop stays intact. Surface a compact
+                    # error result + refreshed context, and skip tab operations
+                    # because no valid handler result was produced.
+                    logger.exception("Handler for app '%s' raised during execute", app_id)
+                    err_msg = f"{type(exc).__name__}: {exc}"
+                    if len(err_msg) > 300:
+                        err_msg = err_msg[:297] + "..."
+                    result = {
+                        "success": False,
+                        "error": f"handler exception: {err_msg}",
+                        "app_id": app_id,
+                    }
+                    results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(result),
+                            app_id=app_id, summary="execute_handler_exception", time_svc=time_svc,
+                        )
+                    results.append({"type": "context", "content": _ctx()})
+                else:
+                    results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
+                    _process_tab_operations(result, services, agent_id)
+                    if past_actions_svc:
+                        summary = result.get("past_action_summary")
+                        try:
+                            from apps._lib.output import compact_for_past_action
+                            pa_content = json.dumps(compact_for_past_action(result))
+                        except Exception:
+                            pa_content = json.dumps({"app_id": app_id, "success": result.get("success"), "summary": summary})
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", pa_content,
+                            app_id=app_id, summary=summary, time_svc=time_svc,
+                        )
+                    results.append({"type": "context", "content": _ctx()})
         elif command in ("config",):
             new_max = item.get("max_past_actions")
             if new_max is None:
