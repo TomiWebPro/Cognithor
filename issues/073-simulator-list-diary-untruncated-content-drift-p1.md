@@ -1,6 +1,6 @@
 # [P1] Simulator `list_diary` returns untruncated entry content (drift + bloat vs runner)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #manual)
 - App/core paths:
@@ -47,4 +47,8 @@ Align simulator `list_diary` output with runner's bounded, observable form in on
 4. Observe in `python main.py -s` that `list_diary` returns capped entries for large diary content and matches runner behavior/size expectations.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Aligned simulator `list_diary` with the production runner in `sim_agent_service/simulator.py` (the `_dispatch` `list_diary` branch): each entry's `content` is now capped at 2000 chars with the runner's exact `"\n...[truncated]"` marker before the `data`/`result` payload is built, so both the emitted result and the recorded past action are bounded. Fields (`date`, `content`, `created_at`, `updated_at`) and command semantics are unchanged. No core change: the runner was already correct, and `apps/_lib/` is gate-owned (builder must not edit), so the shared-helper suggestion was left to the gate — the truncation is duplicated verbatim from `core/agent/runner.py` to guarantee identical behavior. No dept-owned app dirs touched.
+
+Verified by reading `python3 tests/sim_observe.py` output (exit 0): `#048 list_diary retains full entry: chars=2015 has_first_line=True has_last_line=False diary_tab_lines=16` (was 4926 chars / last line present before) — 2015 = 2000 + 15-char marker, matching runner semantics; `[Diary]` tab stays compact (16 lines). `#063 simulator list_diary: result_payload=True entries_visible=True` and `#063 runner list_diary: ... entries_visible=True` confirm no regression in in-turn visibility. Residual: `[Diary]` tab hint still says "full content via list_diary" although list_diary is now capped; cosmetic pre-existing wording, not changed here.
+
+Commit: `fix: #073 cap simulator list_diary entry content to match runner`
