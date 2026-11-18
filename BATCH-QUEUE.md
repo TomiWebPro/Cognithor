@@ -90,3 +90,4 @@
 - [x] assertion_audit
 - [x] patch_sketch
 - [x] answer_outline
+- [x] flaky_detector
