@@ -111,3 +111,6 @@
 - [x] toolchain_probe
 - [x] plan_drift
 - [x] criterion_trace
+- [x] counterevidence_plan
+- [x] query_reformer
+- [x] source_dedup

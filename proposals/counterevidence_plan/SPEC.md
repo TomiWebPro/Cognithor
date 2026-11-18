@@ -1,6 +1,6 @@
 # Proposal: `counterevidence_plan` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md`; not built yet.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 2a48a87) and merged to main by gate (2026-11-18); live in `apps/counterevidence_plan/`, checked off in `BATCH-QUEUE.md` and listed in README (111 apps).
 See `proposals/README.md`.
 
 ## Purpose (the weakness)
