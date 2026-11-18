@@ -74,5 +74,5 @@
 - [x] dep_guard
 - [x] provenance_check
 - [ ] change_impact
-- [ ] evidence_passage
+- [x] evidence_passage
 - [ ] step_check
