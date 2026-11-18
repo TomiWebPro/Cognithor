@@ -122,3 +122,4 @@
 - [x] agent_mail
 - [x] repo_map
 - [x] agent_chat
+- [x] branch_merge

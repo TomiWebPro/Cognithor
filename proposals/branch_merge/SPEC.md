@@ -1,6 +1,6 @@
 # Proposal: `branch_merge` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit 5db022b) and merged to main by gate (2026-11-18, merge a9f0eaf); live in `apps/branch_merge/`, checked off in `BATCH-QUEUE.md` and listed in README (121 apps). media-check #7081 per-app CHECK PASS (branch_merge verified via standalone open→execute→READ harness; scheduler verifier recorded no verifier session — flagged as tooling noise); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all 121 manifests OK, 121-app catalog incl. branch_merge; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
