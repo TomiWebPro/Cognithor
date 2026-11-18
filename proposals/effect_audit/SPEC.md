@@ -1,6 +1,6 @@
 # Proposal: `effect_audit` (media)
 
-Status: accepted by gate (2026-11-18) — ranked first in `queues/media.md` and queued in `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit c5198c4; media-check #6715 3/3 PASS) and merged to main by gate (2026-11-18, merge 65c1586); live in `apps/effect_audit/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 "Composing existing apps" is where agents are weakest, and the compose stack

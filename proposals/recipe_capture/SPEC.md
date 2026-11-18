@@ -1,6 +1,6 @@
 # Proposal: `recipe_capture` (media)
 
-Status: accepted by gate (2026-11-18) — ranked first in `queues/media.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit 95e9ed8; media-check #6715 3/3 PASS) and merged to main by gate (2026-11-18, merge 65c1586); live in `apps/recipe_capture/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 "Composing existing apps" is where agents are weakest. The compose stack can

@@ -94,4 +94,6 @@
 - [x] question_intake
 - [x] change_scorecard
 - [x] claim_drift
-- [ ] effect_audit
+- [x] effect_audit
+- [x] recipe_capture
+- [x] recipe_match
