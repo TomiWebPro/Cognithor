@@ -1,6 +1,6 @@
 # Proposal: `metric_reconcile` (net)
 
-Status: proposed by ideate (2026-11-18) — not yet gate-accepted / not built. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop has a gate for almost every *kind* of claim except a

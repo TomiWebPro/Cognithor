@@ -1,6 +1,6 @@
 # Proposal: `contract_ledger` (media)
 
-Status: proposed by ideate (2026-11-18) — not yet gate-accepted / not built. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 "Composing existing apps" is the loop where agents are weakest today, because

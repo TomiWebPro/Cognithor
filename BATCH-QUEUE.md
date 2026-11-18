@@ -67,3 +67,6 @@
 - [x] api_diff
 - [ ] plan_dryrun
 - [x] source_diversity
+- [ ] test_coverage_map
+- [ ] contract_ledger
+- [ ] metric_reconcile
