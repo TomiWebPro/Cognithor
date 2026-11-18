@@ -20,6 +20,7 @@ accepted input set cannot drift again.
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 # Top-level shortcut key -> (canonical command, value property). Kept identical
 # to the simulator's original _SHORTCUTS table.
@@ -112,3 +113,39 @@ def strip_reserved_action_keys(action: dict) -> dict:
         for key, value in action.items()
         if key not in RESERVED_ACTION_KEYS and not key.startswith("_")
     }
+
+
+# Bounds for the `config max_past_actions` command. The context is rebuilt every
+# turn, so an unbounded history window inflates every prompt. Both the simulator
+# (the contract) and the production runner enforce these from this single
+# definition so the accepted range cannot drift (issue #058).
+MIN_PAST_ACTIONS = 3
+MAX_PAST_ACTIONS_CAP = 200
+
+
+def past_actions_error(value: int) -> Optional[str]:
+    """Shared out-of-range error for a `config max_past_actions` value.
+
+    ``value`` is the already int-coerced number, so both paths report the same
+    message for the same input (including the legacy ``-1`` used for a
+    non-numeric value). Returns ``None`` when the value is in range.
+    """
+    if value < MIN_PAST_ACTIONS:
+        return f"max_past_actions must be at least {MIN_PAST_ACTIONS}, got {value}"
+    if value > MAX_PAST_ACTIONS_CAP:
+        return f"max_past_actions must be at most {MAX_PAST_ACTIONS_CAP}, got {value}"
+    return None
+
+
+def clamp_max_past_actions(value, default: int = 15) -> int:
+    """Effective bound for trimming / context assembly (defense in depth).
+
+    Values already stored on an agent (e.g. by an older run or an admin path)
+    are clamped here so they cannot re-inflate the rebuilt context even though
+    the `config` command now refuses to write them.
+    """
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(MIN_PAST_ACTIONS, min(number, MAX_PAST_ACTIONS_CAP))
