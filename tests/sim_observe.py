@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1339,6 +1339,94 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### change_impact single tab: impact_tabs={len([t for t in _ci_tabs if t.get('app_id') == 'change_impact'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _ci_open.get("tab_id", "")})
+
+        # 5g4c-3. edit_plan: deterministic pre-edit change-plan assembler ->
+        # ordered step list from a change_impact briefing, resumable via
+        # complete/reorder/add/get, then READ context (open -> execute -> READ).
+        _ep_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "edit_plan", "tab_label": "Plan", "params": {}})
+            if r.get("command") == "open")
+        _ep_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("edit_plan tab (not executed)", "\n".join(
+            line for line in _ep_ctx0.splitlines()
+            if "[edit_plan]" in line or "Not executed yet" in line
+        ) or "(no edit_plan lines found)", 6)
+
+        def _ep_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "edit_plan", "tab_label": "Plan",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _ep_impact = {
+            "definition": {"file": "apps/order.py", "line": 12},
+            "refs": [{"file": "apps/api.py", "line": 30}, {"file": "apps/cli.py", "line": 8}],
+            "importers": [{"file": "apps/sched.py", "line": 2}],
+            "tests": [{"file": "tests/test_order.py", "line": 5}],
+            "risk": "high",
+            "focus_hint": {"filePath": "apps/order.py", "file": "apps/order.py", "line": 12},
+        }
+        _ep_plan = _ep_exec({"op": "build", "target": "process_order",
+                             "impact_json": __import__("json").dumps(_ep_impact),
+                             "changed_paths": __import__("json").dumps(["apps/order.py"])})
+        print(f"### edit_plan build: open={_ep_open['status']} success={_ep_plan.get('success')} "
+              f"steps={_ep_plan.get('step_count')} remaining={_ep_plan.get('remaining')} "
+              f"truncated={_ep_plan.get('truncated')} next={(_ep_plan.get('next') or {}).get('id')}")
+        print(f"### edit_plan order: {[s['id'] for s in _ep_plan.get('steps', [])]}")
+        print(f"### edit_plan handoff: next_params={(_ep_plan.get('next') or {}).get('params')} "
+              f"edit_params={_ep_plan['steps'][1]['params'] if len(_ep_plan.get('steps', [])) > 1 else None} "
+              f"verify={_ep_plan.get('verify_params')} overview={_ep_plan.get('overview')}")
+
+        _ep_done = _ep_exec({"op": "complete", "id": "read_def"})
+        print(f"### edit_plan complete: success={_ep_done.get('success')} "
+              f"done={_ep_done.get('done_count')} next={(_ep_done.get('next') or {}).get('id')}")
+        _ep_reorder = _ep_exec({"op": "reorder", "steps_json": __import__("json").dumps(["edit_def", "read_def", "call_1"])})
+        print(f"### edit_plan reorder: success={_ep_reorder.get('success')} "
+              f"ids={[s['id'] for s in _ep_reorder.get('steps', [])][:4]}")
+        _ep_add = _ep_exec({"op": "add", "steps_json": __import__("json").dumps([
+            {"id": "manual_1", "kind": "custom", "action": "Manually review", "why": "human step"}])})
+        print(f"### edit_plan add: success={_ep_add.get('success')} steps={_ep_add.get('step_count')} "
+              f"last={_ep_add['steps'][-1]['id'] if _ep_add.get('steps') else None}")
+        _ep_get = _ep_exec({"op": "get", "id": "call_1"})
+        print(f"### edit_plan get: success={_ep_get.get('success')} "
+              f"rows={[s['id'] for s in _ep_get.get('steps', [])]} count={_ep_get.get('step_count')}")
+        _ep_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("edit_plan tab in context", "\n".join(
+            line for line in _ep_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[edit_plan]" in line or "Steps:" in line or "[x]" in line
+                 or "[ ]" in line or "Next:" in line)
+        ) or "(no edit_plan lines found)", 16)
+        _ep_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### edit_plan single tab: plan_tabs={len([t for t in _ep_tabs if t.get('app_id') == 'edit_plan'])}")
+
+        _ep_safe = _ep_exec({"op": "build", "target": "process_order",
+                             "impact_json": __import__("json").dumps(_ep_impact),
+                             "call_sites_json": __import__("json").dumps(
+                                 {"calls": [{"file": "apps/api.py", "status": "ok"}]})})
+        print(f"### edit_plan safe caller: "
+              f"why={[s['why'] for s in _ep_safe.get('steps', []) if s['id'] == 'call_1']}")
+        for _ep_bad in ({"op": "bogus"},
+                        {"op": "build", "target": "x", "impact_json": "not json"},
+                        {"op": "complete", "id": "nope"}):
+            _ep_br = _ep_exec(_ep_bad)
+            print(f"### edit_plan error {_ep_bad.get('op')}: success={_ep_br.get('success')} "
+                  f"error={_ep_br.get('error')!r}")
+        _ep_hint = _ep_exec({"op": "build", "target": "process_order"})
+        print(f"### edit_plan no briefing: success={_ep_hint.get('success')} "
+              f"steps={_ep_hint.get('step_count')} hint={_ep_hint.get('hint')}")
+        _ep_cap = _ep_exec({"op": "build", "target": "process_order",
+                            "impact_json": __import__("json").dumps(_ep_impact), "max_steps": 2})
+        print(f"### edit_plan cap: success={_ep_cap.get('success')} steps={_ep_cap.get('step_count')} "
+              f"truncated={_ep_cap.get('truncated')} ids={[s['id'] for s in _ep_cap.get('steps', [])]}")
+        _ep_clear = _ep_exec({"op": "clear"})
+        print(f"### edit_plan clear: success={_ep_clear.get('success')} steps={_ep_clear.get('step_count')}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _ep_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
