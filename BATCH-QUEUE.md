@@ -68,9 +68,9 @@
 - [ ] plan_dryrun
 - [x] source_diversity
 - [x] test_coverage_map
-- [ ] contract_ledger
+- [x] contract_ledger
 - [x] metric_reconcile
-- [ ] contract_diff
+- [x] contract_diff
 - [x] dep_guard
 - [x] provenance_check
 - [x] change_impact

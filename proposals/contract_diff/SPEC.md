@@ -1,6 +1,6 @@
 # Proposal: `contract_diff` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commits 00540c6 + 6b7ec4c; media-check #6781 per-app verdict PASS) and merged to main by gate (2026-11-18, merge 1f41485); live in `apps/contract_diff/`, checked off in `BATCH-QUEUE.md` and listed in README. Gate's post-merge `tests/sim_observe.py` (exit 0, all manifests OK, 91 catalog apps) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 "Composing existing apps" is where agents are weakest, and the compose
