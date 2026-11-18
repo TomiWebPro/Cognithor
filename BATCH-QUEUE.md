@@ -53,13 +53,13 @@
 - [x] lint_report
 - [ ] run_budget
 - [x] diff_review
-- [ ] failure_recovery
+- [x] failure_recovery
 - [x] search_pool
 - [x] source_compare
 - [x] scope_guard
 - [ ] context_audit
 - [x] call_site_audit
-- [ ] run_checkpoint
+- [x] run_checkpoint
 - [x] relevance_score
 - [x] field_extract
 - [x] param_bridge
