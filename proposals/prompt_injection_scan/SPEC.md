@@ -1,6 +1,6 @@
 # Proposal: `prompt_injection_scan` (net)
 
-Status: proposed by ideate 2026-11-18 — pending gate acceptance; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — ranked in `queues/net.md`, not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop has a gate for almost every property of *untrusted web text*
