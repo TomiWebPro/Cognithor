@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "goal_decompose", "agent_mail", "agent_chat", "task_board"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "failure_cluster", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -5063,6 +5063,307 @@ def main() -> int:
         # clean up so no ringing state leaks into later observations
         if _i76_id:
             _i76_alarms.acknowledge_alarm(_i76_id)
+
+        # failure_cluster: deterministic offline failure-signature grouping for
+        # the coding loop (open -> execute -> READ context). One missing module
+        # fails several tests; this groups them into one bug with member tests,
+        # a fixed root-cause category and ready-to-paste diagnose/re-test hints.
+        import json as _fc_json
+
+        _fc_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "failure_cluster", "tab_label": "Fails",
+             "params": {}})
+            if r.get("command") == "open")
+        _fc_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("failure_cluster tab (not executed)", "\n".join(
+            line for line in _fc_ctx0.splitlines()
+            if "[failure_cluster]" in line or "Not executed yet" in line
+        ) or "(no failure_cluster lines found)", 6)
+
+        _fc_failures = [
+            {"name": "test_imp_a", "status": "fail",
+             "message": "ModuleNotFoundError: No module named 'foo'",
+             "traceback": "Traceback (most recent call last):\n  File /a.py line 12\nModuleNotFoundError: No module named 'foo'"},
+            {"name": "test_imp_b", "status": "fail",
+             "message": "ModuleNotFoundError: No module named 'foo'",
+             "traceback": "Traceback (most recent call last):\n  File /b.py line 44\nModuleNotFoundError: No module named 'foo'"},
+            {"name": "test_imp_c", "status": "fail",
+             "message": "ModuleNotFoundError: No module named 'foo' in plugin",
+             "traceback": "Traceback (most recent call last):\n  File /c.py line 7\nModuleNotFoundError: No module named 'foo'"},
+            {"name": "test_asrt_a", "status": "fail", "message": "AssertionError: expected 3 got 4"},
+            {"name": "test_asrt_b", "status": "fail", "message": "AssertionError: expected 3 got 4"},
+            {"name": "test_to", "status": "fail", "message": "TimeoutError: timed out after 3s"},
+        ]
+        _fc_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "cluster", "failures_json": _fc_json.dumps(_fc_failures)}})
+            if r.get("command") == "execute")
+        print(f"### failure_cluster cluster: open={_fc_open['status']} "
+              f"success={_fc_exec.get('success')} failures={_fc_exec.get('failure_count')} "
+              f"causes={_fc_exec.get('distinct_causes')} grouped={_fc_exec.get('grouped_count')} "
+              f"singletons={_fc_exec.get('singletons')}")
+        print(f"### failure_cluster categories={_fc_exec.get('category_counts')} "
+              f"top={_fc_exec.get('top_cluster')!r}")
+        print(f"### failure_cluster clusters(order): "
+              f"{[(c.get('count'), c.get('category'), c.get('members')) for c in _fc_exec.get('clusters', [])]}")
+        _fc_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("failure_cluster tab in context (clustered)", "\n".join(
+            line for line in _fc_ctx1.splitlines()
+            if "[failure_cluster]" in line or "Causes:" in line or "x [" in line
+            or "members:" in line
+        ) or "(no failure_cluster lines found)", 14)
+
+        def _fc_paste(app_id, raw):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": app_id,
+                 "action": _fc_json.loads(raw) if isinstance(raw, str) else raw})
+                if r.get("command") == "execute")
+
+        _fc_br = _fc_paste("bug_repro", _fc_exec.get("repro_hint", "{}"))
+        _fc_te = _fc_paste("traceback_explain", _fc_exec.get("explain_hint", "{}"))
+        _fc_ts = _fc_paste("test_selector", _fc_exec.get("selector_hint", "{}"))
+        print(f"### failure_cluster hints -> bug_repro={_fc_br.get('success')} "
+              f"traceback_explain={_fc_te.get('success')} test_selector={_fc_ts.get('success')}")
+
+        _fc_strict = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "cluster", "threshold": "0.99",
+                        "failures_json": _fc_json.dumps(_fc_failures)}})
+            if r.get("command") == "execute")
+        print(f"### failure_cluster threshold=0.99: causes={_fc_strict.get('distinct_causes')} "
+              f"(grouping is deterministic + threshold-driven)")
+
+        _fc_rec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "record", "name": "run1",
+                        "failures_json": _fc_json.dumps(_fc_failures)}})
+            if r.get("command") == "execute")
+        _fc_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "list"}})
+            if r.get("command") == "execute")
+        _fc_parity = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "cluster", "name": "run1"}})
+            if r.get("command") == "execute")
+        print(f"### failure_cluster record/list/offline-parity: "
+              f"record={_fc_rec.get('success')} runs={_fc_list.get('runs')} "
+              f"parity={_fc_parity.get('success')} causes={_fc_parity.get('distinct_causes')}")
+
+        _fc_filter = _fc_failures + [{"name": "test_green", "status": "pass", "message": "ok"}]
+        _fc_fo = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "cluster", "failed_only": True,
+                        "failures_json": _fc_json.dumps(_fc_filter)}})
+            if r.get("command") == "execute")
+        _fc_fa = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "cluster", "failed_only": False,
+                        "failures_json": _fc_json.dumps(_fc_filter)}})
+            if r.get("command") == "execute")
+        print(f"### failure_cluster failed_only: true={_fc_fo.get('failure_count')} "
+              f"false={_fc_fa.get('failure_count')}")
+
+        for _fc_label, _fc_action in (
+            ("bad-json", {"op": "cluster", "failures_json": "{not json"}),
+            ("empty", {"op": "cluster", "failures_json": "[]"}),
+            ("bad-threshold", {"op": "cluster", "threshold": "9",
+                               "failures_json": _fc_json.dumps(_fc_failures)}),
+            ("bad-op", {"op": "nope"}),
+        ):
+            _fc_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+                 "action": _fc_action})
+                if r.get("command") == "execute")
+            print(f"### failure_cluster {_fc_label}: success={_fc_bad.get('success')} "
+                  f"error={_fc_bad.get('error')!r}")
+        _fc_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "cluster", "max_failures": 2, "max_clusters": 1,
+                        "max_chars": 6, "failures_json": _fc_json.dumps(_fc_failures)}})
+            if r.get("command") == "execute")
+        print(f"### failure_cluster caps: causes={_fc_cap.get('distinct_causes')} "
+              f"truncated={_fc_cap.get('truncated')}")
+        _fc_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        _fc_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### failure_cluster clear/single-tab: op={_fc_clear.get('op')} "
+              f"tabs={len([t for t in _fc_tabs if t.get('app_id') == 'failure_cluster'])}")
+
+        # change_brief: deterministic offline change-review packet assembly
+        # (open -> execute -> READ context). Joins diff + impact + tests + gates
+        # into one human-inspectable scope/impact/verification/risks verdict with
+        # ready-to-paste commit/scorecard/report/scaffold hand-offs.
+        _cb_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "change_brief", "tab_label": "Brief",
+             "params": {}})
+            if r.get("command") == "open")
+        _cb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("change_brief tab (not executed)", "\n".join(
+            line for line in _cb_ctx0.splitlines()
+            if "[change_brief]" in line or "Not executed yet" in line
+        ) or "(no change_brief lines found)", 6)
+
+        _cb_diff = [
+            {"path": "src/auth.py", "added": 5, "removed": 2, "hunks": 1},
+            {"path": "src/config.py", "added": 2, "removed": 1, "hunks": 1},
+            {"path": "tests/test_auth.py", "added": 8, "removed": 0, "hunks": 1},
+        ]
+        _cb_impact = [{"symbol": "refresh_token", "path": "src/auth.py",
+                       "kind": "function", "callers": 3}]
+        _cb_tests = [
+            {"name": "tests/test_auth.py::test_refresh_token", "status": "pass"},
+            {"name": "tests/test_auth.py::test_login", "status": "pass"},
+        ]
+        _cb_gates = [{"name": n, "verdict": "pass"} for n in ("lint", "tests", "secret")]
+        _cb_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix auth token refresh",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "impact_json": _fc_json.dumps(_cb_impact),
+                        "tests_json": _fc_json.dumps(_cb_tests),
+                        "gates_json": _fc_json.dumps(_cb_gates)}})
+            if r.get("command") == "execute")
+        print(f"### change_brief assemble: open={_cb_open['status']} "
+              f"success={_cb_exec.get('success')} verdict={_cb_exec.get('verdict')} "
+              f"changes={_cb_exec.get('change_count')} impact={_cb_exec.get('impact_count')} "
+              f"tests={_cb_exec.get('test_count')} gates={_cb_exec.get('gate_count')} "
+              f"untested={_cb_exec.get('untested_count')}")
+        print(f"### change_brief risk rows: "
+              f"{[(c.get('path'), c.get('risk')) for c in _cb_exec.get('changes', [])]}")
+        show("change_brief brief (five sections + verdict)", _cb_exec.get("brief", ""), 10)
+        _cb_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("change_brief tab in context (assembled)", "\n".join(
+            line for line in _cb_ctx1.splitlines()
+            if "[change_brief]" in line or "Verdict:" in line or "Changes:" in line
+            or "[high]" in line or "[low]" in line
+        ) or "(no change_brief lines found)", 12)
+
+        def _cb_paste(app_id, raw):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": app_id,
+                 "action": _fc_json.loads(raw) if isinstance(raw, str) else raw})
+                if r.get("command") == "execute")
+
+        _cb_cm = _cb_paste("commit_message", _cb_exec.get("commit_hint", "{}"))
+        _cb_cs = _cb_paste("change_scorecard", _cb_exec.get("scorecard_hint", "{}"))
+        _cb_rr = _cb_paste("run_report", _cb_exec.get("report_hint", "{}"))
+        print(f"### change_brief hints -> commit_message={_cb_cm.get('success')} "
+              f"change_scorecard={_cb_cs.get('success')} run_report={_cb_rr.get('success')}")
+
+        _cb_imp2 = _cb_impact + [{"symbol": "rotate_key", "path": "src/auth.py"}]
+        _cb_ut = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix auth token refresh",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "impact_json": _fc_json.dumps(_cb_imp2),
+                        "tests_json": _fc_json.dumps(_cb_tests),
+                        "gates_json": _fc_json.dumps(_cb_gates)}})
+            if r.get("command") == "execute")
+        _cb_scaffold = _cb_paste("test_scaffold",
+                                 _cb_ut.get("test_hints", "{}").splitlines()[0])
+        print(f"### change_brief untested: count={_cb_ut.get('untested_count')} "
+              f"verdict={_cb_ut.get('verdict')} "
+              f"test_scaffold={_cb_scaffold.get('success')} "
+              f"tokens={[u.get('symbol') for u in _cb_ut.get('untested_symbols', [])]}")
+
+        _cb_red_tests = [{"name": "tests/test_auth.py::test_refresh_token", "status": "fail"},
+                         {"name": "tests/test_auth.py::test_login", "status": "pass"}]
+        _cb_red = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix auth token refresh",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "tests_json": _fc_json.dumps(_cb_red_tests),
+                        "gates_json": _fc_json.dumps(_cb_gates)}})
+            if r.get("command") == "execute")
+        _cb_reg = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix auth token refresh",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "gates_json": _fc_json.dumps(_cb_gates),
+                        "regression_json": '{"verified": false}'}})
+            if r.get("command") == "execute")
+        print(f"### change_brief red-test/regression: red={_cb_red.get('verdict')} "
+              f"residual={len(_cb_red.get('residual_risks', []))} "
+              f"regression={_cb_reg.get('verdict')}")
+        _cb_fg = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix auth token refresh",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "gates_json": '[{"name":"secret","verdict":"fail","severity":"high"}]'}})
+            if r.get("command") == "execute")
+        _cb_ng = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix auth token refresh",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "gates_json": '[{"name":"lint","verdict":"pass"}]'}})
+            if r.get("command") == "execute")
+        print(f"### change_brief gates: failed-gate={_cb_fg.get('verdict')} "
+              f"failed={_cb_fg.get('failed_count')} missing-required={_cb_ng.get('verdict')}")
+
+        for _cb_label, _cb_action in (
+            ("bad-json", {"op": "assemble", "diff_json": "{not json"}),
+            ("empty", {"op": "assemble"}),
+            ("bad-op", {"op": "nope"}),
+        ):
+            _cb_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+                 "action": _cb_action})
+                if r.get("command") == "execute")
+            print(f"### change_brief {_cb_label}: success={_cb_bad.get('success')} "
+                  f"verdict={_cb_bad.get('verdict')} error={_cb_bad.get('error')!r}")
+        _cb_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "assemble", "why": "fix",
+                        "diff_json": _fc_json.dumps(_cb_diff),
+                        "max_changes": 1, "max_tests": 1, "max_chars": 6}})
+            if r.get("command") == "execute")
+        print(f"### change_brief caps: changes={_cb_cap.get('change_count')} "
+              f"truncated={_cb_cap.get('truncated')}")
+        _cb_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "list"}})
+            if r.get("command") == "execute")
+        _cb_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_brief", "tab_label": "Brief",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        _cb_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### change_brief list/clear/single-tab: briefs={_cb_list.get('briefs')} "
+              f"clear={_cb_clear.get('op')} "
+              f"tabs={len([t for t in _cb_tabs if t.get('app_id') == 'change_brief'])}")
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
