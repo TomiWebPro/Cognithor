@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "goal_decompose", "agent_mail"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "goal_decompose", "agent_mail"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -4623,6 +4623,145 @@ def main() -> int:
         print(f"### dependency_audit single tab: tabs="
               f"{len([t for t in _da_tabs if t.get('app_id') == 'dependency_audit'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _da_open.get("tab_id", "")})
+
+        # 5g5j. repo_map: deterministic read-only repository orientation builder —
+        # parse (never execute) a capped path-guarded .py tree or inline sources,
+        # infer per-module roles, entry points, per-dir summaries and a first-party
+        # import layer hint, and hand ready-to-paste paths to the locate tools.
+        _rm_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "repo_map", "tab_label": "Map", "params": {}})
+            if r.get("command") == "open")
+        _rm_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("repo_map tab (not executed)", "\n".join(
+            line for line in _rm_ctx0.splitlines()
+            if "[repo_map]" in line or "Not executed yet" in line
+        ) or "(no repo_map lines found)", 6)
+
+        def _rm_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "repo_map", "tab_label": "Map",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _rm_src = _obs_json.dumps([
+            {"path": "pkg/__init__.py", "text": '"""Package init."""\n'},
+            {"path": "pkg/cli.py", "text": (
+                '"""Command line entry."""\nimport os\nimport json\n'
+                'from pkg.core import engine\n\ndef main():\n    return engine.run()\n\n'
+                'if __name__ == "__main__":\n    main()\n')},
+            {"path": "pkg/core/engine.py", "text": (
+                '"""Core engine domain logic."""\nimport requests\n\n'
+                'class Engine:\n    def run(self):\n        return 1\n\ndef build():\n'
+                '    return Engine()\n')},
+            {"path": "tests/test_engine.py", "text": "def test_engine():\n    assert True\n"},
+        ])
+        _rm_map = _rm_exec({"sources_json": _rm_src})
+        print(f"### repo_map offline map: open={_rm_open['status']} "
+              f"success={_rm_map.get('success')} files={_rm_map.get('file_count')} "
+              f"dirs={_rm_map.get('dir_count')} modules={_rm_map.get('module_count')} "
+              f"entries={_rm_map.get('entry_point_count')} clean={_rm_map.get('clean')} "
+              f"truncated={_rm_map.get('truncated')}")
+        print(f"### repo_map roles/layers: "
+              f"{[(m['path'], m['role'], m['layer']) for m in _rm_map.get('modules', [])]}")
+        print(f"### repo_map entries: "
+              f"{[(e['path'], e['kind'], e['symbol']) for e in _rm_map.get('entry_points', [])]}")
+        print(f"### repo_map dirs: "
+              f"{[(d['dir'], d['files'], d['dominant_role'], d['import_edges']) for d in _rm_map.get('dirs', [])]}")
+        print(f"### repo_map layers: {_rm_map.get('layers')}")
+        _rm_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        _rm_ctx_lines = _rm_ctx1.splitlines()
+        _rm_tab_i = next((i for i, l in enumerate(_rm_ctx_lines)
+                          if "[repo_map] (Map)" in l), None)
+        _rm_view = _rm_ctx_lines[_rm_tab_i:_rm_tab_i + 14] if _rm_tab_i is not None else []
+        show("repo_map tab in context (map)", "\n".join(
+            line for line in _rm_view if "HARNESS" not in line and "YOU:" not in line
+        ) or "(no repo_map lines found)", 14)
+        # Hand-offs are paste-ready params (offline paths are virtual, so downstream
+        # file apps may report 'not found' — we observe that the params are accepted).
+        for _rm_h, _rm_app in (("outline_hint", "code_outline"),
+                               ("read_hint", "read_from_file"),
+                               ("impact_hint", "change_impact")):
+            _rm_paste = _paste(_rm_map[_rm_h])
+            print(f"### repo_map -> {_rm_app}: parsed app_id="
+                  f"{_obs_json.loads(_rm_map[_rm_h]).get('app_id')} "
+                  f"success={_rm_paste.get('success')} error={_rm_paste.get('error')!r}")
+
+        # Real path-guarded tree: working_dir + include/exclude globs, with hints
+        # that point at real files and chain into the locate tools.
+        _rm_tree = tmp / "rm_tree"
+        (_rm_tree / "pkg" / "core").mkdir(parents=True)
+        (_rm_tree / "tests").mkdir()
+        (_rm_tree / "pkg" / "__init__.py").write_text('"""Package init."""\n')
+        (_rm_tree / "pkg" / "cli.py").write_text(
+            '"""Command line entry."""\nimport os\nfrom pkg.core import engine\n\n'
+            'def main():\n    return engine.run()\n\n'
+            'if __name__ == "__main__":\n    main()\n')
+        (_rm_tree / "pkg" / "core" / "engine.py").write_text(
+            '"""Core engine domain logic."""\nimport requests\nclass Engine:\n    def run(self): return 1\n')
+        (_rm_tree / "tests" / "test_engine.py").write_text("def test_engine():\n    assert True\n")
+        _rm_disk = _rm_exec({"working_dir": str(_rm_tree)})
+        print(f"### repo_map disk map: success={_rm_disk.get('success')} "
+              f"root={_rm_disk.get('root')!r} files={_rm_disk.get('file_count')} "
+              f"clean={_rm_disk.get('clean')}")
+        _rm_noglobs = _rm_exec({"working_dir": str(_rm_tree), "exclude_globs": "tests/*"})
+        print(f"### repo_map exclude tests/*: files={_rm_noglobs.get('file_count')} "
+              f"roles={[m['role'] for m in _rm_noglobs.get('modules', [])]}")
+        for _rm_h, _rm_app in (("outline_hint", "code_outline"),
+                               ("read_hint", "read_from_file"),
+                               ("impact_hint", "change_impact")):
+            _rm_paste = _paste(_rm_disk[_rm_h])
+            print(f"### repo_map disk -> {_rm_app}: success={_rm_paste.get('success')} "
+                  f"error={_rm_paste.get('error')!r}")
+        _rm_ci = _paste(_rm_disk["impact_hint"], "call_site_audit")
+        print(f"### repo_map disk -> call_site_audit: success={_rm_ci.get('success')} "
+              f"error={_rm_ci.get('error')!r}")
+
+        # Syntax error + oversized file -> clean=false, skipped with reasons.
+        (_rm_tree / "bad.py").write_text("def broken(:\n    pass\n")
+        _rm_bad = _rm_exec({"working_dir": str(_rm_tree)})
+        print(f"### repo_map syntax skip: success={_rm_bad.get('success')} "
+              f"clean={_rm_bad.get('clean')} "
+              f"skipped={[(s['path'], s['reason'][:34]) for s in _rm_bad.get('skipped', [])]}")
+        # Import classification: stdlib (os/json), external (requests), first-party (pkg.core).
+        _rm_imports = _rm_exec({"sources_json": _obs_json.dumps([
+            {"path": "pkg/cli.py", "text": "import os\nimport requests\nfrom pkg.core import engine\n"},
+            {"path": "pkg/core/engine.py", "text": "def run(): return 1\n"}])})
+        print(f"### repo_map import classes: "
+              f"{[(m['path'], m['imports']) for m in _rm_imports.get('modules', [])]}")
+
+        # Errors, caps, state round-trip, clear, single tab, close.
+        for _rm_label, _rm_action in (
+            ("bad-json", {"sources_json": "{nope"}),
+            ("not-a-list", {"sources_json": '{"path":"a.py"}'}),
+            ("empty", {"sources_json": "[]"}),
+            ("denied-root", {"working_dir": "/etc/passwd"}),
+            ("bad-op", {"op": "nope"}),
+        ):
+            _rm_bad2 = _rm_exec(_rm_action)
+            print(f"### repo_map {_rm_label}: success={_rm_bad2.get('success')} "
+                  f"error={_rm_bad2.get('error')!r}")
+        _rm_caps = _rm_exec({"sources_json": _rm_src, "max_files": 2,
+                             "max_dirs": 1, "max_chars": 6})
+        print(f"### repo_map caps: success={_rm_caps.get('success')} "
+              f"modules={_rm_caps.get('module_count')} dirs={_rm_caps.get('dir_count')} "
+              f"truncated={_rm_caps.get('truncated')}")
+        _rm_seed = _rm_map["state_json"]
+        _rm_restore = _rm_exec({"state_json": _rm_seed})
+        print(f"### repo_map state restore: success={_rm_restore.get('success')} "
+              f"modules={_rm_restore.get('module_count')} "
+              f"summary={_rm_restore.get('past_action_summary')!r}")
+        _rm_clear = _rm_exec({"op": "clear"})
+        print(f"### repo_map clear: success={_rm_clear.get('success')} "
+              f"modules={len(_rm_clear.get('modules', []))}")
+        _rm_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### repo_map single tab: tabs="
+              f"{len([t for t in _rm_tabs if t.get('app_id') == 'repo_map'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _rm_open.get("tab_id", "")})
 
         # #064: no-op tab interface/params updates must skip the DB write.
         # Spy on UPDATE statements around the two hot paths so the *absence*
