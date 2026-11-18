@@ -47,6 +47,30 @@ class AgentRunner:
         self.alarm_svc = alarm_svc
         self.agent_app_mgr = agent_app_mgr
         self.time_svc = time_svc
+        # Issue #085: set by _handle_commands_in_order when a response command
+        # actually changed visible state, so run() can skip a redundant
+        # post-command context rebuild on a pure no-op response.
+        self._last_commands_mutated = False
+
+    def _build_agent_context(self, agent_id: str, agent, max_pa: int) -> str:
+        """Rebuild the tab-world context with one canonical flag set.
+
+        Both the pre-LLM snapshot (issue #082) and the post-command refresh
+        (issue #085) go through here so the two saved snapshots cannot drift
+        in shape. Alarm-notification decoration is deliberately NOT added
+        here — it belongs to the LLM prompt path only (#085 point 2).
+        """
+        return self.app_tab_mgr.get_agent_context(
+            agent_id,
+            max_past_actions=max_pa,
+            show_context_window=agent.show_context_window,
+            context_window=agent.context_window or 4096,
+            agent_can_change_max_past_actions=agent.agent_can_change_max_past_actions,
+            show_notes=getattr(agent, "show_notes", True),
+            show_diary=getattr(agent, "show_diary", True),
+            show_time=getattr(agent, "show_time", True),
+            notes_manager=self.notes_manager,
+        )
 
     def run(
         self,
@@ -117,17 +141,7 @@ class AgentRunner:
 
             max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
             self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager)
-            ctx = self.app_tab_mgr.get_agent_context(
-                agent_id,
-                max_past_actions=max_pa,
-                show_context_window=agent.show_context_window,
-                context_window=agent.context_window or 4096,
-                agent_can_change_max_past_actions=agent.agent_can_change_max_past_actions,
-                show_notes=getattr(agent, "show_notes", True),
-                show_diary=getattr(agent, "show_diary", True),
-                show_time=getattr(agent, "show_time", True),
-                notes_manager=self.notes_manager,
-            )
+            ctx = self._build_agent_context(agent_id, agent, max_pa)
             # Issue #082: persist the *delivered* turn context, not the pre-alarm
             # snapshot. The [Alarm Ringing!] banner is prepended below before the
             # prompt is built, so save it in the same single source of truth the
@@ -195,6 +209,23 @@ class AgentRunner:
                         time_svc=self.time_svc,
                     )
                 self.past_actions_svc.trim_actions(agent_id, max_pa)
+
+            # Issue #085: the snapshot saved before the LLM call is stale once
+            # response commands have opened tabs, executed apps, touched notes/
+            # diary/alarms/config and written past actions. Refresh it once at
+            # end of turn using the same canonical builder so the DB-stored
+            # context reflects the world the agent actually ended in. Keep the
+            # #082 alarm-decoration on the saved copy (it is what the agent saw)
+            # without touching the already-sent prompt, and skip the rebuild
+            # only when nothing in the turn could have mutated the context.
+            if (self.agent_mgr and
+                    (self._last_commands_mutated or self.past_actions_svc is not None)):
+                final_max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+                final_ctx = self._build_agent_context(agent_id, agent, final_max_pa)
+                if alarm_notification:
+                    final_ctx = (alarm_notification + "\n\n" + final_ctx
+                                 if final_ctx else alarm_notification)
+                self.agent_mgr.save_agent_context(agent_id, final_ctx)
 
             t_handle_end = time.perf_counter()
             status = "completed"
@@ -274,6 +305,10 @@ class AgentRunner:
         import json as _json
 
         wait_seconds: Optional[float] = None
+        # Issue #085: reset per-call so run() can tell whether this turn's
+        # commands actually changed visible state (used to skip a redundant
+        # post-command context rebuild/save on no-op responses).
+        self._last_commands_mutated = False
         # Issue #063: command outcomes that the simulator surfaces as explicit
         # result payloads must also be observable in the runner's returned
         # response/result, so a human stepping through sees the same data.
@@ -573,6 +608,7 @@ class AgentRunner:
                 consumed = True
 
             if consumed:
+                self._last_commands_mutated = True
                 head = response[:brace_pos].rstrip()
                 if injected:
                     replacement = head + ("\n" if head else "") + injected

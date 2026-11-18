@@ -5174,6 +5174,55 @@ def main() -> int:
               f"status={[r.get('status') for r in _i83_ok]} "
               f"error={[r.get('error') for r in _i83_ok]}")
 
+        # #085: the runner used to save agent context only *before* the LLM
+        # call, so a turn whose response mutated tabs left the DB-stored snapshot
+        # stale. Drive a fresh production AgentRunner turn whose reply creates a
+        # titled note (a post-command tab mutation), then READ agents.last_context
+        # before/after: the post-command refresh must put the new note tab in the
+        # saved snapshot even though it was absent from the pre-LLM prompt.
+        _i85_agent = services["agent_mgr"].create_agent(name="i085-post-cmd-ctx").agent_id
+
+        class _I85Endpoint:
+            def __init__(self):
+                self.last_content = None
+                self.tracker = self
+
+            def chat(self, messages, **kwargs):
+                self.last_content = messages[0].content
+                return ('{"command": "create_note", "title": "I085_MARKER_TAB", '
+                        '"content": "body"}'), None
+
+            def record_run(self, **kwargs):
+                pass
+
+        _i85_ep = _I85Endpoint()
+        _i85_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=_i85_ep,
+            agent_mgr=services["agent_mgr"],
+            past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"),
+            diary_svc=services.get("diary_svc"),
+            alarm_svc=services.get("alarm_svc"),
+            agent_app_mgr=services.get("agent_app_mgr"),
+            time_svc=services.get("time_svc"))
+
+        def _i85_saved():
+            row = services["svc"].query_one(
+                "SELECT last_context FROM agents WHERE agent_id = ?", (_i85_agent,))
+            return (row["last_context"] if row else "") or ""
+
+        _i85_before = _i85_saved()
+        _i85_runner.run(_i85_agent)
+        _i85_after = _i85_saved()
+        print(f"### #085 marker in pre-LLM prompt (expected False): "
+              f"{'I085_MARKER_TAB' in (_i85_ep.last_content or '')}")
+        print(f"### #085 marker in saved context BEFORE run: "
+              f"{'I085_MARKER_TAB' in _i85_before}")
+        print(f"### #085 marker in saved context AFTER run:  "
+              f"{'I085_MARKER_TAB' in _i85_after}")
+        print(f"### #085 saved-context marker lines: "
+              f"{[ln.strip() for ln in _i85_after.splitlines() if 'I085_MARKER_TAB' in ln][:4]!r}")
+
         # failure_cluster: deterministic offline failure-signature grouping for
         # the coding loop (open -> execute -> READ context). One missing module
         # fails several tests; this groups them into one bug with member tests,
