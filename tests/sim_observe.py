@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1241,6 +1241,104 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### dep_guard single tab: guard_tabs={len([t for t in _dg_tabs if t.get('app_id') == 'dep_guard'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _dg_open.get("tab_id", "")})
+
+        # 5g4c-2d. change_impact: read-only pre-edit blast-radius briefing ->
+        # AST definition + current signature + capped refs/importers/tests + a
+        # ready-to-paste call_site_audit sketch, then READ context.
+        _ci_root = work / "change_impact_fixtures"
+        (_ci_root / "apps").mkdir(parents=True, exist_ok=True)
+        (_ci_root / "tests").mkdir(parents=True, exist_ok=True)
+        (_ci_root / "apps" / "order.py").write_text(
+            "def process_order(a, b=1, *, verbose=False):\n"
+            "    return a + b\n\n"
+            "def lonely_helper(x):\n"
+            "    return x\n"
+        )
+        (_ci_root / "apps" / "use.py").write_text(
+            "from apps.order import process_order\n"
+            "def caller(x):\n"
+            "    return process_order(x, 2, verbose=True)\n"
+            "def caller2(y):\n"
+            "    return process_order(y)\n"
+        )
+        (_ci_root / "tests" / "test_order.py").write_text(
+            "from apps.order import process_order\n"
+            "def test_it():\n"
+            "    assert process_order(1) == 2\n"
+        )
+        (_ci_root / "apps" / "broken.py").write_text("def broken(:\n    pass\n")
+
+        _ci_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "change_impact", "tab_label": "Impact", "params": {}})
+            if r.get("command") == "open")
+        _ci_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("change_impact tab (not executed)", "\n".join(
+            line for line in _ci_ctx0.splitlines()
+            if "[change_impact]" in line or "Not executed yet" in line
+        ) or "(no change_impact lines found)", 6)
+
+        def _ci_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "change_impact", "tab_label": "Impact",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _ci_brief = _ci_exec({"target": "process_order", "paths": "apps,tests",
+                              "working_dir": str(_ci_root)})
+        print(f"### change_impact briefing: open={_ci_open['status']} "
+              f"success={_ci_brief.get('success')} files={_ci_brief.get('files_parsed')} "
+              f"definition={_ci_brief.get('definition')} ref_count={_ci_brief.get('ref_count')} "
+              f"importers={_ci_brief.get('importer_count')} tests={_ci_brief.get('test_count')} "
+              f"risk={_ci_brief.get('risk')} ({_ci_brief.get('risk_reason')})")
+        print(f"### change_impact hand-off: audit_params={_ci_brief.get('audit_params')} "
+              f"focus_hint={_ci_brief.get('focus_hint')} issues={_ci_brief.get('issues')}")
+        _ci_low = _ci_exec({"target": "lonely_helper", "paths": "apps",
+                            "working_dir": str(_ci_root)})
+        print(f"### change_impact no-callers: risk={_ci_low.get('risk')} "
+              f"refs={_ci_low.get('ref_count')} reason={_ci_low.get('risk_reason')}")
+        _ci_notests = _ci_exec({"target": "process_order", "paths": "apps,tests",
+                                "working_dir": str(_ci_root), "include_tests": False})
+        print(f"### change_impact include_tests=false: tests={_ci_notests.get('test_count')} "
+              f"refs={_ci_notests.get('ref_count')}")
+        _ci_module = _ci_exec({"kind": "module", "target": "apps.order", "paths": "apps,tests",
+                               "working_dir": str(_ci_root)})
+        print(f"### change_impact module: success={_ci_module.get('success')} "
+              f"definition={_ci_module.get('definition')} importers={_ci_module.get('importer_count')} "
+              f"risk={_ci_module.get('risk')}")
+        _ci_missing = _ci_exec({"target": "does_not_exist", "paths": "apps",
+                                "working_dir": str(_ci_root)})
+        print(f"### change_impact unknown target: success={_ci_missing.get('success')} "
+              f"definition={_ci_missing.get('definition')} audit={_ci_missing.get('audit_params')} "
+              f"focus={_ci_missing.get('focus_hint')} risk={_ci_missing.get('risk')}")
+        _ci_empty = _ci_exec({"target": "", "working_dir": str(_ci_root)})
+        print(f"### change_impact empty target: success={_ci_empty.get('success')} "
+              f"error={_ci_empty.get('error')!r}")
+        _ci_outside = _ci_exec({"target": "x", "paths": "/etc/passwd"})
+        print(f"### change_impact outside path: success={_ci_outside.get('success')} "
+              f"error={_ci_outside.get('error')!r}")
+        _ci_cap = _ci_exec({"target": "process_order", "paths": "apps/use.py",
+                            "working_dir": str(_ci_root),
+                            "max_files": 1, "max_refs": 1, "max_chars": 40})
+        print(f"### change_impact caps: success={_ci_cap.get('success')} "
+              f"files={_ci_cap.get('files_parsed')} refs={len(_ci_cap.get('refs', []))} "
+              f"truncated={_ci_cap.get('truncated')}")
+        _ci_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("change_impact tab in context", "\n".join(
+            line for line in _ci_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[change_impact]" in line or "Risk:" in line
+                 or "Definition:" in line or "call]" in line
+                 or "import:" in line or "test:" in line
+                 or "Audit:" in line or "Focus:" in line)
+        ) or "(no change_impact lines found)", 24)
+        _ci_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### change_impact single tab: impact_tabs={len([t for t in _ci_tabs if t.get('app_id') == 'change_impact'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _ci_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
