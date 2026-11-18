@@ -603,9 +603,14 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
-                content = item.get("content", "")
+                # A missing ``content`` means "no edit" in the runner (it guards
+                # on ``content is None``). Defaulting to "" here used to erase the
+                # note body and still apply a title-only change (#127).
+                content = item.get("content")
                 title = item.get("title")
-                if not note_id:
+                if content is None:
+                    pass  # no-op, including the title — matches AgentRunner
+                elif not note_id:
                     err = {"error": "note_id required for edit_note"}
                     results.append({"type": "error", "data": err})
                 else:
