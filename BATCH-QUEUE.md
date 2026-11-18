@@ -62,10 +62,10 @@
 - [ ] run_checkpoint
 - [x] relevance_score
 - [x] field_extract
-- [ ] param_bridge
+- [x] param_bridge
 - [x] test_scaffold
 - [x] api_diff
-- [ ] plan_dryrun
+- [x] plan_dryrun
 - [x] source_diversity
 - [x] test_coverage_map
 - [x] contract_ledger

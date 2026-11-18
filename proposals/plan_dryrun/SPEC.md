@@ -1,6 +1,6 @@
 # Proposal: `plan_dryrun` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit ed4f0f4; media-check #6799 per-app verdict PASS) and merged to main by gate (2026-11-18, merge 61717db); live in `apps/plan_dryrun/`, checked off in `BATCH-QUEUE.md` and listed in README. Gate's post-merge `tests/sim_observe.py` (exit 0, all manifests OK, 93 catalog apps) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The compose loop can define, validate, route, repeat and govern multi-app
