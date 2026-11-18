@@ -89,3 +89,4 @@
 - [x] generality_audit
 - [x] assertion_audit
 - [x] patch_sketch
+- [x] answer_outline

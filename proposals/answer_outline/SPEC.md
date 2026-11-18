@@ -1,6 +1,6 @@
 # Proposal: `answer_outline` (net)
 
-Status: accepted by gate (2026-11-18) — ranked first in `queues/net.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit f056448, net-check #6612 PASS) and merged to main by gate (2026-11-18); live in `apps/answer_outline/`, checked off in `BATCH-QUEUE.md` and listed in README (77 apps). See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop has an app for every mining and verification step and two for
