@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "goal_decompose", "agent_mail"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "goal_decompose", "agent_mail", "agent_chat", "task_board"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3514,6 +3514,126 @@ def main() -> int:
                                      "action": {"op": "delete", "id": am_send.get("id", "")}})
         dispatch(services, agent_id, {"command": "execute", "app_id": "agent_mail",
                                       "action": {"op": "clear"}})
+
+        # 5i4. agent_chat: ephemeral addressed pings (app-owned table, two agents).
+        ac_peer = services["agent_mgr"].create_agent(name="chat-peer").agent_id
+        install_app(services, ac_peer, "agent_chat")
+        ac_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "agent_chat", "tab_label": "Chat"})
+            if r.get("command") == "open")
+        ac_send = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "agent_chat", "tab_label": "Chat",
+             "action": {"op": "send", "to": ac_peer, "body": "endpoint changed to /v2"}})
+            if r.get("command") == "execute")
+        ac_poll = next(r["data"] for r in dispatch(
+            services, ac_peer, {"command": "execute", "app_id": "agent_chat",
+                                "action": {"op": "poll"}})
+            if r.get("command") == "execute")
+        ac_cursor = ac_poll.get("last_id", "")
+        ac_poll2 = next(r["data"] for r in dispatch(
+            services, ac_peer, {"command": "execute", "app_id": "agent_chat",
+                                "action": {"op": "poll", "last_id": ac_cursor}})
+            if r.get("command") == "execute")
+        ac_reply = next(r["data"] for r in dispatch(
+            services, ac_peer, {"command": "execute", "app_id": "agent_chat",
+                                "action": {"op": "send", "to": agent_id, "body": "on it"}})
+            if r.get("command") == "execute")
+        ac_a_poll = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "execute", "app_id": "agent_chat",
+                                 "action": {"op": "poll"}})
+            if r.get("command") == "execute")
+        print(f"### agent_chat: open={ac_open['status']} sent={ac_send.get('success')} "
+              f"id={ac_send.get('id')} peer_new={ac_poll.get('new_count')} "
+              f"peer_msgs={[m['from'] + ': ' + m['body'] for m in ac_poll.get('messages', [])]} "
+              f"second_new={ac_poll2.get('new_count')} "
+              f"wait_hint={bool(ac_poll2.get('wait_hint'))} wait_s={ac_poll2.get('_wait_seconds')} "
+              f"reply={ac_reply.get('success')} a_new={ac_a_poll.get('new_count')}")
+        ac_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("agent_chat tab in context (sender)", "\n".join(
+            line for line in ac_ctx.splitlines()
+            if "agent_chat" in line.lower() or "new:" in line.lower()
+            or "endpoint changed" in line.lower() or "on it" in line.lower()
+            or "next: poll" in line.lower()
+        ) or "(no agent_chat lines found)", 20)
+        ac_bad = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "execute", "app_id": "agent_chat",
+                                 "action": {"op": "send", "to": "bad id!", "body": "x"}})
+            if r.get("command") == "execute")
+        print(f"### agent_chat bad recipient: success={ac_bad.get('success')} "
+              f"error={ac_bad.get('error')!r}")
+        # cleanup: each agent clears only its own received messages
+        dispatch(services, ac_peer, {"command": "execute", "app_id": "agent_chat",
+                                     "action": {"op": "clear"}})
+        dispatch(services, agent_id, {"command": "execute", "app_id": "agent_chat",
+                                      "action": {"op": "clear"}})
+
+        # 5i5. task_board: per-agent checklist held entirely in tab state.
+        tb_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "task_board", "tab_label": "Plan",
+             "params": {"title": "Research", "tasks": []}})
+            if r.get("command") == "open")
+        tb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("task_board tab (opened, not executed)", "\n".join(
+            line for line in tb_ctx0.splitlines()
+            if "task_board" in line.lower() or "progress:" in line.lower()
+            or "next:" in line.lower() or "board:" in line.lower()
+        ) or "(no task_board lines found)", 10)
+        tb_add = []
+        for step in ("web_search topic", "read three results", "write summary"):
+            tb_add.append(next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
+                 "action": {"op": "add", "task": step}})
+                if r.get("command") == "execute"))
+        tb_done = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
+             "action": {"op": "done", "index": 1}})
+            if r.get("command") == "execute")
+        tb_rm = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
+             "action": {"op": "remove", "index": 2}})
+            if r.get("command") == "execute")
+        tb_bad = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
+             "action": {"op": "done", "index": 99}})
+            if r.get("command") == "execute")
+        tb_show = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
+             "action": {"op": "show"}})
+            if r.get("command") == "execute")
+        print(f"### task_board: open={tb_open['status']} adds={[a.get('total') for a in tb_add]} "
+              f"done={tb_done.get('done_count')}/{tb_done.get('total')} "
+              f"next={tb_done.get('next_text')!r} remove_total={tb_rm.get('total')} "
+              f"bad={tb_bad.get('success')} err={tb_bad.get('error')!r} "
+              f"after_bad_total={tb_show.get('total')}")
+        tb_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("task_board tab in context", "\n".join(
+            line for line in tb_ctx.splitlines()
+            if "[task_board]" in line or "Progress:" in line or "Board:" in line
+            or "[x]" in line or "[ ]" in line or "Next:" in line
+        ) or "(no task_board lines found)", 20)
+        tb_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        tb_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                       if r.get("command") == "tabs")
+        tb_board_tabs = [t for t in tb_tabs if t.get("app_id") == "task_board"]
+        print(f"### task_board: clear_total={tb_clear.get('total')} "
+              f"board_tabs={len(tb_board_tabs)} labels={[t.get('tab_label') for t in tb_board_tabs]}")
+        dispatch(services, agent_id,
+                 {"command": "close_tab", "tab_id": tb_board_tabs[0]["tab_id"]})
 
         # 5j. stage_digest: collect open tabs into one compact, tab-readable digest
         def _sd_stage(aid, label, res):
