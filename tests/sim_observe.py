@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1040,6 +1040,113 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### api_diff single tab: surface_tabs={len([t for t in _ad_tabs if t.get('app_id') == 'api_diff'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _ad_open.get("tab_id", "")})
+
+        # 5g4c-2b. test_coverage_map: read-only AST coverage mapper -> join public
+        # symbols to test references, READ context, then exercise the hand-off.
+        _cm_root = work / "cov_map"
+        _cm_src = _cm_root / "src"
+        _cm_tests = _cm_root / "tests"
+        _cm_import_tests = _cm_root / "import_tests"
+        _cm_empty = _cm_root / "empty"
+        _cm_syntax = _cm_root / "syntax"
+        for _d in (_cm_src, _cm_tests, _cm_import_tests, _cm_empty, _cm_syntax):
+            _d.mkdir(parents=True, exist_ok=True)
+        _cm_mod = _cm_src / "mod.py"
+        _cm_mod.write_text(
+            "def alpha(a, b=1):\n    return a + b\n"
+            "\n"
+            "def beta(x):\n    return x * 2\n"
+            "\n"
+            "def gamma():\n    return 3\n"
+            "\n"
+            "def delta(q, *, r=1):\n    return q\n"
+            "\n"
+            "def _helper():\n    return 0\n"
+            "\n"
+            "class Widget:\n    def render(self, x):\n        return x\n"
+        )
+        (_cm_tests / "test_mod.py").write_text(
+            "from mod import alpha, beta\n"
+            "\n"
+            "def test_alpha():\n    assert alpha(1, 2) == 3\n"
+            "\n"
+            "def test_beta():\n    assert beta(2) == 4\n"
+            "\n"
+            "def test_orphan():\n    assert 1 == 1\n"
+        )
+        (_cm_import_tests / "test_import_only.py").write_text(
+            "from mod import gamma\n"
+            "\n"
+            "def test_gamma_import_only():\n    pass\n"
+        )
+        (_cm_syntax / "good.py").write_text("def fine():\n    return 1\n")
+        (_cm_syntax / "broken.py").write_text("def broken(:\n    pass\n")
+
+        _cm_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "test_coverage_map", "tab_label": "Coverage", "params": {}})
+            if r.get("command") == "open")
+        _cm_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("test_coverage_map tab (not executed)", "\n".join(
+            line for line in _cm_ctx0.splitlines()
+            if "[test_coverage_map]" in line or "Not executed yet" in line
+        ) or "(no test_coverage_map lines found)", 6)
+
+        def _cm_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "test_coverage_map", "tab_label": "Coverage",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _cm_base = {"source_paths": str(_cm_src), "test_paths": str(_cm_tests)}
+        _cm_map = _cm_exec(dict(_cm_base))
+        print(f"### test_coverage_map map: open={_cm_open['status']} success={_cm_map.get('success')} "
+              f"src={_cm_map.get('source_files')} tests={_cm_map.get('test_files')} "
+              f"symbols={_cm_map.get('symbol_count')} covered={_cm_map.get('covered_count')} "
+              f"untested={_cm_map.get('untested_count')} pct={_cm_map.get('coverage_pct')}")
+        print(f"### test_coverage_map untested={[r['qualname'] for r in _cm_map.get('untested', [])]} "
+              f"covered={[(r['qualname'], r['referenced_by']) for r in _cm_map.get('covered', [])]} "
+              f"orphans={[(r['file'], r['test']) for r in _cm_map.get('orphan_tests', [])]}")
+        print(f"### test_coverage_map scaffold_params={_cm_map.get('scaffold_params')}")
+
+        # import-only reference: covered when min_import_refs=1, untested when 0
+        _cm_imp1 = _cm_exec({"source_paths": str(_cm_src), "test_paths": str(_cm_import_tests),
+                             "min_import_refs": 1})
+        _cm_imp0 = _cm_exec({"source_paths": str(_cm_src), "test_paths": str(_cm_import_tests),
+                             "min_import_refs": 0})
+        print(f"### test_coverage_map import-only: refs1 covered={_cm_imp1.get('covered_count')} "
+              f"gamma_in_untested1={'gamma' in [r['symbol'] for r in _cm_imp1.get('untested', [])]} | "
+              f"refs0 covered={_cm_imp0.get('covered_count')} "
+              f"gamma_in_untested0={'gamma' in [r['symbol'] for r in _cm_imp0.get('untested', [])]}")
+
+        _cm_priv = _cm_exec(dict(_cm_base, include_private=True))
+        print(f"### test_coverage_map include_private: symbols={_cm_priv.get('symbol_count')} "
+              f"helper_present={any(r['symbol'] == '_helper' for r in _cm_priv.get('untested', []) + _cm_priv.get('covered', []))}")
+        _cm_syntax_res = _cm_exec({"source_paths": str(_cm_syntax), "test_paths": str(_cm_empty)})
+        print(f"### test_coverage_map syntax+no-tests: success={_cm_syntax_res.get('success')} "
+              f"pct={_cm_syntax_res.get('coverage_pct')} issues={_cm_syntax_res.get('issues')}")
+        _cm_outside = _cm_exec({"source_paths": "/etc/passwd", "test_paths": str(_cm_tests)})
+        print(f"### test_coverage_map outside path: success={_cm_outside.get('success')} "
+              f"error={_cm_outside.get('error')!r}")
+        _cm_cap = _cm_exec(dict(_cm_base, max_symbols=2, max_rows=1))
+        print(f"### test_coverage_map caps: success={_cm_cap.get('success')} "
+              f"symbols={_cm_cap.get('symbol_count')} untested_rows={len(_cm_cap.get('untested', []))} "
+              f"truncated={_cm_cap.get('truncated')}")
+
+        _cm_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("test_coverage_map tab in context", "\n".join(
+            line for line in _cm_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[test_coverage_map]" in line or "Symbols:" in line or "untested:" in line
+                 or "covered:" in line or "orphan:" in line or "Scaffold:" in line)
+        ) or "(no test_coverage_map lines found)", 16)
+        _cm_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### test_coverage_map single tab: coverage_tabs={len([t for t in _cm_tabs if t.get('app_id') == 'test_coverage_map'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _cm_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
