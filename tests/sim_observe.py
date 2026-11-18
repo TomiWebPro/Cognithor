@@ -2598,6 +2598,61 @@ def main() -> int:
             or "[Time]" in line or "[Past Actions]" in line
         ) or "(no persistent tab lines found)", 14)
 
+        # 11. issue #042: production runner must record the SAME structured
+        # assistant past actions as the simulator for config / set_alarm /
+        # acknowledge_alarm / wait / wait_until. Drive both paths against clean
+        # agents and READ both __past_actions__ tails side by side (observe,
+        # don't assert). The runner object + agent_obj above are reused.
+        import json as _i42_json
+        _i42_pa = services.get("past_actions_svc")
+        _i42_cmds = [
+            {"command": "config", "max_past_actions": 20},
+            {"command": "config", "max_past_actions": 1},          # error case
+            {"command": "set_alarm", "time": "2099-01-01T00:00:00+00:00", "message": "i42"},
+            {"command": "acknowledge_alarm", "alarm_id": "no-such-alarm"},  # error case
+            {"command": "wait", "duration": 0.25},
+            {"command": "wait_until", "time": "2099-01-01T00:00:00+00:00"},
+        ]
+
+        def _i42_new_agent(label):
+            aid = services["agent_mgr"].create_agent(name=label).agent_id
+            services["agent_mgr"].update_agent(aid, agent_can_change_max_past_actions=True)
+            return aid
+
+        def _i42_history(aid):
+            # The simulator echoes each command as a "user" row before its
+            # "assistant" result row; the runner command handler only emits the
+            # structured assistant rows. Compare those (issue #042's contract).
+            rows = _i42_pa.get_recent_actions(aid, len(_i42_cmds) * 2 + 2)
+            return [rec.content for rec in rows if rec.role == "assistant"]
+
+        def _i42_shapes(aid):
+            shapes = []
+            for content in _i42_history(aid):
+                try:
+                    shapes.append(tuple(sorted(_i42_json.loads(content).keys())))
+                except Exception:
+                    shapes.append(("non-json",))
+            return shapes
+
+        _i42_sim_agent = _i42_new_agent("issue042-sim")
+        for _c in _i42_cmds:
+            dispatch(services, _i42_sim_agent, _c)
+
+        _i42_run_agent = _i42_new_agent("issue042-runner")
+        _i42_run_obj = services["agent_mgr"].get_agent(_i42_run_agent)
+        for _c in _i42_cmds:
+            runner._handle_commands_in_order(_i42_json.dumps(_c), _i42_run_obj, _i42_run_agent)
+
+        show("#042 simulator __past_actions__ tail", "\n".join(_i42_history(_i42_sim_agent)), 12)
+        show("#042 runner __past_actions__ tail", "\n".join(_i42_history(_i42_run_agent)), 12)
+        _sim_shapes = _i42_shapes(_i42_sim_agent)
+        _run_shapes = _i42_shapes(_i42_run_agent)
+        print(f"### #042 parity: sim_rows={len(_sim_shapes)} runner_rows={len(_run_shapes)} "
+              f"payload_keys_match={_sim_shapes == _run_shapes}")
+        for _idx, (_ss, _rs) in enumerate(zip(_sim_shapes, _run_shapes), 1):
+            print(f"### #042 row {_idx}: sim={_ss} runner={_rs} match={_ss == _rs}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
