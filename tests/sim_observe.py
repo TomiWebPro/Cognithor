@@ -5119,6 +5119,61 @@ def main() -> int:
               f"{'[Alarm Ringing!]' in _i82_saved}")
         print(f"### #082 saved-context head: {_i82_saved.splitlines()[:3]!r}")
 
+        # #083: a turn whose LLM call raises used to leave no agent_runs row at
+        # all. Drive the production AgentRunner with a capture endpoint whose
+        # chat() fails, READ the telemetry it recorded, then confirm a normal
+        # turn still records status="completed" (success path unchanged).
+        class _I83Endpoint:
+            def __init__(self, fail=False):
+                self.fail = fail
+                self.last_content = None
+                self.runs = []
+                self.tracker = self
+
+            def chat(self, messages, **kwargs):
+                if self.fail:
+                    raise RuntimeError("forced chat failure for #083")
+                self.last_content = messages[0].content
+                return "", None
+
+            def record_run(self, **kwargs):
+                self.runs.append(kwargs)
+
+        _i83_agent = services["agent_mgr"].create_agent(name="i083-run-stats").agent_id
+
+        def _i83_runner_for(endpoint):
+            return AgentRunner(
+                app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=endpoint,
+                agent_mgr=services["agent_mgr"],
+                past_actions_svc=services.get("past_actions_svc"),
+                notes_manager=services.get("notes_manager"),
+                diary_svc=services.get("diary_svc"),
+                alarm_svc=services.get("alarm_svc"),
+                agent_app_mgr=services.get("agent_app_mgr"),
+                time_svc=services.get("time_svc"))
+
+        _i83_fail_ep = _I83Endpoint(fail=True)
+        _i83_raised = None
+        try:
+            _i83_runner_for(_i83_fail_ep).run(_i83_agent)
+        except Exception as exc:
+            _i83_raised = f"{type(exc).__name__}: {exc}"
+
+        _i83_ok_ep = _I83Endpoint()
+        _i83_runner_for(_i83_ok_ep).run(_i83_agent)
+
+        _i83_failed = _i83_fail_ep.runs
+        _i83_ok = _i83_ok_ep.runs
+        print(f"### #083 forced chat failure re-raised: {_i83_raised!r}")
+        print(f"### #083 failed-turn run rows: {len(_i83_failed)} "
+              f"status={[r.get('status') for r in _i83_failed]} "
+              f"error={[r.get('error') for r in _i83_failed]} "
+              f"llm_ms={[round(r.get('llm_duration_ms') or 0, 2) for r in _i83_failed]} "
+              f"agent={[r.get('agent_name') for r in _i83_failed]}")
+        print(f"### #083 normal-turn run rows: {len(_i83_ok)} "
+              f"status={[r.get('status') for r in _i83_ok]} "
+              f"error={[r.get('error') for r in _i83_ok]}")
+
         # failure_cluster: deterministic offline failure-signature grouping for
         # the coding loop (open -> execute -> READ context). One missing module
         # fails several tests; this groups them into one bug with member tests,
