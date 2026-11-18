@@ -1,6 +1,6 @@
 # [P1] Persistent system tabs emit verbose static help every turn (per-turn context bloat)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -28,4 +28,16 @@ Reduce per-turn verbosity while preserving operability (inventive, one-session, 
 4. Observe before/after in `python main.py -s` that system tabs remain usable but contribute fewer repeated tokens each turn.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Done on `build/fix`. Compacted the two persistent system-tab `generate_interface()` outputs; no protocol/command changes.
+
+- `core/time/time_handler.py`: replaced the multi-paragraph static prose ("You will be recalled…", wait/alarm guidance, ratio explanation) and the 4–5 line `Commands:` blocks with a single compact `Commands:` hint line for both the `ratio == 1.0` and `ratio != 1.0` branches. Live state kept prominent (`Now:`; `Agent time:`/`Human UTC:` + speed; `Pending Alarms:` block unchanged).
+- `core/diary/diary_handler.py`: removed the long "what diary is" paragraph and the two static `To write today`/`To list past` lines; kept `Today:`/entry content and added one compact `Commands:` hint line.
+- All command JSON forms were kept compatible with the shared `core.agent.command_input` normalizer used by both simulator and runner (no `help` pointer — that command is sim-only and would be drift). No new `help`-first-render state was needed.
+- Scope note: this text is core-owned system-tab content (there is no `apps/<id>/` for time/diary), so no app-shaped alternative exists; no dept-owned app dir or `apps/_lib/` was touched.
+
+Verification (observe, don't assert):
+- `python3 tests/sim_observe.py` — exit 0; full output read; #041 compaction and #042 sim/runner past-action parity all still match.
+- Focused tab observation: `[Diary]` 12 lines/468 chars → 7 lines/227 chars; `[Time]` 15 lines/620 chars → 6 lines/339 chars; assembled context 2152 → 1615 chars (~25% smaller).
+- Operability observation: compact hints still drive `write_diary`, `list_diary`, `set_alarm`, `wait` successfully via the simulator; diary entry and pending-alarm state remain visible in the rebuilt context.
+
+Commit: `fix: #043 compact static help in time/diary system tabs`

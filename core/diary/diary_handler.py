@@ -24,15 +24,15 @@ class DiaryHandler(AppHandler):
         entry = self._diary_svc.get_entry(agent_id, today)
 
         label = f" ({tab_label})" if tab_label else ""
+        # Issue #043: the long "what diary is" paragraph was static and was
+        # repaid on every context rebuild. Keep the live state prominent and
+        # replace the two help lines with one compact command hint whose JSON
+        # forms match the shared simulator/runner parser.
         lines = [
             f"[Diary]{label}",
             "  Status: Open",
-            "",
-            "  Use diary to write about big accomplishments you have achieved throughout your day. Diary is append only — you can only append to today's entry. Diary uses Agent simulated clocktime which might not be the human time scale.",
-            "",
+            f"  Today: {today}",
         ]
-
-        lines.append(f"  Today: {today}")
         if entry and entry.content:
             lines.append("  Entry:")
             for line in entry.content.split("\n"):
@@ -40,9 +40,10 @@ class DiaryHandler(AppHandler):
         else:
             lines.append("  (no entry yet today)")
 
-        lines.append("")
-        lines.append('  To write today: {"command": "write_diary", "content": "..."}')
-        lines.append('  To list past:   {"command": "list_diary"} or {"command": "list_diary", "date": "YYYY-MM-DD"}')
+        lines.append(
+            '  Commands: write_diary {"command":"write_diary","content":"..."} | '
+            'list_diary {"command":"list_diary","date":"YYYY-MM-DD"} (date optional)'
+        )
         return "\n".join(lines)
 
     def execute(self, params: dict) -> dict:

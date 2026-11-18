@@ -29,21 +29,20 @@ class TimeHandler(AppHandler):
         label = f" ({tab_label})" if tab_label else ""
         ratio = cfg.ratio
 
+        # Issue #043: keep only the live state (time/ratio/alarms) plus a
+        # compact, single-line command hint. The former multi-line prose and
+        # full help blocks were static and paid on every context rebuild.
+        # Command forms stay byte-for-byte compatible with the shared
+        # simulator/runner parser (core.agent.command_input).
         if ratio == 1.0:
             lines = [
                 f"[Time]{label}",
                 "  Status: Open",
-                "",
-                f"  The current time is {time_str}",
-                "  You will be recalled once all submitted commands are executed and this tab is updated.",
-                "  Use wait/wait_until to pause for a duration or until a specific moment.",
-                "  If an alarm rings while you are idling, you will be woken up automatically.",
-                "",
-                "  Commands:",
-                '    Set alarm:   {"command": "set_alarm", "time": "<ISO datetime>", "message": "..."}',
-                '    Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}',
-                '    Wait:        {"command": "wait", "duration": <seconds>}',
-                '    Wait until:  {"command": "wait_until", "time": "<ISO datetime>"}',
+                f"  Now: {time_str}",
+                '  Commands: set_alarm {"command":"set_alarm","time":"<ISO datetime>","message":"..."} | '
+                'acknowledge_alarm {"command":"acknowledge_alarm","alarm_id":"..."} | '
+                'wait {"command":"wait","duration":<seconds>} | '
+                'wait_until {"command":"wait_until","time":"<ISO datetime>"}',
             ]
         else:
             if ratio > 1.0:
@@ -54,23 +53,12 @@ class TimeHandler(AppHandler):
             lines = [
                 f"[Time]{label}",
                 "  Status: Open",
-                "",
-                f"  Agent simulated time is {speed} than human time",
-                "  Agent Simulated Time operates on its own clock — use it for planning and thinking.",
-                "  Use real (UTC) time for time-sensitive external tasks.",
-                "  You will be recalled once all submitted commands are executed and this tab is updated.",
-                "  Use wait/wait_until to pause for a duration or until a specific moment.",
-                "  If an alarm rings while you are idling, you will be woken up automatically.",
-                "",
-                f"  Agent Simulated Time:  {time_str}",
-                f"  Human (UTC) Time:      {real_time.strftime('%Y-%m-%d %H:%M:%S UTC')}",
-                "",
-                "  Commands:",
-                '    Set alarm:   {"command": "set_alarm", "time": "<ISO datetime>", "message": "..."}',
-                '    With type:   {"command": "set_alarm", "time": "...", "time_type": "agent|real", "message": "..."}',
-                '    Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}',
-                '    Wait:        {"command": "wait", "duration": <seconds>, "time_type": "agent|real"}',
-                '    Wait until:  {"command": "wait_until", "time": "<ISO datetime>", "time_type": "agent|real"}',
+                f"  Agent time: {time_str} ({speed} than human)",
+                f"  Human UTC:  {real_time.strftime('%Y-%m-%d %H:%M:%S UTC')}",
+                '  Commands: set_alarm {"command":"set_alarm","time":"<ISO datetime>","message":"...","time_type":"agent|real"} | '
+                'acknowledge_alarm {"command":"acknowledge_alarm","alarm_id":"..."} | '
+                'wait {"command":"wait","duration":<seconds>,"time_type":"agent|real"} | '
+                'wait_until {"command":"wait_until","time":"<ISO datetime>","time_type":"agent|real"}',
             ]
 
         if self._alarm_svc and agent_id:
