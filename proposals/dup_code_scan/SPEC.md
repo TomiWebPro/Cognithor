@@ -1,6 +1,6 @@
 # Proposal: `dup_code_scan` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit d0e1c3b) and merged to main by gate (2026-11-18, merge 431b8a6); live in `apps/dup_code_scan/`, checked off in `BATCH-QUEUE.md` and listed in README. Gate's post-merge `tests/sim_observe.py` (exit 0, all 43 checked manifests OK, 97-app catalog incl. dup_code_scan; clone pair, similarity/caps and read_from_file + change_impact hand-offs observed) is the final proof.
 See `proposals/README.md`.
 
 ## Purpose (the weakness)

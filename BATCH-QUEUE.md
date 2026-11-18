@@ -99,3 +99,5 @@
 - [x] recipe_match
 - [x] parallel_planner
 - [x] step_orderer
+- [x] dup_code_scan
+- [x] sast_scan
