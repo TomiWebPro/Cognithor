@@ -78,4 +78,4 @@
 - [ ] step_check
 - [ ] capability_match
 - [x] claim_cluster
-- [ ] edit_plan
+- [x] edit_plan

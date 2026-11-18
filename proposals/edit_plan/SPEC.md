@@ -1,6 +1,6 @@
 # Proposal: `edit_plan` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit 79bf2d4) and merged to main by gate (2026-11-18); live in `apps/edit_plan/`, queued in `queues/dev.md` and `BATCH-QUEUE.md`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has good *point* tools — locate, gate, edit, test — but no
