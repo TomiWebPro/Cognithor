@@ -3164,6 +3164,22 @@ def main() -> int:
         for _idx, (_ss, _rs) in enumerate(zip(_sim_shapes, _run_shapes), 1):
             print(f"### #042 row {_idx}: sim={_ss} runner={_rs} match={_ss == _rs}")
 
+        # 11b. issue #044: wait / wait_until responses must carry a refreshed
+        # context snapshot like every other state-changing simulator command.
+        # READ the result-stream shapes (observe, don't assert).
+        _i44_agent = _i42_new_agent("issue044-observe")
+        for _c in (
+            {"command": "wait", "duration": 0.01},
+            {"command": "wait", "duration": 0},                       # error path
+            {"command": "wait_until", "time": "2099-01-01T00:00:00+00:00"},
+            {"command": "wait_until", "time": "not-a-time"},          # error path
+        ):
+            _rs = dispatch(services, _i44_agent, _c)
+            _arg = _c.get("duration", _c.get("time"))
+            print(f"### #044 {_c['command']}({_arg}) -> "
+                  f"types={[r.get('type') for r in _rs]} "
+                  f"has_context={any(r.get('type') == 'context' for r in _rs)}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
