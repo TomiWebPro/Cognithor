@@ -1,6 +1,6 @@
 # Proposal: `replan` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media and merged to main by gate (2026-11-18); live in `apps/replan/`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
