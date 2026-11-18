@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1654,6 +1654,92 @@ def main() -> int:
         print(f"### error_path_audit single tab: audit_tabs="
               f"{len([t for t in _epa_tabs if t.get('app_id') == 'error_path_audit'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _epa_open.get("tab_id", "")})
+
+        # 5g4c-6. test_selector: read-only change-to-test mapper -> map changed
+        # paths to candidate tests, READ context, hand-off command, guard rails.
+        _tsel = work / "test_selector_fixtures"
+        _tsel.mkdir(parents=True, exist_ok=True)
+        (_tsel / "tests").mkdir(parents=True, exist_ok=True)
+        (_tsel / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+        (_tsel / "test_calc.py").write_text(
+            "from calc import add\n\n"
+            "def test_add():\n    assert add(1, 2) == 3\n"
+        )
+        (_tsel / "tests" / "test_indirect.py").write_text(
+            "from calc.helpers import something\n\n"
+            "def test_indirect():\n    assert something()\n"
+        )
+
+        _tsel_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "test_selector", "tab_label": "Selector", "params": {}})
+            if r.get("command") == "open")
+        _tsel_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                          if r.get("type") == "context")
+        show("test_selector tab (not executed)", "\n".join(
+            line for line in _tsel_ctx0.splitlines()
+            if "[test_selector]" in line or 'Not executed yet. Execute with {"paths"' in line
+        ) or "(no test_selector lines found)", 6)
+
+        def _tsel_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "test_selector", "tab_label": "Selector",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _tsel_base = {"working_dir": str(_tsel)}
+        _tsel_map = _tsel_exec(dict(_tsel_base, paths=["calc.py"]))
+        print(f"### test_selector map: open={_tsel_open['status']} "
+              f"success={_tsel_map.get('success')} sources={_tsel_map.get('source_count')} "
+              f"tests={_tsel_map.get('test_count')} unmapped={_tsel_map.get('unmapped_sources')}")
+        print(f"### test_selector rows: "
+              f"{[(r['path'], r['reasons'], r['sources']) for r in _tsel_map.get('tests', [])]}")
+        print(f"### test_selector command={_tsel_map.get('command_hint')!r}")
+
+        _tsel_missing = _tsel_exec(dict(_tsel_base, paths=["missing_module.py"]))
+        print(f"### test_selector missing source: success={_tsel_missing.get('success')} "
+              f"tests={_tsel_missing.get('test_count')} "
+              f"unmapped={_tsel_missing.get('unmapped_sources')}")
+
+        _tsel_outside = _tsel_exec(dict(_tsel_base, paths=["/etc/passwd"]))
+        print(f"### test_selector outside path: success={_tsel_outside.get('success')} "
+              f"error={_tsel_outside.get('error')!r}")
+
+        _tsel_no_hints = _tsel_exec(dict(_tsel_base, paths=["calc.py"], import_hints=False))
+        print(f"### test_selector import_hints=false: paths={_tsel_no_hints.get('test_paths')}")
+
+        _tsel_cap = _tsel_exec(dict(_tsel_base, paths=["calc.py"], max_files=1))
+        print(f"### test_selector max_files=1: success={_tsel_cap.get('success')} "
+              f"truncated={_tsel_cap.get('truncated')}")
+
+        _tsel_empty = _tsel_exec(dict(_tsel_base, paths=[]))
+        print(f"### test_selector empty paths: success={_tsel_empty.get('success')} "
+              f"error={_tsel_empty.get('error')!r}")
+
+        _tsel_scan = _tsel_exec(dict(_tsel_base, op="scan"))
+        print(f"### test_selector scan: success={_tsel_scan.get('success')} "
+              f"tests={_tsel_scan.get('test_count')} paths={_tsel_scan.get('test_paths')}")
+
+        _tsel_clear = _tsel_exec(dict(_tsel_base, op="clear"))
+        print(f"### test_selector clear: success={_tsel_clear.get('success')} "
+              f"op={_tsel_clear.get('op')} tests={_tsel_clear.get('test_count')}")
+
+        _tsel_final = _tsel_exec(dict(_tsel_base, paths=["calc.py"]))
+
+        _tsel_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("test_selector tab in context", "\n".join(
+            line for line in _tsel_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[test_selector]" in line or ".py <- " in line
+                 or "Run: python -m pytest" in line or "unmapped:" in line)
+        ) or "(no test_selector lines found)", 16)
+        _tsel_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                          if r.get("command") == "tabs")
+        print(f"### test_selector single tab: selector_tabs="
+              f"{len([t for t in _tsel_tabs if t.get('app_id') == 'test_selector'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _tsel_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
