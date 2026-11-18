@@ -401,7 +401,12 @@ def _dispatch(
             continue
 
         item = _normalize(item)
-        command = item.get("command", "").lower().lstrip("/")
+        # Coerce a non-string ``command`` before .lower() so malformed values
+        # like {"command": 5} are tolerated here just as in production — the
+        # AgentRunner applies the same defensive str() (issue #126). Without
+        # this, .lower() on an int raises AttributeError and kills the whole
+        # rehearsal session. Keep lstrip("/") simulator-side only (see #110).
+        command = str(item.get("command", "")).lower().lstrip("/")
         command = normalize_command(command)
 
         if past_actions_svc and not embedded_mode:
