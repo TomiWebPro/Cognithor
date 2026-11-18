@@ -1,6 +1,6 @@
 # [P1] `__list_apps__` renders verbose static app catalog every turn (per-turn context bloat)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -38,4 +38,40 @@ App-shaped, one-session fix in `core/app/list_apps.py` (no core redesign):
 4. Observe before/after in `python main.py -s` that the Available Apps tab remains usable/human-observable but contributes far fewer repeated tokens per turn.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/fix`. Synced first with `git merge main` — fast-forward
+(f542d5c..d60921a), no conflicts.
+
+Selection: the three open P0s are all app-local in dept-owned dirs (#088
+`fetch_url`/net, #095 `sqlite_query`/fs, #099 `python_sandbox`/dev) — off-limits
+to the fix loop per COORDINATION.md hard rule 4 / dept ownership (same reading
+as the preceding #042 fix). Older open P1s #015 (gate-owned `apps/_lib/`),
+#023/#030/#031 (fs apps) are likewise out of scope. #045 is the oldest open P1
+whose suggested fix lands in core-owned code, so it is worked here.
+
+Change (`core/app/list_apps.py`, the only file touched for the fix):
+- Collapsed the `__list_apps__` interface from a multi-line header/help block
+  plus ~5 lines per installed app (id / name / full description / open hint /
+  blank) to a single concise header line plus one line per app:
+  `{open_app:"<id>"} - <name>: <short desc>`.
+- Descriptions are whitespace-collapsed and capped at 80 chars with an ellipsis;
+  blank lines and the repeated per-app command template were removed.
+- The `{open_app:"<id>"}` command form is preserved inline (parseable by the
+  shared brace parser and observable to a human in the simulator); the batch
+  hint is kept once in the header. `execute()` is unchanged.
+
+Scope note: this is core-owned system-tab content (there is no `apps/<id>/` for
+`__list_apps__`), so no app-shaped alternative exists. No dept-owned app dir or
+`apps/_lib/` was touched. Skipped the issue's optional "inventive" catalog
+string cache: the app manager already has a per-turn render cache (#018), and
+the bloat being fixed is the rendered text itself, which caching would not cut.
+
+Verified (observe, don't assert) — `python3 tests/sim_observe.py`, exit 0, full
+output read, ends `OBSERVE SESSION COMPLETE`, no tracebacks. Read the
+`session start — context window` block before and after: the Available Apps
+section went from `... (205 more lines)` to `... (43 more lines)`, i.e. ~245
+lines down to ~83, with one `{open_app:"..."}` line per app still visible and
+the catalog listing all 80 installed apps unchanged. All other app simulations
+(list_directory, fetch_url, git, etc.) still reported success.
+
+Commit: `fix: #045 compact __list_apps__ catalog to one line per app`

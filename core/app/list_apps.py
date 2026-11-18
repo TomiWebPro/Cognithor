@@ -6,6 +6,11 @@ from apps_service import AppRegistry, AgentAppManager
 
 from core.app.app_manager import AppHandler
 
+# The __list_apps__ tab is always present and its interface is rebuilt into
+# context every turn, so every token here is paid repeatedly (issue #045).
+# Keep it to one compact line per app with a short description budget.
+_DESC_MAX = 80
+
 
 class ListAppsHandler(AppHandler):
     def __init__(self, app_registry: AppRegistry, agent_app_mgr: AgentAppManager):
@@ -22,24 +27,25 @@ class ListAppsHandler(AppHandler):
         if not installed:
             return ""
         label = f" ({tab_label})" if tab_label else ""
-        lines = [f"[Available Apps]{label}"]
-        lines.append("")
-        lines.append("  Use {open_app:\"...\"} to open an app.")
-        lines.append("  Batch: [{open_app:\"...\"}, {close_tab:\"...\"}]")
-        lines.append("")
-        lines.append("  Apps:")
-        lines.append("")
-
+        # Single concise header; keep the command forms parseable/observable.
+        lines = [
+            f"[Available Apps]{label} open: {{open_app:\"<id>\"}}; "
+            f"batch: [{{open_app:\"<id>\"}}, {{close_tab:\"<id>\"}}]"
+        ]
         for ia in installed:
             app = self._app_registry.get_app(ia.app_id)
             if app is None:
                 continue
-            lines.append(f"  {app.app_id}")
-            lines.append(f"    {app.name}")
-            desc = (app.description or "No description available.").replace("\n", " ")
-            lines.append(f"    {desc}")
-            lines.append(f'    {{open_app:"{app.app_id}"}}')
-            lines.append("")
+            name = " ".join(str(app.name or "").split())
+            desc = " ".join(str(app.description or "").split())
+            if len(desc) > _DESC_MAX:
+                desc = desc[: _DESC_MAX - 1].rstrip() + "\u2026"
+            detail = f" - {name}" if name else ""
+            if desc:
+                detail += f": {desc}"
+            # One line per app; the inline command stays observable to humans
+            # and parseable by the brace parser, no repeated blank lines/template.
+            lines.append(f'  {{open_app:"{app.app_id}"}}{detail}')
 
         return "\n".join(lines)
 
