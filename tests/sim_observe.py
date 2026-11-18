@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "goal_decompose"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3418,6 +3418,49 @@ def main() -> int:
         ) or "(no notify lines found)", 20)
         dispatch(services, agent_id,
                  {"command": "execute", "app_id": "notify", "action": {"action": "clear"}})
+
+        # 5i2. goal_decompose: compile a free-text goal into sub-goals + criteria,
+        # then READ the tab (open -> execute -> READ context), re-list, and clear.
+        gd_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "goal_decompose", "tab_label": "Goal plan"})
+            if r.get("command") == "open")
+        gd_exec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "goal_decompose", "tab_label": "Goal plan",
+             "action": {"goal": "fetch three sources, compare the claims, then save a report"}})
+            if r.get("command") == "execute")
+        print(f"### goal_decompose: open={gd_open['status']} success={gd_exec.get('success')} "
+              f"subgoals={gd_exec.get('counts', {}).get('subgoals')} "
+              f"criteria={gd_exec.get('counts', {}).get('criteria')} "
+              f"ready={gd_exec.get('ready')} gaps={[g['subgoal'] for g in gd_exec.get('gaps', [])]} "
+              f"ids={[s['id'] for s in gd_exec.get('subgoals', [])]}")
+        print(f"### goal_decompose handoffs: goal_set={gd_exec.get('goal_set_params', '')[:110]}... "
+              f"task_lines={len(gd_exec.get('task_add_params', '').splitlines())}")
+        gd_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("goal_decompose tab in context", "\n".join(
+            line for line in gd_ctx.splitlines()
+            if "goal_decompose" in line.lower() or "sub-goals:" in line.lower()
+            or "fetch three" in line.lower() or "compare the" in line.lower()
+            or "save a report" in line.lower() or "gaps:" in line.lower()
+            or "next: paste" in line.lower()
+        ) or "(no goal_decompose lines found)", 20)
+        gd_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "goal_decompose", "tab_label": "Goal plan",
+             "action": {"op": "list"}})
+            if r.get("command") == "execute")
+        gd_num = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "goal_decompose",
+             "action": {"goal": "count at least 5 sources"}})
+            if r.get("command") == "execute")
+        print(f"### goal_decompose: list={gd_list.get('op')} subgoals={gd_list.get('counts', {}).get('subgoals')} "
+              f"numeric={[(c['check']['op'], c['check'].get('value')) for c in gd_num.get('criteria', [])]} "
+              f"numeric_ready={gd_num.get('ready')}")
+        dispatch(services, agent_id, {"command": "execute", "app_id": "goal_decompose",
+                                      "action": {"op": "clear"}})
 
         # 5j. stage_digest: collect open tabs into one compact, tab-readable digest
         def _sd_stage(aid, label, res):
