@@ -1,6 +1,6 @@
 # Proposal: `bug_repro` (dev)
 
-Status: accepted by gate (2026-11-18) — ranked in `queues/dev.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev and merged to main by gate (2026-11-18, dev-check #6502 PASS); live in `apps/bug_repro/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop diagnoses failures but never *reproduces* them.
