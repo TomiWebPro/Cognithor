@@ -5002,6 +5002,68 @@ def main() -> int:
               f"{_o75_own} (ephemeral tab should contribute none); "
               f"all interface updates={_o75_iface_updates}")
 
+        # #076: a freshly-triggered alarm gets a full [Alarm Ringing!] banner
+        # once; the same unacknowledged alarm on later turns must NOT re-inject
+        # that whole banner every turn — only a single bounded reminder line.
+        # Drive the production AgentRunner.run() with a capture endpoint and
+        # READ what the model would actually see, three turns in a row.
+        import datetime as _i76_dt
+
+        _i76_agent = services["agent_mgr"].create_agent(name="i076-banner").agent_id
+        _i76_time = services["time_svc"]
+        _i76_alarms = services["alarm_svc"]
+
+        class _I76Endpoint:
+            def __init__(self):
+                self.last_content = None
+                self.tracker = self
+
+            def chat(self, messages, **kwargs):
+                self.last_content = messages[0].content
+                return "", None
+
+            def record_run(self, **kwargs):
+                pass
+
+        _i76_ep = _I76Endpoint()
+        _i76_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=_i76_ep,
+            agent_mgr=services["agent_mgr"],
+            past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"),
+            diary_svc=services.get("diary_svc"), alarm_svc=_i76_alarms,
+            agent_app_mgr=services.get("agent_app_mgr"), time_svc=_i76_time)
+
+        _i76_now = _i76_time.now()
+        _i76_id = _i76_alarms.set_alarm(
+            _i76_agent, (_i76_now + _i76_dt.timedelta(seconds=60)).isoformat(),
+            "agent", "i076 smoke alarm")
+        _i76_old_epoch = _i76_time._agent_epoch
+        _i76_time.set_config(
+            agent_epoch=(_i76_old_epoch + _i76_dt.timedelta(seconds=120)).isoformat())
+
+        _i76_banners = []
+        _i76_reminders = []
+        try:
+            for _ in range(3):
+                _i76_runner.run(_i76_agent)
+                _content = _i76_ep.last_content or ""
+                _i76_banners.append("[Alarm Ringing!]" in _content)
+                _i76_reminders.append("Alarms awaiting acknowledgement" in _content)
+        finally:
+            _i76_time.set_config(agent_epoch=_i76_old_epoch.isoformat())
+
+        _i76_outstanding = len(_i76_alarms.get_triggered_alarms(_i76_agent))
+        print(f"### #076 ringing banner across 3 turns: {_i76_banners} "
+              f"(only the 1st turn should be True)")
+        print(f"### #076 compact reminder across 3 turns: {_i76_reminders} "
+              f"(turns 2-3 should carry a single bounded line)")
+        print(f"### #076 triggered alarm still pending (ack semantics unchanged): "
+              f"{_i76_outstanding} id={_i76_id}")
+        # clean up so no ringing state leaks into later observations
+        if _i76_id:
+            _i76_alarms.acknowledge_alarm(_i76_id)
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
