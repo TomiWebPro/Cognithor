@@ -79,3 +79,6 @@
 - [ ] capability_match
 - [x] claim_cluster
 - [x] edit_plan
+- [ ] answer_seed
+- [ ] data_profile
+- [ ] dead_symbol_scan

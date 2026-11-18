@@ -1,6 +1,6 @@
 # Proposal: `dead_symbol_scan` (dev)
 
-Status: proposed by ideate (2026-11-18) — pending gate acceptance; not queued/built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has no **dead-code detector**: agents can locate, change, gate
