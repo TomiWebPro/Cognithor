@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "dup_code_scan", "sast_scan"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "dup_code_scan", "sast_scan", "complexity_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3961,6 +3961,143 @@ def main() -> int:
         print(f"### sast_scan single tab: tabs="
               f"{len([t for t in _ss_tabs if t.get('app_id') == 'sast_scan'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _ss_open.get("tab_id", "")})
+
+        # 5g5h. complexity_audit: read-only AST complexity auditor -> ranked
+        # hotspots, risk counts, clean flag + hand-offs, then READ context.
+        _cx = work / "complexity_fixtures"
+        _cx.mkdir(parents=True, exist_ok=True)
+        (_cx / "flat.py").write_text(
+            "def flat(a, b):\n    return a + b\n"
+        )
+        (_cx / "tangled.py").write_text(
+            "def branchy(items, flag):\n"
+            "    total = 0\n"
+            "    if flag and items:\n"
+            "        for x in items:\n"
+            "            if x > 0:\n"
+            "                total += x\n"
+            "    try:\n"
+            "        total = total or 1\n"
+            "    except Exception:\n"
+            "        total = -1\n"
+            "    return total\n"
+            "\n"
+            "def deeply_nested(a, b, c, d, e):\n"
+            "    if a:\n"
+            "        if b:\n"
+            "            for i in range(3):\n"
+            "                if c:\n"
+            "                    while d:\n"
+            "                        if e:\n"
+            "                            return 1\n"
+            "    return 0\n"
+            "\n"
+            "class Helper:\n"
+            "    def _secret(self, x):\n"
+            "        return x\n"
+            "\n"
+            "    def public(self, x):\n"
+            "        return x * 2 if x else 0\n"
+        )
+        (_cx / "broken.py").write_text("def broken(:\n    pass\n")
+
+        _cx_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "complexity_audit", "tab_label": "Hotspots", "params": {}})
+            if r.get("command") == "open")
+        _cx_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("complexity_audit tab (not executed)", "\n".join(
+            line for line in _cx_ctx0.splitlines()
+            if "[complexity_audit]" in line or "Not executed yet" in line
+        ) or "(no complexity_audit lines found)", 6)
+
+        def _cx_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "complexity_audit", "tab_label": "Hotspots",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _cx_audit = _cx_exec({"working_dir": str(_cx), "paths": _obs_json.dumps(
+            [str(_cx / "flat.py"), str(_cx / "tangled.py"), str(_cx / "broken.py")])})
+        print(f"### complexity_audit audit: open={_cx_open['status']} "
+              f"success={_cx_audit.get('success')} files={_cx_audit.get('files_scanned')} "
+              f"functions={_cx_audit.get('functions')} counts={_cx_audit.get('counts')} "
+              f"clean={_cx_audit.get('clean')} skipped={_cx_audit.get('skipped')}")
+        print(f"### complexity_audit hotspot rows: "
+              f"{[(r['risk'], r['qualname'], r['complexity'], r['nesting'], r['line']) for r in _cx_audit.get('rows', [])]}")
+        _cx_impact = _paste(_cx_audit["top_hint"])
+        _cx_outline = _paste(_cx_audit["outline_hint"])
+        _cx_focus = _paste(_cx_audit["focus_hint"])
+        print(f"### complexity_audit -> change_impact: success={_cx_impact.get('success')} "
+              f"target={_cx_impact.get('target')!r}")
+        print(f"### complexity_audit -> code_outline: success={_cx_outline.get('success')} "
+              f"symbols={len(_cx_outline.get('symbols', []))}")
+        print(f"### complexity_audit -> read_from_file: success={_cx_focus.get('success')} "
+              f"path={_cx_focus.get('path')!r}")
+        _cx_ctx_audit = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                             if r.get("type") == "context")
+        show("complexity_audit tab in context (hotspots)", "\n".join(
+            line for line in _cx_ctx_audit.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[complexity_audit]" in line or "High:" in line or "Clean:" in line
+                 or "high " in line or "medium " in line or "low " in line
+                 or "c=" in line or "Next:" in line or "Outline:" in line)
+        ) or "(no complexity_audit lines found)", 16)
+
+        _cx_src = _obs_json.dumps([
+            {"name": "flat.py", "code": "def flat(a, b):\n    return a + b\n"},
+            {"name": "tangled.py", "code": (
+                "def deeply_nested(a, b, c, d, e):\n"
+                "    if a:\n        if b:\n            if c:\n                if d:\n"
+                "                    if e:\n                        return 1\n    return 0\n")},
+        ])
+        _cx_hi = _cx_exec({"sources": _cx_src,
+                           "thresholds": _obs_json.dumps({"high": 20, "medium": 12})})
+        print(f"### complexity_audit thresholds=high20/med12: "
+              f"success={_cx_hi.get('success')} clean={_cx_hi.get('clean')} "
+              f"counts={_cx_hi.get('counts')} used={_cx_hi.get('thresholds_used')}")
+        _cx_out = _cx_exec({"paths": '["/etc/passwd"]'})
+        print(f"### complexity_audit path-guard: success={_cx_out.get('success')} "
+              f"error={_cx_out.get('error')!r}")
+        _cx_priv = _cx_exec({"paths": _obs_json.dumps([str(_cx / "tangled.py")]),
+                             "include_private": True})
+        print(f"### complexity_audit include_private: "
+              f"names={[r['name'] for r in _cx_priv.get('rows', [])]}")
+        _cx_caps_src = _obs_json.dumps([
+            {"name": f"f{i}.py", "code": f"def f{i}(x):\n    if x:\n        return i\n"}
+            for i in range(12)
+        ])
+        _cx_cap = _cx_exec({"sources": _cx_caps_src, "max_files": 8, "max_rows": 6})
+        print(f"### complexity_audit caps: success={_cx_cap.get('success')} "
+              f"files={_cx_cap.get('files_scanned')} rows={len(_cx_cap.get('rows', []))} "
+              f"truncated={_cx_cap.get('truncated')}")
+        for _cx_label, _cx_action in (
+            ("bad-op", {"op": "nope"}),
+            ("bad-thresholds", {"thresholds": _obs_json.dumps({"high": 2, "medium": 9}),
+                                "sources": _cx_src}),
+            ("empty", {}),
+        ):
+            _cx_bad = _cx_exec(_cx_action)
+            print(f"### complexity_audit {_cx_label}: success={_cx_bad.get('success')} "
+                  f"error={_cx_bad.get('error')!r}")
+        _cx_clear = _cx_exec({"op": "clear"})
+        print(f"### complexity_audit clear: success={_cx_clear.get('success')} "
+              f"rows={len(_cx_clear.get('rows', []))}")
+        _cx_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("complexity_audit tab in context (not executed after clear)", "\n".join(
+            line for line in _cx_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[complexity_audit]" in line or "High:" in line
+                 or "Not executed yet" in line)
+        ) or "(no complexity_audit lines found)", 8)
+        _cx_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### complexity_audit single tab: tabs="
+              f"{len([t for t in _cx_tabs if t.get('app_id') == 'complexity_audit'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _cx_open.get("tab_id", "")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
