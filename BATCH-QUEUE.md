@@ -129,3 +129,4 @@
 - [x] citation_builder
 - [x] failure_cluster
 - [x] change_brief
+- [x] step_memo

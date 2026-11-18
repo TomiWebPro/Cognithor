@@ -1,6 +1,6 @@
 # Proposal: `step_memo` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md`; not built yet. Queue rank: next genuinely unbuilt media app in `queues/media.md`. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit 692f932, "dept/media: add step_memo app") and merged to main by gate (2026-11-18, merge 494994f, "gate: merge build/media (step_memo app)"); live in `apps/step_memo/`, checked off in `BATCH-QUEUE.md` and listed in README (128 apps). media-check #7241 per-app CHECK PASS (1/1 apps PASS, canonical simulator clean, branch owned-only; HEAD at 0b06133 == build/media); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all 54 manifests OK, 128-app catalog incl. `step_memo`; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed, OBSERVE SESSION COMPLETE) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The compose stack can plan (`task_board`/`recipe_book`), pre-flight
