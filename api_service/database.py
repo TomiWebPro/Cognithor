@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import sys
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -109,8 +110,38 @@ class ApiConfigManager:
         admin = self._svc.query_one(
             "SELECT id FROM api_users WHERE username = ?", ("admin",)
         )
+        # Issue #152: fresh installs must NEVER seed the publicly documented
+        # admin/admin credential. Generate a random bootstrap password and
+        # surface it once on stdout (visible in headless server logs); the
+        # operator rotates it via PUT /settings/users/me/password. Core-layer
+        # change is unavoidable (the leak is in the API seed logic, not an
+        # app) — flagging the documented frozen-core exception like #108.
+        self._bootstrap_admin_password: Optional[str] = None
         if admin is None:
-            self.create_user("admin", "admin")
+            password = secrets.token_urlsafe(32)
+            self.create_user("admin", password)
+            self._bootstrap_admin_password = password
+            print(
+                "[BOOTSTRAP] Fresh install: created admin user with a random password.",
+                flush=True,
+            )
+            print(
+                f"[BOOTSTRAP] username=admin password={password}",
+                flush=True,
+            )
+            print(
+                "[BOOTSTRAP] Shown once — store it securely, then rotate via "
+                "PUT /settings/users/me/password.",
+                flush=True,
+            )
+        elif self.verify_user("admin", "admin"):
+            print(
+                "[WARNING] Default admin/admin credential is still active. "
+                "Rotate it immediately via PUT /settings/users/me/password "
+                "or the interactive CLI connection info.",
+                file=sys.stderr,
+                flush=True,
+            )
 
     def get_config(self, key: str, use_cache: bool = True) -> Optional[str]:
         if use_cache:

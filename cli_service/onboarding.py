@@ -33,7 +33,6 @@ DB_FILES: list[Path] = [
 
 
 DEFAULT_ADMIN_USER = "admin"
-DEFAULT_ADMIN_PASS = "admin"
 
 
 def _log(msg: str) -> None:
@@ -70,11 +69,14 @@ def cmd_init(use_encryption: bool, verbose: bool) -> None:
     from api_service.database import ApiConfigManager
 
     config_mgr = ApiConfigManager(use_encryption=use_encryption, key_name="db_key")
-    if not config_mgr.user_exists(DEFAULT_ADMIN_USER):
-        config_mgr.create_user(DEFAULT_ADMIN_USER, DEFAULT_ADMIN_PASS)
-        if verbose:
-            _log(f"Created default admin user: {DEFAULT_ADMIN_USER}/{DEFAULT_ADMIN_PASS}")
-            _log("  WARNING: change the default password in production!")
+    # Issue #152: ApiConfigManager seeds a RANDOM admin password on fresh DBs
+    # and exposes it once via _bootstrap_admin_password — never fall back to
+    # creating the documented admin/admin credential here.
+    bootstrap_pw = getattr(config_mgr, "_bootstrap_admin_password", None)
+    if bootstrap_pw:
+        _log(f"Created admin user: {DEFAULT_ADMIN_USER} (random password shown once below)")
+        _log("  Store it securely, then rotate via PUT /settings/users/me/password")
+        print(f"  admin password: {bootstrap_pw}")
 
     print(f"Done — {len(DB_FILES)} database(s) created in {DATA_DIR}/")
 
