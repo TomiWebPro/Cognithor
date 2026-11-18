@@ -1,6 +1,6 @@
 # Proposal: `plan_readiness` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md`; not built yet. Queue rank: second in `queues/media.md` (behind `run_report`). See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit 0156dc4) and merged to main by gate (2026-11-18, merge d9e74dc); live in `apps/plan_readiness/`, checked off in `BATCH-QUEUE.md` and listed in README (123 apps). media-check #7148 per-app CHECK PASS (overall 2/2 apps PASS, branch owned-only PASS; both new apps verified via standalone open→execute→READ harness; scheduler verifier recorded no verifier session — flagged as tooling noise); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 123-app catalog incl. plan_readiness; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 

@@ -1,6 +1,6 @@
 # Proposal: `run_report` (media)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/media.md`; not built yet. Queue rank: first in `queues/media.md`. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit c54ab8f) and merged to main by gate (2026-11-18, merge d9e74dc); live in `apps/run_report/`, checked off in `BATCH-QUEUE.md` and listed in README (123 apps). media-check #7148 per-app CHECK PASS (overall 2/2 apps PASS, branch owned-only PASS; run_report verified via standalone open→execute→READ harness: status=opened, execute success=True op=build outcome=delivered done=True trustworthy=True score=1.0, steps ok=2 failed=0, criteria met=1, 7-line report; scheduler verifier recorded no verifier session — flagged as tooling noise); gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 123-app catalog incl. run_report; full session start / catalog / open→execute→close / write→read roundtrip / terminal echo / garbage feedback all observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 

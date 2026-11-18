@@ -123,3 +123,5 @@
 - [x] repo_map
 - [x] agent_chat
 - [x] branch_merge
+- [x] run_report
+- [x] plan_readiness
