@@ -4960,6 +4960,48 @@ def main() -> int:
               f"real_param_change_updates={_n64_real_param} (should be >=1) "
               f"total_agent_open_apps_updates={len(_n64_updates)}")
 
+        # #075: an ephemeral tab's interface is derived, not durable. The stored
+        # interface_text column stays NULL, the rendered context still shows the
+        # tab, and repeated context rebuilds never rewrite its interface_text.
+        _o75_mgr = services["app_tab_mgr"]
+        _o75_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "text_diff", "tab_label": "Obs075"})
+            if r.get("command") == "open")
+        _o75_tid = _o75_open["tab_id"]
+        _o75_svc = _o75_mgr._svc
+        _o75_row = _o75_svc.query_one(
+            "SELECT interface_text, is_persistent FROM agent_open_apps WHERE id = ?",
+            (_o75_tid,))
+        _o75_ctx = next(r["content"] for r in dispatch(
+            services, agent_id, {"command": "context"}) if r.get("type") == "context")
+
+        _o75_real_execute = _o75_svc.execute
+        _o75_iface_updates = []
+
+        def _o75_spy(sql, params=None):
+            if (sql.lstrip().upper().startswith("UPDATE AGENT_OPEN_APPS")
+                    and "INTERFACE_TEXT" in sql.upper()):
+                _o75_iface_updates.append(params[-1] if params else None)
+            return _o75_real_execute(sql, params)
+
+        _o75_svc.execute = _o75_spy
+        try:
+            for _ in range(3):
+                dispatch(services, agent_id, {"command": "context"})
+        finally:
+            _o75_svc.execute = _o75_real_execute
+
+        _o75_own = [t for t in _o75_iface_updates if t == _o75_tid]
+        print(f"### #075 ephemeral interface: stored_interface_text="
+              f"{_o75_row['interface_text']!r} "
+              f"is_persistent={_o75_row['is_persistent']} "
+              f"rendered_in_context={'Obs075' in _o75_ctx} "
+              f"tab_id_in_context={_o75_tid in _o75_ctx}")
+        print(f"### #075 own interface_text UPDATEs over 3 context rebuilds: "
+              f"{_o75_own} (ephemeral tab should contribute none); "
+              f"all interface updates={_o75_iface_updates}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:

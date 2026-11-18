@@ -176,12 +176,15 @@ class AppTabManager:
             _DEFAULT_CONTEXT_CHAR_BUDGET if context_char_budget is None else context_char_budget
         )
         self._handlers: dict[str, AppHandler] = {}
-        # Per-turn cache of interface render inputs -> rendered text (issue #018).
-        # Cleared at every turn boundary (advance_turn) so system tabs whose
-        # interfaces read live service state (clock, notes, diary, apps, ...)
-        # keep updating; within a turn it avoids re-running handlers and DB
-        # writes for tabs whose inputs did not change.
-        self._interface_cache: dict[str, str] = {}
+        # Per-turn cache of tab_id -> (render input key, rendered text) (issue
+        # #018). Cleared at every turn boundary (advance_turn) so system tabs
+        # whose interfaces read live service state (clock, notes, diary, apps,
+        # ...) keep updating; within a turn it avoids re-running handlers. The
+        # cached text is authoritative only for ephemeral tabs (issue #075),
+        # whose interface is derived on demand rather than durably stored —
+        # persistent tabs keep their rendered text in the DB and leave the text
+        # slot here as None so a fresh record is always read from storage.
+        self._interface_cache: dict[str, tuple[str, Optional[str]]] = {}
         self._init_db()
 
     def register_handler(self, app_id: str, handler: AppHandler) -> None:
@@ -388,17 +391,24 @@ class AppTabManager:
         )
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
+        # Issue #075: an ephemeral tab's interface is fully derivable from its
+        # (app_id, tab_label, params) via the registered handler, so it does not
+        # need durable storage. Persist NULL for it and render on demand in
+        # refresh_interface; persistent/system tabs keep the stored text.
+        stored_interface = interface if is_persistent else None
         self._svc.execute(
             """INSERT INTO agent_open_apps
                 (id, agent_id, app_id, tab_label, params, interface_text,
                  is_persistent, opened_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (tab_id, agent_id, app_id, tab_label, params_json, interface,
+            (tab_id, agent_id, app_id, tab_label, params_json, stored_interface,
              int(is_persistent), now, now),
         )
         # Seed the render cache so the next context build this turn reuses the
-        # interface we just generated instead of regenerating it.
-        self._interface_cache[tab_id] = self._interface_render_key(
+        # interface we just generated instead of regenerating it. Ephemeral tabs
+        # carry the text in the cache (it is not in the DB); persistent tabs keep
+        # it in storage and leave the cache text slot empty.
+        render_key = self._interface_render_key(
             AgentOpenAppRecord(
                 id=tab_id,
                 agent_id=agent_id,
@@ -407,6 +417,9 @@ class AppTabManager:
                 params=params_json,
                 is_persistent=is_persistent,
             )
+        )
+        self._interface_cache[tab_id] = (
+            render_key, None if is_persistent else interface,
         )
 
         return tab_id, interface
@@ -658,14 +671,15 @@ class AppTabManager:
             return None
 
         render_key = self._interface_render_key(record)
-        if (
-            self._interface_cache.get(tab_id) == render_key
-            and record.interface_text is not None
-        ):
+        cached = self._interface_cache.get(tab_id)
+        if cached is not None and cached[0] == render_key:
             # No input to generate_interface() changed since the last render
-            # this turn. Reuse the stored text: skip the handler call and the
-            # DB write (issue #018).
-            return record.interface_text
+            # this turn. Reuse the text (issue #018): for ephemeral tabs it is
+            # the in-memory derived render; for persistent tabs fall back to
+            # the authoritative text freshly loaded from the DB.
+            text = cached[1] if cached[1] is not None else record.interface_text
+            if text is not None:
+                return text
 
         is_system = self._is_system_app(record.app_id)
         app_record = None if is_system else self._app_registry.get_app(record.app_id)
@@ -675,8 +689,18 @@ class AppTabManager:
             record.app_id, params, tab_label=record.tab_label, app_record=app_record,
             tab_id=tab_id, is_persistent=record.is_persistent,
         )
-        self._interface_cache[tab_id] = render_key
 
+        if not record.is_persistent:
+            # Issue #075: ephemeral tab UI is derived from its params, not
+            # durable state. Keep the freshly rendered text only in the
+            # per-turn cache and never rewrite interface_text/updated_at in the
+            # DB. refresh_interfaces still assigns it to the in-memory record,
+            # so get_agent_context renders it exactly as before.
+            self._interface_cache[tab_id] = (render_key, new_interface)
+            return new_interface
+
+        # Persistent/system tab: keep the durable interface_text as today.
+        self._interface_cache[tab_id] = (render_key, None)
         if new_interface == record.interface_text:
             # The regenerated text is byte-for-byte what is already persisted.
             # Skip the UPDATE so idle turns do not churn updated_at or pay for
