@@ -1,7 +1,6 @@
 # Proposal: `complexity_audit` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet.
-See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commit 4950d52) and merged to main by gate (2026-11-18, merge b3acf04); live in `apps/complexity_audit/`, checked off in `BATCH-QUEUE.md` and listed in README (98 apps). Gate's post-merge `tests/sim_observe.py` (exit 0, all 44 manifests OK, 98-app catalog incl. complexity_audit; ranked hotspots, thresholds/caps/path-guard and read_from_file + change_impact + code_outline hand-offs observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
