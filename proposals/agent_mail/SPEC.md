@@ -1,7 +1,6 @@
 # Proposal: `agent_mail` (mem)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/mem.md`; not built yet.
-See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/mem (commit 85dab9b) and merged to main by gate (2026-11-18, merge f9bd4f8); live in `apps/agent_mail/`, checked off in `BATCH-QUEUE.md` and listed in README (117 apps). mem-check #7045 PASS verified manifest/handler + open→execute→READ context; gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 117-app catalog incl. agent_mail; open=opened sent=True thread=0308e080 peer_unread=1 peer_read=True ack_status=acked sender_seen_status=['acked'], tab shows send id/thread) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 

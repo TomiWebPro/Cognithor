@@ -1,7 +1,6 @@
 # Proposal: `goal_decompose` (mem)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/mem.md`; not built yet.
-See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/mem (commit 10c45a8) and merged to main by gate (2026-11-18, merge f9bd4f8); live in `apps/goal_decompose/`, checked off in `BATCH-QUEUE.md` and listed in README (117 apps). mem-check #7045 PASS verified manifest/handler + open→execute→READ context; gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 117-app catalog incl. goal_decompose; open=opened success=True subgoals=3 criteria=3 gaps=['g2'], numeric count_at_least=5 ready=True, tab shows Sub-goals/Criteria/Gaps) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
