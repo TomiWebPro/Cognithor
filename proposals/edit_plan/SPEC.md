@@ -1,6 +1,6 @@
 # Proposal: `edit_plan` (dev)
 
-Status: proposed by ideate (2026-11-18) — pending gate acceptance. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has good *point* tools — locate, gate, edit, test — but no
