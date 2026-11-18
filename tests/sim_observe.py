@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "dup_code_scan", "sast_scan", "complexity_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2896,6 +2896,216 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### change_scorecard single tab: scorecard_tabs="
               f"{len([t for t in _cs_tabs if t.get('app_id') == 'change_scorecard'])}")
+
+        # 5g5g. regression_proof: read-only deterministic change-verification
+        # gate -> classify before/after fail->pass transitions (proven / already
+        # green / still red / regressed / new pass / missing), verified flag +
+        # ready-to-paste change_scorecard/git or test_scaffold/bug_repro handoff;
+        # never run tests/execute code; READ context.
+        import json as _rp_json
+        _RP_BEFORE = [
+            {"name": "test_a", "status": "fail", "reason": "AssertionError: 1 != 2"},
+            {"name": "test_b", "status": "fail", "reason": "ValueError: bad input"},
+        ]
+        _RP_AFTER = [{"name": "test_a", "status": "pass"},
+                     {"name": "test_b", "status": "pass"}]
+        _rp_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "regression_proof", "tab_label": "Proof",
+             "params": {}})
+            if r.get("command") == "open")
+        _rp_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("regression_proof tab (not executed)", "\n".join(
+            line for line in _rp_ctx0.splitlines()
+            if "[regression_proof]" in line or "Not executed yet" in line
+        ) or "(no regression_proof lines found)", 6)
+        _rp_main = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze", "before_json": _RP_BEFORE, "after_json": _RP_AFTER}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof proof: open={_rp_open['status']} "
+              f"success={_rp_main.get('success')} counts={_rp_main.get('counts')} "
+              f"proven={_rp_main.get('proven')} verified={_rp_main.get('verified')} "
+              f"trustworthy={_rp_main.get('trustworthy')}")
+        print(f"### regression_proof proof rows: "
+              f"{[(r['name'], r['before'], r['after'], r['verdict']) for r in _rp_main.get('rows', [])]}")
+        print(f"### regression_proof proof handoff: "
+              f"change_scorecard={_rp_main.get('change_scorecard_params')!r} "
+              f"git={_rp_main.get('git_hint')!r}")
+        _rp_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("regression_proof tab in context (proof)", "\n".join(
+            line for line in _rp_ctx1.splitlines()
+            if "[regression_proof]" in line or "Proven:" in line
+            or "regression_proven" in line or "Verified:" in line or "Next:" in line
+        ) or "(no regression_proof lines found)", 12)
+        # Hand-off: paste change_scorecard_params straight into change_scorecard.
+        _rp_cs = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "change_scorecard",
+             "action": _rp_json.loads(_rp_main["change_scorecard_params"])})
+            if r.get("command") == "execute")
+        print(f"### regression_proof -> change_scorecard: success={_rp_cs.get('success')} "
+              f"ready={_rp_cs.get('ready')} gates={_rp_cs.get('gate_count')}")
+        # Hand-off: paste git_hint straight into the simulator (confirmed commit).
+        # Give the commit a tracked change so `git commit -a` has something to do,
+        # and scope the git app to the temp repo (never the checkout) as a human
+        # would via the git tab's working_dir config.
+        (work / "tracked.txt").write_text("v2\n")
+        _rp_git_payload = _rp_json.loads(_rp_main["git_hint"])
+        _rp_git_payload["action"]["working_dir"] = str(work)
+        _rp_git = next(r["data"] for r in dispatch(
+            services, agent_id, _rp_git_payload)
+            if r.get("command") == "execute")
+        print(f"### regression_proof -> git: success={_rp_git.get('success')} "
+              f"operation={_rp_git.get('operation')}")
+        # Already-green only: never verified, offers a test_scaffold handoff.
+        _rp_green = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze",
+                        "before_json": [{"name": "t1", "status": "pass"}],
+                        "after_json": [{"name": "t1", "status": "pass"}]}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof green-only: success={_rp_green.get('success')} "
+              f"counts={_rp_green.get('counts')} verified={_rp_green.get('verified')} "
+              f"scaffold={_rp_green.get('test_scaffold_params')!r}")
+        _rp_scaffold = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_scaffold",
+             "action": _rp_json.loads(_rp_green["test_scaffold_params"])})
+            if r.get("command") == "execute")
+        print(f"### regression_proof -> test_scaffold: success={_rp_scaffold.get('success')} "
+              f"cases={len(_rp_scaffold.get('cases', []))}")
+        # Mixed: one proof + one regression -> verified=false, regressions listed.
+        _rp_mixed = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze",
+                        "before_json": [{"name": "t1", "status": "fail"},
+                                        {"name": "t2", "status": "pass"}],
+                        "after_json": [{"name": "t1", "status": "pass"},
+                                       {"name": "t2", "status": "fail"}]}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof mixed: proven={_rp_mixed.get('proven')} "
+              f"regressions={_rp_mixed.get('regressions')} verified={_rp_mixed.get('verified')}")
+        # missing_after then after-only new_pass (never a proof).
+        _rp_missing = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze",
+                        "before_json": [{"name": "t1", "status": "fail"}], "after_json": []}})
+            if r.get("command") == "execute")
+        _rp_newpass = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze", "before_json": [],
+                        "after_json": [{"name": "t2", "status": "pass"}]}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof missing/new: missing={_rp_missing.get('counts', {}).get('missing_after')} "
+              f"verified={_rp_missing.get('verified')} trust={_rp_missing.get('trustworthy')} "
+              f"new={_rp_newpass.get('counts', {}).get('new_pass')} "
+              f"proven={_rp_newpass.get('proven')}")
+        # treat_error=false / treat_skip=fail / exact vs normalized matching.
+        _rp_param = [{"name": "tests/test_x.py::T::t1[2]", "status": "error"}]
+        _rp_te = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze", "treat_error": False,
+                        "before_json": _rp_param, "after_json": [{"name": "t1", "status": "pass"}]}})
+            if r.get("command") == "execute")
+        _rp_skip = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze", "treat_skip": "fail",
+                        "before_json": [{"name": "t1", "status": "skip"}],
+                        "after_json": [{"name": "t1", "status": "pass"}]}})
+            if r.get("command") == "execute")
+        _rp_norm = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze",
+                        "before_json": _rp_param, "after_json": [{"name": "t1", "status": "pass"}]}})
+            if r.get("command") == "execute")
+        _rp_exact = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze", "match_mode": "exact",
+                        "before_json": _rp_param, "after_json": [{"name": "t1", "status": "pass"}]}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof options: treat_error=false proven={_rp_te.get('counts', {}).get('regression_proven')} "
+              f"treat_skip=fail proven={_rp_skip.get('counts', {}).get('regression_proven')} "
+              f"normalized proven={_rp_norm.get('counts', {}).get('regression_proven')} "
+              f"exact proven={_rp_exact.get('counts', {}).get('regression_proven')}")
+        # Caps + error paths.
+        _rp_cap = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze",
+                        "before_json": [{"name": f"t{i}", "status": "fail"} for i in range(6)],
+                        "after_json": [{"name": f"t{i}", "status": "pass"} for i in range(6)],
+                        "max_tests": 2, "max_rows": 1, "max_chars": 5}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof caps: success={_rp_cap.get('success')} "
+              f"rows={len(_rp_cap.get('rows', []))} truncated={_rp_cap.get('truncated')}")
+        for _rp_label, _rp_action in (
+            ("bad json", {"op": "analyze", "before_json": "not json"}),
+            ("nameless", {"op": "analyze", "before_json": [{"status": "fail"}]}),
+            ("bad op", {"op": "nope"}),
+            ("bad match", {"op": "analyze", "match_mode": "fuzzy"}),
+        ):
+            _rp_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "regression_proof", "action": _rp_action})
+                if r.get("command") == "execute")
+            print(f"### regression_proof {_rp_label}: success={_rp_bad.get('success')} "
+                  f"error={_rp_bad.get('error')!r}")
+        # Tab-authoritative state: record -> analyze(no inputs) -> list -> clear.
+        _rp_rec = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "record", "name": "fix1",
+                        "before_json": _RP_BEFORE, "after_json": _RP_AFTER}})
+            if r.get("command") == "execute")
+        _rp_from_state = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze", "name": "fix1"}})
+            if r.get("command") == "execute")
+        _rp_list = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "list"}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof state: record={_rp_rec.get('success')} "
+              f"names={_rp_rec.get('snapshot_names')} "
+              f"from_state verified={_rp_from_state.get('verified')} "
+              f"proven={_rp_from_state.get('proven')} list={_rp_list.get('snapshot_names')}")
+        _rp_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        _rp_after_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "regression_proof", "tab_label": "Proof",
+             "action": {"op": "analyze"}})
+            if r.get("command") == "execute")
+        print(f"### regression_proof clear: success={_rp_clear.get('success')} "
+              f"after_clear verified={_rp_after_clear.get('verified')} "
+              f"capture={bool(_rp_after_clear.get('capture_hint'))}")
+        _rp_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("regression_proof tab in context (cleared)", "\n".join(
+            line for line in _rp_ctx.splitlines()
+            if "[regression_proof]" in line or "Verified:" in line or "Not executed yet" in line
+        ) or "(no regression_proof lines found)", 8)
+        _rp_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### regression_proof single tab: proof_tabs="
+              f"{len([t for t in _rp_tabs if t.get('app_id') == 'regression_proof'])}")
 
         # 5g6. secret_scan: read-only credential scanner -> capped redacted
         # findings + ok git gate (explicit text or path-guarded files), read context.
