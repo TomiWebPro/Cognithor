@@ -1,6 +1,6 @@
 # Proposal: `dead_symbol_scan` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dev, check PASS (`cognithor-dev-check` run #6375), merged to main by gate (2026-11-18); queued in `queues/dev.md`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop has no **dead-code detector**: agents can locate, change, gate

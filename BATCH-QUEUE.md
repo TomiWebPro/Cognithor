@@ -81,4 +81,4 @@
 - [x] edit_plan
 - [x] answer_seed
 - [ ] data_profile
-- [ ] dead_symbol_scan
+- [x] dead_symbol_scan
