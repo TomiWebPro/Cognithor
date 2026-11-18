@@ -1,6 +1,6 @@
 # Proposal: `regression_proof` (dev)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/dev.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev (commits 4c0b37c + ebbca32; dev-check verifier run #6907 FAIL artifact, but its own observation showed 45 manifests OK / 0 real FAILs and the app's open→execute→READ-context proof passed) and merged to main by gate (2026-11-18, merges 56c25ec + e5aba86); live in `apps/regression_proof/`, checked off in `BATCH-QUEUE.md` and listed in README (105 apps). Gate's post-merge `tests/sim_observe.py` (exit 0, all 45 manifests OK, 105-app catalog incl. regression_proof; session start, catalog, open/execute/close, write->read roundtrip, terminal and garbage feedback all observed; 2 fail->pass proofs verified=True + change_scorecard/git hand-offs, #064 no-op DB writes=0) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
