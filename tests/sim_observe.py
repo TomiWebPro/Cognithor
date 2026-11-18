@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "dup_code_scan", "sast_scan"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3706,6 +3706,261 @@ def main() -> int:
             _last = _rows[0].content if _rows else None
             print(f"### #058 runner config({_c['max_past_actions']}) -> "
                   f"stored={_i58_run_obj.max_past_actions} last_outcome={_last}")
+
+        # 5g5f. dup_code_scan: read-only AST clone detector -> shingle-dice clone
+        # pairs with line refs + hand-offs, then READ context.
+        import json as _obs_json
+
+        _dcs = work / "dup_clone_fixtures"
+        _dcs.mkdir(parents=True, exist_ok=True)
+        (_dcs / "a.py").write_text(
+            "def normalize(value, keep_case=False):\n"
+            "    text = value.strip()\n"
+            "    if not keep_case:\n"
+            "        text = text.lower()\n"
+            "    return text.replace(' ', '_')\n"
+        )
+        (_dcs / "b.py").write_text(
+            "def normalize(value, keep_case=False):\n"
+            "    text = value.strip()\n"
+            "    if not keep_case:\n"
+            "        text = text.lower()\n"
+            "    result = text.replace(' ', '_')\n"
+            "    return result\n"
+        )
+        (_dcs / "c.py").write_text(
+            "def compute_total(items, tax_rate, discount):\n"
+            "    subtotal = sum(items)\n"
+            "    adjusted = subtotal - discount\n"
+            "    return adjusted * tax_rate\n"
+        )
+        (_dcs / "broken.py").write_text("def broken(:\n    pass\n")
+
+        _dcs_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "dup_code_scan", "tab_label": "Clones", "params": {}})
+            if r.get("command") == "open")
+        _dcs_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("dup_code_scan tab (not executed)", "\n".join(
+            line for line in _dcs_ctx0.splitlines()
+            if "[dup_code_scan]" in line or "Not executed yet" in line
+        ) or "(no dup_code_scan lines found)", 6)
+
+        def _dcs_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "dup_code_scan", "tab_label": "Clones",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        def _paste(hint, app_id=None):
+            parsed = _obs_json.loads(hint)
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": app_id or parsed.get("app_id"),
+                 "action": parsed.get("action", parsed)})
+                if r.get("command") == "execute")
+
+        _dcs_scan = _dcs_exec({"paths_json": _obs_json.dumps(
+            [str(_dcs / "a.py"), str(_dcs / "b.py"), str(_dcs / "c.py"), str(_dcs / "broken.py")])})
+        print(f"### dup_code_scan scan: open={_dcs_open['status']} "
+              f"success={_dcs_scan.get('success')} files={_dcs_scan.get('files_scanned')} "
+              f"units={_dcs_scan.get('units')} pairs={_dcs_scan.get('dup_count')} "
+              f"clean={_dcs_scan.get('clean')} skipped={_dcs_scan.get('skipped')}")
+        print(f"### dup_code_scan pair rows: "
+              f"{[(p['a']['name'], p['b']['name'], p['similarity'], p['kind']) for p in _dcs_scan.get('pairs', [])]}")
+        _dcs_read = _paste(_dcs_scan["read_hint"])
+        _dcs_impact = _paste(_dcs_scan["impact_hint"])
+        print(f"### dup_code_scan -> read_from_file: success={_dcs_read.get('success')} "
+              f"path={_dcs_read.get('path')!r}")
+        print(f"### dup_code_scan -> change_impact: success={_dcs_impact.get('success')} "
+              f"target={_dcs_impact.get('target')!r} found={_dcs_impact.get('found')}")
+        _dcs_list = _dcs_exec({"op": "list"})
+        print(f"### dup_code_scan list: success={_dcs_list.get('success')} "
+              f"pairs={_dcs_list.get('dup_count')} clean={_dcs_list.get('clean')}")
+        _dcs_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("dup_code_scan tab in context (clone pair)", "\n".join(
+            line for line in _dcs_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[dup_code_scan]" in line or "Pairs:" in line or "Next:" in line
+                 or "~" in line or "skip:" in line)
+        ) or "(no dup_code_scan lines found)", 16)
+
+        _dcs_hi = _dcs_exec({"paths_json": _obs_json.dumps(
+            [str(_dcs / "a.py"), str(_dcs / "b.py")]), "threshold": "0.99"})
+        print(f"### dup_code_scan threshold=0.99: pairs={_dcs_hi.get('dup_count')} "
+              f"clean={_dcs_hi.get('clean')}")
+        _dcs_ex = _dcs_exec({"paths_json": _obs_json.dumps(
+            [str(_dcs / "a.py"), str(_dcs / "b.py")]), "exact_threshold": "0.5"})
+        print(f"### dup_code_scan exact_threshold=0.5: pairs={_dcs_ex.get('dup_count')} "
+              f"exact={_dcs_ex.get('exact_count')}")
+        _dcs_short = _dcs_exec({"paths_json": _obs_json.dumps(
+            [str(_dcs / "a.py"), str(_dcs / "b.py")]), "min_tokens": 100})
+        print(f"### dup_code_scan min_tokens=100: units={_dcs_short.get('units')} "
+              f"pairs={_dcs_short.get('dup_count')} short_skipped={len(_dcs_short.get('skipped', []))}")
+
+        _lit_a = ("def scale(value, factor, base=1):\n"
+                  "    result = value * factor\n"
+                  "    if base:\n"
+                  "        result += base\n"
+                  "    return result + 10\n")
+        _lit_b = ("def scale(value, factor, base=1):\n"
+                  "    result = value * factor\n"
+                  "    if base:\n"
+                  "        result += base\n"
+                  "    return result + 99\n")
+        _dcs_inline = _dcs_exec({"sources_json": _obs_json.dumps(
+            [{"name": "x.py", "code": _lit_a}, {"name": "y.py", "code": _lit_b}])})
+        print(f"### dup_code_scan inline sources: success={_dcs_inline.get('success')} "
+              f"files={_dcs_inline.get('files_scanned')} pairs={_dcs_inline.get('dup_count')} "
+              f"clean={_dcs_inline.get('clean')}")
+
+        _dcs_out = _dcs_exec({"paths_json": '["/etc/passwd"]'})
+        _dcs_bad = _dcs_exec({"paths_json": "not json"})
+        print(f"### dup_code_scan path-guard: success={_dcs_out.get('success')} "
+              f"error={_dcs_out.get('error')!r}")
+        print(f"### dup_code_scan bad JSON: success={_dcs_bad.get('success')} "
+              f"error={_dcs_bad.get('error')!r}")
+        _dcs_cap = _dcs_exec({"paths_json": _obs_json.dumps(
+            [str(_dcs / "a.py"), str(_dcs / "b.py"), str(_dcs / "c.py")]),
+            "max_files": 1, "max_pairs": 1, "max_chars": 5})
+        print(f"### dup_code_scan caps: success={_dcs_cap.get('success')} "
+              f"files={_dcs_cap.get('files_scanned')} pairs={len(_dcs_cap.get('pairs', []))} "
+              f"truncated={_dcs_cap.get('truncated')}")
+        _dcs_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+        print(f"### dup_code_scan single tab: tabs="
+              f"{len([t for t in _dcs_tabs if t.get('app_id') == 'dup_code_scan'])}")
+        _dcs_clear = _dcs_exec({"op": "clear"})
+        print(f"### dup_code_scan clear: success={_dcs_clear.get('success')} "
+              f"pairs={_dcs_clear.get('dup_count')}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _dcs_open.get("tab_id", "")})
+
+        # 5g5g. sast_scan: read-only AST security auditor -> fixed detector table,
+        # severity counts, safe flag + hand-offs, then READ context.
+        _ss = work / "sast_fixtures"
+        _ss.mkdir(parents=True, exist_ok=True)
+        (_ss / "bad.py").write_text(
+            "import os, subprocess, pickle, hashlib, requests\n"
+            "def run(cmd, user_input):\n"
+            "    eval(cmd)\n"
+            "    subprocess.run(cmd, shell=True)\n"
+            "    pickle.loads(b'x')\n"
+            "    cursor.execute('SELECT ' + user_input)\n"
+            "    hashlib.md5(b'x')\n"
+            "    assert user_input\n"
+            "    requests.get('http://x')\n"
+            "    try:\n"
+            "        pass\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "    return '/etc/shadow'\n"
+        )
+        (_ss / "clean.py").write_text(
+            "def add(a, b):\n    return a + b\n"
+        )
+        (_ss / "broken.py").write_text("def broken(:\n    pass\n")
+
+        _ss_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "sast_scan", "tab_label": "Audit", "params": {}})
+            if r.get("command") == "open")
+        _ss_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("sast_scan tab (not executed)", "\n".join(
+            line for line in _ss_ctx0.splitlines()
+            if "[sast_scan]" in line or "Not executed yet" in line
+        ) or "(no sast_scan lines found)", 6)
+
+        def _ss_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "sast_scan", "tab_label": "Audit",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _ss_audit = _ss_exec({"paths": _obs_json.dumps(
+            [str(_ss / "bad.py"), str(_ss / "clean.py"), str(_ss / "broken.py")])})
+        print(f"### sast_scan audit: open={_ss_open['status']} "
+              f"success={_ss_audit.get('success')} files={_ss_audit.get('files_scanned')} "
+              f"counts={_ss_audit.get('counts')} safe={_ss_audit.get('safe')} "
+              f"must_review={_ss_audit.get('must_review')} skipped={_ss_audit.get('skipped')}")
+        print(f"### sast_scan finding rows: "
+              f"{[(r['severity'], r['rule'], r['line']) for r in _ss_audit.get('rows', [])]}")
+        _ss_focus = _paste(_ss_audit["focus_hint"])
+        _ss_impact = _paste(_ss_audit["impact_hint"])
+        _ss_gate = _paste(_ss_audit["gate_hint"], "change_scorecard")
+        print(f"### sast_scan -> read_from_file: success={_ss_focus.get('success')} "
+              f"path={_ss_focus.get('path')!r}")
+        print(f"### sast_scan -> change_impact: success={_ss_impact.get('success')} "
+              f"target={_ss_impact.get('target')!r}")
+        print(f"### sast_scan -> change_scorecard: success={_ss_gate.get('success')} "
+              f"ready={_ss_gate.get('ready')} score={_ss_gate.get('score')}")
+        _ss_ctx_audit = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                             if r.get("type") == "context")
+        show("sast_scan tab in context (findings)", "\n".join(
+            line for line in _ss_ctx_audit.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[sast_scan]" in line or "High:" in line or "Safe:" in line
+                 or "high " in line or "Next:" in line or "Gate:" in line)
+        ) or "(no sast_scan lines found)", 16)
+
+        _ss_high = _ss_exec({"paths": _obs_json.dumps([str(_ss / "bad.py")]),
+                             "severity_floor": "high"})
+        print(f"### sast_scan floor=high: rows={len(_ss_high.get('rows', []))} "
+              f"counts={_ss_high.get('counts')}")
+        _ss_rule = _ss_exec({"paths": _obs_json.dumps([str(_ss / "bad.py")]),
+                             "rules": '["broad_except_pass"]'})
+        print(f"### sast_scan rule subset: rows={len(_ss_rule.get('rows', []))} "
+              f"rules_used={_ss_rule.get('rules_used')}")
+
+        _ss_clean = _ss_exec({"sources": _obs_json.dumps(
+            [{"name": "safe.py", "code": "def add(a, b):\n    return a + b\n"}])})
+        print(f"### sast_scan clean source: rows={len(_ss_clean.get('rows', []))} "
+              f"safe={_ss_clean.get('safe')} must_review={_ss_clean.get('must_review')}")
+        _ss_syntax = _ss_exec({"sources": _obs_json.dumps(
+            [{"name": "bad.py", "code": "def broken(:\n    pass\n"}])})
+        print(f"### sast_scan syntax-error source: success={_ss_syntax.get('success')} "
+              f"skipped={_ss_syntax.get('skipped')}")
+        _ss_out = _ss_exec({"paths": '["/etc/passwd"]'})
+        print(f"### sast_scan path-guard: success={_ss_out.get('success')} "
+              f"error={_ss_out.get('error')!r}")
+
+        _ss_caps_src = _obs_json.dumps([
+            {"name": f"f{i}.py", "code": f"def f{i}():\n    return '/etc/x'\n"}
+            for i in range(12)
+        ])
+        _ss_cap = _ss_exec({"sources": _ss_caps_src, "max_files": 8, "max_rows": 6})
+        print(f"### sast_scan caps: success={_ss_cap.get('success')} "
+              f"files={_ss_cap.get('files_scanned')} rows={len(_ss_cap.get('rows', []))} "
+              f"truncated={_ss_cap.get('truncated')}")
+        for _ss_label, _ss_action in (
+            ("bad-op", {"op": "nope"}),
+            ("bad-rules", {"rules": '["bogus"]', "sources": _ss_caps_src}),
+            ("bad-floor", {"severity_floor": "critical", "sources": _ss_caps_src}),
+            ("empty", {}),
+        ):
+            _ss_bad = _ss_exec(_ss_action)
+            print(f"### sast_scan {_ss_label}: success={_ss_bad.get('success')} "
+                  f"error={_ss_bad.get('error')!r}")
+        _ss_clear = _ss_exec({"op": "clear"})
+        print(f"### sast_scan clear: success={_ss_clear.get('success')} "
+              f"rows={len(_ss_clear.get('rows', []))}")
+        _ss_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("sast_scan tab in context (not executed after clear)", "\n".join(
+            line for line in _ss_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[sast_scan]" in line or "High:" in line or "Safe:" in line
+                 or "Not executed yet" in line)
+        ) or "(no sast_scan lines found)", 8)
+        _ss_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### sast_scan single tab: tabs="
+              f"{len([t for t in _ss_tabs if t.get('app_id') == 'sast_scan'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _ss_open.get("tab_id", "")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
