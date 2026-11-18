@@ -1,6 +1,6 @@
 # [P1] Fresh installs seed a hardcoded admin/admin login that headless start never rotates
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -34,4 +34,17 @@ VISION.md:27 "Safe by default: ... confirmations honored, no secrets in code" an
 Core-layer auth bootstrap change is unavoidable (the leak is in the API seed logic, not an app); flag the exception like issue #108 did. In one session: generate the initial admin password with `secrets.token_urlsafe(...)` at seed time and surface it only through a one-time setup token/CLI step, OR refuse to serve until the default credential is rotated. Ensure the headless start path cannot leave `admin`/`admin` valid. Observe with a fresh temp DB that `POST /token` with `admin`/`admin` is rejected after startup.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #152 ...` (api_service/database.py +
+cli_service/onboarding.py). Core-layer change was unavoidable (the leak is in
+the API seed logic, not an app) — flagging the frozen-core exception like #108.
+`_seed_defaults` now creates the fresh-install admin with
+`secrets.token_urlsafe(32)` and prints the one-time `[BOOTSTRAP]
+username=admin password=...` triple to stdout (visible in headless logs);
+`cmd_init` no longer seeds admin/admin and instead surfaces the manager's
+bootstrap password. Pre-existing DBs are untouched (no lockout) but emit a
+loud stderr warning while the default credential verifies.
+Verified with a fresh temp DB + TestClient on `/token`: admin/admin -> 401,
+bootstrap password -> 200 with bearer token; bootstrap password visible in
+seed stdout; simulated legacy DB (planted admin/admin) prints the warning and
+keeps working. `cmd_init` itself not executed (it targets the real data dir);
+its delta delegates to the verified seed path.

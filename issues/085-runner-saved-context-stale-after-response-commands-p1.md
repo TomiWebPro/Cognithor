@@ -1,6 +1,6 @@
 # [P1] Runner persists agent context only pre-LLM, leaving saved context stale after response commands
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -40,4 +40,34 @@ Concrete, core-local one-session fix (parity/observability plumbing; no app chan
 4. (Inventive optimization nobody asked for) short-circuit the post-command save when no state-mutating command was consumed in the turn (e.g. track a `mutated` flag in command handling) to avoid an extra full context rebuild+DB write on no-op responses.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed in `core/agent/runner.py` (core-local, as the Suggested fix requires —
+the stale snapshot is produced by `AgentRunner.run`, so no app-shaped fix is
+possible; no dept-owned app dirs touched).
+
+- Extracted `_build_agent_context(agent_id, agent, max_pa)` as the single
+  canonical `get_agent_context` call with the full agent flag set. Both the
+  pre-LLM save (#082) and the new post-command refresh use it, so the two
+  snapshots cannot drift in format (point 3).
+- After `_handle_commands_in_order` and the final past-action record/trim, the
+  runner now rebuilds and persists `save_agent_context(agent_id, final_ctx)`,
+  recomputing `max_past_actions` from the (possibly config-updated) agent so
+  the saved snapshot reflects the end-of-turn tab world (points 1, 3).
+- Alarm-notification prepend stays a prompt-path decoration: it is not added
+  inside `_build_agent_context`, and the already-sent prompt is never altered.
+  It IS re-applied to the post-turn saved copy so the #082 guarantee (saved
+  context carries the banner the agent saw) is preserved — reconciling the
+  apparent tension between #082 and #085 point 2 (point 2).
+- Optional short-circuit (point 4): `_handle_commands_in_order` resets and
+  sets `self._last_commands_mutated` when a command is consumed; the extra
+  rebuild/save is skipped only when no command mutated state and there is no
+  past-actions service (i.e. nothing could have changed). With a past-actions
+  service, the assistant row/trim itself changes `__past_actions__`, so the
+  refresh always runs — correctness over a misleading no-op skip.
+- Verification (observe, don't assert): added a #085 block to
+  `tests/sim_observe.py` and ran `python3 tests/sim_observe.py` (exit 0).
+  Observed: marker in pre-LLM prompt = False, in saved context BEFORE run =
+  False, AFTER run = True with line `[tab 5] [Note: I085_MARKER_TAB] ...`.
+  #082 (banner in saved context = True) and #083 (failed/completed run rows)
+  observations unchanged. `python3 -m py_compile core/agent/runner.py` OK.
+- Commit: `fix: #085 refresh saved agent context after response commands`.

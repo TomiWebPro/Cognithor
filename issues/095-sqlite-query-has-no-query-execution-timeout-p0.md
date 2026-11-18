@@ -1,6 +1,6 @@
 # [P0] `sqlite_query` has no query-execution timeout — a single query can hang the turn indefinitely
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #095)
 - App/core paths:
@@ -44,4 +44,17 @@ One session, app-local only (`apps/sqlite_query/handler.py`, no core changes):
 5. Observe via `python main.py -s`: open a `sqlite_query` tab, run the recursive CTE above against a temp DB, and confirm it returns a timeout error and refreshes the tab instead of hanging; confirm a normal `SELECT` still returns rows with an `elapsed_ms` line.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #095 ...` (apps/sqlite_query/handler.py only).
+`conn.set_progress_handler(deadline, 1000)` installed right after connect, so
+both `execute` and `fetchmany` abort; budget from `timeout_seconds` param
+clamped to 1-15s (default 2s); abort surfaces as structured
+`query timed out after Nms` (flag-based, plus "interrupted" fallback) flowing
+through `get_action_summary`; query text >8000 chars refused pre-open;
+`elapsed_ms` added to every result and a `Query time: N ms` interface line.
+Observed via simulator (open/execute/context): normal SELECT 5 rows in 0.03s
+with elapsed_ms; recursive CTE aborts at exactly 2.03s wall with the timeout
+error and tab refresh; 9009-char query refused; INSERT still works.
+Known residual (same as suggested fix): single C-call allocations such as
+`randomblob(1e9)` complete in finite time (~4s) instead of tripping the
+deadline, because the progress callback only fires between VM opcodes — the
+unbounded-hang class (recursive CTE / cross joins) is what this fix closes.

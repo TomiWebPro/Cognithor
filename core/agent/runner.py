@@ -47,58 +47,20 @@ class AgentRunner:
         self.alarm_svc = alarm_svc
         self.agent_app_mgr = agent_app_mgr
         self.time_svc = time_svc
+        # Issue #085: set by _handle_commands_in_order when a response command
+        # actually changed visible state, so run() can skip a redundant
+        # post-command context rebuild on a pure no-op response.
+        self._last_commands_mutated = False
 
-    def run(
-        self,
-        agent_id: str,
-        system_prompt: str = "",
-        temperature: float = 0.7,
-        max_tokens: Optional[int] = None,
-    ) -> dict:
-        t0 = time.perf_counter()
-        agent = self.agent_mgr.get_agent(agent_id)
-        if agent is None:
-            raise ValueError(f"Agent not found: {agent_id}")
-        if getattr(agent, "status", "active") == "paused":
-            raise ValueError(f"Agent {agent_id} is paused — cannot execute")
+    def _build_agent_context(self, agent_id: str, agent, max_pa: int) -> str:
+        """Rebuild the tab-world context with one canonical flag set.
 
-        # Issue #076: only *freshly* triggered alarms get the full ringing
-        # banner. Previously-triggered-but-unacknowledged alarms used to be
-        # re-prepended on EVERY turn (fresh + previous, deduped), spamming the
-        # rebuilt context with the same multi-line block. Keep them discoverable
-        # with a single bounded reminder line instead, and leave acknowledgement
-        # / persistence semantics untouched.
-        fresh = []
-        previous_alarms = []
-        if self.alarm_svc is not None:
-            fresh = self.alarm_svc.check_alarms(agent_id)
-            fresh_ids = {a["id"] for a in fresh}
-            previous_alarms = [
-                a for a in self.alarm_svc.get_triggered_alarms(agent_id)
-                if a["id"] not in fresh_ids
-            ]
-
-        alarm_notification = ""
-        if fresh:
-            alarm_lines = ["[Alarm Ringing!]"]
-            for a in fresh:
-                msg = a.get("message", "") or "(no message)"
-                alarm_lines.append(f"  {msg} (id={a['id']})")
-            alarm_lines.append('  Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}')
-            alarm_lines.append("")
-            alarm_notification = "\n".join(alarm_lines)
-        elif previous_alarms:
-            ids = [a["id"] for a in previous_alarms]
-            shown = ", ".join(ids[:3])
-            more = f" (+{len(ids) - 3} more)" if len(ids) > 3 else ""
-            alarm_notification = (
-                f"[Alarms awaiting acknowledgement: {shown}{more}] "
-                '— acknowledge with {"command":"acknowledge_alarm","alarm_id":"..."}'
-            )
-
-        max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
-        self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager)
-        ctx = self.app_tab_mgr.get_agent_context(
+        Both the pre-LLM snapshot (issue #082) and the post-command refresh
+        (issue #085) go through here so the two saved snapshots cannot drift
+        in shape. Alarm-notification decoration is deliberately NOT added
+        here — it belongs to the LLM prompt path only (#085 point 2).
+        """
+        return self.app_tab_mgr.get_agent_context(
             agent_id,
             max_past_actions=max_pa,
             show_context_window=agent.show_context_window,
@@ -109,100 +71,200 @@ class AgentRunner:
             show_time=getattr(agent, "show_time", True),
             notes_manager=self.notes_manager,
         )
-        # Issue #082: persist the *delivered* turn context, not the pre-alarm
-        # snapshot. The [Alarm Ringing!] banner is prepended below before the
-        # prompt is built, so save it in the same single source of truth the
-        # model receives — otherwise inspected/stored context omits the alarm
-        # state the agent actually saw on this turn.
-        if alarm_notification:
-            ctx = alarm_notification + "\n\n" + ctx if ctx else alarm_notification
 
-        if self.agent_mgr:
-            self.agent_mgr.save_agent_context(agent_id, ctx)
-
-        agent_info = json.dumps({
-            "type": "session",
-            "agent": {
-                "name": agent.name,
-                "agent_id": agent.agent_id,
-                "context_window": agent.context_window,
-                "max_past_actions": max_pa,
-                "agent_can_change_max_past_actions": agent.agent_can_change_max_past_actions,
-            },
-        }, indent=2)
-
-        context_text = agent_info + ("\n\n" + ctx if ctx else "")
-
-        if system_prompt:
-            content = system_prompt + "\n\n" + context_text
-        else:
-            content = context_text
-
-        messages = [Message(role="user", content=content)]
-
+    def run(
+        self,
+        agent_id: str,
+        system_prompt: str = "",
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+    ) -> dict:
+        t0 = time.perf_counter()
+        # Issue #083: a turn that raises (chat failure, command/past-action
+        # handling error) used to leave no agent_runs row at all. Track the
+        # evidence in locals so the `finally` below can always write telemetry
+        # — status="failed" with whatever is known — and still re-raise the
+        # original exception unchanged. Tracking stays best-effort so the
+        # observability write never masks the primary failure.
+        status = "failed"
+        error: Optional[str] = None
+        agent = None
         provider = None
         model = None
-        if agent.model_ref:
-            try:
-                provider, model = parse_model_ref(agent.model_ref)
-            except Exception:
-                logger.error("Failed to parse model_ref '%s', falling back to default provider", agent.model_ref, exc_info=True)
+        usage = None
+        wait_seconds: Optional[float] = None
+        t_chat_start: Optional[float] = None
+        t_chat_end: Optional[float] = None
+        t_handle_start: Optional[float] = None
+        t_handle_end: Optional[float] = None
 
-        t1 = time.perf_counter()
-        response, usage = self.endpoint_mgr.chat(
-            messages=messages,
-            provider=provider,
-            model=model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            context=agent_id,
-        )
-        t2 = time.perf_counter()
-
-        response, wait_seconds, command_results, result_only = self._handle_commands_in_order(
-            response, agent, agent_id)
-        t3 = time.perf_counter()
-        t4 = time.perf_counter()
-
-        if self.past_actions_svc is not None:
-            # Issue #035: command handlers already record structured past
-            # actions during this turn (_do_execute/_do_open_app/_do_close_tab,
-            # notes/diary/config/alarm...). After _handle_commands_in_order the
-            # leftover text is empty for a pure-command response, so recording
-            # it would add an empty duplicate row that eats max_past_actions
-            # budget on every subsequent rebuilt context. Only record the final
-            # assistant entry when meaningful non-command text remains.
-            if response and response.strip() and not result_only:
-                self.past_actions_svc.record_action(
-                    agent_id, "assistant", response,
-                    summary="response",
-                    time_svc=self.time_svc,
-                )
-            self.past_actions_svc.trim_actions(agent_id, max_pa)
-
-        t5 = time.perf_counter()
-
-        import datetime as _dt
-        now = _dt.datetime.now(_dt.timezone.utc).isoformat()
         try:
-            self.endpoint_mgr.tracker.record_run(
-                agent_id=agent_id,
-                agent_name=agent.name,
-                model=(usage.model if usage else (model or "")),
+            agent = self.agent_mgr.get_agent(agent_id)
+            if agent is None:
+                raise ValueError(f"Agent not found: {agent_id}")
+            if getattr(agent, "status", "active") == "paused":
+                raise ValueError(f"Agent {agent_id} is paused — cannot execute")
+
+            # Issue #076: only *freshly* triggered alarms get the full ringing
+            # banner. Previously-triggered-but-unacknowledged alarms used to be
+            # re-prepended on EVERY turn (fresh + previous, deduped), spamming the
+            # rebuilt context with the same multi-line block. Keep them discoverable
+            # with a single bounded reminder line instead, and leave acknowledgement
+            # / persistence semantics untouched.
+            fresh = []
+            previous_alarms = []
+            if self.alarm_svc is not None:
+                fresh = self.alarm_svc.check_alarms(agent_id)
+                fresh_ids = {a["id"] for a in fresh}
+                previous_alarms = [
+                    a for a in self.alarm_svc.get_triggered_alarms(agent_id)
+                    if a["id"] not in fresh_ids
+                ]
+
+            alarm_notification = ""
+            if fresh:
+                alarm_lines = ["[Alarm Ringing!]"]
+                for a in fresh:
+                    msg = a.get("message", "") or "(no message)"
+                    alarm_lines.append(f"  {msg} (id={a['id']})")
+                alarm_lines.append('  Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}')
+                alarm_lines.append("")
+                alarm_notification = "\n".join(alarm_lines)
+            elif previous_alarms:
+                ids = [a["id"] for a in previous_alarms]
+                shown = ", ".join(ids[:3])
+                more = f" (+{len(ids) - 3} more)" if len(ids) > 3 else ""
+                alarm_notification = (
+                    f"[Alarms awaiting acknowledgement: {shown}{more}] "
+                    '— acknowledge with {"command":"acknowledge_alarm","alarm_id":"..."}'
+                )
+
+            max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+            self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager)
+            ctx = self._build_agent_context(agent_id, agent, max_pa)
+            # Issue #082: persist the *delivered* turn context, not the pre-alarm
+            # snapshot. The [Alarm Ringing!] banner is prepended below before the
+            # prompt is built, so save it in the same single source of truth the
+            # model receives — otherwise inspected/stored context omits the alarm
+            # state the agent actually saw on this turn.
+            if alarm_notification:
+                ctx = alarm_notification + "\n\n" + ctx if ctx else alarm_notification
+
+            if self.agent_mgr:
+                self.agent_mgr.save_agent_context(agent_id, ctx)
+
+            agent_info = json.dumps({
+                "type": "session",
+                "agent": {
+                    "name": agent.name,
+                    "agent_id": agent.agent_id,
+                    "context_window": agent.context_window,
+                    "max_past_actions": max_pa,
+                    "agent_can_change_max_past_actions": agent.agent_can_change_max_past_actions,
+                },
+            }, indent=2)
+
+            context_text = agent_info + ("\n\n" + ctx if ctx else "")
+
+            if system_prompt:
+                content = system_prompt + "\n\n" + context_text
+            else:
+                content = context_text
+
+            messages = [Message(role="user", content=content)]
+
+            if agent.model_ref:
+                try:
+                    provider, model = parse_model_ref(agent.model_ref)
+                except Exception:
+                    logger.error("Failed to parse model_ref '%s', falling back to default provider", agent.model_ref, exc_info=True)
+
+            t_chat_start = time.perf_counter()
+            response, usage = self.endpoint_mgr.chat(
+                messages=messages,
                 provider=provider,
-                input_tokens=usage.input_tokens if usage else 0,
-                output_tokens=usage.output_tokens if usage else 0,
-                cost=usage.cost if usage else 0.0,
-                total_duration_ms=(t5 - t0) * 1000,
-                llm_duration_ms=(t2 - t1) * 1000,
-                harness_duration_ms=(t4 - t3) * 1000,
-                wait_requested_ms=(wait_seconds or 0) * 1000,
-                status="completed",
-                started_at=now,
-                completed_at=now,
+                model=model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                context=agent_id,
             )
-        except Exception:
-            logger.exception("Failed to record agent run stats for %s", agent_id)
+            t_chat_end = time.perf_counter()
+
+            t_handle_start = time.perf_counter()
+            response, wait_seconds, command_results, result_only = self._handle_commands_in_order(
+                response, agent, agent_id)
+
+            if self.past_actions_svc is not None:
+                # Issue #035: command handlers already record structured past
+                # actions during this turn (_do_execute/_do_open_app/_do_close_tab,
+                # notes/diary/config/alarm...). After _handle_commands_in_order the
+                # leftover text is empty for a pure-command response, so recording
+                # it would add an empty duplicate row that eats max_past_actions
+                # budget on every subsequent rebuilt context. Only record the final
+                # assistant entry when meaningful non-command text remains.
+                if response and response.strip() and not result_only:
+                    self.past_actions_svc.record_action(
+                        agent_id, "assistant", response,
+                        summary="response",
+                        time_svc=self.time_svc,
+                    )
+                self.past_actions_svc.trim_actions(agent_id, max_pa)
+
+            # Issue #085: the snapshot saved before the LLM call is stale once
+            # response commands have opened tabs, executed apps, touched notes/
+            # diary/alarms/config and written past actions. Refresh it once at
+            # end of turn using the same canonical builder so the DB-stored
+            # context reflects the world the agent actually ended in. Keep the
+            # #082 alarm-decoration on the saved copy (it is what the agent saw)
+            # without touching the already-sent prompt, and skip the rebuild
+            # only when nothing in the turn could have mutated the context.
+            if (self.agent_mgr and
+                    (self._last_commands_mutated or self.past_actions_svc is not None)):
+                final_max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+                final_ctx = self._build_agent_context(agent_id, agent, final_max_pa)
+                if alarm_notification:
+                    final_ctx = (alarm_notification + "\n\n" + final_ctx
+                                 if final_ctx else alarm_notification)
+                self.agent_mgr.save_agent_context(agent_id, final_ctx)
+
+            t_handle_end = time.perf_counter()
+            status = "completed"
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            # A failed call still consumed wall-clock time: close the open
+            # timers so the failed run row reports the real duration.
+            now = time.perf_counter()
+            if t_chat_start is not None and t_chat_end is None:
+                t_chat_end = now
+            if t_handle_start is not None and t_handle_end is None:
+                t_handle_end = now
+            raise
+        finally:
+            import datetime as _dt
+            t_end = time.perf_counter()
+            now = _dt.datetime.now(_dt.timezone.utc).isoformat()
+            try:
+                self.endpoint_mgr.tracker.record_run(
+                    agent_id=agent_id,
+                    agent_name=(agent.name if agent is not None else None),
+                    model=(usage.model if usage else (model or "")),
+                    provider=provider,
+                    input_tokens=usage.input_tokens if usage else 0,
+                    output_tokens=usage.output_tokens if usage else 0,
+                    cost=usage.cost if usage else 0.0,
+                    total_duration_ms=(t_end - t0) * 1000,
+                    llm_duration_ms=((t_chat_end - t_chat_start) * 1000
+                                     if t_chat_start is not None and t_chat_end is not None else 0.0),
+                    harness_duration_ms=((t_handle_end - t_handle_start) * 1000
+                                         if t_handle_start is not None and t_handle_end is not None else 0.0),
+                    wait_requested_ms=(wait_seconds or 0) * 1000,
+                    status=status,
+                    error=error,
+                    started_at=now,
+                    completed_at=now,
+                )
+            except Exception:
+                logger.exception("Failed to record agent run stats for %s", agent_id)
 
         result = {"response": response}
         if command_results:
@@ -243,6 +305,10 @@ class AgentRunner:
         import json as _json
 
         wait_seconds: Optional[float] = None
+        # Issue #085: reset per-call so run() can tell whether this turn's
+        # commands actually changed visible state (used to skip a redundant
+        # post-command context rebuild/save on no-op responses).
+        self._last_commands_mutated = False
         # Issue #063: command outcomes that the simulator surfaces as explicit
         # result payloads must also be observable in the runner's returned
         # response/result, so a human stepping through sees the same data.
@@ -542,6 +608,7 @@ class AgentRunner:
                 consumed = True
 
             if consumed:
+                self._last_commands_mutated = True
                 head = response[:brace_pos].rstrip()
                 if injected:
                     replacement = head + ("\n" if head else "") + injected

@@ -1,6 +1,6 @@
 # [P1] http_api attaches trusted config credentials to a model-chosen `base_url` (secret exfiltration)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -32,4 +32,17 @@ VISION.md:26-27 "Safe by default: … confirmations honored, no secrets in code.
 In `HttpApiHandler.execute`, only attach `_app_config` secret headers when the effective host matches the configured `base_url` host (or an explicit trusted-host allowlist). When `base_url` is supplied as a per-call param and differs from the configured host, drop the configured `headers` (allow only innocuous `User-Agent`/`Accept`/model-supplied `headers`). Re-validate the effective host against `allowed_hosts` before sending. Observe one smoke session in `python main.py -s`: a same-host call still authenticates; a `base_url` override to a different host carries no configured bearer header.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #135 ...` (apps/http_api/handler.py + manifest.py).
+`HttpApiHandler.execute` now attaches configured `headers` (the bearer secret)
+only when the effective host equals the configured `base_url` host, or is in
+a new optional `trusted_hosts` allowlist (same trust zone). A per-call
+`base_url` override to any other host goes out with model-supplied headers
+only. No-configured-base_url means no trusted headers ever. Manifest updated
+(base_url/header/trust semantics + `trusted_hosts` config_schema entry),
+version 1.1.0. Destination re-validation against allowed_hosts already
+happened in `execute_http_api` and is unchanged.
+Observed via simulator (open/execute/context) against two local servers:
+same-host call and explicit same-host override both delivered
+`Authorization: Bearer SECRET123`; cross-host `base_url` override delivered
+no Authorization header (exfil attempt fails, call otherwise succeeds);
+secret never appears in agent context.

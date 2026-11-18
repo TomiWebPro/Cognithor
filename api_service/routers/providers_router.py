@@ -7,6 +7,17 @@ from ..auth import get_current_user
 
 router = APIRouter(tags=["providers"])
 
+# Issue #153: provider api_key values are live secrets. Redact them from every
+# response like settings secrets (same frozen-core exception as #108).
+REDACTED = "***redacted***"
+
+
+def _redact_provider(record) -> dict:
+    data = dict(vars(record))
+    if data.get("api_key"):
+        data["api_key"] = REDACTED
+    return data
+
 
 def _get_endpoint_mgr(request: Request) -> EndpointManager:
     return request.app.state.endpoint_mgr
@@ -18,7 +29,7 @@ async def list_providers(
     _: str = Depends(get_current_user),
 ):
     providers = endpoint_mgr.tracker.list_providers()
-    return [vars(p) for p in providers]
+    return [_redact_provider(p) for p in providers]
 
 
 @router.get("/providers/{name}")
@@ -30,7 +41,7 @@ async def get_provider(
     record = endpoint_mgr.tracker.get_provider(name)
     if record is None:
         raise HTTPException(status_code=404, detail="Provider not found")
-    return vars(record)
+    return _redact_provider(record)
 
 
 @router.post("/providers")
@@ -42,9 +53,12 @@ async def create_provider(
     name = payload.get("name")
     if not name:
         raise HTTPException(status_code=422, detail="Field 'name' is required")
+    api_key = payload.get("api_key")
+    if api_key == REDACTED:
+        api_key = None
     record = ProviderRecord(
         name=name,
-        api_key=payload.get("api_key"),
+        api_key=api_key,
         base_url=payload.get("base_url", ""),
         endpoint_path=payload.get("endpoint_path", "/chat/completions"),
         models=payload.get("models", {}),
@@ -64,7 +78,7 @@ async def create_provider(
         max_concurrent=payload.get("max_concurrent", 5),
     )
     endpoint_mgr.register_provider(record)
-    return vars(record)
+    return _redact_provider(record)
 
 
 @router.put("/providers/{name}")
@@ -77,10 +91,16 @@ async def update_provider(
     existing = endpoint_mgr.tracker.get_provider(name)
     if existing is None:
         raise HTTPException(status_code=404, detail="Provider not found")
+    # A redacted echo (or omission) keeps the stored key; only a fresh value
+    # rotates it. This also means the key can no longer be *cleared* to null
+    # via PUT — an acceptable trade for killing redacted-echo clobbering.
+    incoming_key = payload.get("api_key", existing.api_key)
+    if incoming_key in (None, "", REDACTED):
+        incoming_key = existing.api_key
     record = ProviderRecord(
         id=existing.id,
         name=name,
-        api_key=payload.get("api_key", existing.api_key),
+        api_key=incoming_key,
         base_url=payload.get("base_url", existing.base_url),
         endpoint_path=payload.get("endpoint_path", existing.endpoint_path),
         models=payload.get("models", existing.models),
@@ -100,7 +120,7 @@ async def update_provider(
         max_concurrent=payload.get("max_concurrent", existing.max_concurrent),
     )
     endpoint_mgr.register_provider(record)
-    return vars(record)
+    return _redact_provider(record)
 
 
 @router.delete("/providers/{name}")
