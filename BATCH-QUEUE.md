@@ -48,7 +48,7 @@
 - [ ] task_board
 - [x] answer_review
 - [ ] run_log
-- [ ] test_selector
+- [x] test_selector
 - [x] grounding_check
 - [x] lint_report
 - [ ] run_budget
