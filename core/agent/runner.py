@@ -466,17 +466,29 @@ class AgentRunner:
                     consumed = True
             elif command == "wait":
                 duration = cmd_obj.get("duration")
-                if duration is not None:
-                    try:
-                        wait_seconds = float(duration)
-                        logger.info("Agent %s requested wait of %.1f seconds", agent_id, wait_seconds)
-                        # Simulator records only the successful wait outcome.
-                        self._record_command_outcome(agent_id, {
-                            "status": "finished_waiting", "duration_seconds": wait_seconds,
-                        })
-                        consumed = True
-                    except (TypeError, ValueError):
-                        pass
+                try:
+                    wait_candidate = float(duration)
+                except (TypeError, ValueError):
+                    wait_candidate = None
+                # Issue #078: the simulator rejects missing/invalid/non-positive
+                # durations with an error; only a positive float is a valid wait.
+                if wait_candidate is not None and wait_candidate > 0:
+                    wait_seconds = wait_candidate
+                    logger.info("Agent %s requested wait of %.1f seconds", agent_id, wait_seconds)
+                    # Simulator records only the successful wait outcome.
+                    self._record_command_outcome(agent_id, {
+                        "status": "finished_waiting", "duration_seconds": wait_seconds,
+                    })
+                    consumed = True
+                else:
+                    # Do not silently accept the command as a successful no-op
+                    # wait. Surface the rejection as an observable assistant past
+                    # action (same payload as the simulator) and strip the block
+                    # so it is not also stored as a free-form response.
+                    self._record_command_outcome(agent_id, {
+                        "error": "duration must be a positive number",
+                    })
+                    consumed = True
             elif command == "wait_until":
                 target_str = cmd_obj.get("time")
                 if target_str is None:

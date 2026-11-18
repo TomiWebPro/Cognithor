@@ -1,6 +1,6 @@
 # [P1] Runner `wait` command accepts/consumes non-positive duration unlike simulator
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -55,4 +55,7 @@ One-session parity fix in `core/agent/runner.py`:
 4. Manually observe in `python main.py -s` and compare with runner-side handling logic that `wait` with `duration <= 0` is rejected consistently, while positive durations behave the same.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Fixed parity drift in `core/agent/runner.py` `_handle_commands_in_order` (`wait` branch): only a duration that parses to a float `> 0` is accepted as a valid wait (sets `wait_seconds`, logs, records `finished_waiting`). Missing, non-numeric, zero and negative durations now record the simulator's exact structured error `{"error": "duration must be a positive number"}` via `_record_command_outcome` and are consumed/stripped instead of silently becoming successful no-op waits. Positive-wait semantics (incl. last-wins across multiple waits) unchanged. No changes to dept-owned app dirs or `apps/_lib/`.
+- Skipped the older open P0s (#088 fetch_url, #095 sqlite_query, #099 python_sandbox) and older open P1s (#015/#053 and others) because their suggested fixes live in dept-owned app dirs (net/fs/dev) or gate-owned `apps/_lib/` — the fix dept may not touch those. #078 is the oldest open issue whose fix is entirely in core (runner), within the fix dept's remit.
+- Observed: `python3 tests/sim_observe.py` completed (exit 0). `#042 parity: sim_rows=6 runner_rows=6 payload_keys_match=True` with the valid `wait(0.25)` row identical on both paths; `#044 wait(0) -> types=['error','context']` on the simulator. Focused side-by-side observation (runner `_handle_commands_in_order` vs simulator `_dispatch`) showed identical results for duration `0`, `-1.5`, missing, `"abc"`, `None` (both `{"error": "duration must be a positive number"}`; runner `wait_s=None`) and `0.25` (both `{"status":"finished_waiting","duration_seconds":0.25}`; runner `wait_s=0.25`).
+- Commit: `fix: #078 reject non-positive wait in runner (simulator parity)` on build/fix.
