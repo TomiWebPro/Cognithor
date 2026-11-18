@@ -1,6 +1,6 @@
 # Proposal: `run_checkpoint` (media)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media (commit 8900e81) and merged to main by gate (2026-11-18, merge 38225b1); live in `apps/run_checkpoint/`, checked off in `BATCH-QUEUE.md` and listed in README. Gate's post-merge `tests/sim_observe.py` (exit 0, all 41 checked manifests OK, 95-catalog app incl. run_checkpoint) plus an independent manifest/handler contract check (dir==app_id, AppHandler present, py_compile OK) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 Composed runs have a rich control plane: `workflow` / `recipe_book` fan out

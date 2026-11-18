@@ -1,6 +1,6 @@
 # Proposal: `failure_recovery` (media)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/media.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/media (commit 61b1c68) and merged to main by gate (2026-11-18, merge 38225b1); live in `apps/failure_recovery/`, checked off in `BATCH-QUEUE.md` and listed in README. Gate's post-merge `tests/sim_observe.py` (exit 0, all 41 checked manifests OK, 95-catalog app incl. failure_recovery) plus an independent manifest/handler contract check (dir==app_id, AppHandler present, py_compile OK) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The compose stack can plan, validate, fan out, bind, route, repeat, log and
