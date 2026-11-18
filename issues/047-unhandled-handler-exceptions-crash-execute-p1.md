@@ -1,6 +1,6 @@
 # [P1] Unhandled `handler.execute()` exceptions crash runner/simulator execute paths
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -36,4 +36,13 @@ One-session fix aligning runner and simulator behavior (core/sim command-execute
 4. Manually observe in `python main.py -s` with a deliberately failing handler case (or temporary repro) that the system reports a clear error and remains operable.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed both execute paths so an unexpected `handler.execute()` exception is isolated instead of aborting the turn (2026-11-18, build/fix).
+
+- `core/agent/runner.py` `_do_execute`: wrapped `handler.execute(action)` in `try/except Exception`. On failure it logs the full trace (`logger.exception`), builds a compact structured result `{"success": False, "error": "handler exception: <Type>: <msg>" (msg capped at 300 chars), "app_id": ...}`, records it as an assistant past action with `summary="execute_handler_exception"`, and returns early — so `process_tab_operations` is never called on a result that was never produced.
+- `sim_agent_service/simulator.py` execute branch: mirrored the same guard, appending the compact error `result` plus a refreshed `context` and recording the assistant past action, while skipping tab operations on the failure path. Added module-level `logging`/`logger` for the trace log.
+
+Scope: core/sim only (outside dept-owned app dirs) — no core-API changes, no app-dir or `apps/_lib/` edits, no schema changes. The fix lives in the execute dispatch layer because both the runner and simulator call handlers unsafely at their shared boundary; app-local fixes would be impossible without touching dept-owned app dirs.
+
+Verification (observe, don't assert): `python3 tests/sim_observe.py` ran to completion (exit 0, "OBSERVE SESSION COMPLETE", no tracebacks). Focused temporary repro registering a handler that raises `RuntimeError`: simulator returned types `['result','context']` with `{"app_id":"stage_digest","error":"handler exception: RuntimeError: deliberate handler fault for #047","success":false}`; runner recorded assistant past-action rows with `summary=execute_handler_exception` and the same compact content. Both paths stayed operable and observability was preserved.
+
+Commit: `fix: #047 isolate handler exceptions in runner/simulator execute paths`

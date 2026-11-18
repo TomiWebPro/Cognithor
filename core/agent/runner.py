@@ -847,7 +847,38 @@ class AgentRunner:
                 )
             return
 
-        result = handler.execute(action)
+        try:
+            result = handler.execute(action)
+        except Exception as exc:
+            # A buggy/runtime-failed handler must not abort the agent's turn
+            # (issue #047). Convert the fault into a compact, observable error
+            # result and record it as an assistant past action, but never apply
+            # tab operations from a result that was never produced. Log the full
+            # trace for debugging while keeping agent-visible output bounded.
+            logger.exception(
+                "Handler for app '%s' raised during execute (agent %s)",
+                app_id, agent_id,
+            )
+            err_msg = f"{type(exc).__name__}: {exc}"
+            if len(err_msg) > 300:
+                err_msg = err_msg[:297] + "..."
+            result = {
+                "success": False,
+                "error": f"handler exception: {err_msg}",
+                "app_id": app_id,
+            }
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(result),
+                    app_id=app_id,
+                    summary="execute_handler_exception",
+                    time_svc=self.time_svc,
+                )
+            logger.warning(
+                "Agent %s execute of app '%s' aborted by handler exception",
+                agent_id, app_id,
+            )
+            return
         self.app_tab_mgr.process_tab_operations(result, agent_id)
         if self.past_actions_svc is not None:
             summary = result.get("past_action_summary")
