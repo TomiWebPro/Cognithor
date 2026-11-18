@@ -1,6 +1,6 @@
 # Proposal: `fetch_queue` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 9a5df88, sync 9249ff8) and merged to main by gate (2026-11-18, merge 6690dc8); live in `apps/fetch_queue/`, checked off in `BATCH-QUEUE.md` and listed in README (117 apps). net-check #7036's verifier flagged FAIL although that run's own verification output was all-green (manifest/handler contract, open→execute→READ context, no simulator drift); gate independently confirmed the manifest/handler contract and the post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 117-app catalog incl. fetch_queue) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
