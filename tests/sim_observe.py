@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1147,6 +1147,100 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### test_coverage_map single tab: coverage_tabs={len([t for t in _cm_tabs if t.get('app_id') == 'test_coverage_map'])}")
         dispatch(services, agent_id, {"command": "close", "tab_id": _cm_open.get("tab_id", "")})
+
+        # 5g4c-2c. dep_guard: read-only AST import-policy + cycle guard ->
+        # capped violations/cycles + read_from_file focus hint, then READ context.
+        _dg_root = work / "dep_guard_fixtures"
+        _dg_clean = _dg_root / "clean"
+        _dg_bad = _dg_root / "bad"
+        _dg_cycle = _dg_root / "cycle"
+        _dg_syntax = _dg_root / "syntax"
+        for _d in (_dg_clean / "apps" / "foo",
+                   _dg_bad / "apps" / "foo", _dg_bad / "core",
+                   _dg_cycle / "apps" / "cyc",
+                   _dg_syntax / "apps" / "rel"):
+            _d.mkdir(parents=True, exist_ok=True)
+        (_dg_clean / "apps" / "foo" / "handler.py").write_text(
+            "import os\n"
+            "import json\n"
+            "from core.app.app_manager import AppHandler\n"
+            "from apps._lib import interface\n"
+        )
+        (_dg_bad / "apps" / "foo" / "handler.py").write_text(
+            "import apps.bar             # app_to_app\n"
+            "import core.agent.runner    # apps_core_internal\n"
+        )
+        (_dg_bad / "core" / "svc.py").write_text(
+            "from apps.foo import handler  # core_to_apps\n"
+        )
+        (_dg_cycle / "apps" / "cyc" / "a.py").write_text("import apps.cyc.b\n")
+        (_dg_cycle / "apps" / "cyc" / "b.py").write_text("import apps.cyc.a\n")
+        (_dg_syntax / "broken.py").write_text("def broken(:\n    pass\n")
+        (_dg_syntax / "apps" / "rel" / "handler.py").write_text("from . import sibling\n")
+
+        _dg_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "dep_guard", "tab_label": "Guard", "params": {}})
+            if r.get("command") == "open")
+        _dg_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("dep_guard tab (not executed)", "\n".join(
+            line for line in _dg_ctx0.splitlines()
+            if "[dep_guard]" in line or "Not executed yet" in line
+        ) or "(no dep_guard lines found)", 6)
+
+        def _dg_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "dep_guard", "tab_label": "Guard",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _dg_clean_res = _dg_exec({"paths": str(_dg_clean), "working_dir": str(_dg_clean)})
+        print(f"### dep_guard clean: open={_dg_open['status']} success={_dg_clean_res.get('success')} "
+              f"files={_dg_clean_res.get('files_parsed')} imports={_dg_clean_res.get('import_count')} "
+              f"violations={_dg_clean_res.get('violation_count')} cycles={_dg_clean_res.get('cycle_count')} "
+              f"clean={_dg_clean_res.get('clean')} focus={_dg_clean_res.get('focus_hint')}")
+        _dg_bad_res = _dg_exec({"paths": str(_dg_bad), "working_dir": str(_dg_bad)})
+        print(f"### dep_guard violations: success={_dg_bad_res.get('success')} "
+              f"files={_dg_bad_res.get('files_parsed')} count={_dg_bad_res.get('violation_count')} "
+              f"clean={_dg_bad_res.get('clean')} "
+              f"rules={[v['rule'] for v in _dg_bad_res.get('violations', [])]} "
+              f"focus={_dg_bad_res.get('focus_hint')}")
+        _dg_cycle_res = _dg_exec({"paths": str(_dg_cycle), "working_dir": str(_dg_cycle)})
+        print(f"### dep_guard cycles: success={_dg_cycle_res.get('success')} "
+              f"cycles={_dg_cycle_res.get('cycle_count')} "
+              f"rows={[c['reason'] for c in _dg_cycle_res.get('cycles', [])]} "
+              f"focus={_dg_cycle_res.get('focus_hint')}")
+        _dg_syntax_res = _dg_exec({"paths": str(_dg_syntax), "working_dir": str(_dg_syntax)})
+        print(f"### dep_guard issues: success={_dg_syntax_res.get('success')} "
+              f"files={_dg_syntax_res.get('files_parsed')} issues={_dg_syntax_res.get('issues')}")
+        _dg_std = _dg_exec({"paths": str(_dg_clean), "working_dir": str(_dg_clean),
+                            "include_stdlib": True})
+        print(f"### dep_guard include_stdlib: imports={_dg_std.get('import_count')} "
+              f"violations={_dg_std.get('violation_count')} clean={_dg_std.get('clean')}")
+        _dg_outside = _dg_exec({"paths": "/etc/passwd"})
+        print(f"### dep_guard outside path: success={_dg_outside.get('success')} "
+              f"error={_dg_outside.get('error')!r}")
+        _dg_cap = _dg_exec({"paths": str(_dg_bad), "working_dir": str(_dg_bad),
+                            "max_files": 1, "max_violations": 1})
+        print(f"### dep_guard caps: success={_dg_cap.get('success')} "
+              f"files={_dg_cap.get('files_parsed')} "
+              f"violations={len(_dg_cap.get('violations', []))} "
+              f"truncated={_dg_cap.get('truncated')}")
+        _dg_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("dep_guard tab in context", "\n".join(
+            line for line in _dg_ctx.splitlines()
+            if "HARNESS" not in line and "YOU:" not in line
+            and ("[dep_guard]" in line or "Files:" in line
+                 or "violation:" in line or "cycle:" in line
+                 or "issue:" in line or "Focus:" in line)
+        ) or "(no dep_guard lines found)", 20)
+        _dg_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### dep_guard single tab: guard_tabs={len([t for t in _dg_tabs if t.get('app_id') == 'dep_guard'])}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _dg_open.get("tab_id", "")})
 
         # 5g4c-2. test_scaffold: read-only deterministic test-skeleton generator
         # -> inert pytest/unittest code with TODO placeholders + write_params, then READ context.
