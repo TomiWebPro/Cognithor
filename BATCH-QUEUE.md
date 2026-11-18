@@ -88,3 +88,4 @@
 - [x] bug_repro
 - [x] generality_audit
 - [x] assertion_audit
+- [x] patch_sketch
