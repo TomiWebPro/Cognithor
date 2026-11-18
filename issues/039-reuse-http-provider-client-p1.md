@@ -1,6 +1,6 @@
 # [P1] `HttpProvider` creates a new `httpx.Client` per chat call (avoidable per-turn overhead)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit
 - App/core paths:
@@ -36,4 +36,44 @@ Inventive optimization (one session, endpoint-only):
 3. Preserve existing behavior: bounded reads, timeout capping, streaming/non-streaming parsing, error logging targets, and auth/header handling must remain identical.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fix dept run (build/fix), synced via `git merge origin/main` first —
+ Already up to date, no conflicts.
+
+Selection: all three open P0s are app-local in dept-owned dirs (#088 net
+ `apps/fetch_url`, #095 fs `apps/sqlite_query`, #099 dev `apps/python_sandbox`)
+ — off-limits to fix per COORDINATION.md hard rule 4 / dept ownership. The
+ oldest open P1s are also out of scope: #015 (gate-owned `apps/_lib/` + fs
+ apps), #023/#030/#031 (fs apps). #039 is the oldest open issue with a
+ concrete, still-present defect in fix-owned code (`endpoint/providers.py`),
+ so it was worked here.
+
+Implemented (endpoint-only, no core/app dirs touched):
+- `endpoint/providers.py`: `HttpProvider` now lazily creates ONE reusable
+  `httpx.Client` and keeps it on the instance, keyed to its immutable
+  connection settings (`base_url` + clamped `timeout_seconds`). `chat()` uses
+  `_get_client()` instead of building/tearing down a client per call, so
+  keep-alive and connection pooling now work across turns and fallback
+  attempts. Settings changes transparently rebuild (and close) the old
+  client. Added `close()` (idempotent) plus `_connection_key()` /
+  `_resolved_timeout_seconds()` helpers. Request-level auth/headers/body are
+  unchanged and still applied per call, so they are intentionally not part
+  of the client key.
+- `endpoint/manager.py`: added `_drop_provider_instance()` which closes the
+  cached provider's client before eviction, and wired it into the existing
+  eviction points (`test_model`, `register_provider`, `delete_provider`);
+  added `EndpointManager.close()` to release all pooled clients explicitly.
+- Behavior preserved: bounded reads, timeout capping, streaming/non-streaming
+  parsing, error logging and auth/header handling are untouched. There is no
+  app-shaped fix — the defect is entirely in the fix-owned HTTP provider.
+
+Verified (observe, don't assert):
+- Focused client-reuse observation (`/tmp/opencode/obs_039.py`, real local HTTP
+  server): client id 132133078765920 on chat#1 and chat#2 (SAME client reused
+  = True); after changing `base_url`, chat#3 got a NEW client (id differs) and
+  the key updated to the new base_url; `close()` left `_client=None`, and a
+  second `close()` stayed clean. Content/tokens were correct on every call.
+- `python3 tests/sim_observe.py`: exit 0, full output read — all manifests OK,
+  whole interactive session completes with no regression, ends
+  `OBSERVE SESSION COMPLETE`.
+
+Commit: `fix: #039 reuse a single httpx.Client per HttpProvider instance`.

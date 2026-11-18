@@ -46,6 +46,16 @@ class EndpointManager:
             self._instances[name] = HttpProvider(record)
         return self._instances[name]
 
+    def _drop_provider_instance(self, name: str) -> None:
+        instance = self._instances.pop(name, None)
+        if instance is not None:
+            instance.close()
+
+    def close(self) -> None:
+        """Release pooled HTTP clients for all cached provider instances."""
+        for name in list(self._instances):
+            self._drop_provider_instance(name)
+
     def chat(
         self,
         messages: list[Message],
@@ -209,7 +219,7 @@ class EndpointManager:
         any_active = any(record.active_models.values())
         record.is_active = any_active
         self.tracker.save_provider(record)
-        self._instances.pop(name, None)
+        self._drop_provider_instance(name)
 
         result["last_checked"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         return result
@@ -219,7 +229,7 @@ class EndpointManager:
 
     def register_provider(self, record: ProviderRecord) -> None:
         self.tracker.save_provider(record)
-        self._instances.pop(record.name, None)
+        self._drop_provider_instance(record.name)
         self.log.notify(
             f"Provider registered: {record.name}",
             folder="endpoint", file=__file__,
@@ -229,7 +239,7 @@ class EndpointManager:
         try:
             if not self.tracker.delete_provider(name):
                 return False
-            self._instances.pop(name, None)
+            self._drop_provider_instance(name)
             self.log.notify(
                 f"Provider deleted: {name}",
                 folder="endpoint", file=__file__,
