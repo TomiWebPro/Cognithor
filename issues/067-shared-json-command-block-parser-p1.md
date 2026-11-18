@@ -1,6 +1,6 @@
 # [P1] Duplicated JSON command-block parser risks runner/simulator protocol drift
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -40,4 +40,33 @@ One-session, behavior-preserving refactor (app-shaped where possible, minimal co
 3. Keep parsing/command behavior unchanged; verify manually via `python main.py -s` that embedded/multiple commands, escaped quotes, and malformed blocks behave as before and match runner expectations.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Extracted the duplicated brace/string JSON-block scanner into a single shared
+  `parse_json_block(text, start, *, fix_keys=False)` in `core/agent/command_input.py`
+  (the existing shared simulator<->runner command-input module). It keeps the
+  exact `(text, start) -> (dict, end)` signature and `ValueError("Unmatched
+  opening brace")` error.
+- `AgentRunner._parse_json_block` and the simulator module-level
+  `_parse_json_block` are now thin one-line delegates to that shared helper;
+  the two near-identical state machines are gone (scanner sentinel now appears
+  in exactly one source file).
+- Behavior preserved via an explicit `fix_keys` flag: the runner still quotes
+  bare keys before `json.loads` (`fix_keys=True`), the simulator still feeds the
+  raw block (`fix_keys=False`). This is a core touch but unavoidable — the
+  duplication lives in `core/agent/runner.py` + `sim_agent_service/simulator.py`,
+  neither is a dept-owned app dir nor `apps/_lib/`; no app-shaped location can be
+  imported by both paths. No app/manifest interface changed.
+- Verified by comparing the new helper against both original implementations
+  across 8 edge-case inputs (nested blocks, `}` inside strings, escaped quotes,
+  bare keys, unmatched brace) — all outputs identical.
+- Added a focused #067 observation block to `tests/sim_observe.py`. Verified by
+  READING the full `python3 tests/sim_observe.py` output (exit 0, whole session
+  completes, no regression):
+```
+### #067 shared scanner module=.../core/agent/command_input.py runner_delegates=True sim_delegates=True
+### #067 embedded scan: blocks=2 labels=['I67-A', 'I67-B'] note_with_brace_and_quote='a } and "q"'
+### #067 malformed block -> ValueError (no crash)
+### #067 both-path embedded multipart: simulator=['I67Sim1', 'I67Sim2'] runner=['I67Run1', 'I67Run2']
+```
+Both dispatch paths parse embedded/multiple commands identically; a `}` and
+escaped quotes inside a quoted value are handled; a malformed block fails
+cleanly without crashing. Commit: `fix: #067 single-source JSON command-block parser for runner+simulator`.
