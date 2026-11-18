@@ -105,3 +105,6 @@
 - [x] goal_gate
 - [x] plan_policy_gate
 - [x] rollback_plan
+- [x] evidence_saturation
+- [x] evidence_sufficiency
+- [x] regression_proof
