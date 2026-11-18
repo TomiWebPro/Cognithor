@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "goal_decompose"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "goal_decompose", "agent_mail"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3460,6 +3460,59 @@ def main() -> int:
               f"numeric={[(c['check']['op'], c['check'].get('value')) for c in gd_num.get('criteria', [])]} "
               f"numeric_ready={gd_num.get('ready')}")
         dispatch(services, agent_id, {"command": "execute", "app_id": "goal_decompose",
+                                      "action": {"op": "clear"}})
+
+        # 5i3. agent_mail: two-agent delegation bus (app-owned table, offline).
+        # Agent-to-agent needs two ids; drive the same _dispatch protocol for both.
+        am_peer = services["agent_mgr"].create_agent(name="mail-peer").agent_id
+        install_app(services, am_peer, "agent_mail")
+        am_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "agent_mail", "tab_label": "Inbox"})
+            if r.get("command") == "open")
+        am_send = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "agent_mail", "tab_label": "Inbox",
+             "action": {"op": "send", "to": am_peer, "subject": "Summarize feed",
+                        "body": "read the feed and report back"}})
+            if r.get("command") == "execute")
+        am_peer_inbox = next(r["data"] for r in dispatch(
+            services, am_peer, {"command": "execute", "app_id": "agent_mail",
+                                "action": {"op": "inbox"}})
+            if r.get("command") == "execute")
+        am_read = next(r["data"] for r in dispatch(
+            services, am_peer,
+            {"command": "execute", "app_id": "agent_mail", "tab_label": "Inbox",
+             "action": {"op": "read", "id": am_send.get("id", "")}})
+            if r.get("command") == "execute")
+        am_ack = next(r["data"] for r in dispatch(
+            services, am_peer,
+            {"command": "execute", "app_id": "agent_mail", "tab_label": "Inbox",
+             "action": {"op": "ack", "id": am_send.get("id", "")}})
+            if r.get("command") == "execute")
+        am_sent = next(r["data"] for r in dispatch(
+            services, agent_id, {"command": "execute", "app_id": "agent_mail",
+                                 "action": {"op": "sent"}})
+            if r.get("command") == "execute")
+        print(f"### agent_mail: open={am_open['status']} sent={am_send.get('success')} "
+              f"id={am_send.get('id')} thread={am_send.get('thread')} "
+              f"peer_unread={am_peer_inbox.get('unread_count')} "
+              f"peer_read={am_read.get('success')} ack_status={am_ack.get('message', {}).get('status')} "
+              f"sender_sent={len(am_sent.get('messages', []))} "
+              f"sender_seen_status={[m['status'] for m in am_sent.get('messages', [])]}")
+        print(f"### agent_mail handoffs: task={am_read.get('task_params', '')[:120]} "
+              f"reply={am_read.get('reply_params', '')[:100]}")
+        am_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                      if r.get("type") == "context")
+        show("agent_mail tab in context (sender)", "\n".join(
+            line for line in am_ctx.splitlines()
+            if "agent_mail" in line.lower() or "unread:" in line.lower()
+            or "summarize feed" in line.lower() or "thread=" in line.lower()
+        ) or "(no agent_mail lines found)", 20)
+        # cleanup: recipient deletes delivered mail; sender clears its own view
+        dispatch(services, am_peer, {"command": "execute", "app_id": "agent_mail",
+                                     "action": {"op": "delete", "id": am_send.get("id", "")}})
+        dispatch(services, agent_id, {"command": "execute", "app_id": "agent_mail",
                                       "action": {"op": "clear"}})
 
         # 5j. stage_digest: collect open tabs into one compact, tab-readable digest
