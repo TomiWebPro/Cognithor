@@ -1,6 +1,6 @@
 # Proposal: `assertion_audit` (dev)
 
-Status: accepted by gate (2026-11-18) — ranked in `queues/dev.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/dev and merged to main by gate (2026-11-18, dev-check #6547 PASS); live in `apps/assertion_audit/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop can author tests (`test_scaffold`), pick them (`test_selector`),
