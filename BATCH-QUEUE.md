@@ -71,5 +71,5 @@
 - [ ] contract_ledger
 - [x] metric_reconcile
 - [ ] contract_diff
-- [ ] dep_guard
+- [x] dep_guard
 - [x] provenance_check
