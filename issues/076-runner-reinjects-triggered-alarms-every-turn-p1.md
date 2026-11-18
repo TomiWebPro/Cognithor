@@ -1,6 +1,6 @@
 # [P1] `AgentRunner` re-injects all unacknowledged triggered alarms into context every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -47,4 +47,21 @@ One-session production fix (keep alerting behavior clear, reduce per-turn duplic
 4. Verify by manually observing a run flow (scripted runner path or simulator-equivalent state) where a triggered alarm that is not immediately acknowledged does not cause the same full ringing banner to be re-injected on every subsequent turn, while a newly triggered alarm still produces an immediate ringing notification.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed in `core/agent/runner.py` (`AgentRunner.run`): only alarms returned by
+`check_alarms()` in the current turn get the full multi-line `[Alarm Ringing!]`
+banner. Previously-triggered-but-unacknowledged alarms are no longer merged back
+in and re-prepended every turn; they get a single compact, bounded reminder line
+(`[Alarms awaiting acknowledgement: id1, id2, id3 (+N more)] — acknowledge with
+{...}`, max 3 ids) only when there are no fresh alarms. `acknowledge_alarm`
+semantics and alarm persistence are unchanged. Core change is unavoidable here:
+the defect is in `AgentRunner`'s context prepend logic itself, so no app can
+address it. No dept-owned app dirs or `apps/_lib/` touched.
+
+Added a #076 observation block to `tests/sim_observe.py` that drives the real
+`AgentRunner.run()` three turns in a row via a capture endpoint (fresh agent,
+alarm advanced past due). Observed: ringing banner `[True, False, False]`,
+compact reminder `[False, True, True]`, triggered alarm still pending (1).
+`python3 tests/sim_observe.py` exit 0.
+
+Commit: `fix: #076 stop re-injecting full alarm banner every turn`
