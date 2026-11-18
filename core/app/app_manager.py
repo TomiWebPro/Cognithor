@@ -47,6 +47,28 @@ def _count_tokens(text: str) -> int:
 
 _CIRCULAR_REF_MARKER = "<circular reference>"
 
+# Issue #041: soft per-turn assembled-context budget. When the joined tab
+# interfaces exceed this many characters, the largest non-persistent (app) tab
+# bodies are collapsed *ephemerally* at assembly time — stored interface_text
+# is never written, so a human re-opening/re-executing a tab sees full text
+# again and future turns pay nothing extra. Generous default keeps ordinary
+# sessions byte-for-byte unchanged; tune via AppTabManager.context_char_budget.
+_DEFAULT_CONTEXT_CHAR_BUDGET = 32000
+_CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"
+
+
+def _compact_tab_section(text: str) -> str:
+    """Collapse a tab section to its header line + a compacted marker (#041).
+
+    The header keeps ``[tab N]`` and the app label/tab id; only the body is
+    hidden. Returns the original text untouched when there is nothing to drop.
+    """
+    header, sep, body = text.partition("\n")
+    if not sep or not body:
+        return text
+    hidden = len(text) - len(header)
+    return f"{header}\n  {_CONTEXT_COMPACT_MARKER.format(n=hidden)}"
+
 
 def _json_persist_safe(value, _seen=None):
     """Return a JSON-serializable, cycle-free copy of app-supplied tab params.
@@ -145,10 +167,14 @@ class AgentOpenAppRecord:
 
 
 class AppTabManager:
-    def __init__(self, svc: SecureDbService, app_registry: AppRegistry, agent_app_mgr: Optional[AgentAppManager] = None):
+    def __init__(self, svc: SecureDbService, app_registry: AppRegistry, agent_app_mgr: Optional[AgentAppManager] = None, context_char_budget: Optional[int] = None):
         self._svc = svc
         self._app_registry = app_registry
         self._agent_app_mgr = agent_app_mgr
+        # Issue #041: configurable soft assembled-context budget (characters).
+        self.context_char_budget = (
+            _DEFAULT_CONTEXT_CHAR_BUDGET if context_char_budget is None else context_char_budget
+        )
         self._handlers: dict[str, AppHandler] = {}
         # Per-turn cache of interface render inputs -> rendered text (issue #018).
         # Cleared at every turn boundary (advance_turn) so system tabs whose
@@ -720,6 +746,48 @@ class AppTabManager:
         self.sync_notes_tabs(agent_id, notes_manager)
         self._increment_note_counts(agent_id, notes_manager)
 
+    def _apply_context_budget(
+        self, sections: list[str], records: list[AgentOpenAppRecord]
+    ) -> None:
+        """Ephemerally compact oversized tab sections in place (issue #041).
+
+        ``sections`` is the parallel assembly list built by get_agent_context:
+        real tab sections sit at even indices, blank separators at odd ones.
+        Only non-persistent, non-system app tabs are eligible — persistent and
+        system tabs (notes, diary, time, past actions, context window, ...) keep
+        their full text. The largest bodies are collapsed first (oldest tab
+        breaks ties), so savings are maximised with the fewest hidden tabs.
+
+        Stored ``interface_text`` is never modified: compaction is a pure
+        assembly-time transform, so it costs no DB writes and a human still
+        sees the full tab by reopening or re-executing it.
+        """
+        budget = getattr(self, "context_char_budget", _DEFAULT_CONTEXT_CHAR_BUDGET)
+        if not budget or budget <= 0 or len(sections) < 2:
+            return
+        total = len("\n".join(sections))
+        if total <= budget:
+            return
+
+        candidates: list[tuple[int, str, int]] = []
+        for pos, rec in enumerate(records):
+            if rec.is_persistent or self._is_system_app(rec.app_id):
+                continue
+            sec_pos = pos * 2
+            if sec_pos < len(sections):
+                candidates.append((len(sections[sec_pos]), str(rec.opened_at or ""), sec_pos))
+        # Largest first; on equal size, oldest opened_at (lowest priority) first.
+        candidates.sort(key=lambda c: (-c[0], c[1]))
+
+        for _size, _opened, sec_pos in candidates:
+            if total <= budget:
+                break
+            old = sections[sec_pos]
+            new = _compact_tab_section(old)
+            if new != old:
+                total -= len(old) - len(new)
+                sections[sec_pos] = new
+
     def get_agent_context(
         self,
         agent_id: str,
@@ -773,6 +841,11 @@ class AppTabManager:
             if sections:
                 sections.append("")
             sections.append(_format_section(rec, i))
+
+        # Issue #041: apply the soft assembled-context budget before the final
+        # join / token accounting so __context_window__ reports post-compaction
+        # usage. Compaction is ephemeral (assembly list only), never a DB write.
+        self._apply_context_budget(sections, filtered_records)
 
         context_without_cw = "\n".join(sections)
 

@@ -1,6 +1,6 @@
 # [P1] (Inventive) Add a global per-turn context size budget with deterministic tab compaction
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -34,4 +34,45 @@ Inventive optimization (one session, minimal behavior change, prefer app-manager
 4. Observe in `python main.py -s` with multiple large tabs/open outputs that context becomes bounded and clearly marked as compacted, while normal small sessions are unchanged.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fix dept run (build/fix). Synced first with `git merge main` — clean, no
+conflicts (brought in gate/dept commits + issues 135-143).
+
+Selection: the three open P0s are all app-local in dept-owned dirs (#088
+`fetch_url`/net, #095 `sqlite_query`/fs, #099 `python_sandbox`/dev) — off-limits
+to the fix loop per COORDINATION.md hard rule 4 / dept ownership, and prior fix
+runs (#039 notes) use the same reading. Older open P1s #015 (gate-owned
+`apps/_lib/` + fs apps), #023/#030/#031 (fs apps) are likewise out of scope.
+#041 is the oldest open issue with a concrete, still-present defect entirely in
+fix-owned code (`core/app/app_manager.py`). This issue is itself a core-level
+guardrail ("prefer app-manager-level guardrail" per its Suggested fix), so a
+core change is the intended shape here, not a fallback.
+
+Implemented (core/app/app_manager.py only — no app dirs, no `_lib/`):
+- Added `_DEFAULT_CONTEXT_CHAR_BUDGET = 32000` (generous soft default so normal
+  sessions are byte-for-byte unchanged), `_CONTEXT_COMPACT_MARKER` and a
+  `_compact_tab_section()` helper that collapses a section to its header line
+  (`[tab N] ...` incl. tab id/close tag) + `[compacted: N chars hidden]`.
+- `AppTabManager.__init__` accepts optional `context_char_budget` and stores it
+  as `self.context_char_budget` (runtime-configurable, e.g. for the simulator
+  observation).
+- New `_apply_context_budget(sections, records)` runs at assembly time in
+  `get_agent_context` after section collection but before the final join / token
+  accounting. It compacts only non-persistent, non-system app tabs (persistent
+  + system tabs are protected), largest body first with oldest `opened_at` as
+  tie-break, stopping as soon as the joined context fits the budget. Running
+  total is tracked so this is O(n), not a re-join per candidate.
+- Purely ephemeral: stored `interface_text` is never written; no DB churn.
+  Because it runs before token accounting, `__context_window__` reports
+  post-compaction usage. Tab ids/close tags remain in the kept header line.
+
+Verified (observe, don't assert) — `python3 tests/sim_observe.py`, exit 0, full
+output read; no tracebacks/regressions, ends `OBSERVE SESSION COMPLETE`. Added
+a #041 observation block. Observed (default 32000 budget → 22000 test budget →
+restored): context len 23996 → 21566 (<= 22000) → 24249; compaction markers
+0/3/0 (normal session unchanged, over-budget context marked, restoring budget
+restores full text); context-window usage `Tokens: 5,999` → `5,391` → `6,062`
+(post-compaction pressure reflected, then restored). Compacted tabs kept their
+`[tab N] ... {close_tab:"..."}` headers; `[Past Actions]`/`[Notes]`/`[Diary]`/
+`[Time]` persistent tabs stayed intact.
+
+Commit: `fix: #041 bound assembled context with deterministic tab compaction`.
