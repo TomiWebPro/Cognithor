@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2396,6 +2396,133 @@ def main() -> int:
                         if r.get("command") == "tabs")
         print(f"### assertion_audit single tab: audit_tabs="
               f"{len([t for t in _aa_tabs if t.get('app_id') == 'assertion_audit'])}")
+
+        # 5g5d. patch_sketch: read-only fix-sketch builder -> inert unified diff
+        # TODO sketch, behavior-change concerns + test_scaffold/patch_apply hand-offs.
+        import json as _ps_json
+        _ps_src = (
+            "def pick(items):\n"
+            "    if not items:\n"
+            "        return None\n"
+            "    return items[3]\n"
+        )
+        _ps_diag = {
+            "exception_type": "IndexError", "focus": "patch_sketch_demo.py:4",
+            "function": "pick", "failing_line": "    return items[3]",
+        }
+        # A real file so the pasted patch_params can be dry-run by patch_apply.
+        (work / "patch_sketch_demo.py").write_text(_ps_src)
+        _ps_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "patch_sketch", "tab_label": "Sketch",
+             "params": {}})
+            if r.get("command") == "open")
+        _ps_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("patch_sketch tab (not executed)", "\n".join(
+            line for line in _ps_ctx0.splitlines()
+            if "[patch_sketch]" in line or "Not executed yet" in line
+        ) or "(no patch_sketch lines found)", 6)
+        _ps_todo = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_sketch", "tab_label": "Sketch",
+             "action": {"diagnosis_json": _ps_diag, "source": _ps_src,
+                        "target_file": "patch_sketch_demo.py"}})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch TODO: open={_ps_open['status']} "
+              f"success={_ps_todo.get('success')} focus={_ps_todo.get('focus')!r} "
+              f"ready={_ps_todo.get('ready')} concerns="
+              f"{[c.get('kind') for c in _ps_todo.get('concerns', [])]} "
+              f"truncated={_ps_todo.get('truncated')}")
+        print(f"### patch_sketch sketch (inert):\n{_ps_todo.get('sketch')}")
+        _ps_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("patch_sketch tab in context (TODO)", "\n".join(
+            line for line in _ps_ctx1.splitlines()
+            if "[patch_sketch]" in line or "Focus:" in line or "Ready:" in line
+            or "Failing:" in line or "Sketch:" in line or "Concerns:" in line
+            or "Hand-offs:" in line or "TODO: replacement" in line
+        ) or "(no patch_sketch lines found)", 16)
+        _ps_ready = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_sketch", "tab_label": "Sketch",
+             "action": {"diagnosis_json": _ps_diag, "source": _ps_src,
+                        "target_file": "patch_sketch_demo.py",
+                        "replacement": "    return items[-1] if items else None"}})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch concrete: success={_ps_ready.get('success')} "
+              f"ready={_ps_ready.get('ready')} "
+              f"has_todo={'TODO' in _ps_ready.get('sketch', '')} "
+              f"signatures_checked={'signature_change' in [c.get('kind') for c in _ps_ready.get('concerns', [])]}")
+        print(f"### patch_sketch patch_params (concrete):\n{_ps_ready.get('patch_params')}")
+        # Hand-off 1: paste test_params into test_scaffold -> a raises skeleton.
+        _ps_test_params = _ps_json.loads(_ps_ready["test_params"])
+        _ps_test = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "test_scaffold", "action": _ps_test_params})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch -> test_scaffold: success={_ps_test.get('success')} "
+              f"cases={_ps_test.get('case_count')} "
+              f"symbols={_ps_test.get('symbol_count')}")
+        # Hand-off 2: paste patch_params (dry-run) into patch_apply -> would-apply.
+        _ps_patch_params = _ps_json.loads(_ps_ready["patch_params"])
+        _ps_patch_params["working_dir"] = str(work)
+        _ps_apply = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_apply", "action": _ps_patch_params})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch -> patch_apply: success={_ps_apply.get('success')} "
+              f"would_apply={_ps_apply.get('would_apply')} "
+              f"hunks_applied={_ps_apply.get('hunks_applied')}")
+        # Style=pytest adds an inert regression hint.
+        _ps_pytest = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_sketch",
+             "action": {"diagnosis_json": _ps_diag, "source": _ps_src,
+                        "style": "pytest"}})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch pytest style: success={_ps_pytest.get('success')} "
+              f"has_hint={'pytest.raises(IndexError)' in _ps_pytest.get('sketch', '')}")
+        # No diagnosis -> honest empty sketch + bug_repro hint (never fabricated).
+        _ps_nodiag = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_sketch",
+             "action": {"source": "x = 1\n"}})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch no diagnosis: success={_ps_nodiag.get('success')} "
+              f"ready={_ps_nodiag.get('ready')} sketch={_ps_nodiag.get('sketch')!r} "
+              f"repro_params={_ps_nodiag.get('repro_params')}")
+        # Error paths.
+        for _ps_label, _ps_action in (
+            ("bad json", {"diagnosis_json": "not json"}),
+            ("outside path", {"diagnosis_json": _ps_diag, "path": "/etc/passwd"}),
+            ("bad focus line", {"diagnosis_json": _ps_diag, "source": _ps_src, "focus_line": 999}),
+            ("syntax error", {"diagnosis_json": _ps_diag, "source": "def broken(:\n", "focus_line": 1}),
+        ):
+            _ps_bad = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "patch_sketch", "action": _ps_action})
+                if r.get("command") == "execute")
+            print(f"### patch_sketch {_ps_label}: success={_ps_bad.get('success')} "
+                  f"error={_ps_bad.get('error')!r}")
+        _ps_clear = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "patch_sketch", "tab_label": "Sketch",
+             "action": {"op": "clear"}})
+            if r.get("command") == "execute")
+        print(f"### patch_sketch clear: success={_ps_clear.get('success')} "
+              f"op={_ps_clear.get('op')} sketch={_ps_clear.get('sketch')!r}")
+        _ps_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("patch_sketch tab in context", "\n".join(
+            line for line in _ps_ctx.splitlines()
+            if "[patch_sketch]" in line or "Sketch" in line or "Ready:" in line
+            or "no sketch" in line
+        ) or "(no patch_sketch lines found)", 12)
+        _ps_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### patch_sketch single tab: sketch_tabs="
+              f"{len([t for t in _ps_tabs if t.get('app_id') == 'patch_sketch'])}")
 
         # 5g6. secret_scan: read-only credential scanner -> capped redacted
         # findings + ok git gate (explicit text or path-guarded files), read context.
