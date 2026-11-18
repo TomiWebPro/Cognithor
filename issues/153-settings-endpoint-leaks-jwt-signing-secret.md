@@ -1,6 +1,6 @@
 # [P1] GET /settings returns the live JWT signing secret (and frontend password) to any authenticated user
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -31,4 +31,17 @@ VISION.md:8 "security is JWT + AES-256-GCM + optional SQLCipher" and VISION.md:3
 Core-layer fix (API auth surface, not an app); flag the frozen-core exception as in #108. In one session: redact `secret_key`, `encryption_key`, `frontend_password`, and provider `api_key` from all `GET` responses (settings and providers), returning only non-sensitive config. Disallow overwriting `secret_key` via `PUT /settings` (or invalidate all tokens if it is ever changed). Observe with a temp DB + TestClient that an authenticated `GET /settings` no longer contains these keys and that forged tokens with a stale `ver` are still rejected.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: #153 ...` (api_service/routers/settings_router.py +
+providers_router.py). Core-layer change unavoidable (API auth surface, not an
+app) — flagging the frozen-core exception like #108. `GET /settings` and all
+provider reads/creates/updates now return `***redacted***` for
+secret_key/encryption_key/frontend_password/api_key (only present keys
+redacted; absent keys stay absent). `PUT /settings` rejects `secret_key` with
+400 and skips sentinel-valued echoes so redacted round-trips can't clobber
+real secrets; other keys update normally. Provider `PUT` without a fresh
+api_key (or with the sentinel) keeps the stored key; explicit new values still
+rotate. Trade-off noted: api_key can no longer be *cleared* to null via PUT.
+Verified with temp DB + TestClient: unauth GET still 401; authed GET leaks
+nothing; PUT secret_key 400 with DB value unchanged; redacted-echo PUT
+preserves frontend_password while updating api_host; provider create/list/get/
+update all redact while real rotation to sk-new-456 lands in storage.

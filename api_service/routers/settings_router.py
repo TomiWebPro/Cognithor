@@ -8,6 +8,21 @@ from ..dependencies import get_config_mgr
 
 router = APIRouter(tags=["settings"])
 
+# Issue #153: these config keys are live secrets (secret_key signs all JWTs,
+# encryption_key unlocks SQLCipher, frontend_password IS the login password).
+# They must never cross the HTTP boundary. Core-layer change is unavoidable
+# (the leak is in the API auth surface, not an app) — flagging the
+# frozen-core exception like #108.
+REDACTED = "***redacted***"
+_SENSITIVE_SETTINGS_KEYS = frozenset({"secret_key", "encryption_key", "frontend_password"})
+
+
+def _public_config(config: dict) -> dict:
+    return {
+        key: (REDACTED if key in _SENSITIVE_SETTINGS_KEYS else value)
+        for key, value in config.items()
+    }
+
 
 def _validate_password(password: str) -> None:
     # Password is auto-generated for frontend-backend communication, not a
@@ -41,7 +56,7 @@ async def get_settings(
     config_mgr: ApiConfigManager = Depends(get_config_mgr),
     _: str = Depends(get_current_user),
 ):
-    return config_mgr.get_all_config()
+    return _public_config(config_mgr.get_all_config())
 
 
 @router.put("/settings")
@@ -50,9 +65,17 @@ async def update_settings(
     config_mgr: ApiConfigManager = Depends(get_config_mgr),
     _: str = Depends(get_current_user),
 ):
+    # The JWT signing secret is never writable here: overwriting it would
+    # silently invalidate every outstanding token (or let a caller seize the
+    # token surface). Rotation, if ever needed, must be an explicit flow
+    # that bumps token versions.
+    if "secret_key" in payload:
+        raise HTTPException(status_code=400, detail="secret_key cannot be changed via this endpoint")
     for key, value in payload.items():
+        if key in _SENSITIVE_SETTINGS_KEYS and value == REDACTED:
+            continue  # redacted round-trip echo, not a real change
         config_mgr.set_config(key, value)
-    return config_mgr.get_all_config()
+    return _public_config(config_mgr.get_all_config())
 
 
 @router.get("/settings/users")
