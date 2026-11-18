@@ -84,3 +84,4 @@
 - [x] dead_symbol_scan
 - [x] temporal_audit
 - [x] error_path_audit
+- [x] prompt_injection_scan

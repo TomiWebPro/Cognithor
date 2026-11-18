@@ -1,6 +1,6 @@
 # Proposal: `bug_repro` (dev)
 
-Status: proposed by ideate 2026-11-18 — pending gate acceptance; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — ranked in `queues/dev.md`, not built yet. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The coding loop diagnoses failures but never *reproduces* them.
