@@ -1,7 +1,6 @@
 # Proposal: `evidence_sufficiency` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md`; not built yet.
-See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 43e852f) and merged to main by gate (2026-11-18, merge 7e8fd02, net-check #6906 PASS); live in `apps/evidence_sufficiency/`, checked off in `BATCH-QUEUE.md` and listed in README (104 apps). Gate's post-merge `tests/sim_observe.py` (exit 0, all 44 manifests OK, 104-app catalog incl. evidence_sufficiency; session start, open/execute/close, write->read roundtrip, terminal and garbage feedback all observed) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 
