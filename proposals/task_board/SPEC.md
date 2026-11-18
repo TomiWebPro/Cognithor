@@ -1,6 +1,6 @@
 # Proposal: `task_board` (mem)
 
-Status: accepted by gate (2026-11-17) — queued in `queues/mem.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-17) — built by dept/mem (commit 395a277) and merged to main by gate (2026-11-18, merge cdf1a0f); live in `apps/task_board/`, checked off in `BATCH-QUEUE.md` and listed in README (120 apps). mem-check #7065 PASS verified manifest/handler + open→execute→READ context; gate's post-merge `python3 tests/sim_observe.py` (exit 0, all manifests OK, 120-app catalog incl. task_board; open=opened adds=[1, 2, 3] done=1/3 next='read three results' remove_total=2, bad index 99 clean success=False "index 99 out of range (1-2)", after_bad_total=2, clear_total=0 board_tabs=1) is the final proof. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 For **composing existing apps** (and any multi-step loop), the agent loses the
