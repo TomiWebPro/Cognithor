@@ -80,7 +80,7 @@
 - [x] claim_cluster
 - [x] edit_plan
 - [x] answer_seed
-- [ ] data_profile
+- [x] data_profile
 - [x] dead_symbol_scan
 - [x] temporal_audit
 - [x] error_path_audit
@@ -97,3 +97,5 @@
 - [x] effect_audit
 - [x] recipe_capture
 - [x] recipe_match
+- [x] parallel_planner
+- [x] step_orderer

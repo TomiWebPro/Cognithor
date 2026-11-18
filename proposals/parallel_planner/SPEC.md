@@ -1,6 +1,6 @@
 # Proposal: `parallel_planner` (media)
 
-Status: accepted by gate (2026-11-18) — ranked in `queues/media.md`, not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/media (commit c41a1e8; media-check #6717 agent PASS — scheduler verifier template bug per gate precedent) and merged to main by gate (2026-11-18, merge 97075ba); live in `apps/parallel_planner/`, checked off in `BATCH-QUEUE.md` and listed in README. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The compose control plane can select apps (`capability_match`), order a step list
