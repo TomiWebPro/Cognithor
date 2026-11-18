@@ -186,6 +186,22 @@ class AgentRunner:
             result["wait"] = wait_seconds
         return result
 
+    def _record_command_outcome(self, agent_id: str, payload: dict) -> None:
+        """Persist a structured assistant past action for a consumed command.
+
+        Issue #042: the simulator records the outcome of config/set_alarm/
+        acknowledge_alarm/wait/wait_until as a compact JSON assistant row, so a
+        human sees it in ``__past_actions__``. The production runner used to
+        only log these commands, leaving the rebuilt world different between
+        simulator and production. Payload shapes here intentionally mirror the
+        simulator branches (no summary, so the full JSON is displayed).
+        """
+        if self.past_actions_svc is not None:
+            self.past_actions_svc.record_action(
+                agent_id, "assistant", json.dumps(payload),
+                time_svc=self.time_svc,
+            )
+
     def _handle_commands_in_order(self, response: str, agent, agent_id: str) -> tuple[str, Optional[float]]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -229,23 +245,35 @@ class AgentRunner:
             consumed = False
 
             if command == "config":
-                new_val = cmd_obj.get("max_past_actions")
-                try:
-                    new_val = int(new_val)
-                except (TypeError, ValueError):
+                raw_max = cmd_obj.get("max_past_actions")
+                if raw_max is None:
+                    self._record_command_outcome(
+                        agent_id, {"error": "max_past_actions required for config command"})
                     i = end
                     continue
+                try:
+                    new_val = int(raw_max)
+                except (TypeError, ValueError):
+                    new_val = -1  # mirrors simulator's non-int rejection (issue #042)
                 if new_val < 3:
+                    # Mirror the simulator's structured error so the outcome is
+                    # observable in __past_actions__ instead of log-only.
+                    self._record_command_outcome(
+                        agent_id, {"error": f"max_past_actions must be at least 3, got {new_val}"})
                     logger.warning("Config command rejected: max_past_actions %d is below minimum 3", new_val)
                     i = end
                     continue
                 if not getattr(agent, "agent_can_change_max_past_actions", False):
+                    self._record_command_outcome(
+                        agent_id, {"error": "Agent not allowed to change max_past_actions"})
                     logger.warning("Config command rejected: agent not allowed to change max_past_actions")
                     i = end
                     continue
                 self.agent_mgr.update_agent(agent.agent_id, max_past_actions=new_val)
                 agent.max_past_actions = new_val
                 logger.info("Agent %s updated max_past_actions to %d via config command", agent.agent_id, new_val)
+                self._record_command_outcome(
+                    agent_id, {"status": "updated", "max_past_actions": new_val})
                 consumed = True
 
             elif command == "create_note" and self.notes_manager is not None:
@@ -347,6 +375,7 @@ class AgentRunner:
                     # Match simulator: time is required; emit an observable
                     # warning instead of silently swallowing the JSON block.
                     logger.warning("Agent %s sent set_alarm without a time (command ignored)", agent_id)
+                    self._record_command_outcome(agent_id, {"error": "time required for set_alarm"})
                 else:
                     alarm_time = str(alarm_time)
                     # Match simulator: message is optional (defaults to "").
@@ -356,15 +385,27 @@ class AgentRunner:
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:
                         logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
+                        self._record_command_outcome(agent_id, {
+                            "success": True, "alarm_id": result,
+                            "time": alarm_time, "message": message,
+                        })
                     else:
                         logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
+                        self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
                     consumed = True
             elif command == "acknowledge_alarm" and self.alarm_svc is not None:
                 alarm_id = cmd_obj.get("alarm_id")
-                if alarm_id is not None:
+                if alarm_id is None:
+                    self._record_command_outcome(agent_id, {"error": "alarm_id required"})
+                else:
                     alarm_id = str(alarm_id)
                     if self.alarm_svc.acknowledge_alarm(alarm_id):
                         logger.info("Agent %s acknowledged alarm %s", agent_id, alarm_id)
+                        self._record_command_outcome(agent_id, {
+                            "success": True, "alarm_id": alarm_id, "status": "acknowledged",
+                        })
+                    else:
+                        self._record_command_outcome(agent_id, {"error": f"Alarm '{alarm_id}' not found"})
                     consumed = True
             elif command == "wait":
                 duration = cmd_obj.get("duration")
@@ -372,14 +413,21 @@ class AgentRunner:
                     try:
                         wait_seconds = float(duration)
                         logger.info("Agent %s requested wait of %.1f seconds", agent_id, wait_seconds)
+                        # Simulator records only the successful wait outcome.
+                        self._record_command_outcome(agent_id, {
+                            "status": "finished_waiting", "duration_seconds": wait_seconds,
+                        })
                         consumed = True
                     except (TypeError, ValueError):
                         pass
             elif command == "wait_until":
                 target_str = cmd_obj.get("time")
-                if target_str is not None:
+                if target_str is None:
+                    self._record_command_outcome(agent_id, {"error": "time required for wait_until"})
+                else:
                     target_str = str(target_str)
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
+                    payload = None
                     try:
                         target_dt = _datetime.datetime.fromisoformat(target_str)
                         if time_type == "agent" and self.time_svc is not None:
@@ -398,8 +446,15 @@ class AgentRunner:
                             diff = (target_dt - now).total_seconds()
                         if diff > 0:
                             wait_seconds = diff
+                            payload = {"status": "finished_waiting",
+                                       "duration_seconds": diff, "until": target_str}
+                        else:
+                            payload = {"error": "Target time is in the past"}
                     except Exception:
                         logger.warning("Agent %s sent invalid wait_until time: %s", agent_id, target_str)
+                        payload = {"error": f"Invalid time format: {target_str}"}
+                    if payload is not None:
+                        self._record_command_outcome(agent_id, payload)
                     consumed = True
 
             elif command in ("execute", "run"):
