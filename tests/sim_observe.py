@@ -2208,6 +2208,20 @@ def main() -> int:
         zero = pas.batch_get_recent_actions([agent_id], 0)
         print(f"### #033 batch ids={sorted(batch)} zero_cap_empty={all(not v for v in zero.values())}")
 
+        # 5j. issue #126: a non-string ``command`` value must be tolerated in
+        # the simulator exactly as the runner tolerates it (coerce to str),
+        # never crash _dispatch with AttributeError on .lower().
+        _nc_cases = [5, ["context"], {"x": 1}, None]
+        for _nc_val in _nc_cases:
+            try:
+                _nc_res = dispatch(services, agent_id, {"command": _nc_val})
+                print(f"### #126 non-string command {_nc_val!r}: "
+                      f"types={[r.get('type') for r in _nc_res]} "
+                      f"errors={[r.get('error') for r in _nc_res if r.get('type') == 'error']}")
+            except Exception as _nc_exc:
+                print(f"### #126 non-string command {_nc_val!r}: CRASH "
+                      f"{type(_nc_exc).__name__}: {_nc_exc}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:

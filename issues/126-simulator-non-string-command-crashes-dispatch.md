@@ -1,6 +1,6 @@
 # [P0] Non-string `command` value crashes simulator dispatch but is tolerated by runner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -43,4 +43,11 @@ paths alongside `normalize_command`. Observe via `python main.py -s` that a
 non-string `command` value is tolerated exactly as in production.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/fix` (commit: `fix: #126 coerce non-string command in simulator dispatch to match runner`).
+
+- Selection note: oldest open P0 overall are #088/`fetch_url` (net), #095/`sqlite_query` (fs) and #099/`python_sandbox` (dev) — all app-local fixes inside dept-owned app dirs, which the fix loop must never touch (COORDINATION hard rule 4). #126 is the oldest open P0 whose fix lives outside any dept-owned app dir.
+- Root cause: simulator `_dispatch` called `.lower()` directly on the raw `command` value (`sim_agent_service/simulator.py:404`), so a valid JSON object like `{"command": 5}` raised `AttributeError`, uncaught in `_dispatch` and fatal to the whole rehearsal session. The production `AgentRunner` already defends with `str(...)` at `core/agent/runner.py:224`.
+- Fix: wrapped the simulator value in `str(...)` before `.lower().lstrip("/")`, matching the runner's defensive coercion. Kept the simulator-only leading-slash strip unchanged (that difference is tracked separately in #110 — not duplicated here). A core/helper refactor was unnecessary for a one-line coercion; the change is confined to the simulator dispatch path (no dept-owned app dir, no `apps/_lib/`).
+- Added a `#126` observation block to `tests/sim_observe.py` driving four non-string `command` values (int, list, dict, None) through the real `dispatch` -> `_dispatch` path (mirrors the #125 precedent).
+- Observed via `python3 tests/sim_observe.py` (EXIT=0): all four cases returned a single `error` result (`Unknown command: 5`, `Unknown command: ['context']`, `Unknown command: {'x': 1}`, `Unknown command: none`) with no `CRASH`/traceback — malformed commands are now tolerated exactly as in production instead of killing the session. Full observation session completed cleanly.
