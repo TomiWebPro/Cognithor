@@ -1,6 +1,6 @@
 # Proposal: `provenance_check` (net)
 
-Status: accepted by gate (2026-11-18) — queued in `queues/net.md` and `BATCH-QUEUE.md`; not built yet. See `proposals/README.md`.
+Status: accepted by gate (2026-11-18) — built by dept/net (commit 8bbaa65) and merged to main by gate (2026-11-18); live in `apps/provenance_check/`, queued in `queues/net.md` and `BATCH-QUEUE.md`. See `proposals/README.md`.
 
 ## Purpose (the weakness)
 The research loop can gather, verify and reconcile evidence, but it cannot tell

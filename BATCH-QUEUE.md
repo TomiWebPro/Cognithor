@@ -72,4 +72,4 @@
 - [x] metric_reconcile
 - [ ] contract_diff
 - [ ] dep_guard
-- [ ] provenance_check
+- [x] provenance_check
