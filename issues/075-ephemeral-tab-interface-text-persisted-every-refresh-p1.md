@@ -1,6 +1,6 @@
 # [P1] Ephemeral tab `interface_text` is persisted and rewritten on every refresh (avoidable per-turn DB churn)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #manual)
 - App/core paths:
@@ -45,4 +45,38 @@ Make ephemeral tab interfaces derived instead of durably persisted, while preser
 4. Verify by observing in `python main.py -s`: open/update/execute ephemeral app tabs behave identically in rendered context, while DB updates for those tabs no longer rewrite large `interface_text` blobs on every refresh.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Done (build/fix). Followed the Suggested fix: ephemeral (`is_persistent == 0`)
+tab interfaces are now derived on demand instead of durably stored/rewritten.
+
+Changes:
+- `core/app/app_manager.py`
+  - `open_app`: persists `NULL` as `interface_text` for ephemeral tabs (still
+    returns the freshly rendered interface to callers); seeds the per-turn
+    render cache with `(render_key, rendered_text)` for those tabs.
+  - `refresh_interface`: for ephemeral tabs, renders from params via the
+    registered handler and keeps the text only in the per-turn cache — never
+    issues `UPDATE agent_open_apps SET interface_text/updated_at`. Persistent
+    and system tabs keep their exact prior storage/no-op-skip behavior (cache
+    text slot stays `None`, so the authoritative DB text is still read fresh).
+  - `_interface_cache` value widened to `(render_key, Optional[str])`; all
+    existing pop/clear sites are key-based and unchanged.
+- `tests/sim_observe.py`: added a `#075` observation block (no assertions) that
+  opens an ephemeral tab, prints the stored column and its in-context render,
+  and spies on `interface_text` UPDATEs across three context rebuilds.
+
+Core change reason (unavoidable): the entire issue lives in the frozen storage
+layer (`core/app/app_manager.py` — insert/refresh/context assembly). No
+app-owned code path controls whether `interface_text` is written to the DB, so
+an app-shaped fix cannot address it. No dept-owned app dirs were touched.
+
+Verification (observation, not assertion) — `python3 tests/sim_observe.py`
+(exit 0), read output:
+- `### #075 ephemeral interface: stored_interface_text=None is_persistent=0 rendered_in_context=True tab_id_in_context=True`
+- `### #075 own interface_text UPDATEs over 3 context rebuilds: [] (ephemeral tab should contribute none)`
+- Existing `#064` no-op-write observation unchanged: `params_updates=0 interface_updates=0 ... real_param_change_updates=1`.
+- Additional execute-path check: after a labeled `text_diff` execute, params
+  persisted the result, the stored `interface_text` stayed `NULL`, and the diff
+  rendered in the context — open→execute→read loop still observable.
+
+Commit: `fix: #075 derive ephemeral tab interfaces instead of persisting them`
