@@ -352,6 +352,17 @@ def _dispatch(
             agent_mgr=services.get("agent_mgr"),
         )
 
+    def _record_observation(payload: dict) -> None:
+        # Issue #087: observation commands return large payloads that are also
+        # echoed back into every rebuilt context (via __past_actions__). Persist
+        # only a compact acknowledgement to past actions so repeated observation
+        # does not duplicate the whole world into history. The full payload is
+        # still returned to the caller/agent for observation.
+        if past_actions_svc:
+            past_actions_svc.record_action(
+                agent_id, "assistant", json.dumps(payload), time_svc=time_svc,
+            )
+
     # Advance note lifetimes/state once per submitted interaction (batch/command),
     # not on every context render.
     services["app_tab_mgr"].advance_turn(agent_id, notes_manager=notes_manager)
@@ -440,10 +451,17 @@ def _dispatch(
         elif command in ("context",):
             content = _ctx()
             results.append({"type": "context", "content": content})
-            if past_actions_svc:
-                past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"context": content}), time_svc=time_svc,
-                )
+            # Issue #087: do not persist the full rebuilt context here. It is
+            # itself re-included in every later context via __past_actions__, so
+            # recording it duplicated the whole world into history on each
+            # observation and compounded bloat across turns. Record only a
+            # compact acknowledgement; the full text is still returned above.
+            _record_observation({
+                "command": "context",
+                "chars": len(content),
+                "lines": content.count("\n") + 1,
+                "compact": True,
+            })
         elif command in ("tabs",):
             tabs = services["app_tab_mgr"].list_open_apps(agent_id)
             data = [

@@ -1,6 +1,6 @@
 # [P1] Simulator `context` command records the full rebuilt context as a past action (self-amplifying bloat)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -34,4 +34,9 @@ App-shaped/simulator-local one-session fix (no core/app contract changes require
 4. Verify via a short simulated session (`python main.py -s` / scripted dispatch) that issuing `context` no longer inflates subsequent `__past_actions__` entries with the full context text.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed simulator-local, no core/app/_lib contract changes. In `sim_agent_service/simulator.py` `_dispatch()`:
+- Added a nested `_record_observation(payload)` helper (next to `_ctx()`) that persists a compact JSON acknowledgement to past actions instead of a large payload.
+- Replaced the `context` command branch's `record_action(..., json.dumps({"context": content}))` with `_record_observation({...})` that stores only `command`, `chars`, `lines` and a `compact: true` marker. The full rebuilt context is still returned to the caller via `results.append({"type":"context","content":content})`, so human/agent observation is unchanged.
+This stops the self-amplifying bloat where the whole world was duplicated into `__past_actions__` on every `context` observation. Did not touch `apps`/`tabs`/`help` (small payloads; out of scope for this single issue).
+
+Verification: `timeout 60 python3 tests/sim_observe.py` -> exit 0, "OBSERVE SESSION COMPLETE" (no new errors). Targeted check: two `context` observations produced past-action records `{"command": "context", "chars": 1615, "lines": 41, "compact": true}` and `{"command": "context", "chars": 1769, "lines": 43, "compact": true}` — 0 records containing the full context text (previously ~1.6-1.8KB each), while the full text was still returned to the caller.
