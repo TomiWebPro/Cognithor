@@ -2,8 +2,10 @@ MANIFEST = {
     "app_id": "write_to_file",
     "name": "Write To File",
     "description": "Write content to a file on the local filesystem. "
-                   "Can create new files or overwrite existing ones.",
-    "version": "1.0.0",
+                   "Can create new files or overwrite existing ones. "
+                   "Payloads are capped at 1 MiB (configurable downward via app config "
+                   "`max_file_bytes`) to keep turns responsive.",
+    "version": "1.0.1",
     "author": "system",
     "icon": "📝",
     "parameters": [

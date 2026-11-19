@@ -1,6 +1,6 @@
 # [P1] `edit_file`/`write_to_file` perform unbounded file I/O with no size/content guards
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -42,4 +42,12 @@ App-shaped, one-session hardening (no core changes):
 4. (Inventive) add a shared small helper in `apps/_lib/fs.py` or `apps/_lib/output.py` for byte/char size limit checks so future FS-mutating apps reuse consistent safe defaults.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Added app-local, conservative I/O size guards (no core or `apps/_lib/` edits). Both handlers use a 1 MiB hard cap (`_MAX_FILE_BYTES`) that per-agent app config may lower via `max_file_bytes`, never raise.
+  - `apps/edit_file/handler.py`: `os.path.getsize` check before the full read (rejects oversized sources before any whole-file read/rewrite), plus a post-replacement encoded-size check so a growing replacement cannot trigger an oversized write. Error results carry `error`/`size`/`max_bytes`; success now reports `bytes_written`; interface renders the size/limit on error.
+  - `apps/write_to_file/handler.py`: validates `content` is a string and measures UTF-8 byte length **before** `resolve_fs_path`/any filesystem work, rejecting oversized payloads with a structured error; reuses the computed byte count for `bytes_written`.
+  - Manifests bumped to 1.0.1 with the cap documented in the description. Existing small-file behavior unchanged; no new params added (avoided per-turn affordance bloat).
+- Verified by observation, not assertion:
+  - `python3 tests/sim_observe.py` (full scripted human-simulation session) exit 0 — `write->read roundtrip: wrote=True`, `edit_file: success=True replacements=2`, "OBSERVE SESSION COMPLETE".
+  - Live simulator CLI (`python3 -m cli_service.server -s`, the `-s` entry point) with a 1,048,592-byte payload/file: `write_to_file` returned "Content too large to write: 1048592 bytes exceeds the 1048576-byte limit", `edit_file` returned "File too large to edit: 1048592 bytes exceeds the 1048576-byte limit"; both errors visible in the rebuilt context past-actions. The oversized write target was not created and the oversized source file remained unchanged (all `x`), confirming rejection happens before I/O. A small write ("hello from simulator") succeeded.
+  - Config override can only tighten: `max_file_bytes: 3` rejected a 6-byte write.
+- Scope: only `apps/edit_file/{handler,manifest}.py`, `apps/write_to_file/{handler,manifest}.py`, and this issue file. No `core/`, `api_service/`, `endpoint/`, `apps/_lib/`, README.md, BATCH-QUEUE.md changes; no new issues/apps. Commit: `fix: 066-edit-write-apps-unbounded-file-io-no-size-guards`.

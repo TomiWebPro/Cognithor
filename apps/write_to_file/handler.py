@@ -6,8 +6,39 @@ from typing import Optional
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
+# Hard cap on the payload we are willing to write in one execute. Per-agent
+# app config may lower it via `max_file_bytes`, never raise it.
+_MAX_FILE_BYTES = 1024 * 1024
+
+
+def _coerce_limit(value, default: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(n, hi))
+
 
 def execute_write_file(file_path: str, content: str, app_config: Optional[dict] = None) -> dict:
+    cfg = app_config if isinstance(app_config, dict) else {}
+    max_file_bytes = _coerce_limit(
+        cfg.get("max_file_bytes", _MAX_FILE_BYTES), _MAX_FILE_BYTES, _MAX_FILE_BYTES
+    )
+    if not isinstance(content, str):
+        return {"success": False, "error": "content must be a string", "path": str(file_path)}
+    content_bytes = len(content.encode("utf-8"))
+    if content_bytes > max_file_bytes:
+        return {
+            "success": False,
+            "error": (
+                f"Content too large to write: {content_bytes} bytes exceeds "
+                f"the {max_file_bytes}-byte limit"
+            ),
+            "path": str(file_path),
+            "size": content_bytes,
+            "max_bytes": max_file_bytes,
+        }
+
     try:
         abs_path = resolve_fs_path(
             file_path,
@@ -25,7 +56,7 @@ def execute_write_file(file_path: str, content: str, app_config: Optional[dict] 
         with open(abs_path, "w", encoding="utf-8") as f:
             f.write(content)
 
-        bytes_written = len(content.encode("utf-8"))
+        bytes_written = content_bytes
         return {
             "success": True,
             "path": abs_path,

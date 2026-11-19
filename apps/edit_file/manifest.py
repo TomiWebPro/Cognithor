@@ -2,8 +2,10 @@ MANIFEST = {
     "app_id": "edit_file",
     "name": "Edit File",
     "description": "Edit a text file by replacing an exact string match with new text. "
-                   "Useful for targeted changes without rewriting the whole file.",
-    "version": "1.0.0",
+                   "Useful for targeted changes without rewriting the whole file. "
+                   "Source and rewritten files are capped at 1 MiB (configurable downward "
+                   "via app config `max_file_bytes`) to keep turns responsive.",
+    "version": "1.0.1",
     "author": "system",
     "icon": "✏️",
     "parameters": [

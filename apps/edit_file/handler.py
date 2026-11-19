@@ -6,6 +6,18 @@ from typing import Optional
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
+# Hard cap on the source file we are willing to read/rewrite in one execute.
+# Per-agent app config may lower it via `max_file_bytes`, never raise it.
+_MAX_FILE_BYTES = 1024 * 1024
+
+
+def _coerce_limit(value, default: int, hi: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(n, hi))
+
 
 def execute_edit_file(
     file_path: str,
@@ -23,6 +35,11 @@ def execute_edit_file(
     if old_string == new_string:
         return {"success": False, "error": "newString must differ from oldString"}
 
+    cfg = app_config if isinstance(app_config, dict) else {}
+    max_file_bytes = _coerce_limit(
+        cfg.get("max_file_bytes", _MAX_FILE_BYTES), _MAX_FILE_BYTES, _MAX_FILE_BYTES
+    )
+
     try:
         abs_path = resolve_fs_path(
             file_path,
@@ -31,6 +48,21 @@ def execute_edit_file(
             must_exist=True,
             expect="file",
         )
+        try:
+            source_size = os.path.getsize(abs_path)
+        except OSError:
+            source_size = None  # vanished between resolve and stat; read still guarded below
+        if source_size is not None and source_size > max_file_bytes:
+            return {
+                "success": False,
+                "error": (
+                    f"File too large to edit: {source_size} bytes exceeds "
+                    f"the {max_file_bytes}-byte limit"
+                ),
+                "path": abs_path,
+                "size": source_size,
+                "max_bytes": max_file_bytes,
+            }
         with open(abs_path, "r", encoding="utf-8", errors="replace") as f:
             content = f.read()
     except FileNotFoundError:
@@ -66,6 +98,21 @@ def execute_edit_file(
         new_content = content.replace(old_string, new_string, 1)
         replacements = 1
 
+    # A replacement can grow the file beyond the cap even when the source was
+    # under it; guard the final payload too so no oversized rewrite happens.
+    new_size = len(new_content.encode("utf-8"))
+    if new_size > max_file_bytes:
+        return {
+            "success": False,
+            "error": (
+                f"Edited content would exceed the {max_file_bytes}-byte limit "
+                f"({new_size} bytes)"
+            ),
+            "path": abs_path,
+            "size": new_size,
+            "max_bytes": max_file_bytes,
+        }
+
     try:
         with open(abs_path, "w", encoding="utf-8") as f:
             f.write(new_content)
@@ -78,6 +125,7 @@ def execute_edit_file(
         "success": True,
         "path": abs_path,
         "replacements": replacements,
+        "bytes_written": new_size,
     }
 
 
@@ -107,6 +155,11 @@ def generate_edit_file_interface(
         lines.append(f"  Error: {result.get('error', 'Unknown error')}")
         if "path" in result and result.get("path"):
             lines.append(f"  File: {result['path']}")
+        if result.get("size") is not None:
+            size_line = f"  Size: {result['size']} bytes"
+            if result.get("max_bytes"):
+                size_line += f" (limit {result['max_bytes']} bytes)"
+            lines.append(size_line)
         if "matches" in result:
             lines.append(f"  Matches: {result['matches']}")
     else:
