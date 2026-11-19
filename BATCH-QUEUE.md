@@ -63,7 +63,6 @@
 - [x] source_diversity
 - [x] test_coverage_map
 - [x] contract_ledger
-- [x] metric_reconcile
 - [x] contract_diff
 - [x] provenance_check
 - [x] change_impact
@@ -81,7 +80,6 @@
 - [x] flaky_detector
 - [x] question_intake
 - [x] change_scorecard
-- [x] claim_drift
 - [x] effect_audit
 - [x] recipe_capture
 - [x] recipe_match
@@ -96,11 +94,9 @@
 - [x] toolchain_probe
 - [x] plan_drift
 - [x] criterion_trace
-- [x] counterevidence_plan
 - [x] query_reformer
 - [x] source_dedup
 - [x] replan
-- [x] metric_recompute
 - [x] fetch_queue
 - [x] goal_decompose
 - [x] agent_mail
@@ -118,3 +114,4 @@
 - [x] code_gate
 - [x] code_scan
 - [x] diagnose
+- [x] claim_audit
