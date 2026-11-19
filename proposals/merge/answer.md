@@ -3,6 +3,8 @@
 Status: IMPLEMENTED — survivor `apps/answer/` built (stage param, one shared
 registry, review-only release gate), sim smoke passed per §5, bloat gate PASS
 (`bloat_check.py answer answer_seed,answer_outline,answer_draft,answer_review`).
+Merge-check #7444 PASS (2026-11-19): BLOAT/SMOKE/PATHS all PASS; README app
+table + BATCH-QUEUE regenerated for the survivor.
 Also supersedes the 4 folded app dirs (`apps/answer_{seed,outline,draft,review}`).
 Scope: fold the 4-app delivery chain `answer_seed` → `answer_outline` →
 `answer_draft` → `answer_review` into ONE survivor app `answer` with a `stage`
