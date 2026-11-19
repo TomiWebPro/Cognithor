@@ -1,6 +1,12 @@
 # MERGE SPEC — `code_scan` cluster, SPLIT A (`code_scan` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/code_scan/` built (8 modes
+lint/sast/secret/complexity/clones/dead/imports/deps over one severity scale);
+folded `lint_report` / `sast_scan` / `secret_scan` / `complexity_audit` /
+`dup_code_scan` / `dead_symbol_scan` / `dep_guard` / `dependency_audit` deleted.
+Bloat gate PASS (modes 8<=8, params 14<=14, handler 880<=900 LOC, stdlib-only,
+deleted 8>=2, net -8>=1); simulator smoke per mode observed in
+`tests/sim_observe.py`.
 SPLIT A of the original 15-mode `code_scan` cluster SPEC (split 2026-11-19:
 the original sketch exceeded bloat budgets — 15 modes > 8, 26 params > 14,
 handler > 900 LOC estimated). The gate/triage half of the original cluster is
