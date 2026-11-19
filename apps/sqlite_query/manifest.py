@@ -3,8 +3,10 @@ MANIFEST = {
     "name": "SQLite Query",
     "description": "Run SQL queries against a local SQLite database file. "
                    "Supports SELECT and write statements; returns rows/columns "
-                   "for result sets and changes for modifications.",
-    "version": "1.0.0",
+                   "for result sets and changes for modifications. "
+                   "Database paths are confined to allowed roots "
+                   "(workspace + temp by default; per-agent fs_allow_roots can add more).",
+    "version": "1.1.0",
     "author": "system",
     "icon": "🗄️",
     "parameters": [
@@ -59,6 +61,16 @@ MANIFEST = {
             "type": "integer",
             "description": "Rows affected by write statements",
             "required": False,
+        },
+    ],
+    "config_schema": [
+        {
+            "name": "fs_allow_roots",
+            "type": "string",
+            "label": "Allowed Roots",
+            "description": "Comma-separated roots a database path must stay inside (workspace + temp by default).",
+            "required": False,
+            "default": "",
         },
     ],
 }

@@ -5,6 +5,7 @@ import sqlite3
 import time
 from typing import Any, Optional
 
+from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
 
@@ -43,6 +44,7 @@ def execute_sqlite_query(
     query_params: Optional[list | tuple] = None,
     max_rows: int = 50,
     timeout_seconds=None,
+    app_config: Optional[dict] = None,
 ) -> dict:
     query = (query or "").strip()
     if not db_path:
@@ -71,11 +73,26 @@ def execute_sqlite_query(
     if not isinstance(query_params, (list, tuple)):
         return {"success": False, "error": "queryParams must be a list"}
 
-    db_abs = os.path.abspath(os.path.expanduser(db_path))
-    if not os.path.exists(db_abs):
-        return {"success": False, "error": f"Database not found: {db_abs}", "dbPath": db_abs}
-    if os.path.isdir(db_abs):
-        return {"success": False, "error": f"Is a directory: {db_abs}", "dbPath": db_abs}
+    # Issue #031: confine dbPath to the same allowed roots the filesystem apps
+    # use, so the app cannot open arbitrary SQLite databases on the host.
+    # The shared guard resolves symlinks and rejects escapes; per-agent config
+    # may extend the default roots via fs_allow_roots / allowed_roots.
+    try:
+        db_abs = resolve_fs_path(
+            db_path,
+            app_config=app_config,
+            default="",
+            must_exist=True,
+            expect="file",
+        )
+    except Exception as e:
+        err = path_error_result(e, db_path)
+        err.update({
+            "dbPath": db_path,
+            "query": query,
+            "past_action_summary": f"sqlite_query denied: {err.get('error', str(e))}",
+        })
+        return err
 
     conn = None
     start = time.perf_counter()
@@ -240,6 +257,7 @@ class SqliteQueryHandler(AppHandler):
             query_params=params.get("queryParams"),
             max_rows=params.get("max_rows", 50),
             timeout_seconds=params.get("timeout_seconds"),
+            app_config=params.get("_app_config"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:

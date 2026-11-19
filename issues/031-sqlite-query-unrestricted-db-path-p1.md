@@ -1,6 +1,6 @@
 # [P1] `sqlite_query` allows unrestricted database path access (no workspace jail)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -26,4 +26,20 @@ App-shaped, extension-only fix (one session):
 4. Reuse the same guard for the filesystem apps tracked in 013 when that work lands to avoid duplicated security logic (leverage).
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `fix: sqlite-query-unrestricted-db-path-p1`. `execute_sqlite_query`
+now resolves `dbPath` through the existing shared guard
+`apps/_lib/path_guard.py::resolve_fs_path(must_exist=True, expect="file")`
+before `sqlite3.connect` (no `_lib` edits). It accepts `app_config` from the
+handler's `_app_config`, so a per-agent `fs_allow_roots` / `allowed_roots`
+extends the default [workspace cwd, system temp] roots. Paths outside those
+roots (including symlink escapes) are rejected with the standard
+`path_error_result` error result ("Path access denied: ... resolves outside
+allowed roots [...]"), carrying `dbPath`, `query` and a `past_action_summary`
+so denials are observable in past actions / tab context. Missing files and
+directories return the same structured errors as the other fs apps. The
+`#095` progress-handler timeout budget and query truncation are unchanged.
+Observed via the simulator (open → execute → read context): an in-root DB
+SELECT returns rows; a DB under $HOME is denied with the allowed-root list;
+granting `fs_allow_roots=$HOME` makes the same query succeed; missing file and
+directory targets return structured errors. No P2 / waste / leverage files or
+other issues touched; no new apps or issues created.
