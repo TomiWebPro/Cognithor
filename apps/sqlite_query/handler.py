@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 from apps._lib.path_guard import path_error_result, resolve_fs_path
@@ -30,6 +31,43 @@ def _clamp_timeout_seconds(value) -> float:
     return min(_MAX_TIMEOUT_SECONDS, max(_MIN_TIMEOUT_SECONDS, seconds))
 
 
+def _as_bool(value, default: bool = False) -> bool:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "y", "on")
+    return bool(value)
+
+
+def _write_mode(params: dict, app_config: Optional[dict] = None) -> str:
+    """Resolve query mode: "read-only", "needs-confirm", or "write".
+
+    Issue #057: writes are off by default. A read-write connection requires an
+    explicit ``allow_write`` opt-in (per-call param or per-agent config) AND a
+    per-call ``confirm_write`` acknowledgement, so an accidental or injected
+    SQL string cannot silently mutate a database.
+    """
+    cfg = app_config if isinstance(app_config, dict) else {}
+    raw_allow = params.get("allow_write")
+    if raw_allow in (None, ""):
+        raw_allow = cfg.get("allow_write", False)
+    if not _as_bool(raw_allow):
+        return "read-only"
+    if not _as_bool(params.get("confirm_write", False)):
+        return "needs-confirm"
+    return "write"
+
+
+def _mode_label(params: dict, result: Optional[dict]) -> str:
+    if result and result.get("query_mode"):
+        return "write" if result["query_mode"] == "write" else "read-only"
+    if _as_bool(params.get("allow_write")) and _as_bool(params.get("confirm_write")):
+        return "write"
+    return "read-only"
+
+
 def _truncate_cell(value: Any) -> Any:
     if isinstance(value, str) and len(value) > _CELL_MAX:
         return value[:_CELL_MAX] + f"... ({len(value) - _CELL_MAX} more chars)"
@@ -45,7 +83,14 @@ def execute_sqlite_query(
     max_rows: int = 50,
     timeout_seconds=None,
     app_config: Optional[dict] = None,
+    allow_write=None,
+    confirm_write=None,
 ) -> dict:
+    mode = _write_mode(
+        {"allow_write": allow_write, "confirm_write": confirm_write},
+        app_config,
+    )
+    mode_label = "write" if mode == "write" else "read-only"
     query = (query or "").strip()
     if not db_path:
         return {"success": False, "error": "dbPath is required"}
@@ -73,6 +118,20 @@ def execute_sqlite_query(
     if not isinstance(query_params, (list, tuple)):
         return {"success": False, "error": "queryParams must be a list"}
 
+    # Fail closed before touching the database: allow_write alone is not a
+    # licence to write; the caller must also explicitly confirm each write.
+    if mode == "needs-confirm":
+        return {
+            "success": False,
+            "error": (
+                "Write mode requires allow_write=true AND confirm_write=true; "
+                "no statement was executed (query mode: read-only)."
+            ),
+            "query_mode": "read-only",
+            "dbPath": db_path,
+            "query": query,
+        }
+
     # Issue #031: confine dbPath to the same allowed roots the filesystem apps
     # use, so the app cannot open arbitrary SQLite databases on the host.
     # The shared guard resolves symlinks and rejects escapes; per-agent config
@@ -88,6 +147,7 @@ def execute_sqlite_query(
     except Exception as e:
         err = path_error_result(e, db_path)
         err.update({
+            "query_mode": mode_label,
             "dbPath": db_path,
             "query": query,
             "past_action_summary": f"sqlite_query denied: {err.get('error', str(e))}",
@@ -108,7 +168,15 @@ def execute_sqlite_query(
         return int((time.perf_counter() - start) * 1000)
 
     try:
-        conn = sqlite3.connect(db_abs, timeout=5.0)
+        if mode == "write":
+            conn = sqlite3.connect(db_abs, timeout=5.0)
+        else:
+            # Issue #057: read-only is the default. SQLite's mode=ro URI is
+            # authoritative — no SQL trick can turn this handle into a write
+            # connection, so DML/DDL fails inside SQLite itself.
+            conn = sqlite3.connect(
+                Path(db_abs).as_uri() + "?mode=ro", timeout=5.0, uri=True
+            )
         conn.row_factory = sqlite3.Row
         conn.set_progress_handler(_progress, _PROGRESS_OPS)
         cur = conn.cursor()
@@ -116,6 +184,7 @@ def execute_sqlite_query(
 
         result: dict[str, Any] = {
             "success": True,
+            "query_mode": mode_label,
             "dbPath": db_abs,
             "query": query,
         }
@@ -145,6 +214,20 @@ def execute_sqlite_query(
                 "elapsed_ms": _elapsed_ms(),
             })
         else:
+            if mode != "write":
+                # A statement with no result set is not a read. Never commit
+                # in read-only mode; surface an explicit, observable refusal.
+                return {
+                    "success": False,
+                    "error": (
+                        "Read-only mode: statement produced no result set. "
+                        "Writes require allow_write=true and confirm_write=true."
+                    ),
+                    "query_mode": "read-only",
+                    "dbPath": db_abs,
+                    "query": query,
+                    "elapsed_ms": _elapsed_ms(),
+                }
             conn.commit()
             result.update({
                 "columns": [],
@@ -161,21 +244,29 @@ def execute_sqlite_query(
             return {
                 "success": False,
                 "error": f"query timed out after {int(timeout_seconds * 1000)}ms",
+                "query_mode": mode_label,
                 "dbPath": db_abs,
                 "query": query,
                 "elapsed_ms": _elapsed_ms(),
                 "past_action_summary": f"sqlite_query timed out after {int(timeout_seconds * 1000)}ms",
             }
+        msg = str(e)
+        if mode != "write" and "readonly" in msg.lower():
+            msg = (
+                "Read-only mode blocked this statement (writes require "
+                "allow_write=true and confirm_write=true): " + msg
+            )
         return {
             "success": False,
-            "error": f"SQLite error: {e}",
+            "error": f"SQLite error: {msg}",
+            "query_mode": mode_label,
             "dbPath": db_abs,
             "query": query,
             "elapsed_ms": _elapsed_ms(),
         }
     except Exception as e:
-        return {"success": False, "error": str(e), "dbPath": db_abs, "query": query,
-                "elapsed_ms": _elapsed_ms()}
+        return {"success": False, "error": str(e), "query_mode": mode_label,
+                "dbPath": db_abs, "query": query, "elapsed_ms": _elapsed_ms()}
     finally:
         if conn is not None:
             try:
@@ -197,11 +288,17 @@ def generate_sqlite_query_interface(
     lines = [
         f"[sqlite_query]{label}",
         "  Status: Open",
-        "",
     ]
 
     if result is None:
         result = params.get("result") or params.get("last_result")
+
+    mode = _mode_label(params, result)
+    if mode == "write":
+        lines.append("  Query mode: write (explicit allow_write + confirm_write)")
+    else:
+        lines.append("  Query mode: read-only (writes need allow_write + confirm_write)")
+    lines.append("")
 
     db_path = params.get("dbPath", "")
     query = params.get("query", "")
@@ -237,7 +334,11 @@ def generate_sqlite_query_interface(
     elif result:
         lines.append(f"  Error: {result.get('error', 'Unknown error')}")
     else:
-        lines.append("  Not executed yet. Run execute with {\"dbPath\": \"...\", \"query\": \"...\"}.")
+        lines.append(
+            "  Not executed yet. Read-only by default: "
+            'execute with {"dbPath": "...", "query": "..."}. '
+            "Writes need allow_write=true + confirm_write=true."
+        )
 
     return "\n".join(lines)
 
@@ -258,6 +359,8 @@ class SqliteQueryHandler(AppHandler):
             max_rows=params.get("max_rows", 50),
             timeout_seconds=params.get("timeout_seconds"),
             app_config=params.get("_app_config"),
+            allow_write=params.get("allow_write"),
+            confirm_write=params.get("confirm_write"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
@@ -272,8 +375,10 @@ class SqliteQueryHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
+        mode = _mode_label(params, result)
+        prefix = "[read-only] " if mode == "read-only" else "[write] "
         if result.get("success"):
             if result.get("columns"):
-                return f"Queried {os.path.basename(result.get('dbPath', '?'))} -> {result.get('row_count', 0)} row(s)"
-            return f"Executed SQL on {os.path.basename(result.get('dbPath', '?'))} -> {result.get('changes', 0)} change(s)"
-        return f"sqlite_query failed: {result.get('error', 'unknown error')}"
+                return prefix + f"Queried {os.path.basename(result.get('dbPath', '?'))} -> {result.get('row_count', 0)} row(s)"
+            return prefix + f"Executed SQL on {os.path.basename(result.get('dbPath', '?'))} -> {result.get('changes', 0)} change(s)"
+        return prefix + f"sqlite_query failed: {result.get('error', 'unknown error')}"
