@@ -1,6 +1,6 @@
 # [P1] `web_search` follows HTTP redirects without destination validation (SSRF/unbounded network fetch)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -36,3 +36,31 @@ App-shaped hardening in `apps/web_search/handler.py` (no core changes), reusing 
 3. Keep existing timeout (`_MAX_TIMEOUT`) and body-size (`_MAX_BODY_BYTES`) bounds intact.
 4. (Inventive) Factor or reuse a small shared "safe HTTP GET/POST" helper in `apps/_lib/` if it avoids duplicating redirect/SSRF policy logic between `fetch_url` and `web_search`, but keep behavior explicit and app-local if a shared helper would be premature.
 5. Verify via `python main.py -s` or `tests/sim_observe.py` patterns that a normal web search still works and that redirected-to-disallowed destinations are blocked with an observable error.
+
+## Builder notes
+- Oldest still-open P0/P1 security issue (#070 was closed by the immediately
+  preceding fix run on `build/fix`; this is the next in numeric order).
+- App-local hardening in `apps/web_search/handler.py` only: no core edits, no
+  `apps/_lib/` edits, no cross-app imports (so no duplication of the fetch_url
+  destination helpers and no new dedupe/leverage issue).
+- Replaced the default `urllib.request.urlopen` opener with
+  `build_opener(_SafeRedirectHandler())`. Every 3xx target is validated before
+  it is followed: https-only, host must be the trusted `duckduckgo.com` zone,
+  literal non-public IPs rejected, and DNS-resolved addresses must all be
+  public (guards rebinding to loopback/private/link-local). Redirect count is
+  capped at 5. The final response URL is re-checked (scheme + trusted host) as
+  a defensive second layer. Denials return `success: false` with a
+  `Blocked by web_search destination policy: ...` error, so they stay
+  observable in the tab/past actions. Existing timeout and body-size caps are
+  unchanged.
+- Observed via the simulator dispatch contract (`tests/app_check.dispatch` ->
+  `sim_agent_service.simulator._dispatch`, the `python main.py -s` path): a
+  normal search against the real endpoint returned `success=True`, 5 results,
+  `source=duckduckgo_lite`; with the endpoint swapped to a local redirector,
+  redirects to loopback/http, off-scheme http://duckduckgo.com, external
+  https://evil.example.com and https://127.0.0.1 were all blocked, and the
+  blocked run's past action read `Web search for 'probe' blocked by destination
+  policy`. Full `python3 tests/sim_observe.py` smoke passed (exit 0,
+  `OBSERVE SESSION COMPLETE`).
+- Commit: `fix: 092-web-search-redirects-bypass-destination-policy-p1`. No other
+  issues/apps created or touched.

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import html
+import ipaddress
 import re
+import socket
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -24,6 +26,94 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
+
+
+# --- redirect / destination policy (issue #092) -------------------------
+# The search endpoint is a fixed, trusted host. urllib's default opener
+# silently follows 3xx responses to arbitrary hosts, which turns a search
+# into an SSRF primitive. Every redirect target is validated before it is
+# followed; unexpected destinations are refused with an observable error.
+_ALLOWED_REDIRECT_HOSTS = {"duckduckgo.com"}
+_MAX_REDIRECTS = 5
+
+
+class _DestinationBlocked(Exception):
+    """Raised when a redirect target fails the web_search destination policy."""
+
+
+def _is_blocked_ip(ip) -> bool:
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _host_is_allowed(hostname: str) -> bool:
+    host = (hostname or "").lower().rstrip(".")
+    return any(host == h or host.endswith("." + h) for h in _ALLOWED_REDIRECT_HOSTS)
+
+
+def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
+    """Validate a redirect URL; raise _DestinationBlocked on any violation.
+
+    `resolve` performs a DNS lookup and requires every resolved address to be
+    public. It is used for redirect hops (the SSRF vector) but skipped for the
+    cheap final-URL re-check so offline rehearsals still work.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        raise _DestinationBlocked("Invalid redirect URL")
+    if parsed.scheme != "https":
+        raise _DestinationBlocked(f"Blocked redirect: only https is allowed (got {parsed.scheme!r})")
+    hostname = parsed.hostname or ""
+    if not hostname:
+        raise _DestinationBlocked("Blocked redirect: URL has no host")
+    if not _host_is_allowed(hostname):
+        raise _DestinationBlocked(f"Blocked redirect to disallowed host: {hostname}")
+    try:
+        ip = ipaddress.ip_address(hostname)
+        if _is_blocked_ip(ip):
+            raise _DestinationBlocked(f"Blocked redirect to non-public IP: {hostname}")
+    except ValueError:
+        pass
+    if not resolve:
+        return
+    port = parsed.port or 443
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except Exception:
+        raise _DestinationBlocked(f"Blocked redirect: could not resolve host {hostname}")
+    addrs = [info[4][0] for info in infos if info[4]]
+    if not addrs:
+        raise _DestinationBlocked(f"Blocked redirect: could not resolve host {hostname}")
+    for addr in addrs:
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            raise _DestinationBlocked(f"Blocked redirect: unparseable address for {hostname}")
+        if _is_blocked_ip(ip):
+            raise _DestinationBlocked(
+                f"Blocked redirect: host {hostname} resolves to a non-public address"
+            )
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect target before urllib follows it (#092)."""
+
+    def __init__(self) -> None:
+        self.redirects = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.redirects += 1
+        if self.redirects > _MAX_REDIRECTS:
+            raise _DestinationBlocked(f"Too many redirects (>{_MAX_REDIRECTS})")
+        _check_redirect_target(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _extract_uddg(href: str) -> str:
@@ -120,9 +210,13 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, time
         },
         method="POST",
     )
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+        with opener.open(req, timeout=timeout_seconds) as resp:
             status = getattr(resp, "status", None) or resp.getcode()
+            # Defensive final-URL re-check: the response must still originate
+            # from the trusted search host even if a redirect slipped through.
+            _check_redirect_target(resp.geturl(), resolve=False)
             raw = resp.read(_MAX_BODY_BYTES + 1)
             read_truncated = len(raw) > _MAX_BODY_BYTES
             if read_truncated:
@@ -170,6 +264,13 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, time
         }
         out["past_action_summary"] = f"Web search '{query}' -> {len(results)} result" + ("s" if len(results) != 1 else "")
         return out
+    except _DestinationBlocked as e:
+        return {
+            "success": False,
+            "query": query,
+            "error": f"Blocked by web_search destination policy: {e}",
+            "past_action_summary": f"Web search for '{query}' blocked by destination policy",
+        }
     except Exception as e:
         return {
             "success": False,
