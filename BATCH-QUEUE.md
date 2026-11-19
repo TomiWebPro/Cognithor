@@ -52,11 +52,9 @@
 - [x] grounding_check
 - [x] lint_report
 - [x] run_budget
-- [x] diff_review
 - [x] failure_recovery
 - [x] search_pool
 - [x] source_compare
-- [x] scope_guard
 - [x] context_audit
 - [x] call_site_audit
 - [x] run_checkpoint
@@ -83,11 +81,8 @@
 - [x] data_profile
 - [x] dead_symbol_scan
 - [x] temporal_audit
-- [x] error_path_audit
-- [x] prompt_injection_scan
 - [x] bug_repro
 - [x] generality_audit
-- [x] assertion_audit
 - [x] patch_sketch
 - [x] answer_outline
 - [x] flaky_detector
@@ -132,3 +127,4 @@
 - [x] step_memo
 - [x] answer
 - [x] value_provenance
+- [x] code_gate
