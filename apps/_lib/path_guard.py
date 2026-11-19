@@ -83,9 +83,13 @@ def resolve_fs_path(
     """Resolve and validate a filesystem path against allowed roots.
 
     - Expands ~ and makes absolute.
-    - Uses realpath checks to reject symlink escapes.
-    - `allow_missing_leaf`: for write targets, validates the nearest existing
-      ancestor so new files/dirs can be created inside allowed roots.
+    - Resolves the FULL path with realpath (including the final component) and
+      rejects anything that resolves outside an allowed root. realpath follows
+      symlinks even when the leaf is broken, closing the write-through-symlink
+      jail escape.
+    - `allow_missing_leaf`: for write targets, new files/dirs inside allowed
+      roots are permitted; full realpath resolution makes the containment
+      check cover missing leaves without an ancestor-only shortcut.
     """
     if raw_path is None or str(raw_path).strip() == "":
         candidate = default
@@ -95,52 +99,41 @@ def resolve_fs_path(
     allowed_roots = get_allowed_roots(app_config)
     abs_path = os.path.abspath(os.path.expanduser(candidate))
 
-    probe = abs_path
-    if allow_missing_leaf and not os.path.exists(abs_path):
-        # walk up to first existing ancestor
-        probe = abs_path
-        while True:
-            parent = os.path.dirname(probe)
-            if parent == probe or os.path.exists(probe):
-                break
-            probe = parent
-        if not os.path.exists(probe):
-            probe = os.path.dirname(abs_path) or abs_path
-
+    # Resolve the FULL path, including the final component, with realpath.
+    # Unlike os.path.exists()/lexists(), realpath() follows a symlink at the
+    # leaf even when its target does not exist yet (a "broken" symlink). That
+    # was the jail escape: an in-root symlink pointing at an out-of-root target
+    # used to pass the nearest-existing-ancestor check, then the caller's
+    # open(path, "w") followed it and wrote outside the allowed roots. Resolving
+    # the whole path here closes the gap for every caller of this shared guard
+    # (write_to_file, patch_apply, ...) at a single point.
     try:
-        real_probe = os.path.realpath(probe)
+        real_path = os.path.realpath(abs_path)
     except Exception:
-        real_probe = probe
+        real_path = abs_path
 
-    if not any(_is_within(real_probe, root) for root in allowed_roots):
+    if not any(_is_within(real_path, root) for root in allowed_roots):
         roots_str = ", ".join(allowed_roots)
         raise PathAccessError(
             f"Path access denied: '{candidate}' resolves outside allowed roots [{roots_str}]"
         )
 
-    # If target exists (or we are not allowing missing leaf), ensure target itself is inside.
-    if os.path.exists(abs_path):
-        real_target = os.path.realpath(abs_path)
-        if not any(_is_within(real_target, root) for root in allowed_roots):
-            roots_str = ", ".join(allowed_roots)
-            raise PathAccessError(
-                f"Path access denied: '{candidate}' resolves outside allowed roots [{roots_str}]"
-            )
-        resolved = real_target
-    else:
-        # keep intended absolute path for creation within allowed ancestor
-        # but ensure its parent real path is inside (covered above)
-        resolved = abs_path
+    # `allow_missing_leaf` is kept for API compatibility: the full realpath
+    # containment check above already covers in-root creation targets, missing
+    # leaves and missing intermediate directories, so no ancestor walk-up or
+    # existence-based special case is needed.
 
-    if must_exist is True and not os.path.exists(resolved):
-        raise FileNotFoundError(resolved)
-    if expect == "file" and os.path.exists(resolved) and not os.path.isfile(resolved):
-        if os.path.isdir(resolved):
-            raise IsADirectoryError(resolved)
-    if expect == "dir" and os.path.exists(resolved) and not os.path.isdir(resolved):
-        raise NotADirectoryError(resolved)
+    if must_exist is True and not os.path.exists(real_path):
+        raise FileNotFoundError(real_path)
+    if expect == "file" and os.path.exists(real_path) and not os.path.isfile(real_path):
+        if os.path.isdir(real_path):
+            raise IsADirectoryError(real_path)
+    if expect == "dir" and os.path.exists(real_path) and not os.path.isdir(real_path):
+        raise NotADirectoryError(real_path)
 
-    return resolved
+    # Return the fully resolved path so callers never re-follow a symlink at
+    # the final component (e.g. open(path, "w")) and escape the jail.
+    return real_path
 
 
 def path_error_result(err: Exception, raw_path: Any) -> dict:
