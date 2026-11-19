@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "failure_cluster", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "failure_cluster", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -5419,6 +5419,84 @@ def main() -> int:
         print(f"### change_brief list/clear/single-tab: briefs={_cb_list.get('briefs')} "
               f"clear={_cb_clear.get('op')} "
               f"tabs={len([t for t in _cb_tabs if t.get('app_id') == 'change_brief'])}")
+
+        # run_log: per-agent tab-state append-only execution ledger for composed
+        # runs (open -> start/record/finish/report/list -> READ context). Records
+        # an ordered step->status->summary trace with idempotent step ids so loop
+        # retries update in place; purely human-observable, no I/O.
+        _rl_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "run_log", "tab_label": "Log",
+             "params": {}})
+            if r.get("command") == "open")
+        _rl_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_log tab (not executed)", "\n".join(
+            line for line in _rl_ctx0.splitlines()
+            if "[run_log]" in line or '{"op": "start"' in line
+        ) or "(no run_log lines found)", 6)
+
+        def _rl_ex(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "run_log", "tab_label": "Log",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _rl_start = _rl_ex({"op": "start", "run_id": "r1", "goal": "fix bug",
+                            "recipe": "search_read_edit_test"})
+        print(f"### run_log start: open={_rl_open['status']} "
+              f"success={_rl_start.get('success')} run={_rl_start.get('run_id')} "
+              f"status={_rl_start.get('status')} steps={_rl_start.get('step_count')}")
+        _rl_r1 = _rl_ex({"op": "record", "run_id": "r1", "step": "1",
+                         "app_id": "fetch_url", "status": "ok", "summary": "fetched page"})
+        _rl_r2 = _rl_ex({"op": "record", "run_id": "r1", "step": "2",
+                         "app_id": "patch_apply", "status": "fail", "summary": "stale hunk"})
+        print(f"### run_log record: success={_rl_r2.get('success')} "
+              f"steps={_rl_r2.get('step_count')} ok={_rl_r2.get('ok_count')} "
+              f"fail={_rl_r2.get('fail_count')} skip={_rl_r2.get('skip_count')} "
+              f"failures={[f.get('step') for f in _rl_r2.get('failures', [])]}")
+        _rl_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_log tab in context (two steps, one failed)", "\n".join(
+            line for line in _rl_ctx1.splitlines()
+            if "[run_log]" in line or line.strip().startswith("Run:")
+            or "Steps:" in line or line.strip().startswith(("1. [", "2. ["))
+            or line.strip().startswith(("Failed:", "- 2:"))
+        ) or "(no run_log lines found)", 16)
+
+        _rl_again = _rl_ex({"op": "record", "run_id": "r1", "step": "2",
+                            "app_id": "patch_apply", "status": "ok", "summary": "applied"})
+        print(f"### run_log idempotent re-record: success={_rl_again.get('success')} "
+              f"steps={_rl_again.get('step_count')} fail={_rl_again.get('fail_count')}")
+        _rl_finish = _rl_ex({"op": "finish", "run_id": "r1", "outcome": "partial"})
+        _rl_report = _rl_ex({"op": "report", "run_id": "r1"})
+        _rl_list = _rl_ex({"op": "list"})
+        print(f"### run_log finish/report/list: status={_rl_finish.get('status')} "
+              f"report_ok={_rl_report.get('success')} "
+              f"runs={[r.get('run_id') for r in _rl_list.get('runs', [])]}")
+        show("run_log compact report", _rl_report.get("report", ""), 10)
+
+        for _rl_label, _rl_action in (
+            ("no-run-id", {"op": "record", "step": "x"}),
+            ("unknown", {"op": "record", "run_id": "nope", "step": "x"}),
+            ("bad-status", {"op": "record", "run_id": "r1", "step": "x", "status": "maybe"}),
+            ("duplicate", {"op": "start", "run_id": "r1"}),
+        ):
+            _rl_bad = _rl_ex(_rl_action)
+            print(f"### run_log {_rl_label}: success={_rl_bad.get('success')} "
+                  f"error={_rl_bad.get('error')!r}")
+        _rl_cap = _rl_ex({"op": "record", "run_id": "r1", "step": "a", "max_steps": 1})
+        print(f"### run_log cap: steps={_rl_cap.get('step_count')} "
+              f"truncated={_rl_cap.get('truncated')}")
+        _rl_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### run_log single-tab: "
+              f"tabs={len([t for t in _rl_tabs if t.get('app_id') == 'run_log'])}")
+        _rl_clear = _rl_ex({"op": "clear", "run_id": "r1"})
+        print(f"### run_log clear: op={_rl_clear.get('op')}")
+        dispatch(services, agent_id,
+                 {"command": "close_tab", "tab_id": _rl_open.get("tab_id")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
