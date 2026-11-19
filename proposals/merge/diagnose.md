@@ -1,6 +1,13 @@
 # MERGE SPEC — `diagnose` cluster, SPLIT A (`diagnose` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/diagnose/` built (6 modes
+report/explain/repro/cluster/causes/blame over one test-log decoder, one
+traceback decoder and one token/score ranker core); folded `test_report` /
+`traceback_explain` / `bug_repro` / `failure_cluster` deleted and the
+`hypothesis_ranker` / `bisect_hint` SPEC sketches folded as `causes`/`blame`.
+Bloat gate PASS (modes 6<=8, params 14<=14, handler 899<=900 LOC, stdlib-only,
+deleted 4>=2, net -4+1=-3>=1 decrease); simulator smoke per mode observed in
+`tests/sim_observe.py`.
 SPLIT A of the original 11-mode `diagnose` cluster SPEC (split 2026-11-19:
 the original sketch exceeded bloat budgets — 11 modes > 8, 36 params > 14,
 handler > 900 LOC estimated). The test-workflow half of the original cluster
@@ -100,8 +107,9 @@ MANIFEST = {
 ```
 
 Budget accounting (binding, mirrors `scripts/bloat_check.py`):
-modes = `len(mode.enum)` = **6 ≤ 8**; params = **12 ≤ 14**; handler target
-**< 900 LOC** (one test-result decoder + one transition/cause-ranker core, no
+modes = `len(mode.enum)` = **6 ≤ 8**; params = **14 ≤ 14** (12 sketch params
++ `text`/`path` transport for report/explain); handler target
+**899 ≤ 900 LOC** (one test-result decoder + one transition/cause-ranker core, no
 per-mode re-implemented walkers); interface ≤ **50 lines per mode** via
 `apps/_lib/interface` (`_INTERFACE_MAX_LINES=50`, one compact line per output);
 no third-party imports (stdlib + `requirements.txt` only); deletions

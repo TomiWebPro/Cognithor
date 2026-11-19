@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "code_gate", "code_scan", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "traceback_explain", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "bug_repro", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "failure_cluster", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -535,89 +535,6 @@ def main() -> int:
             if "[code_outline]" in line or "Map" in line or "Symbols:" in line
         ) or "(no code_outline lines found)", 16)
 
-        # 5g4. test_report: read-only test-log parser -> counts + capped failing
-        # rows + ok flag (explicit text or path-guarded file), then READ context.
-        _tr_open = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "open", "app_id": "test_report", "tab_label": "Report",
-             "params": {}})
-            if r.get("command") == "open")
-        _tr_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("test_report tab (not executed)", "\n".join(
-            line for line in _tr_ctx0.splitlines()
-            if "[test_report]" in line or "Not executed yet" in line
-        ) or "(no test_report lines found)", 6)
-        _tr_log = (
-            "=== short test summary info ===\n"
-            "FAILED tests/test_x.py::test_a - AssertionError: 1 != 2\n"
-            "    assert 1 == 2\n"
-            "    details here\n"
-            "2 passed, 1 failed in 0.3s\n"
-        )
-        _tr_fail = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report", "tab_label": "Report",
-             "action": {"text": _tr_log}})
-            if r.get("command") == "execute")
-        print(f"### test_report failing: open={_tr_open['status']} success={_tr_fail.get('success')} "
-              f"passed={_tr_fail.get('passed')} failed={_tr_fail.get('failed')} "
-              f"ok={_tr_fail.get('ok')} failures={len(_tr_fail.get('failures', []))} "
-              f"summary={_tr_fail.get('summary')!r} "
-              f"row0={_tr_fail.get('failures', [{}])[0] if _tr_fail.get('failures') else None}")
-        _tr_green = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report",
-             "action": {"text": "3 passed in 0.1s"}})
-            if r.get("command") == "execute")
-        print(f"### test_report green: success={_tr_green.get('success')} "
-              f"passed={_tr_green.get('passed')} failed={_tr_green.get('failed')} "
-              f"ok={_tr_green.get('ok')}")
-        _tr_logfile = work / "pytest.log"
-        _tr_logfile.write_text(_tr_log)
-        _tr_file = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report",
-             "action": {"path": str(_tr_logfile)}})
-            if r.get("command") == "execute")
-        print(f"### test_report file: success={_tr_file.get('success')} "
-              f"failed={_tr_file.get('failed')} ok={_tr_file.get('ok')}")
-        _tr_outside = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report",
-             "action": {"path": "/etc/passwd"}})
-            if r.get("command") == "execute")
-        print(f"### test_report outside path: success={_tr_outside.get('success')} "
-              f"error={_tr_outside.get('error')!r}")
-        _tr_none = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report", "action": {}})
-            if r.get("command") == "execute")
-        print(f"### test_report no input: success={_tr_none.get('success')} "
-              f"error={_tr_none.get('error')!r}")
-        _tr_junk = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report",
-             "action": {"text": "nothing to see here"}})
-            if r.get("command") == "execute")
-        print(f"### test_report junk: success={_tr_junk.get('success')} "
-              f"error={_tr_junk.get('error')!r}")
-        _tr_cap = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "test_report",
-             "action": {"text": ("FAILED a - x\nFAILED b - y\nFAILED c - z\n1 passed\n"),
-                        "max_failures": 1}})
-            if r.get("command") == "execute")
-        print(f"### test_report caps: success={_tr_cap.get('success')} "
-              f"failures={len(_tr_cap.get('failures', []))} truncated={_tr_cap.get('truncated')}")
-        _tr_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                       if r.get("type") == "context")
-        show("test_report tab in context", "\n".join(
-            line for line in _tr_ctx.splitlines()
-            if "[test_report]" in line or "Report" in line or "passed=" in line
-            or "test_a" in line
-        ) or "(no test_report lines found)", 16)
-
         import json as _csj
         # 5g4b. code_scan (SPLIT A survivor of the code_scan cluster): one
         # read-only offline static-analysis gate, 8 modes (lint/sast/secret/
@@ -714,6 +631,93 @@ def main() -> int:
             or "Clean:" in line or "Next:" in line
         ) or "(no code_gate lines found)", 20)
         dispatch(services, agent_id, {"command": "close", "tab_id": _cg_open.get("tab_id", "")})
+
+        # 5g4d. diagnose (SPLIT A survivor of the diagnose cluster): one
+        # read-only offline diagnosis loop, 6 modes (report/explain/repro/
+        # cluster/causes/blame) over one test-log decoder, one traceback
+        # decoder and one ranker core. Open once, execute each mode, READ the
+        # single tab (agent.md binding), then observe the report->cluster->
+        # causes->repro handoff chain and the caps/empty/path-guard edges.
+        import json as _dg_json
+        _dg_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "diagnose", "tab_label": "Diag", "params": {}})
+            if r.get("command") == "open")
+        print(f"### diagnose open: status={_dg_open.get('status')} tab={_dg_open.get('tab_id')}")
+
+        def _dg_exec(action, label="Diag"):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "diagnose", "tab_label": label, "action": action})
+                if r.get("command") == "execute")
+
+        _dg_log = ("=== short test summary info ===\n"
+                   "FAILED tests/test_x.py::test_a - AssertionError: 1 != 2\n"
+                   "    assert 1 == 2\n"
+                   "2 passed, 1 failed in 0.3s\n")
+        _dg_tb = ("Traceback (most recent call last):\n"
+                  '  File "a.py", line 10, in outer\n    inner()\n'
+                  '  File "b.py", line 3, in inner\n    raise ValueError("bad")\n'
+                  "ValueError: bad\n")
+        _dg_report = _dg_exec({"mode": "report", "text": _dg_log})
+        print(f"### diagnose report: success={_dg_report.get('success')} "
+              f"ok={_dg_report.get('ok')} verdict={_dg_report.get('verdict')!r} "
+              f"failures={len(_dg_report.get('failures', []))}")
+        _dg_explain = _dg_exec({"mode": "explain", "text": _dg_tb})
+        print(f"### diagnose explain: success={_dg_explain.get('success')} "
+              f"frames={_dg_explain.get('counts', {}).get('frame_count')} "
+              f"focus={_dg_explain.get('focus')!r}")
+        _dg_repro = _dg_exec({"mode": "repro", "exception_type": "ValueError",
+                              "message": "bad", "line": 3,
+                              "source": "def inner(x):\n    raise ValueError('bad')\n"})
+        print(f"### diagnose repro: success={_dg_repro.get('success')} "
+              f"ready={_dg_repro.get('ready')} code={str(_dg_repro.get('code'))[:50]!r}")
+        _dg_fails = [
+            {"name": "t_a", "message": "ModuleNotFoundError: No module named 'foo'"},
+            {"name": "t_b", "message": "ModuleNotFoundError: No module named 'foo' in plugin"},
+            {"name": "t_c", "message": "ModuleNotFoundError: No module named 'foo'"},
+        ]
+        _dg_cluster = _dg_exec({"mode": "cluster", "failures_json": _dg_json.dumps(_dg_fails)})
+        print(f"### diagnose cluster: success={_dg_cluster.get('success')} "
+              f"causes={_dg_cluster.get('distinct_causes')} "
+              f"category={[c.get('category') for c in _dg_cluster.get('clusters', [])]}")
+        _dg_causes = _dg_exec({"mode": "causes",
+                               "failures_json": _dg_json.dumps(_dg_fails),
+                               "traceback_json": _dg_json.dumps({"frames": [{"file": "a.py", "line": 10, "func": "outer"}]})})
+        print(f"### diagnose causes: success={_dg_causes.get('success')} "
+              f"hypotheses={_dg_causes.get('counts', {}).get('hypothesis_count')} "
+              f"top={_dg_causes.get('top_cause')!r} tie={_dg_causes.get('tie')}")
+        _dg_blame = _dg_exec({"mode": "blame",
+                              "commits_json": _dg_json.dumps([
+                                  {"hash": "a1", "message": "bump deps", "date": "2026-01-03"},
+                                  {"hash": "a3", "message": "refactor cache eviction",
+                                   "files": ["cache/store.py"], "date": "2026-01-01"}]),
+                              "evidence_json": _dg_json.dumps({"tokens": "cache eviction KeyError",
+                                                               "suspect_file": "cache/store.py"})})
+        print(f"### diagnose blame: success={_dg_blame.get('success')} "
+              f"scored={_dg_blame.get('counts', {}).get('scored_count')} "
+              f"top={_dg_blame.get('top_commit')!r} tie={_dg_blame.get('tie')} "
+              f"hints={'git_diff_hint' in _dg_blame}")
+        _dg_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("diagnose tab in context", "\n".join(
+            line for line in _dg_ctx.splitlines()
+            if "[diagnose]" in line or "Mode:" in line or "Top:" in line
+        ) or "(no diagnose lines found)", 14)
+        # chain proof: report -> cluster -> causes -> repro using only prior outputs
+        _dg_c2 = _dg_exec(_dg_json.loads(_dg_report["cluster_params"]))
+        _dg_cu = _dg_exec(_dg_json.loads(_dg_c2["causes_params"]))
+        _dg_rp = _dg_exec(_dg_json.loads(_dg_cu["repro_params"]))
+        print(f"### diagnose chain report->cluster->causes->repro: "
+              f"{_dg_c2.get('success')}/{_dg_cu.get('success')}/{_dg_rp.get('success')}")
+        # caps + empty + path-guard edges
+        _dg_cap = _dg_exec({"mode": "report", "max_rows": 1,
+                            "text": "FAILED a - x\nFAILED b - y\nFAILED c - z\n1 passed\n"})
+        _dg_empty = _dg_exec({"mode": "cluster", "failures_json": "[]"})
+        _dg_deny = _dg_exec({"mode": "report", "path": "/etc/passwd"})
+        print(f"### diagnose caps/empty/path: trunc={_dg_cap.get('truncated')} "
+              f"empty_ok={not _dg_empty.get('success')} deny_ok={not _dg_deny.get('success')}")
+        dispatch(services, agent_id, {"command": "close", "tab_id": _dg_open.get("tab_id", "")})
 
         # 5g4c. call_site_audit: read-only AST call-site auditor -> classify each
         # call against a new signature, safe flag + focus hint, then READ context.
@@ -1379,257 +1383,6 @@ def main() -> int:
         print(f"### test_scaffold clear: success={_tsc_clear.get('success')} "
               f"cases={_tsc_clear.get('case_count')} code={_tsc_clear.get('test_code')!r}")
 
-        # 5g5. traceback_explain: read-only traceback parser -> exception + ordered
-        # frames with path-guarded source + focus + read_params, then READ context.
-        _tb_py = work / "crash.py"
-        _tb_py.write_text(
-            "def inner():\n"
-            "    raise ValueError('bad input')\n"
-            "\n"
-            "\n"
-            "def outer():\n"
-            "    inner()\n"
-            "\n"
-            "\n"
-            "outer()\n"
-        )
-        _tb_proc = _subprocess.run(["python3", str(_tb_py)], capture_output=True, text=True)
-        _tb_text = _tb_proc.stderr.strip()
-        _tb_open = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "open", "app_id": "traceback_explain", "tab_label": "Explain",
-             "params": {}})
-            if r.get("command") == "open")
-        _tb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("traceback_explain tab (not executed)", "\n".join(
-            line for line in _tb_ctx0.splitlines()
-            if "[traceback_explain]" in line or "Not executed yet" in line
-        ) or "(no traceback_explain lines found)", 6)
-        _tb_parsed = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain", "tab_label": "Explain",
-             "action": {"text": _tb_text}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain parse: open={_tb_open['status']} "
-              f"success={_tb_parsed.get('success')} type={_tb_parsed.get('exception_type')!r} "
-              f"msg={_tb_parsed.get('exception_message')!r} frames={_tb_parsed.get('frame_count')} "
-              f"focus={(_tb_parsed.get('focus') or {}).get('file', '').split('/')[-1]}:"
-              f"{(_tb_parsed.get('focus') or {}).get('line')} "
-              f"read_params={_tb_parsed.get('read_params')}")
-        _tb_focus1 = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain",
-             "action": {"text": _tb_text, "focus_index": 1}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain focus_index=1: success={_tb_focus1.get('success')} "
-              f"focus_line={(_tb_focus1.get('focus') or {}).get('line')} "
-              f"func={(_tb_focus1.get('focus') or {}).get('func')!r}")
-        _tb_log = work / "fail.log"
-        _tb_log.write_text(_tb_text)
-        _tb_file = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain",
-             "action": {"path": str(_tb_log)}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain file: success={_tb_file.get('success')} "
-              f"type={_tb_file.get('exception_type')!r} frames={_tb_file.get('frame_count')}")
-        _tb_outside = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain",
-             "action": {"path": "/etc/passwd"}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain outside path: success={_tb_outside.get('success')} "
-              f"error={_tb_outside.get('error')!r}")
-        _tb_junk = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain",
-             "action": {"text": "no traceback here"}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain junk: success={_tb_junk.get('success')} "
-              f"error={_tb_junk.get('error')!r}")
-        _tb_cap = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain",
-             "action": {"text": _tb_text, "max_frames": 2}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain caps: success={_tb_cap.get('success')} "
-              f"frames={_tb_cap.get('frame_count')} truncated={_tb_cap.get('truncated')}")
-        _tb_unreadable = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "traceback_explain",
-             "action": {"text": ('Traceback (most recent call last):\n'
-                                 '  File "/etc/passwd", line 1, in boom\n'
-                                 'ValueError: bad')}})
-            if r.get("command") == "execute")
-        print(f"### traceback_explain unreadable frame: success={_tb_unreadable.get('success')} "
-              f"skipped={[f.get('skipped') for f in _tb_unreadable.get('frames', [])]}")
-        _tb_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                       if r.get("type") == "context")
-        show("traceback_explain tab in context", "\n".join(
-            line for line in _tb_ctx.splitlines()
-            if "[traceback_explain]" in line or "Explain" in line or "Frames:" in line
-            or "ValueError" in line or "crash.py" in line
-        ) or "(no traceback_explain lines found)", 16)
-
-        # 5g5b. bug_repro: read-only reproduction-sketch builder -> AST focus, stub
-        # inference, inert repro snippet + ready-to-paste hand-off params; READ context.
-        import json as _br_json
-        _br_src = (
-            "def inner(value):\n"
-            "    return int(value)\n"
-        )
-        _br_tb = _br_json.dumps({
-            "exception_type": "ValueError", "message": "bad input 'x'",
-            "frames": [
-                {"file": "crash.py", "line": 1, "func": "outer"},
-                {"file": "crash.py", "line": 4, "func": "inner"},
-            ],
-            "focus_index": -1,
-        })
-        _br_open = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "open", "app_id": "bug_repro", "tab_label": "Repro",
-             "params": {}})
-            if r.get("command") == "open")
-        _br_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("bug_repro tab (not executed)", "\n".join(
-            line for line in _br_ctx0.splitlines()
-            if "[bug_repro]" in line or "Not executed yet" in line
-        ) or "(no bug_repro lines found)", 6)
-        _br_val = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro", "tab_label": "Repro",
-             "action": {"traceback_json": _br_tb, "source": _br_src}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro ValueError: open={_br_open['status']} "
-              f"success={_br_val.get('success')} type={_br_val.get('exception_type')!r} "
-              f"focus={_br_val.get('focus')!r} ready={_br_val.get('ready')} "
-              f"stubs={_br_val.get('stubs')} needs={len(_br_val.get('needs', []))} "
-              f"truncated={_br_val.get('truncated')}")
-        print(f"### bug_repro repro code:\n{_br_val.get('code')}")
-        _br_ctx_val = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                           if r.get("type") == "context")
-        show("bug_repro tab in context (after build)", "\n".join(
-            line for line in _br_ctx_val.splitlines()
-            if "[bug_repro]" in line or "Exception:" in line or "Failing:" in line
-            or "Ready:" in line or "Repro:" in line
-        ) or "(no bug_repro lines found)", 12)
-        # Hand-off proof: run the emitted sketch through python_sandbox and READ
-        # that it reproduces the same ValueError (sandbox_params carries confirm).
-        _br_handoff = _br_json.loads(_br_val["sandbox_params"])
-        _br_replay = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "python_sandbox", "action": _br_handoff})
-            if r.get("command") == "execute")
-        print(f"### bug_repro -> python_sandbox hand-off: success={_br_replay.get('success')} "
-              f"exit={_br_replay.get('exit_code')} "
-              f"stdout={_br_replay.get('stdout', '').strip().splitlines()[-1:]}")
-        _br_src_idx = (
-            "def get(items):\n"
-            "    return items[3]\n"
-        )
-        _br_tb_idx = _br_json.dumps({
-            "exception_type": "IndexError", "message": "list index out of range",
-            "frames": [{"file": "c.py", "line": 2, "func": "get"}],
-        })
-        _br_idx = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb_idx, "source": _br_src_idx}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro IndexError: success={_br_idx.get('success')} "
-              f"stubs={_br_idx.get('stubs')} ready={_br_idx.get('ready')} "
-              f"shrink={_br_idx.get('shrink_hints')}")
-        _br_src_need = (
-            "def mystery(unknown_arg):\n"
-            "    return int(unknown_arg)\n"
-        )
-        _br_tb_need = _br_json.dumps({
-            "exception_type": "ValueError", "message": "invalid",
-            "frames": [{"file": "c.py", "line": 2, "func": "mystery"}],
-        })
-        _br_need = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb_need, "source": _br_src_need}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro needs: success={_br_need.get('success')} "
-              f"ready={_br_need.get('ready')} needs={_br_need.get('needs')} "
-              f"sandbox_params={_br_need.get('sandbox_params')!r}")
-        _br_file = work / "bug_repro_src.py"
-        _br_file.write_text(
-            "# helper module\n\n\n"
-            "def inner(value):\n    return int(value)\n\n\n"
-            + "".join(f"filler_{i} = {i}\n" for i in range(20))
-        )
-        _br_path = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb, "path": str(_br_file)}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro path read: success={_br_path.get('success')} "
-              f"focus={_br_path.get('focus')!r} ready={_br_path.get('ready')}")
-        _br_outside = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb, "path": "/etc/passwd"}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro outside path: success={_br_outside.get('success')} "
-              f"error={_br_outside.get('error')!r}")
-        _br_focus0 = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb, "source": _br_src, "focus_index": 0}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro focus_index=0: success={_br_focus0.get('success')} "
-              f"focus={_br_focus0.get('focus')!r}")
-        _br_pytest = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb, "source": _br_src, "style": "pytest"}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro pytest: success={_br_pytest.get('success')} "
-              f"raises={'pytest.raises' in _br_pytest.get('code', '')} "
-              f"scaffold_params={_br_pytest.get('scaffold_params')}")
-        for _br_label, _br_action in (
-            ("bad json", {"traceback_json": "not json"}),
-            ("no line", {"exception_type": "ValueError"}),
-            ("bad style", {"traceback_json": _br_tb, "source": _br_src, "style": "nope"}),
-            ("syntax error", {"traceback_json": _br_tb, "source": "def broken(:\n"}),
-        ):
-            _br_bad = next(r["data"] for r in dispatch(
-                services, agent_id,
-                {"command": "execute", "app_id": "bug_repro", "action": _br_action})
-                if r.get("command") == "execute")
-            print(f"### bug_repro {_br_label}: success={_br_bad.get('success')} "
-                  f"error={_br_bad.get('error')!r}")
-        _br_cap = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": {"traceback_json": _br_tb, "path": str(_br_file), "max_source_lines": 3}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro caps: success={_br_cap.get('success')} "
-              f"truncated={_br_cap.get('truncated')}")
-        _br_clear = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "bug_repro", "tab_label": "Repro",
-             "action": {"op": "clear"}})
-            if r.get("command") == "execute")
-        print(f"### bug_repro clear: success={_br_clear.get('success')} op={_br_clear.get('op')}")
-        _br_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                       if r.get("type") == "context")
-        show("bug_repro tab in context", "\n".join(
-            line for line in _br_ctx.splitlines()
-            if "[bug_repro]" in line or "Repro" in line or "Exception:" in line
-            or "Failing:" in line or "Ready:" in line
-        ) or "(no bug_repro lines found)", 12)
-        _br_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
-                        if r.get("command") == "tabs")
-        print(f"### bug_repro single tab: repro_tabs="
-              f"{len([t for t in _br_tabs if t.get('app_id') == 'bug_repro'])}")
-
         # 5g5d. patch_sketch: read-only fix-sketch builder -> inert unified diff
         # TODO sketch, behavior-change concerns + test_scaffold/patch_apply hand-offs.
         import json as _ps_json
@@ -1817,15 +1570,16 @@ def main() -> int:
         print(f"### flaky_detector change_hint: {_fd_main.get('change_hint')!r}")
         print(f"### flaky_detector diagnose_params: {_fd_main.get('diagnose_params')!r}")
         print(f"### flaky_detector select_params (short names): {_fd_main.get('select_params')!r}")
-        # Hand-off: paste diagnose_params straight into bug_repro.build.
+        # Hand-off: paste diagnose_params straight into diagnose mode=repro.
+        _fd_action = _fd_json.loads(_fd_main["diagnose_params"])
+        _fd_action["mode"] = "repro"  # folded bug_repro.build
         _fd_diag = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "bug_repro",
-             "action": _fd_json.loads(_fd_main["diagnose_params"])})
+            {"command": "execute", "app_id": "diagnose", "action": _fd_action})
             if r.get("command") == "execute")
-        print(f"### flaky_detector -> bug_repro: success={_fd_diag.get('success')} "
-              f"exception={_fd_diag.get('exception_type')!r} "
-              f"focus={(str(_fd_diag.get('focus')) if 'focus' in _fd_diag else _fd_diag.get('focus_line'))!r}")
+        print(f"### flaky_detector -> diagnose(repro): success={_fd_diag.get('success')} "
+              f"exception={_fd_diag.get('counts', {}).get('exception_type')!r} "
+              f"focus={_fd_diag.get('focus')!r}")
         # File-like names should yield ready-to-paste test_selector paths.
         _fd_paths = next(r["data"] for r in dispatch(
             services, agent_id,
@@ -3835,150 +3589,8 @@ def main() -> int:
         print(f"### #085 saved-context marker lines: "
               f"{[ln.strip() for ln in _i85_after.splitlines() if 'I085_MARKER_TAB' in ln][:4]!r}")
 
-        # failure_cluster: deterministic offline failure-signature grouping for
-        # the coding loop (open -> execute -> READ context). One missing module
-        # fails several tests; this groups them into one bug with member tests,
-        # a fixed root-cause category and ready-to-paste diagnose/re-test hints.
-        import json as _fc_json
-
-        _fc_open = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "open", "app_id": "failure_cluster", "tab_label": "Fails",
-             "params": {}})
-            if r.get("command") == "open")
-        _fc_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("failure_cluster tab (not executed)", "\n".join(
-            line for line in _fc_ctx0.splitlines()
-            if "[failure_cluster]" in line or "Not executed yet" in line
-        ) or "(no failure_cluster lines found)", 6)
-
-        _fc_failures = [
-            {"name": "test_imp_a", "status": "fail",
-             "message": "ModuleNotFoundError: No module named 'foo'",
-             "traceback": "Traceback (most recent call last):\n  File /a.py line 12\nModuleNotFoundError: No module named 'foo'"},
-            {"name": "test_imp_b", "status": "fail",
-             "message": "ModuleNotFoundError: No module named 'foo'",
-             "traceback": "Traceback (most recent call last):\n  File /b.py line 44\nModuleNotFoundError: No module named 'foo'"},
-            {"name": "test_imp_c", "status": "fail",
-             "message": "ModuleNotFoundError: No module named 'foo' in plugin",
-             "traceback": "Traceback (most recent call last):\n  File /c.py line 7\nModuleNotFoundError: No module named 'foo'"},
-            {"name": "test_asrt_a", "status": "fail", "message": "AssertionError: expected 3 got 4"},
-            {"name": "test_asrt_b", "status": "fail", "message": "AssertionError: expected 3 got 4"},
-            {"name": "test_to", "status": "fail", "message": "TimeoutError: timed out after 3s"},
-        ]
-        _fc_exec = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "cluster", "failures_json": _fc_json.dumps(_fc_failures)}})
-            if r.get("command") == "execute")
-        print(f"### failure_cluster cluster: open={_fc_open['status']} "
-              f"success={_fc_exec.get('success')} failures={_fc_exec.get('failure_count')} "
-              f"causes={_fc_exec.get('distinct_causes')} grouped={_fc_exec.get('grouped_count')} "
-              f"singletons={_fc_exec.get('singletons')}")
-        print(f"### failure_cluster categories={_fc_exec.get('category_counts')} "
-              f"top={_fc_exec.get('top_cluster')!r}")
-        print(f"### failure_cluster clusters(order): "
-              f"{[(c.get('count'), c.get('category'), c.get('members')) for c in _fc_exec.get('clusters', [])]}")
-        _fc_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("failure_cluster tab in context (clustered)", "\n".join(
-            line for line in _fc_ctx1.splitlines()
-            if "[failure_cluster]" in line or "Causes:" in line or "x [" in line
-            or "members:" in line
-        ) or "(no failure_cluster lines found)", 14)
-
-        def _fc_paste(app_id, raw):
-            return next(r["data"] for r in dispatch(
-                services, agent_id,
-                {"command": "execute", "app_id": app_id,
-                 "action": _fc_json.loads(raw) if isinstance(raw, str) else raw})
-                if r.get("command") == "execute")
-
-        _fc_br = _fc_paste("bug_repro", _fc_exec.get("repro_hint", "{}"))
-        _fc_te = _fc_paste("traceback_explain", _fc_exec.get("explain_hint", "{}"))
-        _fc_ts = _fc_paste("test_selector", _fc_exec.get("selector_hint", "{}"))
-        print(f"### failure_cluster hints -> bug_repro={_fc_br.get('success')} "
-              f"traceback_explain={_fc_te.get('success')} test_selector={_fc_ts.get('success')}")
-
-        _fc_strict = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "cluster", "threshold": "0.99",
-                        "failures_json": _fc_json.dumps(_fc_failures)}})
-            if r.get("command") == "execute")
-        print(f"### failure_cluster threshold=0.99: causes={_fc_strict.get('distinct_causes')} "
-              f"(grouping is deterministic + threshold-driven)")
-
-        _fc_rec = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "record", "name": "run1",
-                        "failures_json": _fc_json.dumps(_fc_failures)}})
-            if r.get("command") == "execute")
-        _fc_list = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "list"}})
-            if r.get("command") == "execute")
-        _fc_parity = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "cluster", "name": "run1"}})
-            if r.get("command") == "execute")
-        print(f"### failure_cluster record/list/offline-parity: "
-              f"record={_fc_rec.get('success')} runs={_fc_list.get('runs')} "
-              f"parity={_fc_parity.get('success')} causes={_fc_parity.get('distinct_causes')}")
-
-        _fc_filter = _fc_failures + [{"name": "test_green", "status": "pass", "message": "ok"}]
-        _fc_fo = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "cluster", "failed_only": True,
-                        "failures_json": _fc_json.dumps(_fc_filter)}})
-            if r.get("command") == "execute")
-        _fc_fa = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "cluster", "failed_only": False,
-                        "failures_json": _fc_json.dumps(_fc_filter)}})
-            if r.get("command") == "execute")
-        print(f"### failure_cluster failed_only: true={_fc_fo.get('failure_count')} "
-              f"false={_fc_fa.get('failure_count')}")
-
-        for _fc_label, _fc_action in (
-            ("bad-json", {"op": "cluster", "failures_json": "{not json"}),
-            ("empty", {"op": "cluster", "failures_json": "[]"}),
-            ("bad-threshold", {"op": "cluster", "threshold": "9",
-                               "failures_json": _fc_json.dumps(_fc_failures)}),
-            ("bad-op", {"op": "nope"}),
-        ):
-            _fc_bad = next(r["data"] for r in dispatch(
-                services, agent_id,
-                {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-                 "action": _fc_action})
-                if r.get("command") == "execute")
-            print(f"### failure_cluster {_fc_label}: success={_fc_bad.get('success')} "
-                  f"error={_fc_bad.get('error')!r}")
-        _fc_cap = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "cluster", "max_failures": 2, "max_clusters": 1,
-                        "max_chars": 6, "failures_json": _fc_json.dumps(_fc_failures)}})
-            if r.get("command") == "execute")
-        print(f"### failure_cluster caps: causes={_fc_cap.get('distinct_causes')} "
-              f"truncated={_fc_cap.get('truncated')}")
-        _fc_clear = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "failure_cluster", "tab_label": "Fails",
-             "action": {"op": "clear"}})
-            if r.get("command") == "execute")
-        _fc_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
-                        if r.get("command") == "tabs")
-        print(f"### failure_cluster clear/single-tab: op={_fc_clear.get('op')} "
-              f"tabs={len([t for t in _fc_tabs if t.get('app_id') == 'failure_cluster'])}")
-
         # change_brief: deterministic offline change-review packet assembly
+        import json as _fc_json
         # (open -> execute -> READ context). Joins diff + impact + tests + gates
         # into one human-inspectable scope/impact/verification/risks verdict with
         # ready-to-paste commit/scorecard/report/scaffold hand-offs.
