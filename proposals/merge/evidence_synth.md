@@ -1,132 +1,197 @@
-# MERGE SPEC: `evidence_synth` cluster (B)
+# MERGE SPEC — `evidence_synth` cluster, SPLIT A (`evidence_synth` survivor)
 
-Status: draft for gate/ideate review. No code edits, no new apps — SPEC only.
-Scope: fold 17 built apps into ONE survivor app `evidence_synth` with a `mode`
-param. No queued (unbuilt) proposals belong to this cluster — the 4 pending
-net-queue proposals (`contradiction_map`, `source_load_map`,
-`comparison_matrix`, `research_strategy`) are folded into cluster A per the
-cluster plan, so section 4 records no supersessions.
+Status: proposed (merge plan only — NO code edits, NO new apps built).
+SPLIT A of the original 17-mode `evidence_synth` cluster SPEC (split
+2026-11-19: the original sketch exceeded bloat budgets — 17 modes > 8,
+14 params at the cap, handler > 900 LOC estimated across 17 per-mode
+walkers). Do NOT implement the original 17-mode sketch. The cluster is now
+three independent, within-budget SPECs:
 
-## 1. Overlap table (with file refs)
+- SPLIT A: this file (`evidence_synth`, 8 modes) — the evidence registry +
+  synthesis + citation core.
+- SPLIT B: `proposals/merge/research_loop.md` (survivor `apps/research_loop/`,
+  5 modes `intake|plan|fetch|sufficiency|saturation`) — the "what next" loop
+  control.
+- SPLIT C: `proposals/merge/claim_audit.md` (survivor `apps/claim_audit/`,
+  4 modes `drift|challenge|reconcile|recompute`) — claim stability, bias and
+  numeric reconciliation.
+
+Do NOT implement these three files together — each split is an independent
+SPEC with its own survivor, deletion list and commit. No queued (unbuilt)
+proposals belong to this cluster — the 4 pending net-queue proposals
+(`contradiction_map`, `source_load_map`, `comparison_matrix`,
+`research_strategy`) fold into cluster A (`source_hygiene`) per the cluster
+plan, so section 4 records no supersessions.
+
+Scope: 8 live apps folded as modes of ONE survivor `apps/evidence_synth/`.
+
+## 1. Overlap table
+
+All refs are `apps/<id>/manifest.py` + `apps/<id>/handler.py` (header
+docstrings confirm behavior; overlap rows from the superseded 17-mode SPEC,
+rows 1/2/3/4 + the citation tail of row 7). Rows 5/6 are split across
+survivors — see §4 migration notes.
 
 | # | Overlap | Apps involved | File refs |
-|---|---|---|---|
-| 1 | **Duplicate doc-cache.** Bounded `{doc_id: {text(, url)}}` dict, module-global fallback map, explicit state-seed param, `_update_tabs` echo, same caps (`max_docs` 10/30). `evidence_passage` locates passages, `grounding_check` verifies quotes — same cache, complementary ops. | `evidence_passage` vs `grounding_check` | `apps/evidence_passage/handler.py:25-26` (caps), `:63-64` (`_DOCS` fallback + `doc_state` authoritative), `:105` (`def _parse_docs`), `:186` (`def _score_passage`), `:190-217` (token_overlap+phrase+number+cue scoring) · `apps/grounding_check/handler.py:25-26` (caps), `:42-43` (`_DOCS` fallback + `docs_state`), `:127` (`def _fold_chars`), `:188` (`def _match`), `:209-225` (token sliding-window) |
-| 2 | **URL canonicalize/dedupe copies #4–5.** Same tracking-param strip + canonicalizer as cluster A row 1. | `citation_builder`, `source_notebook`, `fetch_queue` | `apps/citation_builder/handler.py:45` (`_DEFAULT_STRIP`), `:144` (`def _canonical_url`), `:180` (`def _dedupe_key`) · `apps/source_notebook/handler.py:15` (`_TRACKING_PARAMS`), `:83` (`def _normalize_sources`) · `apps/fetch_queue/handler.py:61` (`_TRACKING_PARAMS`), `:144` (`def _canonical_url`) — all five copies collapse into the survivor's one shared helper (same helper as cluster A survivor; filed via `proposals/_lib-requests.md` if gate splits helpers) |
-| 3 | **Stance vocabulary + aggregation ×2.** Both define `_STANCES = {supports, contradicts, neutral}`; `evidence_matrix` counts supports/contradicts per claim to fire `conflicts`, `claim_verdict` aggregates the same stances into supported/refuted/uncertain. One stance fold, two report shapes. | `evidence_matrix` vs `claim_verdict` | `apps/evidence_matrix/handler.py:10` (`_STANCES`), `:94-99` (per-claim support/contradict counting → conflicts) · `apps/claim_verdict/handler.py:11` (`_STANCES`) |
-| 4 | **Claim clustering vs claim ledger.** `claim_cluster` groups near-duplicates (token overlap) and counts distinct sources; `source_notebook` ledgers sources+claims+quotes; `evidence_matrix` ledgers question×evidence. Three registries of the same claim objects with different keys. | `claim_cluster` vs `source_notebook` vs `evidence_matrix` | `apps/claim_cluster/handler.py:163` (`def _tokens`), `:181` (`def _cluster_claims`) · `apps/source_notebook/handler.py:145` (ledger normalize) · `apps/evidence_matrix/handler.py:48` (`def _normalize_evidence`) |
-| 5 | **Numeric-evidence split.** `metric_reconcile` groups observations by metric and picks current value within tolerance; `metric_recompute` recomputes statistics from rows and compares under tolerance. Same tolerance-compare core, different input (given values vs raw rows). | `metric_reconcile` vs `metric_recompute` | `apps/metric_reconcile/handler.py` (`tolerance`, per-metric rows, `conflicts`) · `apps/metric_recompute/handler.py` (`tolerance` + eq/gte/lte, confirmed/refuted/indeterminate) |
-| 6 | **Stop/go signals scattered.** `evidence_sufficiency` (sufficient + weakest), `evidence_saturation` (saturated + trend), `fetch_queue` (exhausted + coverage), `query_planner` (next_query), `claim_drift` (trustworthy + refresh actions), `counterevidence_plan` (bias_flag + challenge queries). Six "what next" outputs — the loop-control primitive is smeared across six apps. | `evidence_sufficiency` + `evidence_saturation` + `fetch_queue` + `query_planner` + `claim_drift` + `counterevidence_plan` | manifested as `sufficient` / `saturated` / `exhausted` / `next_query+next_params` / `trustworthy` / `bias_flag` outputs across the six manifests |
-| 7 | **Front-gate → plan → cite chain re-pastes params.** `question_intake` emits `query_params`+`outline_params`; `query_planner` emits `next_params`; `citation_builder` emits `draft_hint`/`review_hint`; `answer_seed` (cluster C) consumes verdict rows. Long param-paste chains that one registry could serve directly. | `question_intake` + `query_planner` + `citation_builder` | `apps/question_intake/handler.py` (`query_params`, `outline_params` outputs) · `apps/answer_seed/handler.py:292-295` (`seed_params`/`review_params`) · `apps/answer_outline/handler.py:288` (`draft_params`) |
+|---|---------|---------------|-----------|
+| 1 | **Duplicate doc-cache.** Bounded `{doc_id: {text(, url)}}` dict, module-global fallback map, explicit state-seed param, `_update_tabs` echo, same caps (`max_docs` 10/30). `evidence_passage` locates passages, `grounding_check` verifies quotes — same cache, complementary ops. | evidence_passage, grounding_check | `apps/evidence_passage/handler.py:25-26` (caps), `:63-64` (`_DOCS` fallback + `doc_state` authoritative), `:105` (`def _parse_docs`), `:186` (`def _score_passage`) · `apps/grounding_check/handler.py:25-26` (caps), `:42-43` (`_DOCS` fallback + `docs_state`), `:127` (`def _fold_chars`), `:188` (`def _match`) |
+| 2 | **URL canonicalize/dedupe (A-side).** Same tracking-param strip + canonicalizer as `source_notebook`; `fetch_queue` (SPLIT B) is the third copy. These two copies collapse into the survivor's one shared helper (filed via `proposals/_lib-requests.md` if gate splits helpers). | citation_builder, source_notebook | `apps/citation_builder/handler.py:45` (`_DEFAULT_STRIP`), `:144` (`def _canonical_url`), `:180` (`def _dedupe_key`) · `apps/source_notebook/handler.py:15` (`_TRACKING_PARAMS`), `:83` (`def _normalize_sources`) |
+| 3 | **Stance vocabulary + aggregation ×2.** Both define `_STANCES = {supports, contradicts, neutral}`; `evidence_matrix` counts supports/contradicts per claim to fire `conflicts`, `claim_verdict` aggregates the same stances into supported/refuted/uncertain. One stance fold, two report shapes. | evidence_matrix, claim_verdict | `apps/evidence_matrix/handler.py:10` (`_STANCES`), `:94-99` (per-claim counting → conflicts) · `apps/claim_verdict/handler.py:11` (`_STANCES`) |
+| 4 | **Claim clustering vs claim ledger.** `claim_cluster` groups near-duplicates (token overlap) and counts distinct sources; `source_notebook` ledgers sources+claims+quotes; `evidence_matrix` ledgers question×evidence. Three registries of the same claim objects with different keys. | claim_cluster, source_notebook, evidence_matrix | `apps/claim_cluster/handler.py:163` (`def _tokens`), `:181` (`def _cluster_claims`) · `apps/source_notebook/handler.py:145` (ledger normalize) · `apps/evidence_matrix/handler.py:48` (`def _normalize_evidence`) |
+| 5 | **Claim-mining token overlap.** `claim_extract` ranks candidate claims/quotes by token overlap; `claim_cluster` groups near-duplicate claims by the same token overlap. One token-overlap core, two report shapes. | claim_extract, claim_cluster | `apps/claim_extract/handler.py` (token scoring), `apps/claim_cluster/handler.py:163,181` |
+| 6 | **Front-gate → cite chain re-pastes params (A-side).** `citation_builder` emits `draft_hint`/`review_hint` and consumes verdict/claim rows; `source_notebook` emits a citation-ready draft. `question_intake` / `query_planner` (SPLIT B) are the upstream producers. One registry serves the cite step directly. | citation_builder, source_notebook | `apps/citation_builder/handler.py`, `apps/source_notebook/handler.py`, `apps/answer_seed/handler.py:292-295` |
+| 7 | **All 8 modes emit incomparable verdicts** (`ready`, `grounded`, `all_grounded`, `trustworthy`, `confidence`) on different scales. No single "which claims are backed / cited" answer exists, so the agent re-combines by eye each turn. | all 8 apps | all 8 `apps/<id>/manifest.py` outputs |
 
-## 2. Survivor design: `evidence_synth` (ONE app, `mode` param)
+## 2. Survivor design — one app: `evidence_synth` (SPLIT A)
 
-Control primitive (why this survivor is not just an offline template): it owns
-**loop control** — the single authority answering "what next?". The
-`sufficiency` (stop/go), `saturation` (stop/pivot), `fetch` (budget/exhausted)
-and `plan` (next-query) modes share one registry, so the stop verdict, the
-fetch budget and the next query can never disagree (today all three are derived
-independently per turn). The survivor's `next_action` output is the only
-loop-advance signal the research loop needs.
+One tab-state, offline, read-only app. The `mode` param selects the lens;
+every mode keeps its current input/output contract (params/outputs below are
+the union of the existing manifests, namespaced per mode where they clash,
+consolidated to ≤14 params). Extension-only: imports
+`core.app.app_manager.AppHandler` + `apps/_lib.*` only; stdlib
+`json/re/collections`; no execution, no writes, no network. One bounded
+doc-cache persists in this app's own tab (`op=list|clear`); all other modes
+read explicit JSON state.
 
-Enriched manifest sketch:
+### 2.1 Enriched manifest sketch
 
 ```python
 MANIFEST = {
     "app_id": "evidence_synth",
     "name": "Evidence Synth",
     "description": (
-        "Single evidence registry + loop-control gate for the research loop: "
-        "ledger, mine, locate, verify, weigh, reconcile and cite evidence, "
-        "and emit the authoritative stop/go/next signal. Offline, stdlib, no I/O."
+        "One evidence registry + synthesis core for the research loop: mine "
+        "claims, locate and verify quotes against one shared doc-cache, build "
+        "a source/claim notebook, view question x evidence stances, cluster "
+        "near-duplicate claims, score per-claim verdicts and emit numbered "
+        "citations. One stance fold and one token-overlap core. Stdlib, "
+        "tab-state, no I/O."
     ),
     "parameters": [
-        {"name": "mode", "type": "string", "required": True,
-         "enum": ["intake", "plan", "fetch", "notebook", "extract",
-                  "locate", "verify", "matrix", "cluster", "verdict",
-                  "drift", "reconcile", "recompute", "challenge",
-                  "sufficiency", "saturation", "cite"],
-         "description": "Which synthesis pass to run (one per call)."},
-        {"name": "max_rows", "type": "integer", "required": False, "default": 20},
-        {"name": "max_chars", "type": "integer", "required": False, "default": 240},
-        # per-mode inputs (only the selected mode's inputs are read)
-        {"name": "question", ...},       # intake
-        {"name": "goal", ...},           # plan
-        {"name": "candidates_json", ...},# fetch
-        {"name": "sources_json", ...},   # notebook | cite
-        {"name": "text", ...},           # extract
-        {"name": "claim", ...},          # locate | verdict | challenge
-        {"name": "docs_json", ...},      # locate | verify
-        {"name": "quotes", ...},         # verify
-        {"name": "claims_json", ...},    # matrix | cluster | sufficiency | saturation
-        {"name": "observations_json", ...}, # reconcile
-        {"name": "rows_json", ...},      # recompute
+        {"name": "mode", "type": "string", "required": True, "enum": [
+            "extract", "locate", "verify", "notebook", "matrix", "cluster",
+            "verdict", "cite"]},
+        {"name": "op", "type": "string", "default": "run",
+         "enum": ["run", "list", "clear"]},
+        {"name": "docs_json", "type": "string", "default": ""},
+        {"name": "quotes", "type": "string", "default": "[]"},
+        {"name": "text", "type": "string", "default": ""},
+        {"name": "claim", "type": "string", "default": ""},
+        {"name": "claims_json", "type": "string", "default": "[]"},
+        {"name": "sources_json", "type": "string", "default": "[]"},
+        {"name": "question", "type": "string", "default": ""},
+        {"name": "max_docs", "type": "integer", "default": 30},
+        {"name": "max_rows", "type": "integer", "default": 20},
+        {"name": "max_chars", "type": "integer", "default": 240},
+        {"name": "opts_json", "type": "string", "default": "{}"},
     ],
     "outputs": [
-        {"name": "success", ...}, {"name": "mode", ...},
-        {"name": "rows", ...},            # mode-specific capped rows
-        {"name": "next_action", ...},     # THE control output: stop/go/next signal
-        {"name": "ready", ...},           # verdict/cite readiness flags
-        {"name": "handoff", ...},         # ready-to-paste next-app params
-        {"name": "truncated", ...}, {"name": "error", ...},
+        {"name": "success", "type": "boolean", "required": True},
+        {"name": "mode", "type": "string"},
+        {"name": "rows", "type": "list"},
+        {"name": "counts", "type": "object"},
+        {"name": "ready", "type": "boolean"},
+        {"name": "all_grounded", "type": "boolean"},
+        {"name": "conflicts", "type": "list"},
+        {"name": "handoff", "type": "string"},
+        {"name": "refs", "type": "string"},
+        {"name": "doc_state", "type": "string"},
+        {"name": "truncated", "type": "boolean"},
+        {"name": "error", "type": "string"},
     ],
 }
 ```
 
-Every mode and the user-visible capability it adds:
+Budget accounting (binding, mirrors `scripts/bloat_check.py`):
+modes = `len(mode.enum)` = **8 ≤ 8**; params = **13 ≤ 14**; handler target
+**< 900 LOC** (one doc-cache, one stance fold, one token-overlap core, one
+canonical-URL helper — no per-mode re-implemented walkers); interface ≤ **50
+lines per mode** via `apps/_lib/interface` (`_INTERFACE_MAX_LINES=50`, one
+compact line per output); no third-party imports (stdlib + `requirements.txt`
+only); deletions **8 ≥ 2**, catalog net **8 deleted − 1 created = 7 ≥ 1**.
 
-| Mode | Folded from | User-visible capability added |
-|---|---|---|
-| `intake` | `question_intake` | Scoped question: ambiguities + clarifying questions + refined goal |
-| `plan` | `query_planner` | Sub-query ledger + next query as ready-to-run params |
-| `fetch` | `fetch_queue` | Budgeted ordered fetch batch + skip reasons + exhausted flag |
-| `notebook` | `source_notebook` | Evidence ledger (sources+claims+quotes) + citation-ready draft |
-| `extract` | `claim_extract` | Ranked candidate claims/quotes mined from text |
-| `locate` | `evidence_passage` | Quotable passages per claim + stance hints |
-| `verify` | `grounding_check` | Quote-fidelity verdict + all_grounded gate |
-| `matrix` | `evidence_matrix` | Question×evidence stance view + conflicts + gaps + readiness |
-| `cluster` | `claim_cluster` | Near-duplicate claim groups + corroborated/contested verdicts |
-| `verdict` | `claim_verdict` | Per-claim supported/refuted/uncertain + confidence + citations |
-| `drift` | `claim_drift` | Cross-turn stability (flipped/escalated/eroded) + trustworthy signal |
-| `reconcile` | `metric_reconcile` | Per-metric current value + agreeing/dissenting split |
-| `recompute` | `metric_recompute` | Recomputed statistics vs claimed values (confirmed/refuted/indeterminate) |
-| `challenge` | `counterevidence_plan` | Disconfirmation queries + confirmation-bias flag |
-| `sufficiency` | `evidence_sufficiency` | Stop/go gate: sufficient flag + weakest sub-question + next action |
-| `saturation` | `evidence_saturation` | Diminishing-returns verdict: saturated flag + stop/pivot handoff |
-| `cite` | `citation_builder` | Numbered references + claim→[n] map + refs block, uncited/unused flagged |
+`opts_json` consolidates the original per-mode knobs unchanged: stance scale
+(`supports|contradicts|neutral`), token-overlap threshold, canonical-URL
+tracking-param set, number/cue scoring flags and citation numbering style.
 
-Shared internals (one copy): doc-cache (`locate`+`verify`), `_STANCES` fold
-(`matrix`+`verdict`), token-overlap core (`extract`+`cluster`), tolerance-compare
-core (`reconcile`+`recompute`), canonical-URL helper (row 2), one tab-state
-registry shape with per-mode views.
+### 2.2 Shared internals (one copy each)
 
-## 3. Deletion list (after survivor lands + sim smoke passes)
+- **Doc-cache** (`locate` + `verify`): bounded `{doc_id: {text(, url)}}` with
+  module-global fallback + authoritative `docs_json`/`doc_state` seed; one
+  `_parse_docs`, one passage matcher. `locate` then `verify` against the same
+  cached doc without re-pasting text (the row-1 fix).
+- **Stance fold** (`matrix` + `verdict`): one `_STANCES =
+  {supports, contradicts, neutral}`; `matrix` reports per-claim counts +
+  conflicts, `verdict` aggregates the same stances into supported/refuted/
+  uncertain with confidence. No two incomparable verdicts.
+- **Token-overlap core** (`extract` + `cluster`): one tokenizer/overlap scorer
+  ranks candidate claims and groups near-duplicates.
+- **Canonical-URL helper** (`notebook` + `cite`): one tracking-param strip +
+  canonicalizer/dedupe key, shared with SPLIT B's `fetch` mode at
+  implementation time (row 2).
 
-Delete these 17 app dirs entirely:
+### 2.3 Per-mode user-visible capability (why not just a handoff sketch)
 
-- `apps/evidence_matrix/`, `apps/claim_extract/`, `apps/claim_verdict/`
-- `apps/claim_cluster/`, `apps/claim_drift/`, `apps/grounding_check/`
-- `apps/evidence_passage/`, `apps/evidence_sufficiency/`, `apps/evidence_saturation/`
-- `apps/citation_builder/`, `apps/source_notebook/`
-- `apps/metric_reconcile/`, `apps/metric_recompute/`, `apps/counterevidence_plan/`
-- `apps/query_planner/`, `apps/question_intake/`, `apps/fetch_queue/`
+| Mode (folds) | Thing the agent could NOT do before |
+|---|---|
+| `extract` (claim_extract) | Get ranked candidate claims/quotes mined from raw text — claims start as evidence, not as the agent's own paraphrase |
+| `locate` (evidence_passage) | Get quotable passages per claim with stance hints from one cached doc — no re-pasting text each turn |
+| `verify` (grounding_check) | Get a quote-fidelity verdict + `all_grounded` gate — ungrounded quotes block an answer instead of shipping silently |
+| `notebook` (source_notebook) | Get one ledger of sources+claims+quotes with a citation-ready draft — three registries collapse to one |
+| `matrix` (evidence_matrix) | Get a question×evidence stance view with conflicts and gaps — see where evidence contradicts itself |
+| `cluster` (claim_cluster) | Get near-duplicate claim groups with corroborated/contested verdicts — the same claim is not counted twice from two sources |
+| `verdict` (claim_verdict) | Get per-claim supported/refuted/uncertain + confidence + citations — one comparable verdict, not five synonyms |
+| `cite` (citation_builder) | Get numbered references + claim→[n] map with uncited/unused flagged — every claim is traceable to a source |
 
-## 4. Queued proposals to mark SUPERSEDED
+## 3. Deletion list
 
-None. No gate-accepted-but-unbuilt proposal belongs to this cluster (the four
-pending net-queue proposals fold into cluster A). If a future queued proposal
-targets claim/evidence synthesis, fold it as a new `mode` here instead of a new
-app.
+Delete these 8 app dirs on implementation (handler + manifest each):
+`apps/claim_extract/`, `apps/evidence_passage/`, `apps/grounding_check/`,
+`apps/source_notebook/`, `apps/evidence_matrix/`, `apps/claim_cluster/`,
+`apps/claim_verdict/`, `apps/citation_builder/`.
+Single survivor: `apps/evidence_synth/` (`manifest.py` + `handler.py` per §2).
 
-## 5. Simulator checks (for implementation time, per agent.md binding)
+## 4. Migration notes
 
-Run via `tests/sim_observe.py` semantics — observe, don't assert; one smoke per
-mode (17 smokes, max 2 modes per run per COORDINATION.md rule 1, ~9 runs):
+- SPLIT of the superseded 17-mode `proposals/merge/evidence_synth.md`
+  (original sketch exceeded bloat budgets). Sibling halves: SPLIT B
+  `proposals/merge/research_loop.md` (`intake|plan|fetch|sufficiency|
+  saturation`) and SPLIT C `proposals/merge/claim_audit.md`
+  (`drift|challenge|reconcile|recompute`); do not re-add those as modes here.
+- No queued proposals belong to this split (the 4 pending net-queue
+  proposals fold into cluster A `source_hygiene`); section 4 records no
+  supersessions here.
+- Cross-survivor handoffs (re-point at implementation time): `extract`/`verify`
+  ready claims → `research_loop` `sufficiency`/`saturation` inputs (row 6);
+  `verdict`/`matrix` rows → `claim_audit` `drift`/`challenge` inputs;
+  `notebook`/`cite` canonical URL + citation drafts ↔ `research_loop` `fetch`
+  budget (row 2/7). No classifier is duplicated across survivors.
+- Existing handoffs that name deleted app_ids (`evidence_passage` /
+  `grounding_check` `doc_state`, `citation_builder` `draft_hint`/`review_hint`,
+  `source_notebook` `ledger_params`) must be re-pointed at `evidence_synth`
+  mode params at implementation time.
+- No `_lib` changes in this SPEC; if the implementer finds a shared doc-cache,
+  stance-fold or canonical-URL helper worth lifting, file
+  `proposals/_lib-requests.md` (gate owns `_lib`).
 
-1. Manifest parses, registry picks up `evidence_synth`, no core edits.
-2. Per mode: open tab → execute with minimal representative input → READ full context → close. Observe: `success`, capped rows, `handoff`/`next_action` present where the old app emitted ready-to-paste params.
-3. Loop-control coherence: run `plan` → `fetch` → `sufficiency` → `saturation` on one shared registry and observe the four `next_action` signals agree (no stop-while-unfetched, no fetch-while-saturated contradiction).
-4. Observe doc-cache sharing: `locate` then `verify` against the same cached doc without re-pasting text (single cache, two ops — the row-1 fix).
-5. Observe stance coherence: `matrix` conflicts and `verdict` verdicts computed from one `_STANCES` fold over the same evidence set.
-6. Observe caps path (`max_rows=1`, tiny `max_chars`) → `truncated=True`, no exception; malformed JSON → clean `success=False`, state unchanged.
-7. Sim/runner parity: same action dict through simulator `_dispatch` and `AgentRunner` funnels through `AppTabManager.process_tab_operations`; own-tab state echo readable in `generate_interface` (≤50 lines).
+## 5. Simulator checks (run at implementation time, agent.md binding)
+
+Observe, don't assert — one smoke per bullet via `tests/sim_observe.py`
+semantics (open → execute → READ full context):
+1. Manifest parses (`check_manifest` clean); interface renders ≤50 lines.
+2. One smoke per mode (8): `extract` on a short claim-bearing text; `locate`
+   on a seeded doc; `verify` on a quote against the cached doc; `notebook`
+   on sources+claims+quotes; `matrix` on question×evidence rows;
+   `cluster` on near-duplicate claims; `verdict` on stance rows; `cite` on
+   numbered sources. Observe `success`, capped rows and `handoff`/`refs`.
+3. Doc-cache proof: `locate` then `verify` against the same cached doc
+   (no re-pasted text) — one cache, two ops (row-1 fix).
+4. Stance/coherence proof: `matrix` conflicts and `verdict` verdicts computed
+   from one `_STANCES` fold over the same `claims_json` — no contradiction.
+5. Token-overlap proof: `extract` candidates and `cluster` groups share one
+   overlap core on the same `text`.
+6. Caps proof: `max_rows=1`, tiny `max_chars` → `truncated=True`, no
+   exception; malformed JSON → clean `success=False`, doc-cache unchanged.
+7. Sim/runner parity: same action dict through simulator `_dispatch` and
+   production `AgentRunner` funnels through `AppTabManager.process_tab_operations`;
+   own-tab `doc_state` echo readable in `generate_interface` (≤50 lines).
