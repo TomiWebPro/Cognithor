@@ -25,11 +25,8 @@
 - [x] html_to_text
 - [x] text_diff
 - [x] stage_digest
-- [x] source_notebook
 - [x] code_grep
 - [x] patch_apply
-- [x] claim_extract
-- [x] evidence_matrix
 - [x] code_outline
 - [x] data_join
 - [x] recipe_book
@@ -41,12 +38,10 @@
 - [x] loop_control
 - [x] plan_validate
 - [x] commit_message
-- [x] claim_verdict
 - [x] task_board
 - [x] answer_review
 - [x] run_log
 - [x] test_selector
-- [x] grounding_check
 - [x] run_budget
 - [x] failure_recovery
 - [x] search_pool
@@ -66,10 +61,8 @@
 - [x] contract_diff
 - [x] provenance_check
 - [x] change_impact
-- [x] evidence_passage
 - [x] step_check
 - [x] capability_match
-- [x] claim_cluster
 - [x] edit_plan
 - [x] answer_seed
 - [x] data_profile
@@ -106,7 +99,6 @@
 - [x] run_report
 - [x] plan_readiness
 - [x] source_appraisal
-- [x] citation_builder
 - [x] change_brief
 - [x] step_memo
 - [x] answer
@@ -115,3 +107,4 @@
 - [x] code_scan
 - [x] diagnose
 - [x] claim_audit
+- [x] evidence_synth
