@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "failure_cluster", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "test_report", "lint_report", "diff_review", "call_site_audit", "api_diff", "test_coverage_map", "dep_guard", "change_impact", "scope_guard", "test_scaffold", "traceback_explain", "secret_scan", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "dead_symbol_scan", "error_path_audit", "test_selector", "bug_repro", "assertion_audit", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "dup_code_scan", "sast_scan", "complexity_audit", "dependency_audit", "repo_map", "failure_cluster", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -5497,6 +5497,93 @@ def main() -> int:
         print(f"### run_log clear: op={_rl_clear.get('op')}")
         dispatch(services, agent_id,
                  {"command": "close_tab", "tab_id": _rl_open.get("tab_id")})
+
+        # run_budget: per-agent tab-state resource governor for composed runs
+        # (open -> define/charge/report/observe/list/clear -> READ context).
+        # Charges are idempotent by step id so loop retries do not double-count;
+        # a halt is a valid result, not an error. No I/O.
+        _rb_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "run_budget", "tab_label": "Budget",
+             "params": {}})
+            if r.get("command") == "open")
+        _rb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_budget tab (not executed)", "\n".join(
+            line for line in _rb_ctx0.splitlines()
+            if "[run_budget]" in line or '{"op": "define"' in line
+        ) or "(no run_budget lines found)", 6)
+
+        def _rb_ex(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "run_budget", "tab_label": "Budget",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _rb_def = _rb_ex({"op": "define", "run_id": "r1", "goal": "fix bug",
+                          "max_steps": 5, "max_fetches": 2, "max_tool_calls": 10})
+        print(f"### run_budget define: open={_rb_open['status']} "
+              f"success={_rb_def.get('success')} within={_rb_def.get('within_budget')} "
+              f"halted={_rb_def.get('halted')} halt={_rb_def.get('halt_reason')!r} "
+              f"used={_rb_def.get('used')}")
+        _rb_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_budget tab in context (defined, zeroed)", "\n".join(
+            line for line in _rb_ctx1.splitlines()
+            if "[run_budget]" in line or line.strip().startswith(("Run:", "Steps:", "Fetches:"))
+        ) or "(no run_budget lines found)", 12)
+
+        _rb_s1 = _rb_ex({"op": "charge", "run_id": "r1", "step": "s1", "kind": "step"})
+        _rb_f1 = _rb_ex({"op": "charge", "run_id": "r1", "step": "f1", "kind": "fetch"})
+        print(f"### run_budget charge: success={_rb_f1.get('success')} "
+              f"steps={_rb_f1.get('used', {}).get('step')} "
+              f"fetches={_rb_f1.get('used', {}).get('fetch')} "
+              f"ledger={len(_rb_f1.get('ledger', []))} within={_rb_f1.get('within_budget')}")
+        _rb_report = _rb_ex({"op": "report", "run_id": "r1"})
+        _rb_observe = _rb_ex({"op": "observe", "run_id": "r1"})
+        print(f"### run_budget report/observe: report_ok={_rb_report.get('success')} "
+              f"observe_ok={_rb_observe.get('success')} "
+              f"unchanged={_rb_report.get('report') == _rb_observe.get('report')}")
+        show("run_budget compact report", _rb_report.get("report", ""), 10)
+
+        _rb_f2 = _rb_ex({"op": "charge", "run_id": "r1", "step": "f2", "kind": "fetch"})
+        _rb_f3 = _rb_ex({"op": "charge", "run_id": "r1", "step": "f3", "kind": "fetch"})
+        print(f"### run_budget halt: success={_rb_f3.get('success')} "
+              f"halted={_rb_f3.get('halted')} halt={_rb_f3.get('halt_reason')!r} "
+              f"within={_rb_f3.get('within_budget')} "
+              f"fetches={_rb_f3.get('used', {}).get('fetch')}")
+        _rb_recharge = _rb_ex({"op": "charge", "run_id": "r1", "step": "s1",
+                               "kind": "step", "amount": 3})
+        print(f"### run_budget idempotent re-charge: success={_rb_recharge.get('success')} "
+              f"steps={_rb_recharge.get('used', {}).get('step')} "
+              f"ledger={len(_rb_recharge.get('ledger', []))}")
+
+        for _rb_label, _rb_action in (
+            ("bad-amount", {"op": "charge", "run_id": "r1", "step": "x", "amount": -1}),
+            ("unknown", {"op": "charge", "run_id": "nope"}),
+            ("duplicate", {"op": "define", "run_id": "r1"}),
+            ("bad-kind", {"op": "charge", "run_id": "r1", "step": "x", "kind": "bogus"}),
+        ):
+            _rb_bad = _rb_ex(_rb_action)
+            print(f"### run_budget {_rb_label}: success={_rb_bad.get('success')} "
+                  f"error={_rb_bad.get('error')!r}")
+        _rb_list = _rb_ex({"op": "list"})
+        _rb_cap = _rb_ex({"op": "charge", "run_id": "r1", "step": "z",
+                          "max_steps_ledger": 1})
+        print(f"### run_budget list/cap: runs={_rb_list.get('runs')} "
+              f"ledger={len(_rb_cap.get('ledger', []))} "
+              f"truncated={_rb_cap.get('truncated')}")
+        _rb_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                        if r.get("command") == "tabs")
+        print(f"### run_budget single-tab: "
+              f"tabs={len([t for t in _rb_tabs if t.get('app_id') == 'run_budget'])}")
+        _rb_clear = _rb_ex({"op": "clear", "run_id": "r1"})
+        _rb_after = _rb_ex({"op": "list"})
+        print(f"### run_budget clear: op={_rb_clear.get('op')} "
+              f"runs={_rb_after.get('runs')}")
+        dispatch(services, agent_id,
+                 {"command": "close_tab", "tab_id": _rb_open.get("tab_id")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
