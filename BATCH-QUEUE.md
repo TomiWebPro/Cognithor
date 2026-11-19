@@ -47,11 +47,11 @@
 - [x] claim_verdict
 - [x] task_board
 - [x] answer_review
-- [ ] run_log
+- [x] run_log
 - [x] test_selector
 - [x] grounding_check
 - [x] lint_report
-- [ ] run_budget
+- [x] run_budget
 - [x] diff_review
 - [x] failure_recovery
 - [x] search_pool

@@ -19,7 +19,7 @@ wrong. Details: `agent.md` ("How this harness differs"), `Cognithor_APPS_PLAN.md
 - 20+ single-purpose apps composed through `_open_tabs` / `_update_tabs` /
   `_wait_seconds` into multi-step agent behavior (research loops, coding
   loops, scheduled routines).
-- Every app human-drivable through the simulator (`python main.py -s`):
+- Every app human-drivable through the simulator (`python -m cli_service.server -s`):
   a human must always be able to step into the agent's shoes.
 - Lean and fast: context is rebuilt every turn, so **every wasted token in
   `generate_interface()` is paid on EVERY turn**. Bloat is the enemy.

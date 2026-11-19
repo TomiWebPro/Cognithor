@@ -8,11 +8,10 @@ This project provides a backend API and CLI for creating an autonomous agent sys
 - **api_service/** — Fully implemented. FastAPI server with JWT auth, AES-256-GCM payload encryption, full CRUD for providers/settings/users, interactive CLI.
 - **secure_db_service/** — Fully implemented. SQLite wrapper with WAL mode, retry logic, optional SQLCipher encryption, keyring-backed key management.
 - **log_service/** — Fully implemented. Structured logging to SQLite with four levels, auto caller detection.
-- **onboarding/** — Fully implemented. `setup.py` initialises all three service databases and seeds defaults.
+- **onboarding/** — Implemented via `cli_service/onboarding.py` (`cmd_init`: creates service DBs, seeds defaults) + `api_service/routers/onboarding_router.py` (passkey routes). No root `setup.py`.
 - **core/** — Fully implemented. Context window management (`AppTabManager`), configurable time progression (`TimeService`), rolling past-action history (`PastActionsService`), notes (temporal memory), diary (long-term memory), alarm system (`AlarmService`), background scheduler daemon (`AlarmScheduler`), and agent runner with alarm/wait/note/diary command parsing (`AgentRunner`).
-- **agents/** — Empty (placeholder for future agent implementations).
-- **apps/** — 4 filesystem apps live (`list_directory`, `read_from_file`, `write_to_file`, `terminal`): handlers implemented, manifests registered. Next apps come from `BATCH-QUEUE.md`.
-- **apps/** — App modules in development: `list_directory` handler exists; `read_from_file`, `write_to_file`, `terminal` manifests created.
+- **agents_service/** — Agent service layer (database, models). No `agents/` plugin dir; agent behavior lives in `core/agent/runner.py`.
+- **apps/** — 129 apps live (`list_directory`, `read_from_file`, `write_to_file`, `terminal`, … through `run_log`, `run_budget`): all manifests registered, all handlers implemented. `BATCH-QUEUE.md` is 132/132 complete (4 `answer_*` entries delivered via the consolidated `answer` app).
 
 ## How this harness differs (read before building)
 
@@ -23,13 +22,13 @@ Cognithor is NOT a message-history + native function-calling harness. Key facts:
 3. **One generic `HttpProvider`** (template + response dot-paths) serves all vendors (`endpoint/`). Per-agent `provider::model` refs, fallback/health/usage stats built in. Never write per-vendor code.
 4. **Agent-own simulated time** (`core/time/time_service.py`: real-epoch → agent-epoch × ratio). Alarms + 1s `AlarmScheduler` wake agents; `[Alarm Ringing!]` prepends context. Time is cognition here, not external cron.
 5. **Memory is 3 built-in tiers** (temporal notes with interaction-count expiry, append-only diary, rolling `past_actions`) — all tabs, no vector DB.
-6. **Growth is extension-only: new capability = `apps/<id>/manifest.py + handler.py`, zero core edits.** Auto-discovered, per-agent install/enable/config. Test via `python main.py -s` simulator (identical semantics). See `apps/app_requirement_explaination.md`, `Cognithor_APPS_PLAN.md`, `BATCH-QUEUE.md`.
+6. **Growth is extension-only: new capability = `apps/<id>/manifest.py + handler.py`, zero core edits.** Auto-discovered, per-agent install/enable/config. Test via `python -m cli_service.server -s` simulator (identical semantics). See `apps/app_requirement_explaination.md`, `Cognithor_APPS_PLAN.md`, `BATCH-QUEUE.md`.
 
 ## Testing rules (binding for all agents and scheduler jobs)
 
 1. **Observe output, don't assert it.** Testing here means a human or agent
    directly watches what the agent sees: drive the simulator
-   (`python main.py -s`, or scripted via `tests/sim_observe.py`) and read the
+   (`python -m cli_service.server -s`, or scripted via `tests/sim_observe.py`) and read the
    context/results with your own eyes. Deterministic pytest assertions rot
    (they assert yesterday's wording); observed sessions stay truthful.
 2. **Essential tests only.** One smoke per app (manifest valid + one real
@@ -44,7 +43,4 @@ Cognithor is NOT a message-history + native function-calling harness. Key facts:
 
 ## Next Steps
 
-The following areas are planned but not yet implemented:
-
-- **agents/** — Agent implementations (e.g. `agent_jason/` directory exists but is empty).
-- **apps/** — Handler implementations for read_from_file, write_to_file, and terminal.
+All planned areas are implemented (apps 132/132 per `BATCH-QUEUE.md`, all handlers live). Remaining work is tracked in `issues/` (open P1/P2 tail: context-bloat hardening, shared-helper requests, simulator/runner polish).
