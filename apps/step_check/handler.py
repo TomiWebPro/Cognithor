@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import time
 from typing import Optional
 
@@ -35,6 +36,160 @@ _VALID_OPS = ("set", "check", "list", "get", "clear")
 _VALID_TYPES = frozenset({"string", "integer", "number", "boolean", "list", "object"})
 _MAX_PATTERN_CHARS = 200
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+# Issue #161: a user-supplied regex must not be able to hang the agent turn.
+# The monotonic guards in the check loop only fire *between* keys, so a single
+# catastrophic `re.search` needs its own hard wall-clock deadline (SIGALRM
+# backstop). Static vetting is defense-in-depth only, never the real bound.
+_DEFAULT_REGEX_TIMEOUT = 2.0
+_MIN_REGEX_TIMEOUT = 0.1
+_MAX_REGEX_TIMEOUT = 15.0
+_REGEX_TEXT_CAP = 4096  # never feed more than a few KB to the matcher
+_NESTED_QUANT_RE = re.compile(r"\([^()]*[+*][^()]*\)[+*{]")
+
+
+class _RegexTimeout(Exception):
+    """A bounded regex search exceeded its wall-clock deadline."""
+
+
+def _alarm_timeout(signum, frame):
+    raise _RegexTimeout()
+
+
+def _clamp_timeout(value) -> float:
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        seconds = _DEFAULT_REGEX_TIMEOUT
+    return max(_MIN_REGEX_TIMEOUT, min(_MAX_REGEX_TIMEOUT, seconds))
+
+
+def _regex_search_bounded(pattern, text: str, deadline: float):
+    """Search with a hard deadline, interrupting catastrophic backtracking.
+
+    On POSIX main threads a one-shot real-time alarm interrupts even a single
+    pathological ``re.search``. Elsewhere the monotonic check is the fallback
+    (it bounds the surrounding loop). Alarm state is always restored. Kept
+    local because `apps/_lib/` is gate-owned (COORDINATION.md rule 2).
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _RegexTimeout()
+    timer_set = False
+    handler_installed = False
+    old_handler = None
+    old_timer = None
+    if hasattr(signal, "SIGALRM") and hasattr(signal, "setitimer"):
+        try:
+            old_handler = signal.getsignal(signal.SIGALRM)
+            old_timer = signal.getitimer(signal.ITIMER_REAL)
+            signal.signal(signal.SIGALRM, _alarm_timeout)
+            handler_installed = True
+            signal.setitimer(signal.ITIMER_REAL, remaining)
+            timer_set = True
+        except (ValueError, OSError, AttributeError):
+            pass
+    try:
+        return pattern.search(text)
+    finally:
+        if timer_set:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        if handler_installed:
+            signal.signal(signal.SIGALRM, old_handler)
+            if old_timer and old_timer[0] > 0:
+                signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
+
+
+def _split_alternation(text: str) -> list[str]:
+    """Split on `|` that is top-level within `text` (not nested in a group)."""
+    parts: list[str] = []
+    depth = 0
+    in_class = False
+    escaped = False
+    start = 0
+    for i, ch in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "|" and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _overlapping_alternation(inner: str) -> bool:
+    """True if any two branches of an alternation can match the same prefix."""
+    if inner.startswith("(?:") and inner.endswith(")"):
+        inner = inner[3:-1]
+    branches = []
+    for branch in _split_alternation(inner):
+        branch = branch.lstrip("^").rstrip("$")
+        if branch:
+            branches.append(branch)
+    if len(branches) < 2 or len(branches) > 32:
+        return False
+    for i, a in enumerate(branches):
+        for b in branches[i + 1:]:
+            if a == b or a.startswith(b) or b.startswith(a):
+                return True
+    return False
+
+
+def _ambiguous_quantified_alternation(pattern: str) -> bool:
+    """Reject quantified groups whose alternation branches overlap."""
+    stack: list[int] = []
+    in_class = False
+    escaped = False
+    for i, ch in enumerate(pattern):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if in_class:
+            if ch == "]":
+                in_class = False
+            continue
+        if ch == "[":
+            in_class = True
+        elif ch == "(":
+            stack.append(i)
+        elif ch == ")" and stack:
+            start = stack.pop()
+            if i + 1 < len(pattern) and pattern[i + 1] in "+*{":
+                if _overlapping_alternation(pattern[start + 1:i]):
+                    return True
+    return False
+
+
+def _vet_pattern(pattern: str, key: str) -> str:
+    """Return an error string for a ReDoS-risk pattern, else empty."""
+    if _NESTED_QUANT_RE.search(pattern):
+        return (
+            f"regex pattern for key '{key}' has nested quantifiers "
+            "(ReDoS risk); avoid constructs like (a+)+"
+        )
+    if _ambiguous_quantified_alternation(pattern):
+        return (
+            f"regex pattern for key '{key}' has ambiguous quantified alternation "
+            "(ReDoS risk); avoid constructs like (a|a)*"
+        )
+    return ""
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -219,6 +374,7 @@ def execute_step_check(
     max_issues=_DEFAULT_MAX_ISSUES,
     max_chars=_DEFAULT_MAX_CHARS,
     timeout_seconds=_DEFAULT_TIMEOUT,
+    regex_timeout_seconds=_DEFAULT_REGEX_TIMEOUT,
     agent_id="",
 ) -> dict:
     max_expectations = _clamp_int(max_expectations, _DEFAULT_MAX_EXPECTATIONS, 1, _HARD_MAX_EXPECTATIONS)
@@ -226,6 +382,7 @@ def execute_step_check(
     max_issues = _clamp_int(max_issues, _DEFAULT_MAX_ISSUES, 1, _HARD_MAX_ISSUES)
     max_chars = _clamp_int(max_chars, _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
     timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _HARD_TIMEOUT)
+    regex_timeout_seconds = _clamp_timeout(regex_timeout_seconds)
     op = op if op in _VALID_OPS else "check"
     name = _clean_str(name, 64)
     agent_id = _clean_str(agent_id, 64)
@@ -298,6 +455,9 @@ def execute_step_check(
                     re.compile(pattern)
                 except re.error:
                     return done(False, f"Invalid regex pattern for key '{key}'.")
+                vet_err = _vet_pattern(pattern, key)
+                if vet_err:
+                    return done(False, vet_err)
         if name not in state and len(state) >= max_expectations:
             truncated = True
         state[name] = spec
@@ -378,12 +538,28 @@ def execute_step_check(
                 continue
             pattern = rule.get("pattern")
             if pattern:
+                pattern = str(pattern)
+                # Re-vet here too: patterns may arrive seeded via expectations_state
+                # without ever passing through op=set's validation.
+                vet_err = _vet_pattern(pattern, key)
+                if vet_err:
+                    add_issue(key, "rule", "pattern rejected (ReDoS risk)", vet_err)
+                    continue
                 text_value, was, _ = truncate_text(str(value), max_chars=max_chars, marker="...")
                 truncated = truncated or was
+                search_text = text_value[:_REGEX_TEXT_CAP]
                 try:
-                    matched = re.search(pattern, text_value) is not None
+                    compiled = re.compile(pattern)
                 except re.error:
                     matched = False
+                else:
+                    try:
+                        search_deadline = min(deadline, time.monotonic() + regex_timeout_seconds)
+                        matched = _regex_search_bounded(compiled, search_text, search_deadline) is not None
+                    except _RegexTimeout:
+                        truncated = True
+                        return done(False, "regex execution timeout",
+                                    checked=checked, issues=issues, binding=binding)
                 if not matched:
                     add_issue(key, "rule", f"pattern={pattern}", text_value)
                     continue
@@ -523,6 +699,10 @@ class StepCheckHandler(AppHandler):
             max_issues=params.get("max_issues", config.get("max_issues", _DEFAULT_MAX_ISSUES)),
             max_chars=params.get("max_chars", config.get("max_chars", _DEFAULT_MAX_CHARS)),
             timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
+            regex_timeout_seconds=params.get(
+                "regex_timeout_seconds",
+                config.get("regex_timeout_seconds", _DEFAULT_REGEX_TIMEOUT),
+            ),
             agent_id=agent_id,
         )
         if tab_label and result.get("success"):

@@ -1,6 +1,6 @@
 # [P1] step_check applies a user-supplied regex with no wall-clock deadline (ReDoS)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -65,4 +65,32 @@ App-shaped, no core change:
    observable failure instead of blocking.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `apps/step_check/handler.py` (+ manifest): added a per-search
+monotonic deadline (`regex_timeout_seconds`, default 2s, clamp 0.1-15s) with a
+one-shot POSIX SIGALRM backstop that interrupts a single catastrophic
+`re.search` (alarm/handler/timer restored in `finally`; off-main-thread falls
+back to the monotonic loop check). The text handed to the matcher is capped
+(`_REGEX_TEXT_CAP` = 4096). Static vetting was added at `op=set` — nested
+quantifiers (`_NESTED_QUANT_RE`) and ambiguous quantified alternation
+(`_ambiguous_quantified_alternation`, e.g. `^(a|a)*$`) are rejected up front —
+and patterns are re-vetted at `op=check` too, because a catastrophic pattern can
+be seeded straight into `expectations_state` without passing through `op=set`.
+Vetting is defense-in-depth only; the SIGALRM deadline is the real backstop.
+Deadline failures return the app's existing structured failure shape
+(`done(False, "regex execution timeout", ...)`); vet failures surface as a
+`rule` issue / `op=set` error. Helpers kept local because `apps/_lib/` is
+gate-owned (COORDINATION.md rule 2). No core changes, no new issues/apps, no
+P2 / waste / leverage / dedupe-helper files touched.
+
+Observed via the `python main.py -s` simulator path (`_dispatch`, open ->
+execute -> READ context): full `python3 tests/sim_observe.py` session clean
+(exit 0, 1713 lines, `OBSERVE SESSION COMPLETE`). Focused step_check session:
+benign `^ok-[0-9]+$` check still `success: true, passed: true, issues: 0`;
+`(a+)+$` rejected at `op=set` ("nested quantifiers (ReDoS risk)") visible in
+context; seeded `((a)*)*$` (slips past static vetting) on 200 `a`s + `b` returned
+`{"success": false, "error": "regex execution timeout"}` in 0.526s with
+`regex_timeout_seconds=0.5` — no hang — and the failure showed in the agent
+context (`step_check failed: regex execution timeout`). Control: the pre-fix
+handler (HEAD~1) on the identical seeded input did NOT return within a 3s
+subprocess timeout (exit 124), confirming the deadline is what prevents the
+hang. Commit: `fix: 161-step-check-user-regex-no-execution-deadline-redos`.

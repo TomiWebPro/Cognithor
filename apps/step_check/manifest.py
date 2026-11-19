@@ -23,6 +23,7 @@ MANIFEST = {
         {"name": "max_issues", "type": "integer", "description": "Max issue rows emitted (1-60).", "required": False, "default": 20},
         {"name": "max_chars", "type": "integer", "description": "Per sketch/reason char cap (1-1000).", "required": False, "default": 240},
         {"name": "timeout_seconds", "type": "integer", "description": "Soft wall-clock budget for checking (hard cap 30).", "required": False, "default": 5},
+        {"name": "regex_timeout_seconds", "type": "integer", "description": "Hard wall-clock deadline per regex search (0.1-15s, default 2).", "required": False, "default": 2},
     ],
     "outputs": [
         {"name": "success", "type": "boolean", "description": "True when the expectation and result parsed and were checked (failures are a valid result).", "required": True},
@@ -50,5 +51,6 @@ MANIFEST = {
         {"name": "max_keys", "type": "integer", "label": "Max Keys", "description": "Maximum keys checked (1-100).", "required": False, "default": 30},
         {"name": "max_issues", "type": "integer", "label": "Max Issues", "description": "Maximum issue rows emitted (1-60).", "required": False, "default": 20},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per sketch/reason char cap (1-1000).", "required": False, "default": 240},
+        {"name": "regex_timeout_seconds", "type": "integer", "label": "Regex Timeout (s)", "description": "Hard wall-clock deadline per regex search (default 2).", "required": False, "default": 2},
     ],
 }
