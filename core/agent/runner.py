@@ -751,12 +751,13 @@ class AgentRunner:
         app_id = cmd.get("app_id", "")
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
-        # Issue #144: __note__ tabs render their note body, so stamp the
-        # TRUSTED acting agent_id into tab params (overwrites any spoofed
-        # value) — NoteTabHandler scopes its read to this owner.
-        if app_id == "__note__":
-            params = dict(params) if isinstance(params, dict) else {}
-            params["agent_id"] = agent_id
+        # Issue #146: model-supplied open params are untrusted exactly like the
+        # execute action dict hardened in #107. Strip harness-owned keys, then
+        # stamp the TRUSTED acting agent_id so a forged agent_id / _app_config
+        # cannot reach open_app, tab persistence or generate_interface (this
+        # also covers issue #144's __note__ owner scoping).
+        params = strip_reserved_action_keys(params) if isinstance(params, dict) else {}
+        params["agent_id"] = agent_id
 
         try:
             tab_id, interface = self.app_tab_mgr.open_app(

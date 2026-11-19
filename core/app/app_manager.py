@@ -381,8 +381,18 @@ class AppTabManager:
                     )
 
         tab_id = self._ensure_unique_tab_id()
-        params_dict = dict(params or {})
-        params_dict.setdefault("agent_id", agent_id)
+        # Issue #146: ``params`` can come from the model (open command,
+        # app-emitted _open_tabs) or the simulator. Strip harness-owned keys
+        # before stamping the trusted acting agent_id — the old ``setdefault``
+        # let a forged agent_id / _app_config win, get persisted in tab params
+        # and steer render-time data scoping in handlers. This is the single
+        # choke point shared by runner, simulator and process_tab_operations.
+        # Import lazily: core.agent.__init__ imports the runner, which imports
+        # this module — a module-level import would close an import cycle.
+        from core.agent.command_input import strip_reserved_action_keys
+
+        params_dict = strip_reserved_action_keys(params) if isinstance(params, dict) else {}
+        params_dict["agent_id"] = agent_id
         params_json = json.dumps(_json_persist_safe(params_dict))
 
         interface = self._generate_interface(

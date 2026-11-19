@@ -188,11 +188,12 @@ def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
     app_id = args.get("app_id") or args.get("_raw")
     tab_label = args.get("tab_label")
     params = args.get("params")
-    # Issue #144: stamp the TRUSTED acting agent_id into __note__ tab params
-    # (overwrites any spoofed value) — NoteTabHandler scopes its read to it.
-    if app_id == "__note__":
-        params = dict(params) if isinstance(params, dict) else {}
-        params["agent_id"] = agent_id
+    # Issue #146: mirror AgentRunner._do_open_app — strip model-supplied
+    # harness keys and inject the TRUSTED acting agent_id before open_app so the
+    # simulator cannot be driven to persist/render forged trusted values (this
+    # also covers issue #144's __note__ owner scoping).
+    params = _strip_reserved_action_keys(params) if isinstance(params, dict) else {}
+    params["agent_id"] = agent_id
 
     app_tab_mgr = services["app_tab_mgr"]
     app_registry = services["app_registry"]

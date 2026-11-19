@@ -147,12 +147,14 @@ RESERVED_ACTION_KEYS = frozenset({"agent_id", "_tab_label", "_app_config"})
 
 
 def strip_reserved_action_keys(action: dict) -> dict:
-    """Copy a model-supplied execute action with harness-owned keys removed.
+    """Copy a model-supplied action/tab-param dict without harness-owned keys.
 
-    Both ``AgentRunner._do_execute`` and the simulator ``execute`` branch call
-    this before re-injecting trusted values with plain assignment. Keeping the
-    definition here (rather than duplicating it per dispatch path) preserves the
-    simulator-as-contract requirement and prevents the two paths drifting apart.
+    ``AgentRunner._do_execute`` / the simulator ``execute`` branch call this
+    before re-injecting trusted values with plain assignment (issue #107), and
+    ``AgentRunner._do_open_app`` / the simulator ``open`` branch do the same for
+    tab params (issue #146). Keeping the definition here (rather than
+    duplicating it per dispatch path) preserves the simulator-as-contract
+    requirement and prevents the two paths drifting apart.
     """
     return {
         key: value
