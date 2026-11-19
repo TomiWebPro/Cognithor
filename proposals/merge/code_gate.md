@@ -1,6 +1,10 @@
 # MERGE SPEC — `code_scan` cluster, SPLIT B (`code_gate` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/code_gate/` built (7 modes
+asserts/errors/diff/scope/ingest/triage/sweep over one severity scale + one
+triage ranker); folded `assertion_audit` / `error_path_audit` / `diff_review` /
+`scope_guard` / `prompt_injection_scan` deleted. Bloat gate PASS; simulator
+smoke per mode observed in `tests/sim_observe.py`.
 SPLIT B of the original 15-mode `code_scan` cluster SPEC (split 2026-11-19:
 the original sketch exceeded bloat budgets — 15 modes > 8, 26 params > 14,
 handler > 900 LOC estimated). The static-analysis half of the original
