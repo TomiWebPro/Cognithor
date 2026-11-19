@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2583,40 +2583,99 @@ def main() -> int:
         print(f"### stage_digest caps: success={sd_tiny.get('success')} "
               f"tabs={sd_tiny.get('tab_count')} truncated={sd_tiny.get('truncated')}")
 
-        # 5k. source_notebook: per-agent evidence ledger held in tab state (offline)
-        sn_open = next(r["data"] for r in dispatch(
+        # 5k. evidence_synth (evidence_synth SPLIT A survivor): one offline
+        # evidence-registry + synthesis app, 8 modes (extract/locate/verify/
+        # notebook/matrix/cluster/verdict/cite) over four shared internals —
+        # one doc-cache, one stance fold, one token-overlap core, one
+        # canonical-URL helper. Open once, execute each mode, READ the tab.
+        import json as _es_json
+        _es_open = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "open", "app_id": "source_notebook", "tab_label": "Research",
-             "params": {}})
+            {"command": "open", "app_id": "evidence_synth", "tab_label": "Synth", "params": {}})
             if r.get("command") == "open")
+        print(f"### evidence_synth open: status={_es_open.get('status')} tab={_es_open.get('tab_id')}")
 
-        def _sn(action):
+        def _es_exec(action):
             act = dict(action)
-            act["tab_label"] = "Research"
+            act["tab_label"] = "Synth"
             return next(r["data"] for r in dispatch(
                 services, agent_id,
-                {"command": "execute", "app_id": "source_notebook", "action": act})
+                {"command": "execute", "app_id": "evidence_synth", "action": act})
                 if r.get("command") == "execute")
 
-        sn_add = _sn({"op": "add", "url": "https://Example.org/a/", "title": "Article A",
-                      "claim": "X is true", "quote": "X because Y", "tags": "research"})
-        sn_dup = _sn({"op": "add", "url": "https://example.org/a", "tags": "dup"})
-        _sn({"op": "add", "url": "https://example.org/b", "title": "B", "claim": "B false"})
-        sn_visit = _sn({"op": "visit", "index": 1})
-        sn_bad = _sn({"op": "remove", "index": 99})
-        sn_draft = _sn({"op": "draft", "draft_title": "Findings"})
-        print(f"### source_notebook: open={sn_open['status']} add={sn_add.get('success')} "
-              f"duplicate={sn_dup.get('duplicate')} total={sn_dup.get('total')} "
-              f"visited={sn_visit.get('visited_count')} next={sn_visit.get('next_unvisited')} "
-              f"bad_index_ok={not sn_bad.get('success')} draft={sn_draft.get('success')}")
-        sn_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                      if r.get("type") == "context")
-        show("source_notebook tab in context", "\n".join(
-            line for line in sn_ctx.splitlines()
-            if "[source_notebook]" in line or "Sources:" in line or "Next:" in line
-            or "Draft:" in line or "Claim:" in line or "Quote:" in line
-        ) or "(no source_notebook lines found)", 20)
-        _sn({"op": "clear"})
+        _es_text = (
+            "Stars are extremely hot and reach one million degrees in their cores [1]. "
+            "However the earlier study was quietly retracted after review. "
+            "Stars are extremely hot and reach one million degrees in their cores [1]."
+        )
+        _es_docs = _es_json.dumps([
+            {"doc_id": "d1", "url": "https://Example.org/a/?utm_source=x",
+             "text": "Stars are hot. Fusion powers stars because hydrogen fuses together. A 2020 study found strong evidence."},
+            {"doc_id": "d2", "url": "https://example.org/b",
+             "text": "Stars are cold. The study was retracted. No fusion occurs at all here."},
+        ])
+        _es_extract = _es_exec({"mode": "extract", "text": _es_text, "query": "stars"})
+        print(f"### evidence_synth extract: success={_es_extract.get('success')} "
+              f"{_es_extract.get('counts')} handoff={bool(_es_extract.get('handoff'))}")
+        _es_locate = _es_exec({"mode": "locate", "claim": "stars fusion", "docs_json": _es_docs})
+        print(f"### evidence_synth locate: success={_es_locate.get('success')} "
+              f"found={_es_locate.get('found')} {_es_locate.get('counts')} "
+              f"handoff={bool(_es_locate.get('handoff'))}")
+        # doc-cache proof: verify against doc_id cached by locate, same state
+        _es_verify = _es_exec({"mode": "verify", "doc_id": "d1",
+                               "quotes": _es_json.dumps([
+                                   {"id": "q1", "quote": "Stars are hot"},
+                                   {"id": "q2", "quote": "not present here"}]),
+                               "opts_json": _es_json.dumps({"match_mode": "loose"})})
+        print(f"### evidence_synth verify (cached doc): success={_es_verify.get('success')} "
+              f"all_grounded={_es_verify.get('all_grounded')} {_es_verify.get('counts')}")
+        _es_nb = _es_exec({"mode": "notebook", "sources_json": _es_docs,
+                           "opts_json": _es_json.dumps({"nb_op": "add",
+                               "url": "https://example.org/b?utm_medium=q", "title": "B"})})
+        print(f"### evidence_synth notebook: success={_es_nb.get('success')} "
+              f"{_es_nb.get('counts')} handoff={bool(_es_nb.get('handoff'))}")
+        _es_matrix = _es_exec({"mode": "matrix", "claims_json": _es_json.dumps([
+            {"text": "Q1", "evidence": [
+                {"claim": "c1", "stance": "supports", "source": "a"},
+                {"claim": "c1", "stance": "contradicts", "source": "b"}]},
+            {"text": "Q2", "evidence": []}])})
+        print(f"### evidence_synth matrix: success={_es_matrix.get('success')} "
+              f"readiness={_es_matrix.get('readiness')!r} conflicts={len(_es_matrix.get('conflicts', []))} "
+              f"gaps={len(_es_matrix.get('gaps', []))}")
+        _es_cluster = _es_exec({"mode": "cluster", "claims_json": _es_json.dumps([
+            {"id": "c1", "text": "the sky is blue today", "source": "a"},
+            {"id": "c2", "text": "sky is blue today indeed", "source": "b"},
+            {"id": "c3", "text": "quantum physics is strange", "source": "c"}])})
+        print(f"### evidence_synth cluster: success={_es_cluster.get('success')} "
+              f"{_es_cluster.get('counts')} handoff={bool(_es_cluster.get('handoff'))}")
+        _es_verdict = _es_exec({"mode": "verdict", "claims_json": _es_json.dumps([
+            {"name": "v1", "claim": "x", "evidence": [
+                {"stance": "supports", "confidence": 0.9, "source": "a"},
+                {"stance": "supports", "confidence": 0.8, "source": "b"}]}])})
+        print(f"### evidence_synth verdict: success={_es_verdict.get('success')} "
+              f"{_es_verdict.get('counts')} ready={_es_verdict.get('ready')}")
+        _es_cite = _es_exec({"mode": "cite",
+            "sources_json": _es_json.dumps([
+                {"id": "s1", "title": "Alpha", "url": "https://ex.org/a", "date": "2020"},
+                {"id": "s2", "title": "Beta", "url": "https://ex.org/b?utm_source=z", "date": "2021"}]),
+            "claims_json": _es_json.dumps([
+                {"id": "c1", "text": "Alpha says something", "source_ids": ["s1"]}])})
+        print(f"### evidence_synth cite: success={_es_cite.get('success')} "
+              f"{_es_cite.get('counts')} ready={_es_cite.get('ready')}")
+        # caps + error edges: clean failures, never an empty pass
+        _es_cap = _es_exec({"mode": "extract", "text": _es_text, "max_rows": 1})
+        _es_bad = _es_exec({"mode": "cluster", "claims_json": "[broken"})
+        print(f"### evidence_synth caps/errors: trunc={_es_cap.get('truncated')} "
+              f"bad_json_ok={not _es_bad.get('success')}")
+        _es_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("evidence_synth tab in context", "\n".join(
+            line for line in _es_ctx.splitlines()
+            if "[evidence_synth]" in line or "Mode:" in line or "claims=" in line
+            or "refs=" in line or "clusters=" in line or "conflicts=" in line
+        ) or "(no evidence_synth lines found)", 16)
+        dispatch(services, agent_id,
+                 {"command": "close_tab", "tab_id": _es_open.get("tab_id")})
 
         # 5l. patch_apply: parse a reviewed unified diff -> dry-run / confirm gate /
         # atomic write to a path-guarded working-dir file, then READ context.

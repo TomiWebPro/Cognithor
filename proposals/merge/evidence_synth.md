@@ -1,6 +1,12 @@
 # MERGE SPEC — `evidence_synth` cluster, SPLIT A (`evidence_synth` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/evidence_synth/` built (8 modes
+extract/locate/verify/notebook/matrix/cluster/verdict/cite over four shared
+internals: one doc-cache, one stance fold, one token-overlap core, one
+canonical-URL helper); folded `claim_extract` / `evidence_passage` /
+`grounding_check` / `source_notebook` / `evidence_matrix` / `claim_cluster` /
+`claim_verdict` / `citation_builder` deleted. Bloat gate PASS (900 LOC, 13
+params, net -7); simulator smoke PASS per mode.
 SPLIT A of the original 17-mode `evidence_synth` cluster SPEC (split
 2026-11-19: the original sketch exceeded bloat budgets — 17 modes > 8,
 14 params at the cap, handler > 900 LOC estimated across 17 per-mode
