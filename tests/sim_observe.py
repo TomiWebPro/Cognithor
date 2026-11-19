@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "source_notebook", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3912,6 +3912,79 @@ def main() -> int:
               f"runs={_rb_after.get('runs')}")
         dispatch(services, agent_id,
                  {"command": "close_tab", "tab_id": _rb_open.get("tab_id")})
+
+        # 5g4e. claim_audit (evidence_synth SPLIT C survivor): one offline
+        # claim-audit app, 4 modes (drift/challenge/reconcile/recompute) over one
+        # tolerance-compare core + one claim-state fold. Open once, execute each
+        # mode, READ the single tab (agent.md binding).
+        import json as _ca_json
+        _ca_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "claim_audit", "tab_label": "Audit", "params": {}})
+            if r.get("command") == "open")
+        print(f"### claim_audit open: status={_ca_open.get('status')} tab={_ca_open.get('tab_id')}")
+
+        def _ca_exec(action, label="Audit"):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "claim_audit", "tab_label": label, "action": action})
+                if r.get("command") == "execute")
+
+        _ca_snaps = [
+            {"label": "s1", "verdicts": [
+                {"id": "c1", "claim": "throughput improved", "stance": "supported", "confidence": 80},
+                {"id": "c2", "claim": "latency is low", "stance": "supported", "confidence": 70}]},
+            {"label": "s2", "verdicts": [
+                {"id": "c1", "claim": "throughput improved", "stance": "refuted", "confidence": 85},
+                {"id": "c2", "claim": "latency is low", "stance": "supported", "confidence": 72}]},
+        ]
+        _ca_drift = _ca_exec({"mode": "drift", "claims_json": _ca_json.dumps(_ca_snaps)})
+        print(f"### claim_audit drift: success={_ca_drift.get('success')} "
+              f"trustworthy={_ca_drift.get('trustworthy')} flipped={_ca_drift.get('flipped')} "
+              f"counts={_ca_drift.get('counts')}")
+        _ca_chal = _ca_exec({"mode": "challenge", "claims_json": _ca_json.dumps([
+            {"id": "h1", "text": "all requests are fast", "confidence": 90,
+             "evidence": [{"stance": "supports"}]}])})
+        print(f"### claim_audit challenge: success={_ca_chal.get('success')} "
+              f"bias_flag={_ca_chal.get('bias_flag')} "
+              f"strategies={[q['strategy'] for q in _ca_chal.get('rows', [])][:4]} "
+              f"truncated={_ca_chal.get('truncated')}")
+        _ca_obs = _ca_json.dumps([
+            {"metric": "throughput", "value": 1000, "date": "2024-01-01", "source": "old"},
+            {"metric": "throughput", "value": 1300, "date": "2026-01-01", "source": "bench"},
+            {"metric": "throughput", "value": 9999, "source": "anomaly"},
+        ])
+        _ca_rec = _ca_exec({"mode": "reconcile", "observations_json": _ca_obs, "tolerance": 0.02})
+        print(f"### claim_audit reconcile: success={_ca_rec.get('success')} "
+              f"conflicts={_ca_rec.get('conflict_count')} clean={_ca_rec.get('clean')} "
+              f"verdict={_ca_rec.get('verdict')!r}")
+        _ca_rows = _ca_json.dumps([{"v": 2}, {"v": 8}, {"v": 14}])
+        _ca_claims = _ca_json.dumps([
+            {"id": "n1", "metric": "mean", "column": "v", "value": 8, "check": "eq"},
+            {"id": "n2", "metric": "count", "value": 2, "check": "eq"},
+        ])
+        _ca_recomp = _ca_exec({"mode": "recompute", "rows_json": _ca_rows,
+                               "claims_json": _ca_claims})
+        print(f"### claim_audit recompute: success={_ca_recomp.get('success')} "
+              f"confirmed={_ca_recomp.get('confirmed')} refuted={_ca_recomp.get('refuted')} "
+              f"clean={_ca_recomp.get('clean')} verdict={_ca_recomp.get('verdict')!r}")
+        # one tolerance-compare core: loose reconcile + matching recompute agree
+        _ca_obs2 = _ca_json.dumps([
+            {"metric": "m", "value": 100, "source": "a"}, {"metric": "m", "value": 110, "source": "b"}])
+        _ca_rec2 = _ca_exec({"mode": "reconcile", "observations_json": _ca_obs2, "tolerance": 0.2})
+        _ca_recomp2 = _ca_exec({"mode": "recompute", "rows_json": _ca_json.dumps([{"v": 105}, {"v": 105}]),
+                                "claims_json": _ca_json.dumps([
+                                    {"id": "x", "metric": "mean", "column": "v", "value": 105}])})
+        print(f"### claim_audit tolerance parity: rec_clean={_ca_rec2.get('clean')} "
+              f"recomp_clean={_ca_recomp2.get('clean')}")
+        _ca_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("claim_audit tab in context", "\n".join(
+            line for line in _ca_ctx.splitlines()
+            if "[claim_audit]" in line or "Mode:" in line or "Trustworthy:" in line
+            or "Conflicts:" in line or "Refuted:" in line or "Bias risk:" in line
+        ) or "(no claim_audit lines found)", 14)
+        dispatch(services, agent_id, {"command": "close_tab", "tab_id": _ca_open.get("tab_id")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

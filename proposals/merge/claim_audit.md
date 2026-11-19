@@ -1,6 +1,10 @@
 # MERGE SPEC — `evidence_synth` cluster, SPLIT C (`claim_audit` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/claim_audit/` built (4 modes
+drift/challenge/reconcile/recompute over one tolerance-compare core and one
+claim-state fold); folded `claim_drift` / `counterevidence_plan` /
+`metric_reconcile` / `metric_recompute` deleted. Bloat gate PASS (893 LOC, 12
+params, net -3); simulator smoke PASS per mode.
 SPLIT C of the original 17-mode `evidence_synth` cluster SPEC (split
 2026-11-19: the original sketch exceeded bloat budgets — 17 modes > 8,
 14 params at the cap, handler > 900 LOC estimated). This slice owns claim
