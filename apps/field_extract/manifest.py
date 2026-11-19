@@ -6,9 +6,11 @@ MANIFEST = {
         "capped text passage and field specs {name, label?, pattern?}, pull one "
         "value per field by label cue or anchored regex, emit capped rows with "
         "source snippets, a wide row, coverage/missing_fields and a ready-to-"
-        "paste csv_table params sketch. Offline, stdlib, no I/O."
+        "paste csv_table params sketch. Offline, stdlib, no I/O. Regexes are "
+        "vetted against catastrophic shapes and executed under a hard wall-clock "
+        "deadline (ReDoS-safe)."
     ),
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "ideate",
     "icon": "🔎",
     "parameters": [
@@ -22,6 +24,7 @@ MANIFEST = {
         {"name": "max_text_chars", "type": "integer", "description": "Input text char cap (max 20000).", "required": False, "default": 8000},
         {"name": "max_pattern_chars", "type": "integer", "description": "Per-regex char cap; oversized patterns rejected (max 500).", "required": False, "default": 200},
         {"name": "max_chars", "type": "integer", "description": "Per value/snippet char cap (max 1000).", "required": False, "default": 200},
+        {"name": "timeout_seconds", "type": "integer", "description": "Hard wall-clock budget for all regex matches in one pass (1-10); a runaway match is interrupted.", "required": False, "default": 2},
     ],
     "outputs": [
         {"name": "success", "type": "boolean", "description": "True when an extraction pass completed (partial coverage is valid).", "required": True},
@@ -36,11 +39,12 @@ MANIFEST = {
         {"name": "coverage", "type": "string", "description": "found/requested ratio, e.g. '2/3'.", "required": False},
         {"name": "csv_params", "type": "string", "description": "Ready-to-paste csv_table params sketch carrying the extracted rows_json.", "required": False},
         {"name": "truncated", "type": "boolean", "description": "True when text/fields/rows/values were capped.", "required": False},
-        {"name": "error", "type": "string", "description": "Error on empty text, malformed fields_json, bad field spec or oversized pattern.", "required": False},
+        {"name": "error", "type": "string", "description": "Error on empty text, malformed fields_json, bad field spec, oversized/catastrophic pattern or regex execution timeout.", "required": False},
     ],
     "config_schema": [
         {"name": "max_fields", "type": "integer", "label": "Max Fields", "description": "Maximum field specs consumed (1-40).", "required": False, "default": 20},
         {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Maximum rows emitted (1-40).", "required": False, "default": 20},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per value/snippet char cap (max 1000).", "required": False, "default": 200},
+        {"name": "timeout_seconds", "type": "integer", "label": "Regex Timeout (s)", "description": "Hard wall-clock budget for all regex matches in one pass (1-10).", "required": False, "default": 2},
     ],
 }

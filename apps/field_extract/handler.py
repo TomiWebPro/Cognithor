@@ -6,13 +6,18 @@ this app's own tab via _update_tabs under the same _tab_label so it survives
 the per-turn context rebuild (the grounding_check/relevance_score
 tab-authoritative pattern — issue #115; the module-local _STATE map is a
 fallback only). No filesystem, network or shell I/O and no code execution.
-Regex patterns are length-capped, run against capped text, and rejected when
-they contain nested quantifiers (ReDoS lens, issue #109).
+Regex patterns are length-capped, run against bounded text, rejected when they
+contain nested quantifiers/ambiguous alternation, and executed under a hard
+wall-clock deadline that can interrupt a single catastrophic match (ReDoS lens,
+issues #109 and #124).
 """
 from __future__ import annotations
 
 import json
 import re
+import signal
+import threading
+import time
 from typing import Optional
 
 from apps._lib.interface import build_interface
@@ -32,6 +37,11 @@ _DEFAULT_MAX_PATTERN = 200
 _HARD_MAX_PATTERN = 500
 _DEFAULT_MAX_CHARS = 200
 _HARD_MAX_CHARS = 1000
+_DEFAULT_TIMEOUT_SECONDS = 2
+_HARD_TIMEOUT_SECONDS = 10
+
+_REGEX_INPUT_CAP = 4096     # few-KB cap on text handed to the regex engine
+_TIMEOUT_ERROR = "regex execution timeout"
 
 _INPUT_FIELD_CAP = 100      # hard cap on JSON list length before slicing
 _NAME_CAP = 120
@@ -40,9 +50,47 @@ _SNIPPET_CONTEXT = 40
 _ROW_LINES = 44           # leaves headroom for the ~50-line interface cap
 _INTERFACE_LINES = 50
 
-# Reject quantified groups that themselves contain a quantifier (classic
-# catastrophic-backtracking shape) before handing a pattern to `re`.
-_NESTED_QUANT_RE = re.compile(r"\([^()]*[+*][^()]*\)[+*{]")
+# Reject quantified groups that themselves contain a quantifier or ambiguous
+# alternation before handing a pattern to `re`. Broadened in #124 to catch
+# (a|a)* / (a|aa)+ shapes that the old `[+*]`-only guard let through; the
+# wall-clock deadline below is the backstop for shapes static vetting misses.
+_NESTED_QUANT_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
+
+
+class _RegexTimeout(Exception):
+    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
+
+
+def _raise_regex_timeout(signum, frame):
+    raise _RegexTimeout()
+
+
+def _regex_search(pattern, text, flags, deadline: float):
+    """`re.search` with a real wall-clock deadline.
+
+    On the main thread a one-shot SIGALRM timer interrupts the C regex engine
+    itself, so a single catastrophic match cannot stall the agent turn. The
+    previous handler/timer are restored in all cases. Off the main thread
+    (signals are main-thread-only) the caller's cooperative deadline check and
+    the bounded regex input are the mitigation.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _RegexTimeout()
+    if threading.current_thread() is not threading.main_thread():
+        return re.search(pattern, text, flags)
+    old_handler = signal.getsignal(signal.SIGALRM)
+    old_timer = signal.getitimer(signal.ITIMER_REAL)  # (delay, interval)
+    try:
+        signal.signal(signal.SIGALRM, _raise_regex_timeout)
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        return re.search(pattern, text, flags)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
+        if old_timer[0]:
+            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
+
 
 # Fallback only; tab state (rows_state param) is authoritative.
 _STATE: dict[str, dict] = {}
@@ -116,8 +164,14 @@ def _parse_fields(params: dict, state: dict, max_fields: int, max_pattern_chars:
     return [dict(f) for f in seeded if isinstance(f, dict)], "", False
 
 
-def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: str):
+def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: str,
+                 deadline: float):
     """Return (row_or_None, error, truncated)."""
+    # Bound the text handed to the engine so one field cannot backtrack over the
+    # whole (up to 20K char) passage. Snippets are drawn from the same slice so
+    # match offsets stay meaningful (issue #124).
+    search_text = text[:_REGEX_INPUT_CAP]
+    input_capped = len(text) > len(search_text)
     # A label cue accepts both "Label: value" / "Label = value" and the bare
     # "Label value" form used by the SPEC's own example passage. The group
     # stops at a newline/comma/semicolon so one label yields one bounded value.
@@ -126,11 +180,13 @@ def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: 
         + r"\s*(?:[:=]\s*|\s+)([^\n,;]+)"
     )
     try:
-        match = re.search(pattern, text, flags)
+        match = _regex_search(pattern, search_text, flags, deadline)
+    except _RegexTimeout:
+        return None, _TIMEOUT_ERROR, input_capped
     except re.error as exc:
-        return None, f"bad regex for field '{field.get('name', '')}': {exc}", False
+        return None, f"bad regex for field '{field.get('name', '')}': {exc}", input_capped
     if not match:
-        return None, "", False
+        return None, "", input_capped
     try:
         raw = match.group(1) if (match.re.groups or 0) >= 1 else match.group(0)
     except (IndexError, re.error):
@@ -138,10 +194,10 @@ def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: 
     value, value_tr = _cap_ex(raw, max_chars)
     value = value.strip()
     if not value:
-        return None, "", False
+        return None, "", input_capped
     lo = max(0, match.start() - _SNIPPET_CONTEXT)
-    hi = min(len(text), match.end() + _SNIPPET_CONTEXT)
-    snippet, snippet_tr = _cap_ex(text[lo:hi], max_chars)
+    hi = min(len(search_text), match.end() + _SNIPPET_CONTEXT)
+    snippet, snippet_tr = _cap_ex(search_text[lo:hi], max_chars)
     name = field.get("name", "")
     row = {
         "row_id": f"{row_label}:{name}" if row_label else name,
@@ -150,7 +206,7 @@ def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: 
         "snippet": snippet,
         "method": "pattern" if field.get("pattern") else "label",
     }
-    return row, "", bool(value_tr or snippet_tr)
+    return row, "", bool(value_tr or snippet_tr or input_capped)
 
 
 def _csv_sketch(wide_row: dict) -> str:
@@ -184,6 +240,11 @@ def execute_field_extract(params: dict, config: dict, state: dict):
     max_chars = _clamp_int(
         params.get("max_chars", config.get("max_chars", _DEFAULT_MAX_CHARS)),
         _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS,
+    )
+    timeout_seconds = _clamp_int(
+        params.get("timeout_seconds",
+                   config.get("timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)),
+        _DEFAULT_TIMEOUT_SECONDS, 1, _HARD_TIMEOUT_SECONDS,
     )
 
     op = str(params.get("op") or "extract").strip().lower()
@@ -249,8 +310,16 @@ def execute_field_extract(params: dict, config: dict, state: dict):
         flags = 0 if case_sensitive else re.IGNORECASE
         field_count = len(fields)
 
+        # One wall-clock budget for all field matches in this pass. The
+        # per-search check is cooperative; _regex_search supplies the hard
+        # interrupt for a single runaway match (issue #124).
+        deadline = time.monotonic() + timeout_seconds
         for field in fields:
-            row, ex_err, ex_tr = _extract_one(field, text, flags, max_chars, row_label)
+            if time.monotonic() > deadline:
+                error = _TIMEOUT_ERROR
+                break
+            row, ex_err, ex_tr = _extract_one(
+                field, text, flags, max_chars, row_label, deadline)
             truncated = truncated or ex_tr
             if ex_err:
                 error = ex_err

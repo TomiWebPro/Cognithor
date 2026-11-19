@@ -1,6 +1,6 @@
 # [P1] field_extract ReDoS guard is bypassable and regex execution has no deadline
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -62,4 +62,9 @@ App-shaped, no core change:
    instead of hanging.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- App-shaped fix, no core/`apps/_lib/` edits, no new apps/issues/proposals. Only `apps/field_extract/{handler,manifest}.py` changed.
+  - Broadened `_NESTED_QUANT_RE` to reject ambiguous alternation inside quantified groups, so `^(a|a)*$` and `(a|aa)+` are caught at parse time alongside `(a+)+`. This closes the exact bypass demonstrated in #124 (now rejected in ~0 ms).
+  - Added a real wall-clock deadline: a per-pass `time.monotonic()` budget plus a one-shot `SIGALRM`/`ITIMER_REAL` timer that interrupts the C regex engine itself, so a catastrophic shape static vetting misses (e.g. 240 `a?` + required `b` against all-`a` text) cannot stall the turn. The previous handler/timer are restored in `finally`; off the main thread (signals unavailable) the cooperative pre-check + bounded input are the mitigation. New `timeout_seconds` param/config (default 2s, hard cap 10s); expiry returns the existing structured failure with `error="regex execution timeout"`.
+  - Bounded text handed to the engine at 4096 chars (the issue's few-KB cap); snippets come from the same slice so match offsets stay meaningful, and `truncated` reflects the cap. Existing caps and result shapes unchanged; manifest bumped to 1.0.1 with the guard documented.
+- Observed: `python3 tests/sim_observe.py` exit 0, 1713 lines, `OBSERVE SESSION COMPLETE`, 0 `FAIL`. Focused simulator-dispatch observation (same `app_check.dispatch` path as `python main.py -s`; this repo has no root `main.py`): benign extract still returns 3/3 rows visible in the rebuilt context tab; `^(a|a)*$` -> `success=False, error="...nested quantifiers (ReDoS risk)..."` in 0.03s; a no-match exponential pattern that evades the static guard -> `success=False, error="regex execution timeout"` at ~1.03s with `timeout_seconds=1`. Both failures render in context, preserving human observability. SIGALRM handler/timer verified restored after each search.
+- Commit: `fix: 124-field-extract-redos-guard-bypass-no-deadline`.
