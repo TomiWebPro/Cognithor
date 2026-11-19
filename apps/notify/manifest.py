@@ -5,10 +5,12 @@ MANIFEST = {
         "Capped webhook outbox that lets agent results (e.g. wait/alarm output) "
         "leave the box. `send` queues a message; `flush` POSTs pending entries "
         "to the configured webhook with timeouts, response caps and a "
-        "destination guard; `list`/`clear` inspect or prune the outbox. SMTP "
+        "destination guard (every HTTP redirect target is re-validated before "
+        "it is followed, blocking SSRF to private/loopback/metadata hosts); "
+        "`list`/`clear` inspect or prune the outbox. SMTP "
         "delivery is a queued shared-helper request, not implemented here."
     ),
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "dept/mem",
     "icon": "📤",
     "parameters": [

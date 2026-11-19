@@ -118,6 +118,27 @@ def _validate_url(url: str, allow_private: bool) -> tuple[str, str | None]:
     return raw, None
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Re-validate every redirect hop before following it.
+
+    The one-time `_validate_url` check on the configured webhook is not enough:
+    the default `urlopen` opener follows 3xx responses to any host, so a public
+    webhook could bounce the POST to loopback / link-local metadata (SSRF).
+    Mirrors the guard in `http_api`/`feed_reader`; kept app-local because a
+    shared net guard is tracked separately in `proposals/_lib-requests.md`.
+    """
+
+    def __init__(self, allow_private: bool):
+        self.allow_private = allow_private
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        newurl = urllib.parse.urljoin(req.full_url, newurl)
+        _, err = _validate_url(newurl, self.allow_private)
+        if err:
+            raise urllib.error.URLError(err)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _summary(row) -> dict:
     return {
         "id": str(row["id"]),
@@ -210,12 +231,17 @@ def _flush(svc, agent_id: str, config: dict, max_body: int,
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        opener = urllib.request.build_opener(_SafeRedirectHandler(allow_private))
         status = ""
         response = ""
         ok = False
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - guarded above
+            with opener.open(req, timeout=timeout) as resp:  # guarded by _validate_url + redirect handler
                 status = f"HTTP {resp.status}"
+                final_url = resp.geturl()
+                _, final_err = _validate_url(final_url, allow_private)
+                if final_err:
+                    raise urllib.error.URLError(final_err)
                 raw = resp.read(max_body + 1)
                 response, truncated, _ = truncate_text(
                     raw.decode("utf-8", errors="replace"),
