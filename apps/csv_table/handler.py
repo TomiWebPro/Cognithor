@@ -25,6 +25,12 @@ _PREVIEW_ROWS = 30
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
+# Bounded-regex guards (issue #109): reject catastrophic-backtracking shapes
+# before compiling, and check the soft deadline on every row rather than only
+# every 512 rows so a single slow filter cell cannot stall the whole scan.
+_REGEX_PATTERN_CAP = 500
+_CATASTROPHIC_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
+
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
@@ -68,11 +74,14 @@ def _column_index(columns: list[str], spec: str) -> Optional[int]:
     return None
 
 
-def _matches(cell: str, value: str, mode: str) -> bool:
+def _matches(cell: str, value: str, mode: str, compiled=None) -> bool:
     if mode == "equals":
         return cell.strip().lower() == value.strip().lower()
     if mode == "regex":
-        return re.search(value, cell) is not None
+        # Use the pattern compiled once at validation time (cells are already
+        # capped to _CELL_MAX chars by _clean_cell).
+        return (compiled.search(cell) if compiled is not None
+                else re.search(value, cell)) is not None
     return value.lower() in cell.lower()
 
 
@@ -144,9 +153,22 @@ def execute_csv_table(
                     "path": abs_path,
                     "columns": columns,
                 }
+            regex_pattern = None
             if filter_active and filter_mode == "regex":
+                if len(filter_value) > _REGEX_PATTERN_CAP:
+                    return {
+                        "success": False,
+                        "error": f"Regex filter too long (max {_REGEX_PATTERN_CAP} chars)",
+                        "path": abs_path,
+                    }
+                if _CATASTROPHIC_RE.search(filter_value):
+                    return {
+                        "success": False,
+                        "error": "Regex filter rejected: nested quantifier/alternation (ReDoS risk)",
+                        "path": abs_path,
+                    }
                 try:
-                    re.compile(filter_value)
+                    regex_pattern = re.compile(filter_value)
                 except re.error as e:
                     return {"success": False, "error": f"Invalid regex: {e}", "path": abs_path}
 
@@ -162,7 +184,9 @@ def execute_csv_table(
                 if row_count >= max_scan_rows:
                     truncated = True
                     break
-                if (row_count & 0x1FF) == 0 and time.monotonic() > deadline:  # every 512 rows
+                # Check every row (not just every 512th) so a slow filter
+                # cell cannot stall the turn past the soft deadline.
+                if time.monotonic() > deadline:
                     timeout_exceeded = True
                     truncated = True
                     break
@@ -173,7 +197,7 @@ def execute_csv_table(
 
                 if filter_active:
                     cell = row[col_idx] if col_idx is not None and col_idx < len(row) else ""
-                    if not _matches(cell, filter_value, filter_mode):
+                    if not _matches(cell, filter_value, filter_mode, regex_pattern):
                         continue
                     matched_count += 1
 

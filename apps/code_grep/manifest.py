@@ -3,12 +3,14 @@ MANIFEST = {
     "name": "Code Grep",
     "description": "Bounded literal/regex content search across working-dir files (path-guarded): find symbols, strings and call sites by file:line. "
                    "Read-only, stdlib-only (os.walk + re), with file/match/line/byte caps. No shell, no writes, no network. "
+                   "Regex queries are ReDoS-guarded: match text is capped, a wall-clock budget bounds the scan, and "
+                   "catastrophic nested-quantifier patterns are rejected. "
                    "Per-agent config: working_dir + allowed_roots + exclude_dirs.",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "ideate",
     "icon": "🔍",
     "parameters": [
-        {"name": "query", "type": "string", "description": "Literal text or regex pattern to find.", "required": False, "default": ""},
+        {"name": "query", "type": "string", "description": "Literal text or regex pattern to find (catastrophic nested-quantifier patterns are rejected).", "required": False, "default": ""},
         {"name": "regex", "type": "boolean", "description": "Treat query as a regex (else literal substring).", "required": False, "default": False},
         {"name": "case_sensitive", "type": "boolean", "description": "Case-sensitive matching (default false).", "required": False, "default": False},
         {"name": "path", "type": "string", "description": "Root to search, resolved through the path guard (default working_dir).", "required": False, "default": ""},

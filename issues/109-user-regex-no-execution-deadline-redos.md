@@ -1,6 +1,6 @@
 # [P1] User-supplied regex has no execution deadline (ReDoS) in `code_grep` / `csv_table`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -27,4 +27,10 @@ VISION.md:27 "timeouts enforced"; VISION.md:24-25 "context is rebuilt every turn
 App-shaped. In `code_grep`, enforce a deadline around the scan (per-line elapsed checks or `signal.setitimer`/`SIGALRM`) and cap the length of line text fed to `pattern.search`; reject known-catastrophic patterns. In `csv_table`, move the deadline check inside `_matches`/the per-cell loop. Return a structured `{"success": false, "error": "regex timeout"}` and keep existing result shapes/caps unchanged. If a shared bounded-regex helper is warranted, request it via `proposals/_lib-requests.md` (gate owns `apps/_lib/`).
 
 ## Builder notes
+- App-shaped fix, no core/`apps/_lib/` edits, no new apps/issues/proposals. Added a bounded-regex guard to both affected handlers:
+  - `apps/code_grep/handler.py`: reject catastrophic nested-quantifier/alternation patterns before `re.compile` (`_CATASTROPHIC_RE`, catches `(a+)+`, `(a|a)+`, `(a{2,})+`, ...); enforce a 2s `time.monotonic()` scan deadline checked before every `pattern.search`; cap text fed to the engine at 4096 chars so a 512 KB line cannot backtrack unbounded. Timeouts/rejections return the existing structured failure shape via `_fail("regex timeout")` / `_fail("regex rejected: ... ReDoS risk")`.
+  - `apps/csv_table/handler.py`: reject the same catastrophic pattern shapes before compile (plus a 500-char pattern cap); compile the regex once and pass it into `_matches`; move the soft-deadline check from every 512 rows to every row; cells are already capped at 200 chars by `_clean_cell`.
+  - Bumped both manifests to 1.0.1 and documented the ReDoS guard.
+- Observed: `python3 tests/sim_observe.py` exit 0, 1713 lines, `OBSERVE SESSION COMPLETE`, 0 uppercase `FAIL`; existing code_grep literal/regex/bad-regex/path-guard/caps observations all unchanged. Direct simulator-dispatch observation (`app_check.dispatch`, same path as `python main.py -s`): `execute code_grep {"query":"(a+)+$","regex":true}` -> `success=False, error="regex rejected: nested quantifier/alternation (ReDoS risk)"` in <1 ms and visible in the rebuilt context tab; benign `a+$` still matches (1 match). `csv_table` regex filter `(a+)+$` -> `success=False, error="Regex filter rejected: ... (ReDoS risk)"`; benign `pla.*` still matches (1 row). Both errors render in context, preserving human observability.
+- Commit: `fix: 109-user-regex-no-execution-deadline-redos`.
 

@@ -5,9 +5,10 @@ MANIFEST = {
         "Preview a local CSV as a compact, tab-readable table with an optional "
         "column filter (contains/equals/regex). Header automatically detected; "
         "delimiter auto-sniffed. Rows, cells, characters and scan time are all "
-        "capped so large files stay small in the agent's context."
+        "capped so large files stay small in the agent's context. Regex filters are ReDoS-guarded "
+        "(pattern capped, catastrophic nested-quantifier shapes rejected, soft deadline checked per row)."
     ),
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "system",
     "icon": "📊",
     "parameters": [

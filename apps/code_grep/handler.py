@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import time
 from typing import Optional
 
 from apps._lib.interface import build_interface
@@ -21,6 +22,13 @@ _MAX_CONTEXT_LINES = 3
 _INTERFACE_MAX_LINES = 40
 _INTERFACE_MAX_CHARS = 4_000
 _BINARY_SNIFF_BYTES = 8192
+# Bounded-regex guards (issue #109): cap the text handed to the regex engine,
+# enforce a wall-clock budget over the scan, and reject the classic
+# catastrophic-backtracking shape (a quantified group that itself quantifies
+# or alternates) before it ever reaches `re`.
+_REGEX_INPUT_CAP = 4096
+_REGEX_TIME_BUDGET_SECONDS = 2.0
+_CATASTROPHIC_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
 
 _DEFAULT_EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
@@ -136,6 +144,8 @@ def execute_code_grep(
     context = _coerce_int(context_lines, 0, 0, _MAX_CONTEXT_LINES)
 
     flags = 0 if case_sensitive else re.IGNORECASE
+    if regex and _CATASTROPHIC_RE.search(query):
+        return _fail("regex rejected: nested quantifier/alternation (ReDoS risk)")
     try:
         pattern = re.compile(query if regex else re.escape(query), flags)
     except re.error as e:
@@ -151,6 +161,8 @@ def execute_code_grep(
         )
     except Exception as e:
         return path_error_result(e, raw)
+
+    deadline = time.monotonic() + _REGEX_TIME_BUDGET_SECONDS
 
     excluded = set(_DEFAULT_EXCLUDE_DIRS)
     excluded |= _split_names(cfg.get("exclude_dirs"))
@@ -204,7 +216,11 @@ def execute_code_grep(
             lines = text.splitlines()
             relpath = os.path.relpath(fp, root)
             for idx, line in enumerate(lines):
-                if not pattern.search(line):
+                if time.monotonic() > deadline:
+                    return _fail("regex timeout")
+                # Cap the text given to the engine so a pathological line
+                # cannot backtrack over the whole (up to 512 KB) file line.
+                if not pattern.search(line[:_REGEX_INPUT_CAP]):
                     continue
                 match_count += 1
                 if len(matches) < match_cap:
