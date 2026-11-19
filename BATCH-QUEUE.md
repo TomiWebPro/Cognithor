@@ -38,7 +38,6 @@
 - [x] source_rank
 - [x] test_report
 - [x] traceback_explain
-- [x] secret_scan
 - [x] handoff_card
 - [x] branch_gate
 - [x] loop_control
@@ -50,7 +49,6 @@
 - [x] run_log
 - [x] test_selector
 - [x] grounding_check
-- [x] lint_report
 - [x] run_budget
 - [x] failure_recovery
 - [x] search_pool
@@ -69,7 +67,6 @@
 - [x] contract_ledger
 - [x] metric_reconcile
 - [x] contract_diff
-- [x] dep_guard
 - [x] provenance_check
 - [x] change_impact
 - [x] evidence_passage
@@ -79,7 +76,6 @@
 - [x] edit_plan
 - [x] answer_seed
 - [x] data_profile
-- [x] dead_symbol_scan
 - [x] temporal_audit
 - [x] bug_repro
 - [x] generality_audit
@@ -94,9 +90,6 @@
 - [x] recipe_match
 - [x] parallel_planner
 - [x] step_orderer
-- [x] dup_code_scan
-- [x] sast_scan
-- [x] complexity_audit
 - [x] goal_gate
 - [x] plan_policy_gate
 - [x] rollback_plan
@@ -109,7 +102,6 @@
 - [x] counterevidence_plan
 - [x] query_reformer
 - [x] source_dedup
-- [x] dependency_audit
 - [x] replan
 - [x] metric_recompute
 - [x] fetch_queue
@@ -128,3 +120,4 @@
 - [x] answer
 - [x] value_provenance
 - [x] code_gate
+- [x] code_scan
