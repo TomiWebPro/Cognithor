@@ -1,6 +1,6 @@
 # [P1] Terminal allowlist has no filesystem/workspace confinement (arbitrary host path access)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -30,4 +30,8 @@ App-local, one-session hardening (no core change expected):
 4. Verify allowed in-scope and denied out-of-scope cases by driving the simulator path (`python main.py -s` or scripted dispatch through app execute).
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed app-locally in `apps/terminal/handler.py` + `apps/terminal/manifest.py` (no core/`_lib`/dept-app-dir changes). Added `_confined_argv()`: the child now runs with `cwd` set to the first existing allowed root, and every non-flag argument to `cat`/`ls` is resolved through the shared `apps/_lib/path_guard.resolve_fs_path()` (relative args resolved against the confined workspace, absolute/`~`/traversal/symlink escapes denied with a clear `success: false` "Filesystem confinement" error). Roots come from trusted per-agent `_app_config` (`fs_allow_roots`/`allowed_roots`), defaulting to workspace cwd + temp dir. Denial reason and workspace are recorded in the terminal tab (`Workspace:` / `Policy:` lines) so it stays observable. Binary allowlist, shlex tokenization, metacharacter blocking, shell=False and timeout/output caps all preserved. Manifest documents the jail + config knobs (v1.1.0).
+
+Verified via scripted simulator observation (this checkout has no root `main.py`; `python3 tests/sim_observe.py` is the agent.md-sanctioned equivalent of `python main.py -s`): exit 0, `manifest terminal: OK`, `terminal echo: exit=0 stdout='hello'`, `OBSERVE SESSION COMPLETE`. Focused dispatch observation: in-scope `echo hello`/`pwd`/`cat a.txt`/`cat sub/../a.txt` succeed inside `/tmp/.../work`; out-of-scope `cat /etc/passwd`, `ls /home`, `cat ../../etc/passwd` and a symlink-to-`/etc/passwd` all return `success=False`, `exit=-1` with path-guard denial text, and the denial renders in the opened terminal tab.
+
+Commit: `fix: 070-terminal-allowlist-no-filesystem-jail-p1`

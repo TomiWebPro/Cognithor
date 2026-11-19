@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
@@ -7,9 +8,12 @@ from typing import Optional
 
 from core.app.app_manager import AppHandler
 from apps._lib.output import truncate_text
+from apps._lib.path_guard import get_allowed_roots, resolve_fs_path
 
 # Minimal safe allowlist policy: bare binaries only, no general-purpose interpreters.
 ALLOWED_BINARIES = {"echo", "ls", "pwd", "cat", "date", "whoami", "uname"}
+# Binaries whose arguments name filesystem paths (issue #070 filesystem jail).
+_FS_ARG_BINARIES = {"cat", "ls"}
 # Disallow shell metacharacters / chaining / redirection / subshells / newlines.
 _FORBIDDEN_CHARS = re.compile(r"[;|&><`$(){}\\]|\n|\r")
 _MAX_TIMEOUT_MS = 60000
@@ -48,6 +52,47 @@ def _validate_and_tokenize_command(command: str) -> tuple[Optional[list[str]], O
     return argv, None
 
 
+def _confined_argv(
+    argv: list[str],
+    app_config: Optional[dict] = None,
+) -> tuple[Optional[list[str]], Optional[str], str]:
+    """Confine filesystem-path arguments and the child cwd to allowed roots.
+
+    The workspace is the first existing allowed root (per-agent config
+    ``fs_allow_roots``/``allowed_roots``, else the process cwd + temp dir).
+    Path arguments to file/inspection binaries are resolved through the shared
+    ``path_guard`` so absolute paths, traversal and symlink escapes outside the
+    workspace are rejected with a clear, observable policy error.
+    """
+    roots = get_allowed_roots(app_config)
+    cwd = next((r for r in roots if os.path.isdir(r)), os.getcwd())
+
+    binary = argv[0]
+    if binary not in _FS_ARG_BINARIES:
+        return argv, None, cwd
+
+    confined = [binary]
+    for arg in argv[1:]:
+        if arg.startswith("-") or arg == "-":
+            # Options/stdin markers are not paths; cat/ls treat them as flags.
+            confined.append(arg)
+            continue
+        # Resolve relative arguments against the confined workspace, not the
+        # service process cwd, so config-driven roots stay authoritative.
+        candidate = arg if os.path.isabs(arg) or arg.startswith("~") else os.path.join(cwd, arg)
+        try:
+            resolved = resolve_fs_path(
+                candidate,
+                app_config=app_config,
+                must_exist=False,
+                allow_missing_leaf=True,
+            )
+        except Exception as e:
+            return None, f"Filesystem confinement: {e}", cwd
+        confined.append(resolved)
+    return confined, None, cwd
+
+
 def _cap_output(s: str) -> tuple[str, int, bool]:
     if not s:
         return "", 0, False
@@ -56,7 +101,7 @@ def _cap_output(s: str) -> tuple[str, int, bool]:
     return capped, total, truncated
 
 
-def execute_command(command: str, timeout_ms: int = 30000) -> dict:
+def execute_command(command: str, timeout_ms: int = 30000, app_config: Optional[dict] = None) -> dict:
     # Cap timeout
     if timeout_ms is None:
         timeout_ms = 30000
@@ -81,6 +126,21 @@ def execute_command(command: str, timeout_ms: int = 30000) -> dict:
             "stdout_chars": 0,
             "stderr_chars": 0,
         }
+
+    argv, err, cwd = _confined_argv(argv, app_config=app_config)
+    if err:
+        return {
+            "success": False,
+            "command": command,
+            "error": err,
+            "stdout": "",
+            "stderr": "",
+            "exit_code": -1,
+            "stdout_chars": 0,
+            "stderr_chars": 0,
+            "workspace": cwd,
+        }
+
     try:
         timeout_seconds = timeout_ms / 1000.0
         result = subprocess.run(
@@ -89,6 +149,7 @@ def execute_command(command: str, timeout_ms: int = 30000) -> dict:
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
+            cwd=cwd,
         )
         stdout, stdout_chars, stdout_truncated = _cap_output(result.stdout or "")
         stderr, stderr_chars, stderr_truncated = _cap_output(result.stderr or "")
@@ -102,6 +163,7 @@ def execute_command(command: str, timeout_ms: int = 30000) -> dict:
             "stderr_chars": stderr_chars,
             "stdout_truncated": stdout_truncated,
             "stderr_truncated": stderr_truncated,
+            "workspace": cwd,
         }
     except subprocess.TimeoutExpired:
         return {
@@ -155,9 +217,15 @@ def generate_terminal_interface(
     exit_code = params.get("_last_exit_code")
     stdout_chars = params.get("_last_stdout_chars")
     stderr_chars = params.get("_last_stderr_chars")
+    error = params.get("_last_error") or ""
+    workspace = params.get("_last_workspace")
 
     if command is not None:
         lines.append(f"  $ {command}")
+        if workspace:
+            lines.append(f"  Workspace: {workspace}")
+        if error:
+            lines.append(f"  Policy: {error}")
         if exit_code is not None:
             lines.append(f"  Exit code: {exit_code}")
         if stdout_chars is not None or stderr_chars is not None:
@@ -197,7 +265,11 @@ class TerminalHandler(AppHandler):
     def execute(self, params: dict) -> dict:
         command = params.get("command", "")
         timeout = params.get("timeout", 30000)
-        result = execute_command(command, timeout_ms=int(timeout))
+        result = execute_command(
+            command,
+            timeout_ms=int(timeout),
+            app_config=params.get("_app_config"),
+        )
 
         tab_label = params.get("_tab_label")
         update_spec = {
@@ -209,6 +281,8 @@ class TerminalHandler(AppHandler):
                 "_last_exit_code": result.get("exit_code"),
                 "_last_stdout_chars": result.get("stdout_chars", 0),
                 "_last_stderr_chars": result.get("stderr_chars", 0),
+                "_last_error": result.get("error", ""),
+                "_last_workspace": result.get("workspace", ""),
             },
         }
         if tab_label:
