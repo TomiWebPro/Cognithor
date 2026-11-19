@@ -36,8 +36,6 @@
 - [x] query_planner
 - [x] answer_draft
 - [x] source_rank
-- [x] test_report
-- [x] traceback_explain
 - [x] handoff_card
 - [x] branch_gate
 - [x] loop_control
@@ -77,7 +75,6 @@
 - [x] answer_seed
 - [x] data_profile
 - [x] temporal_audit
-- [x] bug_repro
 - [x] generality_audit
 - [x] patch_sketch
 - [x] answer_outline
@@ -114,10 +111,10 @@
 - [x] plan_readiness
 - [x] source_appraisal
 - [x] citation_builder
-- [x] failure_cluster
 - [x] change_brief
 - [x] step_memo
 - [x] answer
 - [x] value_provenance
 - [x] code_gate
 - [x] code_scan
+- [x] diagnose
