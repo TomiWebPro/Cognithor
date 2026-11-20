@@ -1,6 +1,19 @@
 # MERGE SPEC — `run_control` cluster, SPLIT C (`run_compose` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/run_compose/` built (8 modes
+route/merge/repeat/capture/match/select/decompose/plan over one condition
+evaluator, one conflict resolver, one token-overlap scorer and one tab-state
+engine; folded `apps/branch_gate/`, `apps/branch_merge/`, `apps/loop_control/`,
+`apps/recipe_capture/`, `apps/recipe_match/`, `apps/capability_match/`,
+`apps/goal_decompose/` and `apps/task_board/` deleted). Bloat gate PASS (modes
+8<=8, params 13<=14, handler 795<=900 LOC, interface <=50 lines/mode,
+stdlib+requirements only, deleted 8>=2, net 8 deleted - 1 created = 7>=1
+decrease); simulator smoke per mode observed in `tests/sim_observe.py` (route
+set+eval, merge conflict audit, repeat start+step, capture tokenized steps,
+match ranked recipe, select shortlist + dept-phased skeleton, decompose
+sub-goals + criteria, plan add/done; chain paste, caps, empty goal/catalog and
+unknown-mode clean errors, 50-line interface budget). No new app dirs;
+P2/waste issues untouched.
 SPLIT C of the original 23-mode `run_control` cluster SPEC (split 2026-11-20:
 the original sketch exceeded bloat budgets — 23 modes > 8, 50 params > 14,
 handler > 900 LOC estimated). The control-flow + planning-front-end half of the

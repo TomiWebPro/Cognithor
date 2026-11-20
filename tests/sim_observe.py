@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "workflow", "agent_mail", "agent_chat", "run_compose", "run_log", "run_budget", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -2271,48 +2271,29 @@ def main() -> int:
         dispatch(services, agent_id,
                  {"command": "execute", "app_id": "notify", "action": {"action": "clear"}})
 
-        # 5i2. goal_decompose: compile a free-text goal into sub-goals + criteria,
-        # then READ the tab (open -> execute -> READ context), re-list, and clear.
-        gd_open = next(r["data"] for r in dispatch(
+        # 5i2. run_compose decompose: compile a free-text goal into sub-goals +
+        # criteria (folds goal_decompose) and READ the tab (open -> execute -> READ).
+        rc_d_open = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "open", "app_id": "goal_decompose", "tab_label": "Goal plan"})
+            {"command": "open", "app_id": "run_compose", "tab_label": "Goal plan"})
             if r.get("command") == "open")
-        gd_exec = next(r["data"] for r in dispatch(
+        rc_d_exec = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "goal_decompose", "tab_label": "Goal plan",
-             "action": {"goal": "fetch three sources, compare the claims, then save a report"}})
+            {"command": "execute", "app_id": "run_compose", "tab_label": "Goal plan",
+             "action": {"mode": "decompose", "context": {"goal": "fetch three sources, compare the claims, then save a report"}}})
             if r.get("command") == "execute")
-        print(f"### goal_decompose: open={gd_open['status']} success={gd_exec.get('success')} "
-              f"subgoals={gd_exec.get('counts', {}).get('subgoals')} "
-              f"criteria={gd_exec.get('counts', {}).get('criteria')} "
-              f"ready={gd_exec.get('ready')} gaps={[g['subgoal'] for g in gd_exec.get('gaps', [])]} "
-              f"ids={[s['id'] for s in gd_exec.get('subgoals', [])]}")
-        print(f"### goal_decompose handoffs: goal_set={gd_exec.get('goal_set_params', '')[:110]}... "
-              f"task_lines={len(gd_exec.get('task_add_params', '').splitlines())}")
-        gd_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                      if r.get("type") == "context")
-        show("goal_decompose tab in context", "\n".join(
-            line for line in gd_ctx.splitlines()
-            if "goal_decompose" in line.lower() or "sub-goals:" in line.lower()
-            or "fetch three" in line.lower() or "compare the" in line.lower()
-            or "save a report" in line.lower() or "gaps:" in line.lower()
-            or "next: paste" in line.lower()
-        ) or "(no goal_decompose lines found)", 20)
-        gd_list = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "goal_decompose", "tab_label": "Goal plan",
-             "action": {"op": "list"}})
-            if r.get("command") == "execute")
-        gd_num = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "goal_decompose",
-             "action": {"goal": "count at least 5 sources"}})
-            if r.get("command") == "execute")
-        print(f"### goal_decompose: list={gd_list.get('op')} subgoals={gd_list.get('counts', {}).get('subgoals')} "
-              f"numeric={[(c['check']['op'], c['check'].get('value')) for c in gd_num.get('criteria', [])]} "
-              f"numeric_ready={gd_num.get('ready')}")
-        dispatch(services, agent_id, {"command": "execute", "app_id": "goal_decompose",
-                                      "action": {"op": "clear"}})
+        print(f"### run_compose decompose: open={rc_d_open['status']} success={rc_d_exec.get('success')} "
+              f"subgoals={rc_d_exec.get('counts', {}).get('subgoals')} "
+              f"criteria={rc_d_exec.get('counts', {}).get('criteria')} "
+              f"verdict={rc_d_exec.get('verdict')} gaps={[g['subgoal'] for g in rc_d_exec.get('gaps', [])]} "
+              f"ids={[s['id'] for s in rc_d_exec.get('subgoals', [])]}")
+        rc_d_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_compose decompose tab in context", "\n".join(
+            line for line in rc_d_ctx.splitlines()
+            if "run_compose" in line.lower() or "subgoals" in line.lower()
+            or "criteria" in line.lower() or "verdict" in line.lower()
+        ) or "(no run_compose lines found)", 20)
 
         # 5i3. agent_mail: two-agent delegation bus (app-owned table, offline).
         # Agent-to-agent needs two ids; drive the same _dispatch protocol for both.
@@ -2422,70 +2403,56 @@ def main() -> int:
         dispatch(services, agent_id, {"command": "execute", "app_id": "agent_chat",
                                       "action": {"op": "clear"}})
 
-        # 5i5. task_board: per-agent checklist held entirely in tab state.
-        tb_open = next(r["data"] for r in dispatch(
+        # 5i5. run_compose plan: per-agent checklist held in tab state (folds task_board).
+        rc_p_open = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "open", "app_id": "task_board", "tab_label": "Plan",
-             "params": {"title": "Research", "tasks": []}})
+            {"command": "open", "app_id": "run_compose", "tab_label": "Plan",
+             "params": {"mode": "plan", "tasks": []}})
             if r.get("command") == "open")
-        tb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                       if r.get("type") == "context")
-        show("task_board tab (opened, not executed)", "\n".join(
-            line for line in tb_ctx0.splitlines()
-            if "task_board" in line.lower() or "progress:" in line.lower()
-            or "next:" in line.lower() or "board:" in line.lower()
-        ) or "(no task_board lines found)", 10)
-        tb_add = []
+        rc_p_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                         if r.get("type") == "context")
+        show("run_compose plan tab (opened, not executed)", "\n".join(
+            line for line in rc_p_ctx0.splitlines()
+            if "run_compose" in line.lower() or "progress" in line.lower()
+            or "next:" in line.lower()
+        ) or "(no run_compose plan lines found)", 10)
+        rc_p_add = []
         for step in ("web_search topic", "read three results", "write summary"):
-            tb_add.append(next(r["data"] for r in dispatch(
+            rc_p_add.append(next(r["data"] for r in dispatch(
                 services, agent_id,
-                {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
-                 "action": {"op": "add", "task": step}})
+                {"command": "execute", "app_id": "run_compose", "tab_label": "Plan",
+                 "action": {"mode": "plan", "op": "add", "task": step}})
                 if r.get("command") == "execute"))
-        tb_done = next(r["data"] for r in dispatch(
+        rc_p_done = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
-             "action": {"op": "done", "index": 1}})
+            {"command": "execute", "app_id": "run_compose", "tab_label": "Plan",
+             "action": {"mode": "plan", "op": "done", "index": 1}})
             if r.get("command") == "execute")
-        tb_rm = next(r["data"] for r in dispatch(
+        rc_p_bad = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
-             "action": {"op": "remove", "index": 2}})
+            {"command": "execute", "app_id": "run_compose", "tab_label": "Plan",
+             "action": {"mode": "plan", "op": "done", "index": 99}})
             if r.get("command") == "execute")
-        tb_bad = next(r["data"] for r in dispatch(
+        print(f"### run_compose plan: open={rc_p_open['status']} adds={[a.get('counts', {}).get('total') for a in rc_p_add]} "
+              f"progress={rc_p_done.get('progress')} bad={rc_p_bad.get('success')} err={rc_p_bad.get('error')!r}")
+        rc_p_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_compose plan tab in context", "\n".join(
+            line for line in rc_p_ctx.splitlines()
+            if "[run_compose]" in line or "Progress:" in line or "Verdict:" in line
+        ) or "(no run_compose plan lines found)", 20)
+        rc_p_clear = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
-             "action": {"op": "done", "index": 99}})
+            {"command": "execute", "app_id": "run_compose", "tab_label": "Plan",
+             "action": {"mode": "plan", "op": "clear"}})
             if r.get("command") == "execute")
-        tb_show = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
-             "action": {"op": "show"}})
-            if r.get("command") == "execute")
-        print(f"### task_board: open={tb_open['status']} adds={[a.get('total') for a in tb_add]} "
-              f"done={tb_done.get('done_count')}/{tb_done.get('total')} "
-              f"next={tb_done.get('next_text')!r} remove_total={tb_rm.get('total')} "
-              f"bad={tb_bad.get('success')} err={tb_bad.get('error')!r} "
-              f"after_bad_total={tb_show.get('total')}")
-        tb_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                      if r.get("type") == "context")
-        show("task_board tab in context", "\n".join(
-            line for line in tb_ctx.splitlines()
-            if "[task_board]" in line or "Progress:" in line or "Board:" in line
-            or "[x]" in line or "[ ]" in line or "Next:" in line
-        ) or "(no task_board lines found)", 20)
-        tb_clear = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "task_board", "tab_label": "Plan",
-             "action": {"op": "clear"}})
-            if r.get("command") == "execute")
-        tb_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+        rc_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
                        if r.get("command") == "tabs")
-        tb_board_tabs = [t for t in tb_tabs if t.get("app_id") == "task_board"]
-        print(f"### task_board: clear_total={tb_clear.get('total')} "
-              f"board_tabs={len(tb_board_tabs)} labels={[t.get('tab_label') for t in tb_board_tabs]}")
-        dispatch(services, agent_id,
-                 {"command": "close_tab", "tab_id": tb_board_tabs[0]["tab_id"]})
+        rc_plan_tabs = [t for t in rc_tabs if t.get("app_id") == "run_compose"]
+        print(f"### run_compose plan: clear_progress={rc_p_clear.get('progress')} "
+              f"tabs={len(rc_plan_tabs)} labels={[t.get('tab_label') for t in rc_plan_tabs]}")
+        for _rc_tab in rc_plan_tabs:
+            dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rc_tab["tab_id"]})
 
         # 5j. stage_digest: collect open tabs into one compact, tab-readable digest
         def _sd_stage(aid, label, res):
@@ -4365,6 +4332,77 @@ def main() -> int:
             or "Saturated:" in line or "Sufficient:" in line
         ) or "(no research_loop lines found)", 18)
         dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rl_open.get("tab_id", "")})
+
+        # 5k. run_compose — the merged survivor for the folded control/planning
+        # cluster. One smoke per mode (8), chain proof, caps/errors and the
+        # <=50-line interface budget, all observed through the same execute path.
+        import json as _rcj
+        from apps.run_compose.handler import RunComposeHandler as _RCH
+        from apps.run_compose.handler import generate_run_compose_interface as _rc_gen
+        _rc_h = _RCH()
+        def _rc(tag, **action):
+            _r = _rc_h.execute(action)
+            print(f"### run_compose {tag}: success={_r.get('success')} "
+                  f"verdict={_r.get('verdict')!r} counts={_r.get('counts')} "
+                  f"error={_r.get('error')!r} trunc={_r.get('truncated')}")
+            return _r
+        _rc_route_set = _rc('route.set', mode='route', op='set', name='r1',
+            branches={'yes': {'app_id': 'fetch_url', 'params': {'url': 'https://example.org/a'},
+                              'conditions': [{'field': 'status', 'op': 'eq', 'value': 'ok'}]}},
+            default_branch='yes')
+        _rc_route = _rc('route.eval', mode='route', op='eval', name='r1', context={'status': 'ok'})
+        _rc_merge = _rc('merge', mode='merge', op='merge',
+            branches=[{'label': 'a', 'status': 'ok', 'result': {'score': 2}},
+                      {'label': 'b', 'status': 'ok', 'result': {'score': 2}},
+                      {'label': 'c', 'status': 'ok', 'result': {'score': 1}}],
+            conditions=[{'name': 'score', 'strategy': 'majority'}], strategy='majority')
+        _rc_start = _rc('repeat.start', mode='repeat', op='start', name='l1',
+            loop={'app_id': 'fetch_url', 'max_iterations': 3})
+        _rc_repeat = _rc('repeat.step', mode='repeat', op='step', name='l1', context={'status': 'ok'})
+        _rc_capture = _rc('capture', mode='capture', op='capture', name='demo',
+            recipes={'steps': [{'step': 's1', 'app_id': 'fetch_url', 'summary': 'url=https://example.org/a'},
+                               {'step': 's2', 'app_id': 'read_from_file', 'summary': 'url=https://example.org/a path=/tmp/a.md'}],
+                     'goal': 'fetch a page'},
+            context={'handoff': {'url': 'https://example.org/a'}})
+        _rc_match = _rc('match', mode='match', op='rank',
+            recipes=[{'name': 'r1', 'title': 'fetch sources', 'steps': [{'app_id': 'fetch_url'}]}],
+            context={'goal': 'fetch sources'})
+        _rc_select = _rc('select', mode='select', op='match',
+            catalog_json=[{'app_id': 'fetch_url', 'description': 'fetch a URL', 'dept': 'net'}],
+            context={'goal': 'fetch a URL'})
+        _rc_decompose = _rc('decompose', mode='decompose',
+            context={'goal': 'fetch three sources, compare the claims, then save a report'})
+        _rc_plan = _rc('plan.add', mode='plan', op='add', task='write summary')
+        _rc_plan2 = _rc('plan.done', mode='plan', op='done', index=1)
+        print(f"### run_compose chain/paste: route_branch={_rc_route.get('verdict')} "
+              f"merge_json={str(_rc_merge.get('merged_json'))[:80]} "
+              f"repeat_next={str(_rc_repeat.get('next_params'))[:80]} "
+              f"recipe_steps={str(_rc_capture.get('recipe_steps'))[:80]} "
+              f"best={_rc_match.get('verdict')} shortlist={_rc_select.get('shortlist')} "
+              f"subgoals={len(_rc_decompose.get('subgoals', []))} progress={_rc_plan2.get('progress')}")
+        _rc_cap = _rc('caps', mode='match', max_rows=1,
+            recipes=[{'name': 'r1', 'title': 'fetch sources'},
+                     {'name': 'r2', 'title': 'fetch cache'},
+                     {'name': 'r3', 'title': 'fetch index'}], context={'goal': 'fetch sources'})
+        _rc_empty = _rc('empty-goal', mode='match', recipes=[{'name': 'r1'}], context={'goal': ''})
+        _rc_badcat = _rc('empty-catalog', mode='select', state_json='{}', catalog_json=[], context={'goal': 'fetch a URL'})
+        _rc_badmode = _rc('unknown-mode', mode='nope')
+        for _rc_m, _rc_r in (('route', _rc_route), ('merge', _rc_merge), ('repeat', _rc_repeat),
+                             ('capture', _rc_capture), ('match', _rc_match), ('select', _rc_select),
+                             ('decompose', _rc_decompose), ('plan', _rc_plan2)):
+            _rc_txt = _rc_gen({'mode': _rc_m, 'result': _rc_r})
+            print(f"### run_compose interface lines {_rc_m}={len(_rc_txt.splitlines())}")
+        _rc_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "run_compose", "tab_label": "Compose"})
+            if r.get("command") == "open")
+        _rc_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("run_compose tab in context (final)", "\n".join(
+            line for line in _rc_ctx.splitlines()
+            if "[run_compose]" in line or "Mode:" in line or "Verdict:" in line
+        ) or "(no run_compose lines found)", 14)
+        dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rc_open.get("tab_id", "")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
