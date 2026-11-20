@@ -54,7 +54,6 @@
 - [x] param_bridge
 - [x] test_scaffold
 - [x] api_diff
-- [x] plan_dryrun
 - [x] source_diversity
 - [x] test_coverage_map
 - [x] contract_ledger
@@ -77,7 +76,6 @@
 - [x] recipe_match
 - [x] parallel_planner
 - [x] step_orderer
-- [x] plan_policy_gate
 - [x] rollback_plan
 - [x] evidence_saturation
 - [x] evidence_sufficiency
@@ -95,7 +93,6 @@
 - [x] agent_chat
 - [x] branch_merge
 - [x] run_report
-- [x] plan_readiness
 - [x] source_appraisal
 - [x] change_brief
 - [x] step_memo
@@ -107,3 +104,4 @@
 - [x] claim_audit
 - [x] evidence_synth
 - [x] launch_decision
+- [x] plan_rehearsal
