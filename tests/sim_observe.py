@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit", "plan_rehearsal", "plan_validate"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -4251,6 +4251,120 @@ def main() -> int:
             or "Waves:" in line or "Next (workflow):" in line
         ) or "(no plan_validate lines found)", 22)
         dispatch(services, agent_id, {"command": "close_tab", "tab_id": _pv_open.get("tab_id", "")})
+
+        import json as _rlj
+        # 5aa. research_loop (evidence_synth SPLIT B survivor): one read-only
+        # offline loop-control authority, 5 modes (intake/plan/fetch/sufficiency/
+        # saturation) over ONE shared registry and one next_action classifier.
+        # Open once, execute each mode, READ the tab.
+        _rl_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "research_loop", "tab_label": "Loop", "params": {}})
+            if r.get("command") == "open")
+        print(f"### research_loop open: status={_rl_open.get('status')} tab={_rl_open.get('tab_id')}")
+
+        def _rl_exec(action):
+            act = dict(action)
+            act["tab_label"] = "Loop"
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "research_loop", "action": act})
+                if r.get("command") == "execute")
+
+        # intake: vague question -> ambiguities + refined goal + ready handoff.
+        _rl_intake = _rl_exec({"mode": "intake",
+                               "question": "What is the best framework here and why?"})
+        print(f"### research_loop intake: success={_rl_intake.get('success')} "
+              f"next={_rl_intake.get('next_action')} {_rl_intake.get('counts')} "
+              f"ambiguities={[a.get('kind') for a in _rl_intake.get('rows', [])]}")
+        print(f"### research_loop intake goal: {str(_rl_intake.get('loop_state', ''))[:120]!r}")
+
+        # plan: one sub-query ledger + next query + fetch-ready next_params.
+        _rl_plan = _rl_exec({"mode": "plan", "goal": "compare web frameworks"})
+        print(f"### research_loop plan: success={_rl_plan.get('success')} "
+              f"next={_rl_plan.get('next_action')} next_query={_rl_plan.get('next_query')!r} "
+              f"ledger={[r.get('text', '')[:28] for r in _rl_plan.get('rows', [])]}")
+
+        # handoff proof: paste plan.next_params straight into fetch.candidates_json.
+        _rl_fetch = _rl_exec({"mode": "fetch", "candidates_json": _rl_plan.get("next_params", "[]")})
+        print(f"### research_loop fetch (plan paste): success={_rl_fetch.get('success')} "
+              f"next={_rl_fetch.get('next_action')} {_rl_fetch.get('counts')} "
+              f"batch={[r.get('url', '')[:46] for r in _rl_fetch.get('rows', [])]}")
+
+        # canonicalize/dedupe + skip reasons + exhausted on a fresh explicit batch.
+        _rl_fetch2 = _rl_exec({"mode": "fetch", "max_fetch": 1, "candidates_json": _rlj.dumps([
+            {"id": "c1", "url": "https://Example.org/a/?utm_source=x", "score": 80, "subquestion_id": "p1", "title": "A"},
+            {"id": "c2", "url": "https://example.org/a", "score": 70, "subquestion_id": "p1"},
+            {"id": "c3", "url": "ftp://bad/no", "score": 90, "subquestion_id": "p1"}])})
+        print(f"### research_loop fetch (dedupe): success={_rl_fetch2.get('success')} "
+              f"{_rl_fetch2.get('counts')} exhausted={_rl_fetch2.get('exhausted')} "
+              f"skipped={[(s.get('id'), s.get('reason')) for s in _rl_fetch2.get('skipped', [])]}")
+
+        # sufficiency: weighted coverage gate + weakest sub-question named.
+        _rl_suff = _rl_exec({"mode": "sufficiency",
+            "subquestions_json": _rlj.dumps([{"id": "q1", "text": "metric"}]),
+            "claims_json": _rlj.dumps([
+                {"subquestion": "q1", "verdict": "supported",
+                 "evidence": [{"source": "s1"}, {"source": "s2"}]}])})
+        print(f"### research_loop sufficiency: success={_rl_suff.get('success')} "
+              f"next={_rl_suff.get('next_action')} score={_rl_suff.get('score')} "
+              f"sufficient={_rl_suff.get('sufficient')} weakest={_rl_suff.get('weakest')!r}")
+
+        # saturation: trailing unproductive streak -> pivot handoff.
+        _rl_sat = _rl_exec({"mode": "saturation", "claims_json": _rlj.dumps([
+            {"query": "q1", "sources": ["a", "b"], "claims": ["x"]},
+            {"query": "q2", "sources": ["a", "b"], "claims": ["x"]},
+            {"query": "q3", "sources": ["a", "b"], "claims": ["x"]},
+            {"query": "q4", "sources": ["a", "b"], "claims": ["x"]}])})
+        print(f"### research_loop saturation: success={_rl_sat.get('success')} "
+              f"next={_rl_sat.get('next_action')} trend={_rl_sat.get('trend')} "
+              f"saturated={_rl_sat.get('saturated')} {_rl_sat.get('counts')} "
+              f"handoff={str(_rl_sat.get('handoff'))[:100]!r}")
+
+        # caps + error edges: small caps truncate; malformed JSON is a clean failure.
+        _rl_cap = _rl_exec({"mode": "fetch", "max_fetch": 1, "max_rows": 1,
+            "candidates_json": _rlj.dumps([
+                {"id": f"c{i}", "url": f"https://example.org/{i}", "score": 90,
+                 "subquestion_id": "p1"} for i in range(6)])})
+        _rl_bad = _rl_exec({"mode": "sufficiency", "claims_json": "[broken"})
+        _rl_unknown = _rl_exec({"mode": "nope"})
+        print(f"### research_loop caps/errors: trunc={_rl_cap.get('truncated')} "
+              f"planned={_rl_cap.get('counts', {}).get('planned')} "
+              f"bad_json_ok={not _rl_bad.get('success')} "
+              f"unknown_mode_ok={not _rl_unknown.get('success')}")
+        print(f"### research_loop coherence chain next_action: "
+              f"intake={_rl_intake.get('next_action')} plan={_rl_plan.get('next_action')} "
+              f"fetch={_rl_fetch.get('next_action')} sufficiency={_rl_suff.get('next_action')} "
+              f"saturation={_rl_sat.get('next_action')}")
+
+        # pivot proof: insufficient evidence + a saturated streak -> one pivot
+        # signal from the SAME classifier (no fetch-while-saturated).
+        _rl_weak = _rl_exec({"mode": "sufficiency",
+            "subquestions_json": _rlj.dumps([{"id": "q1", "text": "metric"}]),
+            "claims_json": _rlj.dumps([])})
+        _rl_pivot = _rl_exec({"mode": "saturation", "claims_json": _rlj.dumps([
+            {"query": "q1", "sources": ["a", "b"], "claims": ["x"]},
+            {"query": "q2", "sources": ["a", "b"], "claims": ["x"]},
+            {"query": "q3", "sources": ["a", "b"], "claims": ["x"]},
+            {"query": "q4", "sources": ["a", "b"], "claims": ["x"]}])})
+        print(f"### research_loop pivot proof: sufficient={_rl_weak.get('sufficient')} "
+              f"saturated={_rl_pivot.get('saturated')} next={_rl_pivot.get('next_action')}")
+
+        # interface budget: <= 50 lines in each of the five modes.
+        from apps.research_loop.handler import generate_research_loop_interface as _rl_gen
+        for _rl_m, _rl_r in (("intake", _rl_intake), ("plan", _rl_plan), ("fetch", _rl_fetch),
+                             ("sufficiency", _rl_suff), ("saturation", _rl_sat)):
+            _rl_txt = _rl_gen({"loop_state": _rl_r.get("loop_state", "")})
+            print(f"### research_loop interface lines {_rl_m}={len(_rl_txt.splitlines())}")
+
+        _rl_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("research_loop tab in context (final)", "\n".join(
+            line for line in _rl_ctx.splitlines()
+            if "[research_loop]" in line or "Mode:" in line or "Next:" in line
+            or "Saturated:" in line or "Sufficient:" in line
+        ) or "(no research_loop lines found)", 18)
+        dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rl_open.get("tab_id", "")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

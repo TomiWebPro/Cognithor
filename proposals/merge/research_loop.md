@@ -1,6 +1,18 @@
 # MERGE SPEC — `evidence_synth` cluster, SPLIT B (`research_loop` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/research_loop/` built (5 modes
+intake/plan/fetch/sufficiency/saturation over one bounded loop registry and one
+next_action classifier emitting stop/pivot/fetch; folded `apps/question_intake/`,
+`apps/query_planner/`, `apps/fetch_queue/`, `apps/evidence_sufficiency/` and
+`apps/evidence_saturation/` deleted). Bloat gate PASS (modes 5<=8, params 12<=14,
+handler 854<=900 LOC, interface 9-15 lines/mode <=50, stdlib+requirements only,
+deleted 5>=2, net 5 deleted - 1 created = 4>=1 decrease); simulator smoke per
+mode observed in `tests/sim_observe.py` (intake ambiguities + refined goal, plan
+sub-query ledger + fetch-ready next_params, plan->fetch paste with no hand-written
+JSON, fetch canonicalize/dedupe/skip + exhausted, sufficiency score + weakest,
+saturation trend + pivot, caps truncated, malformed JSON / unknown mode clean
+errors, stop and pivot terminal signals from one classifier). No new app dirs;
+P2/waste issues untouched.
 SPLIT B of the original 17-mode `evidence_synth` cluster SPEC (split
 2026-11-19: the original sketch exceeded bloat budgets — 17 modes > 8,
 14 params at the cap, handler > 900 LOC estimated). This slice owns the
