@@ -72,13 +72,11 @@
 - [x] answer_outline
 - [x] flaky_detector
 - [x] question_intake
-- [x] change_scorecard
 - [x] effect_audit
 - [x] recipe_capture
 - [x] recipe_match
 - [x] parallel_planner
 - [x] step_orderer
-- [x] goal_gate
 - [x] plan_policy_gate
 - [x] rollback_plan
 - [x] evidence_saturation
@@ -108,3 +106,4 @@
 - [x] diagnose
 - [x] claim_audit
 - [x] evidence_synth
+- [x] launch_decision
