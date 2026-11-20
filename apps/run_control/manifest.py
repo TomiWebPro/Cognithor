@@ -1,0 +1,75 @@
+MANIFEST = {
+    "app_id": "run_control",
+    "name": "Run Control",
+    "description": (
+        "Run-memory + recovery governor for composed runs: one mode param "
+        "selects trace/budget/checkpoint/memo/recover/safety/undo lenses. "
+        "Trace is read not reconstructed, spend is governed by a halt signal, "
+        "halted runs resume at the first uncompleted step, repeat work returns "
+        "cached results, and replay stops duplicating side effects. Stdlib, "
+        "tab-state, no I/O."
+    ),
+    "version": "1.0.0",
+    "author": "ideate",
+    "icon": "🎛️",
+    "parameters": [
+        {"name": "mode", "type": "string", "required": True,
+         "description": "Lens to run (one per call); all modes share one run-memory/verdict engine.",
+         "enum": ["trace", "budget", "checkpoint", "memo", "recover", "safety", "undo"]},
+        {"name": "op", "type": "string", "required": False, "default": "run",
+         "description": "Per-mode op: trace=start|record|finish|report|list|clear; budget=define|charge|report|observe|list|clear; "
+                        "checkpoint=save|get|resume|list|clear; memo=put|get|reuse|list|clear; recover=define|decide|list|clear; "
+                        "safety=audit|clear; undo=plan|clear."},
+        {"name": "run_id", "type": "string", "required": False, "default": "default",
+         "description": "Named run/budget/checkpoint addressed by stateful modes."},
+        {"name": "state_json", "type": "string", "required": False, "default": "",
+         "description": "JSON seed/transplant of the whole survivor state (wins over tab state)."},
+        {"name": "max_rows", "type": "integer", "required": False, "default": 20,
+         "description": "Max result rows/steps/ledger/undos kept (1-60)."},
+        {"name": "max_chars", "type": "integer", "required": False, "default": 300,
+         "description": "Per field/string char cap (1-1000)."},
+        {"name": "goal", "type": "string", "required": False, "default": "",
+         "description": "Run goal (trace start, budget define) or audit run name (safety)."},
+        {"name": "steps_json", "type": "string", "required": False, "default": "[]",
+         "description": "JSON step rows {step,app_id,status,summary,...} shared by trace/checkpoint/safety/undo."},
+        {"name": "completed_json", "type": "string", "required": False, "default": "[]",
+         "description": "JSON array of completed step ids/indices (checkpoint save)."},
+        {"name": "app_id", "type": "string", "required": False, "default": "",
+         "description": "Target app id for memo keys and recovery policies."},
+        {"name": "result_json", "type": "string", "required": False, "default": "{}",
+         "description": "Generic per-mode JSON payload (trace record/finish, budget charge, memo put/get, recover step params, undo fail_at)."},
+        {"name": "limits_json", "type": "string", "required": False, "default": "{}",
+         "description": "Budget limits for define (step/tool_call/fetch/char/second or max_* names)."},
+        {"name": "policy_json", "type": "string", "required": False, "default": "{}",
+         "description": "Governance knobs: recover policy/attempt/error_kind, safety effect_table, undo effect_report/undo_table/fail_at."},
+    ],
+    "outputs": [
+        {"name": "success", "type": "boolean", "required": True,
+         "description": "True when the mode op applied (a miss/halt/no-policy is a valid result)."},
+        {"name": "mode", "type": "string", "description": "Lens executed."},
+        {"name": "op", "type": "string", "description": "Per-mode operation applied."},
+        {"name": "verdict", "type": "string", "description": "Comparable run-health flag across all modes."},
+        {"name": "counts", "type": "object", "description": "Capped counts for the mode."},
+        {"name": "rows", "type": "list", "description": "Capped primary result rows."},
+        {"name": "trace", "type": "string", "description": "Compact tab-readable report text."},
+        {"name": "failure_list", "type": "list", "description": "Failed steps / non-idempotent labels / manual steps."},
+        {"name": "resume_params", "type": "string", "description": "Ready-to-paste params for the next step (checkpoint/recover/safety/undo)."},
+        {"name": "cached_result", "type": "string", "description": "Memoized result-field snapshot JSON (memo mode)."},
+        {"name": "hit", "type": "boolean", "description": "Memo cache hit flag."},
+        {"name": "within_budget", "type": "boolean", "description": "True while every used value is within its limit (budget)."},
+        {"name": "halted", "type": "boolean", "description": "True when a budget limit was reached/exceeded."},
+        {"name": "action", "type": "string", "description": "Recover decision: retry|fallback|skip|abort."},
+        {"name": "effect_class", "type": "string", "description": "Effect class at the point of no return (safety)."},
+        {"name": "point_of_no_return", "type": "string", "description": "Earliest irreversible/external step label (safety/undo)."},
+        {"name": "undo_steps", "type": "string", "description": "Ready-to-paste compensation step list JSON (undo)."},
+        {"name": "truncated", "type": "boolean", "description": "True when any row/char/cap was hit."},
+        {"name": "error", "type": "string", "description": "Clean error on invalid mode/op/caps or malformed JSON."},
+        {"name": "state_json", "type": "string", "description": "Full capped state; pass back via state_json for the offline path."},
+    ],
+    "config_schema": [
+        {"name": "max_rows", "type": "integer", "label": "Max Rows",
+         "description": "Maximum rows/items kept (1-60).", "required": False, "default": 20},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars",
+         "description": "Per field char cap (1-1000).", "required": False, "default": 300},
+    ],
+}

@@ -1,6 +1,13 @@
 # MERGE SPEC — `run_control` cluster, SPLIT A (`run_control` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/run_control/` built (7 modes trace/budget/
+checkpoint/memo/recover/safety/undo over one shared run-memory ledger + one
+spend/replay classifier core); folded `run_log` / `run_budget` /
+`run_checkpoint` / `step_memo` / `failure_recovery` / `effect_audit` /
+`rollback_plan` deleted. Bloat gate PASS (modes 7<=8, params 13<=14, handler
+678<=900 LOC, stdlib-only, deleted 7>=2, net 7 deleted - 1 created = 6>=1);
+simulator smoke per mode observed in `tests/sim_observe.py`, interface <=50
+lines per mode.
 SPLIT A of the original 23-mode `run_control` cluster SPEC (split 2026-11-20:
 the original sketch exceeded bloat budgets — 23 modes > 8, 50 params > 14,
 handler > 900 LOC estimated across per-mode walkers). The run-memory +

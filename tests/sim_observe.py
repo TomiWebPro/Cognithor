@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "workflow", "agent_mail", "agent_chat", "run_compose", "run_log", "run_budget", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "workflow", "agent_mail", "agent_chat", "run_compose", "run_control", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3766,170 +3766,169 @@ def main() -> int:
               f"clear={_cb_clear.get('op')} "
               f"tabs={len([t for t in _cb_tabs if t.get('app_id') == 'change_brief'])}")
 
-        # run_log: per-agent tab-state append-only execution ledger for composed
-        # runs (open -> start/record/finish/report/list -> READ context). Records
-        # an ordered step->status->summary trace with idempotent step ids so loop
-        # retries update in place; purely human-observable, no I/O.
-        _rl_open = next(r["data"] for r in dispatch(
+        # run_control (run_control cluster SPLIT A survivor): one offline
+        # governor, 7 modes (trace/budget/checkpoint/memo/recover/safety/undo)
+        # over one shared run-memory ledger + one spend/replay classifier core.
+        # Open once, execute each mode, READ the single tab (agent.md binding).
+        import json as _rj
+        _rc_open = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "open", "app_id": "run_log", "tab_label": "Log",
+            {"command": "open", "app_id": "run_control", "tab_label": "Control",
              "params": {}})
             if r.get("command") == "open")
-        _rl_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+        print(f"### run_control open: status={_rc_open.get('status')} tab={_rc_open.get('tab_id')}")
+        _rc_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
                         if r.get("type") == "context")
-        show("run_log tab (not executed)", "\n".join(
-            line for line in _rl_ctx0.splitlines()
-            if "[run_log]" in line or '{"op": "start"' in line
-        ) or "(no run_log lines found)", 6)
+        show("run_control tab (not executed)", "\n".join(
+            line for line in _rc_ctx0.splitlines()
+            if "[run_control]" in line or '{"mode":"trace"' in line
+        ) or "(no run_control lines found)", 6)
 
-        def _rl_ex(action):
+        def _rcx(action):
             return next(r["data"] for r in dispatch(
                 services, agent_id,
-                {"command": "execute", "app_id": "run_log", "tab_label": "Log",
-                 "action": action})
+                {"command": "execute", "app_id": "run_control", "tab_label": "Control",
+                 "action": dict(action)})
                 if r.get("command") == "execute")
 
-        _rl_start = _rl_ex({"op": "start", "run_id": "r1", "goal": "fix bug",
-                            "recipe": "search_read_edit_test"})
-        print(f"### run_log start: open={_rl_open['status']} "
-              f"success={_rl_start.get('success')} run={_rl_start.get('run_id')} "
-              f"status={_rl_start.get('status')} steps={_rl_start.get('step_count')}")
-        _rl_r1 = _rl_ex({"op": "record", "run_id": "r1", "step": "1",
-                         "app_id": "fetch_url", "status": "ok", "summary": "fetched page"})
-        _rl_r2 = _rl_ex({"op": "record", "run_id": "r1", "step": "2",
-                         "app_id": "patch_apply", "status": "fail", "summary": "stale hunk"})
-        print(f"### run_log record: success={_rl_r2.get('success')} "
-              f"steps={_rl_r2.get('step_count')} ok={_rl_r2.get('ok_count')} "
-              f"fail={_rl_r2.get('fail_count')} skip={_rl_r2.get('skip_count')} "
-              f"failures={[f.get('step') for f in _rl_r2.get('failures', [])]}")
-        _rl_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+        # trace: start -> record(ok) -> record(fail) -> idempotent -> finish -> report.
+        _rc_start = _rcx({"mode": "trace", "op": "start", "run_id": "r1", "goal": "fix bug"})
+        _rc_t1 = _rcx({"mode": "trace", "op": "record", "run_id": "r1",
+                       "result_json": _rj.dumps({"step": "1", "app_id": "fetch_url", "status": "ok", "summary": "fetched page"})})
+        _rc_fail = _rcx({"mode": "trace", "op": "record", "run_id": "r1",
+                         "result_json": _rj.dumps({"step": "2", "app_id": "patch_apply", "status": "fail",
+                             "summary": "stale hunk", "error_kind": "timeout", "attempt": 2})})
+        _rc_again = _rcx({"mode": "trace", "op": "record", "run_id": "r1",
+                          "result_json": _rj.dumps({"step": "2", "app_id": "patch_apply", "status": "fail",
+                              "summary": "stale hunk (retry)", "error_kind": "timeout", "attempt": 2})})
+        _rc_finish = _rcx({"mode": "trace", "op": "finish", "run_id": "r1", "result_json": _rj.dumps({"outcome": "partial"})})
+        _rc_trace = _rcx({"mode": "trace", "op": "report", "run_id": "r1"})
+        print(f"### run_control trace: start={_rc_start.get('verdict')} record={_rc_t1.get('verdict')} "
+              f"fail={_rc_fail.get('counts', {}).get('fail')} idem_fail={_rc_again.get('counts', {}).get('fail')} "
+              f"steps={_rc_again.get('counts', {}).get('steps')} finish={_rc_finish.get('verdict')} "
+              f"fail_list={[f['app_id'] for f in _rc_trace.get('failure_list', [])]}")
+        show("run_control trace report", _rc_trace.get("trace", ""), 8)
+        _rc_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
                         if r.get("type") == "context")
-        show("run_log tab in context (two steps, one failed)", "\n".join(
-            line for line in _rl_ctx1.splitlines()
-            if "[run_log]" in line or line.strip().startswith("Run:")
-            or "Steps:" in line or line.strip().startswith(("1. [", "2. ["))
-            or line.strip().startswith(("Failed:", "- 2:"))
-        ) or "(no run_log lines found)", 16)
+        show("run_control tab in context (trace)", "\n".join(
+            line for line in _rc_ctx1.splitlines()
+            if "[run_control]" in line or "Mode:" in line or "Verdict:" in line
+        ) or "(no run_control lines found)", 8)
 
-        _rl_again = _rl_ex({"op": "record", "run_id": "r1", "step": "2",
-                            "app_id": "patch_apply", "status": "ok", "summary": "applied"})
-        print(f"### run_log idempotent re-record: success={_rl_again.get('success')} "
-              f"steps={_rl_again.get('step_count')} fail={_rl_again.get('fail_count')}")
-        _rl_finish = _rl_ex({"op": "finish", "run_id": "r1", "outcome": "partial"})
-        _rl_report = _rl_ex({"op": "report", "run_id": "r1"})
-        _rl_list = _rl_ex({"op": "list"})
-        print(f"### run_log finish/report/list: status={_rl_finish.get('status')} "
-              f"report_ok={_rl_report.get('success')} "
-              f"runs={[r.get('run_id') for r in _rl_list.get('runs', [])]}")
-        show("run_log compact report", _rl_report.get("report", ""), 10)
+        # budget: define -> charge (idempotent by step id) -> halt is a valid result.
+        _rc_bdef = _rcx({"mode": "budget", "op": "define", "run_id": "b1", "goal": "fix bug",
+                         "limits_json": _rj.dumps({"max_steps": 5, "max_fetches": 2})})
+        _rc_bs1 = _rcx({"mode": "budget", "op": "charge", "run_id": "b1",
+                        "result_json": _rj.dumps({"step": "s1", "kind": "step"})})
+        _rc_bf1 = _rcx({"mode": "budget", "op": "charge", "run_id": "b1",
+                        "result_json": _rj.dumps({"step": "f1", "kind": "fetch"})})
+        _rc_bf2 = _rcx({"mode": "budget", "op": "charge", "run_id": "b1",
+                        "result_json": _rj.dumps({"step": "f2", "kind": "fetch"})})
+        _rc_brep = _rcx({"mode": "budget", "op": "report", "run_id": "b1"})
+        print(f"### run_control budget: define={_rc_bdef.get('verdict')} charge={_rc_bf1.get('verdict')} "
+              f"halted={_rc_bf2.get('halted')} halt={_rc_bf2.get('halt_reason')!r} "
+              f"within={_rc_bf2.get('within_budget')} report_ok={_rc_brep.get('success')} "
+              f"unchanged={_rc_brep.get('trace') == _rcx({'mode': 'budget', 'op': 'observe', 'run_id': 'b1'}).get('trace')}")
+        _rc_bdup = _rcx({"mode": "budget", "op": "define", "run_id": "b1"})
+        _rc_bbad = _rcx({"mode": "budget", "op": "charge", "run_id": "b1",
+                         "result_json": _rj.dumps({"step": "x", "amount": -1})})
+        print(f"### run_control budget errors: duplicate={_rc_bdup.get('success')} bad_amount={_rc_bbad.get('success')}")
+        show("run_control budget report", _rc_brep.get("trace", ""), 8)
 
-        for _rl_label, _rl_action in (
-            ("no-run-id", {"op": "record", "step": "x"}),
-            ("unknown", {"op": "record", "run_id": "nope", "step": "x"}),
-            ("bad-status", {"op": "record", "run_id": "r1", "step": "x", "status": "maybe"}),
-            ("duplicate", {"op": "start", "run_id": "r1"}),
-        ):
-            _rl_bad = _rl_ex(_rl_action)
-            print(f"### run_log {_rl_label}: success={_rl_bad.get('success')} "
-                  f"error={_rl_bad.get('error')!r}")
-        _rl_cap = _rl_ex({"op": "record", "run_id": "r1", "step": "a", "max_steps": 1})
-        print(f"### run_log cap: steps={_rl_cap.get('step_count')} "
-              f"truncated={_rl_cap.get('truncated')}")
-        _rl_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
-                        if r.get("command") == "tabs")
-        print(f"### run_log single-tab: "
-              f"tabs={len([t for t in _rl_tabs if t.get('app_id') == 'run_log'])}")
-        _rl_clear = _rl_ex({"op": "clear", "run_id": "r1"})
-        print(f"### run_log clear: op={_rl_clear.get('op')}")
+        # checkpoint: save (steps + completed) -> resume emits first uncompleted step.
+        _rc_cpsave = _rcx({"mode": "checkpoint", "op": "save", "run_id": "r1",
+                           "steps_json": _rj.dumps([{"app_id": "web_search"}, {"app_id": "fetch_url"}]),
+                           "completed_json": _rj.dumps(["web_search"])})
+        _rc_cp = _rcx({"mode": "checkpoint", "op": "resume", "run_id": "r1"})
+        print(f"### run_control checkpoint: save_total={_rc_cpsave.get('counts', {}).get('total')} "
+              f"resume={_rc_cp.get('verdict')} remaining={_rc_cp.get('counts', {}).get('remaining')} "
+              f"next={_rc_cp.get('resume_params')}")
+
+        # memo: put -> get hit (no re-run) -> reuse handoff -> miss is valid.
+        _rc_mput = _rcx({"mode": "memo", "op": "put", "app_id": "fetch_url",
+                         "result_json": _rj.dumps({"params": {"url": "http://x"}, "result": {"title": "A", "status": 200}})})
+        _rc_mget = _rcx({"mode": "memo", "op": "get", "app_id": "fetch_url",
+                         "result_json": _rj.dumps({"params": {"url": "http://x"}})})
+        _rc_mreuse = _rcx({"mode": "memo", "op": "reuse", "app_id": "fetch_url",
+                           "result_json": _rj.dumps({"params": {"url": "http://x"}})})
+        _rc_miss = _rcx({"mode": "memo", "op": "get", "app_id": "fetch_url",
+                         "result_json": _rj.dumps({"params": {"url": "http://y"}})})
+        print(f"### run_control memo: put={_rc_mput.get('verdict')} hit={_rc_mget.get('hit')} "
+              f"values={_rc_mget.get('cached_result')} reuse={str(_rc_mreuse.get('resume_params'))[:80]!r} "
+              f"miss={_rc_miss.get('verdict')} misses={_rc_miss.get('counts', {}).get('misses')}")
+
+        # recover: define policy -> decide retry/fallback with backoff.
+        _rc_rdef = _rcx({"mode": "recover", "op": "define", "app_id": "patch_apply",
+                         "policy_json": _rj.dumps({"max_attempts": 2, "on_exhaust": "fallback", "fallback_app": "read_from_file"})})
+        _rc_rretry = _rcx({"mode": "recover", "op": "decide", "app_id": "patch_apply",
+                           "policy_json": _rj.dumps({"attempt": 1})})
+        _rc_rdec = _rcx({"mode": "recover", "op": "decide", "app_id": "patch_apply",
+                         "policy_json": _rj.dumps({"attempt": 2})})
+        print(f"### run_control recover: define={_rc_rdef.get('verdict')} retry={_rc_rretry.get('action')} "
+              f"exhaust={_rc_rdec.get('action')} wait={_rc_rdec.get('wait_seconds')} "
+              f"next={_rc_rdec.get('resume_params')}")
+
+        # safety: classify a step list; point of no return named, replay_safe false.
+        _rc_saudit = _rcx({"mode": "safety", "op": "audit", "steps_json": _rj.dumps([
+            {"label": "a", "app_id": "fetch_url"}, {"label": "b", "app_id": "write_to_file"},
+            {"label": "c", "app_id": "notify"}])})
+        _rc_srep = _rcx({"mode": "safety", "op": "audit", "steps_json": _rj.dumps([
+            {"label": "x", "app_id": "read_from_file"}])})
+        print(f"### run_control safety: point={_rc_saudit.get('point_of_no_return')} "
+              f"class={_rc_saudit.get('effect_class')} counts={_rc_saudit.get('counts')} "
+              f"replay_safe={_rc_srep.get('verdict')}")
+        show("run_control safety report", _rc_saudit.get("trace", ""), 8)
+
+        # undo: reverse compensation from fail_at, missing inverse -> manual.
+        _rc_undo = _rcx({"mode": "undo", "op": "plan", "steps_json": _rj.dumps([
+            {"label": "a", "app_id": "write_to_file", "params": {"path": "x", "prior": "old"}},
+            {"label": "b", "app_id": "notify"}, {"label": "c", "app_id": "fetch_url"}]),
+            "policy_json": _rj.dumps({"fail_at": "c"})})
+        print(f"### run_control undo: verdict={_rc_undo.get('verdict')} counts={_rc_undo.get('counts')} "
+              f"manual={_rc_undo.get('failure_list')} undo_steps={str(_rc_undo.get('undo_steps'))[:90]!r}")
+        show("run_control undo report", _rc_undo.get("trace", ""), 8)
+
+        # chain proof: trace failure_list -> recover params -> safety class -> undo
+        # fail_at, all pastes built only from the previous mode's outputs.
+        _rc_failrow = _rc_trace.get("failure_list", [{}])[0]
+        _rc_chain_rec = _rcx({"mode": "recover", "op": "decide", "app_id": _rc_failrow.get("app_id"),
+            "policy_json": _rj.dumps({"attempt": _rc_failrow.get("attempt", 1), "error_kind": _rc_failrow.get("error_kind", "*")})})
+        _rc_fb = _rj.loads(_rc_chain_rec.get("resume_params") or "{}")
+        _rc_chain_safe = _rcx({"mode": "safety", "op": "audit", "steps_json": _rj.dumps([
+            {"label": "s1", "app_id": _rc_fb.get("app_id", "fetch_url")},
+            {"label": "s2", "app_id": _rc_failrow.get("app_id", "write_to_file")}])})
+        _rc_chain_undo = _rcx({"mode": "undo", "op": "plan", "steps_json": _rj.dumps([
+            {"label": "s1", "app_id": "fetch_url"}, {"label": "s2", "app_id": "write_to_file"}]),
+            "policy_json": _rj.dumps({"fail_at": _rc_chain_safe.get("point_of_no_return")})})
+        print(f"### run_control chain: trace_fail={_rc_failrow.get('app_id')} -> recover={_rc_chain_rec.get('action')} "
+              f"-> safety_point={_rc_chain_safe.get('point_of_no_return')} -> undo={_rc_chain_undo.get('verdict')} "
+              f"all_ok={all(r.get('success') for r in (_rc_chain_rec, _rc_chain_safe, _rc_chain_undo))}")
+
+        # caps + errors: oversized lists set truncated; empty/bad mode is a clean error.
+        _rc_cap = _rcx({"mode": "safety", "op": "audit", "max_rows": 1,
+                        "steps_json": _rj.dumps([{"label": f"x{i}", "app_id": "fetch_url"} for i in range(6)])})
+        _rc_ucap = _rcx({"mode": "undo", "op": "plan", "max_rows": 1,
+                         "steps_json": _rj.dumps([{"label": f"u{i}", "app_id": "fetch_url"} for i in range(6)])})
+        _rc_empty = _rcx({"mode": "safety", "op": "audit", "steps_json": "[]"})
+        _rc_badmode = _rcx({"mode": "nope"})
+        print(f"### run_control caps/errors: safety_trunc={_rc_cap.get('truncated')} undo_trunc={_rc_ucap.get('truncated')} "
+              f"empty_ok={not _rc_empty.get('success')} bad_mode_ok={not _rc_badmode.get('success')}")
+
+        # interface budget: <=50 lines in every mode.
+        from apps.run_control.handler import generate_run_control_interface as _rc_gen
+        for _rc_m, _rc_r in (("trace", _rc_trace), ("budget", _rc_bdef), ("checkpoint", _rc_cp),
+                             ("memo", _rc_mget), ("recover", _rc_rdec), ("safety", _rc_saudit), ("undo", _rc_undo)):
+            _rc_txt = _rc_gen({"mode": _rc_m, "result": _rc_r})
+            print(f"### run_control interface lines {_rc_m}={len(_rc_txt.splitlines())}")
+
+        _rc_ctx2 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        show("run_control tab in context (final)", "\n".join(
+            line for line in _rc_ctx2.splitlines()
+            if "[run_control]" in line or "Mode:" in line or "Verdict:" in line
+        ) or "(no run_control lines found)", 14)
         dispatch(services, agent_id,
-                 {"command": "close_tab", "tab_id": _rl_open.get("tab_id")})
-
-        # run_budget: per-agent tab-state resource governor for composed runs
-        # (open -> define/charge/report/observe/list/clear -> READ context).
-        # Charges are idempotent by step id so loop retries do not double-count;
-        # a halt is a valid result, not an error. No I/O.
-        _rb_open = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "open", "app_id": "run_budget", "tab_label": "Budget",
-             "params": {}})
-            if r.get("command") == "open")
-        _rb_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("run_budget tab (not executed)", "\n".join(
-            line for line in _rb_ctx0.splitlines()
-            if "[run_budget]" in line or '{"op": "define"' in line
-        ) or "(no run_budget lines found)", 6)
-
-        def _rb_ex(action):
-            return next(r["data"] for r in dispatch(
-                services, agent_id,
-                {"command": "execute", "app_id": "run_budget", "tab_label": "Budget",
-                 "action": action})
-                if r.get("command") == "execute")
-
-        _rb_def = _rb_ex({"op": "define", "run_id": "r1", "goal": "fix bug",
-                          "max_steps": 5, "max_fetches": 2, "max_tool_calls": 10})
-        print(f"### run_budget define: open={_rb_open['status']} "
-              f"success={_rb_def.get('success')} within={_rb_def.get('within_budget')} "
-              f"halted={_rb_def.get('halted')} halt={_rb_def.get('halt_reason')!r} "
-              f"used={_rb_def.get('used')}")
-        _rb_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("run_budget tab in context (defined, zeroed)", "\n".join(
-            line for line in _rb_ctx1.splitlines()
-            if "[run_budget]" in line or line.strip().startswith(("Run:", "Steps:", "Fetches:"))
-        ) or "(no run_budget lines found)", 12)
-
-        _rb_s1 = _rb_ex({"op": "charge", "run_id": "r1", "step": "s1", "kind": "step"})
-        _rb_f1 = _rb_ex({"op": "charge", "run_id": "r1", "step": "f1", "kind": "fetch"})
-        print(f"### run_budget charge: success={_rb_f1.get('success')} "
-              f"steps={_rb_f1.get('used', {}).get('step')} "
-              f"fetches={_rb_f1.get('used', {}).get('fetch')} "
-              f"ledger={len(_rb_f1.get('ledger', []))} within={_rb_f1.get('within_budget')}")
-        _rb_report = _rb_ex({"op": "report", "run_id": "r1"})
-        _rb_observe = _rb_ex({"op": "observe", "run_id": "r1"})
-        print(f"### run_budget report/observe: report_ok={_rb_report.get('success')} "
-              f"observe_ok={_rb_observe.get('success')} "
-              f"unchanged={_rb_report.get('report') == _rb_observe.get('report')}")
-        show("run_budget compact report", _rb_report.get("report", ""), 10)
-
-        _rb_f2 = _rb_ex({"op": "charge", "run_id": "r1", "step": "f2", "kind": "fetch"})
-        _rb_f3 = _rb_ex({"op": "charge", "run_id": "r1", "step": "f3", "kind": "fetch"})
-        print(f"### run_budget halt: success={_rb_f3.get('success')} "
-              f"halted={_rb_f3.get('halted')} halt={_rb_f3.get('halt_reason')!r} "
-              f"within={_rb_f3.get('within_budget')} "
-              f"fetches={_rb_f3.get('used', {}).get('fetch')}")
-        _rb_recharge = _rb_ex({"op": "charge", "run_id": "r1", "step": "s1",
-                               "kind": "step", "amount": 3})
-        print(f"### run_budget idempotent re-charge: success={_rb_recharge.get('success')} "
-              f"steps={_rb_recharge.get('used', {}).get('step')} "
-              f"ledger={len(_rb_recharge.get('ledger', []))}")
-
-        for _rb_label, _rb_action in (
-            ("bad-amount", {"op": "charge", "run_id": "r1", "step": "x", "amount": -1}),
-            ("unknown", {"op": "charge", "run_id": "nope"}),
-            ("duplicate", {"op": "define", "run_id": "r1"}),
-            ("bad-kind", {"op": "charge", "run_id": "r1", "step": "x", "kind": "bogus"}),
-        ):
-            _rb_bad = _rb_ex(_rb_action)
-            print(f"### run_budget {_rb_label}: success={_rb_bad.get('success')} "
-                  f"error={_rb_bad.get('error')!r}")
-        _rb_list = _rb_ex({"op": "list"})
-        _rb_cap = _rb_ex({"op": "charge", "run_id": "r1", "step": "z",
-                          "max_steps_ledger": 1})
-        print(f"### run_budget list/cap: runs={_rb_list.get('runs')} "
-              f"ledger={len(_rb_cap.get('ledger', []))} "
-              f"truncated={_rb_cap.get('truncated')}")
-        _rb_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
-                        if r.get("command") == "tabs")
-        print(f"### run_budget single-tab: "
-              f"tabs={len([t for t in _rb_tabs if t.get('app_id') == 'run_budget'])}")
-        _rb_clear = _rb_ex({"op": "clear", "run_id": "r1"})
-        _rb_after = _rb_ex({"op": "list"})
-        print(f"### run_budget clear: op={_rb_clear.get('op')} "
-              f"runs={_rb_after.get('runs')}")
-        dispatch(services, agent_id,
-                 {"command": "close_tab", "tab_id": _rb_open.get("tab_id")})
+                 {"command": "close_tab", "tab_id": _rc_open.get("tab_id")})
 
         # 5g4e. claim_audit (evidence_synth SPLIT C survivor): one offline
         # claim-audit app, 4 modes (drift/challenge/reconcile/recompute) over one
