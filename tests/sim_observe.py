@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit", "plan_rehearsal"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -4036,6 +4036,121 @@ def main() -> int:
             or "Conflicts:" in line or "Refuted:" in line or "Bias risk:" in line
         ) or "(no claim_audit lines found)", 14)
         dispatch(services, agent_id, {"command": "close_tab", "tab_id": _ca_open.get("tab_id")})
+
+        # 5g5g. plan_rehearsal (preflight SPLIT B survivor): one offline
+        # read-only app, 3 modes (readiness/dryrun/policy) over one shared
+        # step-normalization/token-expansion walk + one permit fold. Open once,
+        # execute each mode, READ the single tab (agent.md binding).
+        import json as _pr_json
+        _pr_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "plan_rehearsal", "tab_label": "Rehearse", "params": {}})
+            if r.get("command") == "open")
+        print(f"### plan_rehearsal open: status={_pr_open.get('status')} tab={_pr_open.get('tab_id')}")
+
+        def _pr_ctx_block():
+            ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+            lines = ctx.splitlines()
+            out, cap = [], False
+            for ln in lines:
+                if "[plan_rehearsal]" in ln and ln.lstrip().startswith("[tab"):
+                    cap, out = True, [ln]
+                    continue
+                if cap:
+                    if ln.lstrip().startswith("[tab") and "[plan_rehearsal]" not in ln:
+                        break
+                    out.append(ln)
+            return "\n".join(out)
+
+        def _pr_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "plan_rehearsal", "tab_label": "Rehearse",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        _pr_block0 = _pr_ctx_block()
+        show("plan_rehearsal tab (not executed)", _pr_block0, 8)
+        print(f"### plan_rehearsal interface lines (unexecuted)={len(_pr_block0.splitlines())}")
+
+        # readiness: unbound input named before launch, then bound by a card.
+        _pr_ready_steps = [
+            {"label": "s1", "app_id": "fetch_url", "needs": ["url"], "produces": ["body"]},
+            {"label": "s2", "app_id": "read_from_file", "needs": ["body"]},
+        ]
+        _pr_rd_unbound = _pr_exec({"mode": "readiness", "steps": _pr_ready_steps})
+        print(f"### plan_rehearsal readiness unbound: success={_pr_rd_unbound.get('success')} "
+              f"ready={_pr_rd_unbound.get('ready')} blocking={_pr_rd_unbound.get('blocking_steps')} "
+              f"report={_pr_rd_unbound.get('report')!r}")
+        _pr_rd_ok = _pr_exec({"mode": "readiness", "steps": _pr_ready_steps,
+                              "cards_json": _pr_json.dumps([
+                                  {"name": "url", "value": "https://example.com"}])})
+        print(f"### plan_rehearsal readiness bound: ready={_pr_rd_ok.get('ready')} "
+              f"workflow_params={str(_pr_rd_ok.get('workflow_params'))[:90]!r}")
+        # Chain proof 1: readiness workflow_params paste straight into workflow.
+        _pr_wf1 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "workflow",
+             "action": _pr_json.loads(_pr_rd_ok["workflow_params"])})
+            if r.get("command") == "execute")
+        print(f"### plan_rehearsal readiness->workflow: success={_pr_wf1.get('success')} "
+              f"steps={_pr_wf1.get('step_count')}")
+        # Chain proof 2: a readiness bound input feeds dryrun samples_json unaltered.
+        _pr_dry_chain = _pr_exec({"mode": "dryrun",
+            "steps": [{"app_id": "read_from_file", "tab_label": "s1",
+                       "params": {"filePath": "{{s1.url}}"}}],
+            "samples_json": _pr_rd_ok.get("resolved_params_json")})
+        print(f"### plan_rehearsal readiness->dryrun samples: success={_pr_dry_chain.get('success')} "
+              f"resolved={_pr_dry_chain.get('step_count')} dry_ok={_pr_dry_chain.get('dry_ok')}")
+
+        # dryrun: type mismatch names the first failure; clean plan pastes into workflow.
+        _pr_dry_steps = [
+            {"app_id": "fetch_url", "tab_label": "page", "params": {"url": "https://example.com"}},
+            {"app_id": "read_from_file", "params": {"filePath": "{{page.body}}"}},
+        ]
+        _pr_dry_bad = _pr_exec({"mode": "dryrun", "steps": _pr_dry_steps,
+            "samples_json": _pr_json.dumps({"page": {"body": "hello"}}),
+            "schema_json": _pr_json.dumps({"read_from_file": {"filePath": "integer"}})})
+        print(f"### plan_rehearsal dryrun mismatch: success={_pr_dry_bad.get('success')} "
+              f"dry_ok={_pr_dry_bad.get('dry_ok')} first_failure={_pr_dry_bad.get('first_failure')} "
+              f"issues={_pr_dry_bad.get('issues')}")
+        _pr_dry_ok = _pr_exec({"mode": "dryrun", "steps": _pr_dry_steps,
+            "samples_json": _pr_json.dumps({"page": {"body": "hello"}})})
+        print(f"### plan_rehearsal dryrun clean: dry_ok={_pr_dry_ok.get('dry_ok')} "
+              f"workflow_params={str(_pr_dry_ok.get('workflow_params'))[:90]!r}")
+        _pr_wf2 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "workflow",
+             "action": _pr_json.loads(_pr_dry_ok["workflow_params"])})
+            if r.get("command") == "execute")
+        print(f"### plan_rehearsal dryrun->workflow: success={_pr_wf2.get('success')} "
+              f"steps={_pr_wf2.get('step_count')}")
+
+        # Separation proof: unresolved token is never a pass; empty input is a clean error.
+        _pr_sep = _pr_exec({"mode": "dryrun",
+            "steps": [{"app_id": "read_from_file", "params": {"filePath": "{{page.body}}"}}]})
+        print(f"### plan_rehearsal dryrun unresolved (no sample): dry_ok={_pr_sep.get('dry_ok')}")
+        _pr_empty = _pr_exec({"mode": "policy", "steps": ""})
+        print(f"### plan_rehearsal empty input: success={_pr_empty.get('success')} "
+              f"error={_pr_empty.get('error')!r}")
+
+        # policy: denied app named with a reason, no execution.
+        _pr_pol = _pr_exec({"mode": "policy",
+            "opts_json": _pr_json.dumps({"deny_apps": ["git"]}),
+            "steps": [{"label": "g", "app_id": "git", "op": "commit"}]})
+        print(f"### plan_rehearsal policy denied: success={_pr_pol.get('success')} "
+              f"permitted={_pr_pol.get('permitted')} permits={_pr_pol.get('permits')}")
+
+        # Caps proof: oversized step list sets truncated=true.
+        _pr_cap = _pr_exec({"mode": "readiness", "max_steps": 1,
+            "steps": [{"label": f"x{i}", "app_id": "fetch_url"} for i in range(6)]})
+        print(f"### plan_rehearsal caps: truncated={_pr_cap.get('truncated')}")
+
+        _pr_block = _pr_ctx_block()
+        show("plan_rehearsal tab in context (final execute)", _pr_block, 30)
+        print(f"### plan_rehearsal interface lines (final)={len(_pr_block.splitlines())}")
+        dispatch(services, agent_id, {"command": "close_tab", "tab_id": _pr_open.get("tab_id")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

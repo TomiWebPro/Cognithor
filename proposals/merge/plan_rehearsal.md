@@ -1,6 +1,11 @@
 # MERGE SPEC — `preflight` cluster, SPLIT B (`plan_rehearsal` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/plan_rehearsal/` built (3 modes
+readiness/dryrun/policy over one shared step-normalization/token-expansion
+walk + one permit fold); folded `plan_readiness` / `plan_dryrun` /
+`plan_policy_gate` deleted. Bloat gate PASS (modes 3<=8, params 12<=14,
+handler 732<=900 LOC, stdlib-only, deleted 3>=2, net +2); simulator smoke
+per mode observed in `tests/sim_observe.py`.
 SPLIT B of the original 9-mode `preflight` cluster SPEC (split 2026-11-20:
 the original sketch exceeded bloat budgets — 9 modes > 8, 35 params > 14,
 handler > 900 LOC estimated). This slice owns the **pre-launch binding /
