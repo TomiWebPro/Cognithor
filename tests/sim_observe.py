@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "change_scorecard", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -1690,175 +1690,160 @@ def main() -> int:
         print(f"### flaky_detector single tab: detector_tabs="
               f"{len([t for t in _fd_tabs if t.get('app_id') == 'flaky_detector'])}")
 
-        # 5g5f. change_scorecard: read-only deterministic pre-commit gate
-        # aggregator -> normalize capped gate results into pass/fail/unknown
-        # rows + blocking + ready + score, with paste-ready commit_message / git
-        # / read_from_file next actions; never execute; READ context.
-        import json as _cs_json
-        _CS_GREEN = {
-            "test_report": {"ok": True},
-            "flaky_detector": {"trustworthy_run": True},
-            "lint_report": {"ok": True},
-            "secret_scan": {"ok": True},
-            "diff_review": {"ready": True},
-            "scope_guard": {"clean": True},
-            "dep_guard": {"clean": True},
-            "api_diff": {"safe": True},
+        # 5g5f. launch_decision (preflight SPLIT C survivor): one offline
+        # read-only decision app, 3 modes (outcome/score/join) over one shared
+        # row-normalizer -> verdict fold and one launch joiner. Open once,
+        # execute each mode, READ the single tab (agent.md binding).
+        import json as _ld_json
+        _LD_GOAL = {
+            "text": "ship the release",
+            "criteria": [
+                {"id": "c1", "check": {"source": "ci", "field": "tests.ok", "op": "eq", "value": True}},
+                {"id": "c2", "check": {"source": "ci", "field": "coverage", "op": "gt", "value": 80}},
+            ],
+            "observations": {"ci": {"tests": {"ok": True}, "coverage": 72}},
         }
-        _cs_diff = ("--- a/tracked.txt\n+++ b/tracked.txt\n@@ -1 +1 @@\n"
-                    "-old\n+alpha\n")
-        _cs_open = next(r["data"] for r in dispatch(
+        _ld_open = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "open", "app_id": "change_scorecard", "tab_label": "Score",
+            {"command": "open", "app_id": "launch_decision", "tab_label": "Decide",
              "params": {}})
             if r.get("command") == "open")
-        _cs_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+        print(f"### launch_decision open: status={_ld_open.get('status')} tab={_ld_open.get('tab_id')}")
+        _ld_ctx0 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
                         if r.get("type") == "context")
-        show("change_scorecard tab (not executed)", "\n".join(
-            line for line in _cs_ctx0.splitlines()
-            if "[change_scorecard]" in line or "Not executed yet" in line
-        ) or "(no change_scorecard lines found)", 6)
-        _cs_green = next(r["data"] for r in dispatch(
+        show("launch_decision tab (not executed)", "\n".join(
+            line for line in _ld_ctx0.splitlines()
+            if "[launch_decision]" in line or "Not executed yet" in line
+        ) or "(no launch_decision lines found)", 6)
+
+        # outcome: set + capture + eval in one call -> one unmet criterion.
+        _ld_out = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard", "tab_label": "Score",
-             "action": {"results": _CS_GREEN,
-                        "diff_stats": {"subject": "feat: tracked", "diff_text": _cs_diff,
-                                       "additions": 1, "deletions": 1}}})
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "outcome", "op": "run", "agent_id": agent_id,
+                        "on_unmet": "report", "goal_json": _LD_GOAL}})
             if r.get("command") == "execute")
-        print(f"### change_scorecard all-green: open={_cs_open['status']} "
-              f"success={_cs_green.get('success')} gates={_cs_green.get('gate_count')} "
-              f"pass={_cs_green.get('passed')} fail={_cs_green.get('failed')} "
-              f"unknown={_cs_green.get('unknown')} ready={_cs_green.get('ready')} "
-              f"score={_cs_green.get('score')!r} blocking={_cs_green.get('blocking')}")
-        print(f"### change_scorecard green git_hint: {_cs_green.get('git_hint')!r}")
-        print(f"### change_scorecard green commit_message_params: "
-              f"{_cs_green.get('commit_message_params')!r}")
-        _cs_ctx1 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("change_scorecard tab in context (all green)", "\n".join(
-            line for line in _cs_ctx1.splitlines()
-            if "[change_scorecard]" in line or "Gates:" in line or "Score:" in line
-            or "— pass" in line
-        ) or "(no change_scorecard lines found)", 12)
-        # Hand-off: paste commit_message_params straight into commit_message.
-        _cs_cm = next(r["data"] for r in dispatch(
+        print(f"### launch_decision outcome: success={_ld_out.get('success')} "
+              f"done={_ld_out.get('done')} score={_ld_out.get('score')!r} "
+              f"unmet={_ld_out.get('unmet')} next={_ld_out.get('next_hint', '')[:60]!r}")
+        # Replay eval from the echoed state (offline path): patch the observation
+        # and re-eval -> done flips true without re-sending the goal.
+        _ld_state = _ld_json.loads(_ld_out.get("state_json", "{}"))
+        _ld_state["observations"]["ci"]["coverage"] = 95
+        _ld_out2 = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "outcome", "op": "run", "agent_id": agent_id,
+                        "state_json": _ld_json.dumps(_ld_state)}})
+            if r.get("command") == "execute")
+        print(f"### launch_decision outcome replay: success={_ld_out2.get('success')} "
+              f"done={_ld_out2.get('done')} score={_ld_out2.get('score')!r}")
+        # Hand-off: paste the unmet next_hint's params into the named app.
+        _ld_nx = _ld_json.loads(_ld_out["next_hint"])
+        _ld_hint = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": _ld_nx["app_id"],
+             "action": _ld_nx["params"]})
+            if r.get("command") == "execute")
+        print(f"### launch_decision outcome next_hint -> {_ld_nx['app_id']}: "
+              f"success={_ld_hint.get('success')}")
+
+        # score: mixed gate flags -> blocking names the red required gate.
+        _ld_score = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "score", "results_json": _ld_json.dumps({
+                 "test_report": {"ok": True}, "secret_scan": {"ok": False},
+                 "diff_review": {"ready": True},
+                 "diff_stats": {"subject": "feat: launch gate", "diff_text": "--- a/x\n+++ b/x\n"}})}})
+            if r.get("command") == "execute")
+        print(f"### launch_decision score: success={_ld_score.get('success')} "
+              f"ready={_ld_score.get('ready')} score={_ld_score.get('score')!r} "
+              f"blocking={_ld_score.get('blocking')[:2]}")
+        _ld_cm = next(r["data"] for r in dispatch(
             services, agent_id,
             {"command": "execute", "app_id": "commit_message",
-             "action": _cs_json.loads(_cs_green["commit_message_params"])})
+             "action": _ld_json.loads(_ld_score["task_hint"])})
             if r.get("command") == "execute")
-        print(f"### change_scorecard -> commit_message: success={_cs_cm.get('success')} "
-              f"ready={_cs_cm.get('ready')} subject={_cs_cm.get('subject')!r}")
-        # Two required gates fail; one carries a file/line detail for focus_hint.
-        _cs_red = dict(_CS_GREEN)
-        _cs_red["scope_guard"] = {"clean": False,
-                                  "detail": {"file": str(work / "tracked.txt"), "line": 1}}
-        _cs_red["api_diff"] = {"safe": False}
-        _cs_bad = next(r["data"] for r in dispatch(
+        print(f"### launch_decision score task_hint -> commit_message: "
+              f"success={_ld_cm.get('success')} ready={_ld_cm.get('ready')}")
+
+        # join: all green -> one go decision with a paste-ready workflow hint.
+        _LD_GREEN = {name: {"verdict": "pass"} for name in (
+            "shape", "order", "waves", "readiness", "dryrun", "policy", "outcome", "score")}
+        _ld_go = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard", "tab_label": "Score",
-             "action": {"results": _cs_red}})
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "join", "reports_json": _ld_json.dumps(_LD_GREEN)}})
             if r.get("command") == "execute")
-        print(f"### change_scorecard red: success={_cs_bad.get('success')} "
-              f"fail={_cs_bad.get('failed')} ready={_cs_bad.get('ready')} "
-              f"score={_cs_bad.get('score')!r} blocking={_cs_bad.get('blocking')}")
-        print(f"### change_scorecard red git_hint: {_cs_bad.get('git_hint')!r}")
-        print(f"### change_scorecard red focus_hint: {_cs_bad.get('focus_hint')!r}")
-        print(f"### change_scorecard red rows(order): "
-              f"{[(r['gate'], r['status']) for r in _cs_bad.get('rows', [])]}")
-        _cs_ctx2 = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                        if r.get("type") == "context")
-        show("change_scorecard tab in context (red)", "\n".join(
-            line for line in _cs_ctx2.splitlines()
-            if "change_scorecard" in line or "Gates:" in line or "Blocking:" in line
-            or "— fail" in line or "not ready" in line
-        ) or "(no change_scorecard lines found)", 12)
-        # Hand-off: paste focus_hint straight into read_from_file.
-        _cs_read = next(r["data"] for r in dispatch(
+        print(f"### launch_decision join all-green: success={_ld_go.get('success')} "
+              f"verdict={_ld_go.get('verdict')} workflow_hint={bool(_ld_go.get('workflow_hint'))}")
+        _ld_wf = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "read_from_file",
-             "action": _cs_json.loads(_cs_bad["focus_hint"])})
+            {"command": "execute", "app_id": "workflow",
+             "action": _ld_json.loads(_ld_go["workflow_hint"])})
             if r.get("command") == "execute")
-        print(f"### change_scorecard -> read_from_file: success={_cs_read.get('success')} "
-              f"path={_cs_read.get('path')!r}")
-        # A lucky green (test_report ok, flaky untrustworthy) must not pass.
-        _cs_lucky = dict(_CS_GREEN)
-        _cs_lucky["flaky_detector"] = {"trustworthy_run": False}
-        _cs_lucky_r = next(r["data"] for r in dispatch(
+        print(f"### launch_decision workflow_hint -> workflow: "
+              f"success={_ld_wf.get('success')} opened={len(_ld_wf.get('_open_tabs', []))}")
+        # join: one red lens -> no-go; blocking names exactly that owner.
+        _ld_red = dict(_LD_GREEN)
+        _ld_red["policy"] = {"verdict": "block", "detail": "effect audit failed"}
+        _ld_no = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": {"results": _cs_lucky}})
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "join", "reports_json": _ld_json.dumps(_ld_red)}})
             if r.get("command") == "execute")
-        print(f"### change_scorecard lucky-green: fail={_cs_lucky_r.get('failed')} "
-              f"blocking={_cs_lucky_r.get('blocking')} ready={_cs_lucky_r.get('ready')}")
-        # Unknown: omit api_diff (required) + supply a gate with no flag.
-        _cs_unknown = {k: v for k, v in _CS_GREEN.items() if k != "api_diff"}
-        _cs_unknown["mystery_gate"] = {"note": "no verdict"}
-        _cs_unk_r = next(r["data"] for r in dispatch(
+        print(f"### launch_decision join one-red: verdict={_ld_no.get('verdict')} "
+              f"blocking={_ld_no.get('blocking')} workflow_hint={bool(_ld_no.get('workflow_hint'))}")
+        # strict=true: an absent required report blocks, never a silent pass.
+        _ld_missing = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": {"results": _cs_unknown}})
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "join", "reports_json": _ld_json.dumps({"shape": {"verdict": "pass"}})}})
             if r.get("command") == "execute")
-        print(f"### change_scorecard unknown: unknown={_cs_unk_r.get('unknown')} "
-              f"blocking={_cs_unk_r.get('blocking')} "
-              f"reasons={[(r['gate'], r['reason']) for r in _cs_unk_r.get('rows', []) if r['status'] == 'unknown']}")
-        # flag_overrides flips a gate; custom `required` keys readiness only to it.
-        _cs_ov = next(r["data"] for r in dispatch(
+        print(f"### launch_decision join strict-missing: verdict={_ld_missing.get('verdict')} "
+              f"missing={len(_ld_missing.get('missing', []))} blocking={len(_ld_missing.get('blocking', []))}")
+        # conditional: warnings (allow_conditional=true) -> conditional, not go.
+        _ld_warn = dict(_LD_GREEN)
+        _ld_warn["dryrun"] = {"verdict": "warn", "detail": "one dryrun warning"}
+        _ld_cond = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": {"results": _CS_GREEN, "flag_overrides": {"secret_scan": False}}})
+            {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
+             "action": {"mode": "join", "reports_json": _ld_json.dumps(_ld_warn)}})
             if r.get("command") == "execute")
-        _cs_custom = next(r["data"] for r in dispatch(
+        print(f"### launch_decision join warn: verdict={_ld_cond.get('verdict')} "
+              f"warnings={_ld_cond.get('warnings')}")
+        # caps + clean errors + clear.
+        _ld_cap = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": {"results": {"test_report": {"ok": True}, "other": {"ok": False}},
-                        "required": ["test_report"]}})
+            {"command": "execute", "app_id": "launch_decision",
+             "action": {"mode": "join", "max_rows": 1,
+                        "reports_json": _ld_json.dumps(_LD_GREEN)}})
             if r.get("command") == "execute")
-        print(f"### change_scorecard override/custom: "
-              f"override_fail={_cs_ov.get('failed')} override_blocking={_cs_ov.get('blocking')} "
-              f"custom_ready={_cs_custom.get('ready')} custom_blocking={_cs_custom.get('blocking')}")
-        # Caps + flat gates row + error paths + clear.
-        _cs_many = [{"name": f"gate_{i}", "ok": True} for i in range(20)]
-        _cs_cap = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": {"gates": _cs_many, "max_gates": 16}})
-            if r.get("command") == "execute")
-        _cs_flat = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": {"gates": [{"name": "flat_gate", "ok": False, "detail": "nope"}]}})
-            if r.get("command") == "execute")
-        print(f"### change_scorecard caps/flat: gates={_cs_cap.get('gate_count')} "
-              f"truncated={_cs_cap.get('truncated')} "
-              f"flat={[(r['gate'], r['status']) for r in _cs_flat.get('rows', []) if r['gate'] == 'flat_gate']}")
-        for _cs_label, _cs_action in (
-            ("empty", {"results": {}}),
-            ("bad json", {"results": "not json"}),
-            ("bad op", {"op": "nope"}),
+        print(f"### launch_decision caps: truncated={_ld_cap.get('truncated')} "
+              f"rows={len(_ld_cap.get('rows', []))}")
+        for _ld_label, _ld_action in (
+            ("empty", {"mode": "join"}),
+            ("bad json", {"mode": "score", "results_json": "not json"}),
+            ("bad mode", {"mode": "nope"}),
         ):
-            _cs_bad_r = next(r["data"] for r in dispatch(
+            _ld_bad = next(r["data"] for r in dispatch(
                 services, agent_id,
-                {"command": "execute", "app_id": "change_scorecard", "action": _cs_action})
+                {"command": "execute", "app_id": "launch_decision", "action": _ld_action})
                 if r.get("command") == "execute")
-            print(f"### change_scorecard {_cs_label}: success={_cs_bad_r.get('success')} "
-                  f"error={_cs_bad_r.get('error')!r}")
-        _cs_clear = next(r["data"] for r in dispatch(
-            services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard", "tab_label": "Score",
-             "action": {"op": "clear"}})
-            if r.get("command") == "execute")
-        print(f"### change_scorecard clear: success={_cs_clear.get('success')} "
-              f"op={_cs_clear.get('op')}")
-        _cs_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+            print(f"### launch_decision {_ld_label}: success={_ld_bad.get('success')} "
+                  f"error={_ld_bad.get('error')!r}")
+        _ld_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
                        if r.get("type") == "context")
-        show("change_scorecard tab in context (cleared)", "\n".join(
-            line for line in _cs_ctx.splitlines()
-            if "[change_scorecard]" in line or "Not executed yet" in line
-        ) or "(no change_scorecard lines found)", 6)
-        _cs_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+        show("launch_decision tab in context", "\n".join(
+            line for line in _ld_ctx.splitlines()
+            if "[launch_decision]" in line or "Verdict:" in line or "Mode:" in line
+            or "Blocking:" in line or "Next:" in line
+        ) or "(no launch_decision lines found)", 22)
+        _ld_tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
                         if r.get("command") == "tabs")
-        print(f"### change_scorecard single tab: scorecard_tabs="
-              f"{len([t for t in _cs_tabs if t.get('app_id') == 'change_scorecard'])}")
+        print(f"### launch_decision single tab: decision_tabs="
+              f"{len([t for t in _ld_tabs if t.get('app_id') == 'launch_decision'])}")
 
         # 5g5g. regression_proof: read-only deterministic change-verification
         # gate -> classify before/after fail->pass transitions (proven / already
@@ -1904,14 +1889,17 @@ def main() -> int:
             if "[regression_proof]" in line or "Proven:" in line
             or "regression_proven" in line or "Verified:" in line or "Next:" in line
         ) or "(no regression_proof lines found)", 12)
-        # Hand-off: paste change_scorecard_params straight into change_scorecard.
+        # Hand-off: fold change_scorecard_params into launch_decision score mode
+        # (change_scorecard is now the `score` lens of the survivor).
+        _rp_gate_payload = _rp_json.loads(_rp_main["change_scorecard_params"])
         _rp_cs = next(r["data"] for r in dispatch(
             services, agent_id,
-            {"command": "execute", "app_id": "change_scorecard",
-             "action": _rp_json.loads(_rp_main["change_scorecard_params"])})
+            {"command": "execute", "app_id": "launch_decision",
+             "action": {"mode": "score",
+                        "results_json": _rp_json.dumps(_rp_gate_payload.get("results", {}))}})
             if r.get("command") == "execute")
-        print(f"### regression_proof -> change_scorecard: success={_rp_cs.get('success')} "
-              f"ready={_rp_cs.get('ready')} gates={_rp_cs.get('gate_count')}")
+        print(f"### regression_proof -> launch_decision/score: success={_rp_cs.get('success')} "
+              f"ready={_rp_cs.get('ready')} gates={_rp_cs.get('counts', {}).get('gates')}")
         # Hand-off: paste git_hint straight into the simulator (confirmed commit).
         # Give the commit a tracked change so `git commit -a` has something to do,
         # and scope the git app to the temp repo (never the checkout) as a human
@@ -3710,10 +3698,14 @@ def main() -> int:
                 if r.get("command") == "execute")
 
         _cb_cm = _cb_paste("commit_message", _cb_exec.get("commit_hint", "{}"))
-        _cb_cs = _cb_paste("change_scorecard", _cb_exec.get("scorecard_hint", "{}"))
+        _cb_cs = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "execute", "app_id": "launch_decision",
+             "action": {"mode": "score", "results_json": _cb_exec.get("scorecard_hint", "{}")}})
+            if r.get("command") == "execute")
         _cb_rr = _cb_paste("run_report", _cb_exec.get("report_hint", "{}"))
         print(f"### change_brief hints -> commit_message={_cb_cm.get('success')} "
-              f"change_scorecard={_cb_cs.get('success')} run_report={_cb_rr.get('success')}")
+              f"launch_decision/score={_cb_cs.get('success')} run_report={_cb_rr.get('success')}")
 
         _cb_imp2 = _cb_impact + [{"symbol": "rotate_key", "path": "src/auth.py"}]
         _cb_ut = next(r["data"] for r in dispatch(

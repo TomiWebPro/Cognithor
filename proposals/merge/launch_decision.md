@@ -1,6 +1,11 @@
 # MERGE SPEC — `preflight` cluster, SPLIT C (`launch_decision` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/launch_decision/` built (3 modes
+outcome/score/join over one shared row-normalizer → verdict fold and one
+launch-decision joiner); folded `goal_gate` / `change_scorecard` deleted and the
+queued `launch_gate` folded as `join` mode. Bloat gate PASS (modes 3<=8,
+params 12<=14, handler 827<=900 LOC, stdlib-only, deleted 2>=2, net +1);
+simulator smoke per mode observed in `tests/sim_observe.py`.
 SPLIT C of the original 9-mode `preflight` cluster SPEC (split 2026-11-20:
 the original sketch exceeded bloat budgets — 9 modes > 8, 35 params > 14,
 handler > 900 LOC estimated). This slice owns the **decision primitive**:
