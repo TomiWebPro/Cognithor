@@ -36,15 +36,11 @@
 - [x] plan_validate
 - [x] commit_message
 - [x] answer_review
-- [x] run_log
 - [x] test_selector
-- [x] run_budget
-- [x] failure_recovery
 - [x] search_pool
 - [x] source_compare
 - [x] context_audit
 - [x] call_site_audit
-- [x] run_checkpoint
 - [x] relevance_score
 - [x] field_extract
 - [x] param_bridge
@@ -65,8 +61,6 @@
 - [x] patch_sketch
 - [x] answer_outline
 - [x] flaky_detector
-- [x] effect_audit
-- [x] rollback_plan
 - [x] regression_proof
 - [x] toolchain_probe
 - [x] plan_drift
@@ -80,7 +74,6 @@
 - [x] run_report
 - [x] source_appraisal
 - [x] change_brief
-- [x] step_memo
 - [x] answer
 - [x] value_provenance
 - [x] code_gate
@@ -92,3 +85,4 @@
 - [x] plan_rehearsal
 - [x] research_loop
 - [x] run_compose
+- [x] run_control
