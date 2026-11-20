@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "workflow", "agent_mail", "agent_chat", "run_compose", "run_control", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_diagnose", "workflow", "agent_mail", "agent_chat", "run_compose", "run_control", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -3670,9 +3670,17 @@ def main() -> int:
             {"command": "execute", "app_id": "launch_decision",
              "action": {"mode": "score", "results_json": _cb_exec.get("scorecard_hint", "{}")}})
             if r.get("command") == "execute")
-        _cb_rr = _cb_paste("run_report", _cb_exec.get("report_hint", "{}"))
+        # run_report folded into run_diagnose.report (SPEC run_diagnose SPLIT B): re-point
+        # the retrospective handoff at the survivor's report mode.
+        _cb_rd = _fc_json.loads(_cb_exec.get("report_hint", "{}"))
+        _cb_rr = _cb_paste("run_diagnose", _fc_json.dumps({
+            "mode": "report",
+            "goal_json": _cb_rd.get("goal_json", "{}"),
+            "trace_json": _cb_rd.get("run_json", "[]"),
+            "opts_json": _fc_json.dumps({"flags": _cb_rd.get("flags_json", "{}")}),
+        }))
         print(f"### change_brief hints -> commit_message={_cb_cm.get('success')} "
-              f"launch_decision/score={_cb_cs.get('success')} run_report={_cb_rr.get('success')}")
+              f"launch_decision/score={_cb_cs.get('success')} run_diagnose/report={_cb_rr.get('success')}")
 
         _cb_imp2 = _cb_impact + [{"symbol": "rotate_key", "path": "src/auth.py"}]
         _cb_ut = next(r["data"] for r in dispatch(
@@ -4402,6 +4410,116 @@ def main() -> int:
             if "[run_compose]" in line or "Mode:" in line or "Verdict:" in line
         ) or "(no run_compose lines found)", 14)
         dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rc_open.get("tab_id", "")})
+
+        # 5g4f. run_diagnose (run_control cluster SPLIT B survivor): one offline
+        # diagnostic pipeline, 8 modes (check/drift/diagnose/replan/report/bridge/
+        # shape/lineage) over one plan/step comparison walker + one value lens.
+        # Open once, execute each mode, READ the single tab (agent.md binding).
+        import json as _rd_json
+        _rd_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "run_diagnose", "tab_label": "Diagnose", "params": {}})
+            if r.get("command") == "open")
+        print(f"### run_diagnose open: status={_rd_open.get('status')} tab={_rd_open.get('tab_id')}")
+
+        def _rd_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "run_diagnose", "tab_label": "Diagnose", "action": action})
+                if r.get("command") == "execute")
+
+        # check: a result missing a required non-empty key -> passed=false + named issues.
+        _rd_check = _rd_exec({"mode": "check",
+            "expect_json": _rd_json.dumps({"required": {"ok": "boolean"}, "non_empty": ["summary"]}),
+            "opts_json": _rd_json.dumps({"result": {"ok": "yes", "summary": ""}})})
+        print(f"### run_diagnose check: success={_rd_check.get('success')} passed={_rd_check.get('passed')} "
+              f"verdict={_rd_check.get('verdict')} issues={[i.get('key') for i in _rd_check.get('rows', [])]}")
+        # drift: a skipped planned step -> drifted + first_divergence.
+        _rd_drift = _rd_exec({"mode": "drift",
+            "plan_json": _rd_json.dumps([{"label": "a"}, {"label": "b"}]),
+            "actual_json": _rd_json.dumps([{"label": "a", "status": "ok"}])})
+        print(f"### run_diagnose drift: success={_rd_drift.get('success')} verdict={_rd_drift.get('verdict')} "
+              f"adherence={_rd_drift.get('adherence')} first={_rd_drift.get('first_divergence')}")
+        # diagnose: an unmet criterion owned by a failed step -> redo_queue names it.
+        _rd_goal = {"text": "ship fix", "criteria": [{"id": "c1", "field": "ok", "condition": "eq", "value": "true"}]}
+        _rd_diag = _rd_exec({"mode": "diagnose", "goal_json": _rd_json.dumps(_rd_goal),
+            "trace_json": _rd_json.dumps({"steps": [{"step": "s1", "status": "fail", "fields": {"ok": False}}]}),
+            "opts_json": _rd_json.dumps({"links": {"c1": ["s1"]}})})
+        print(f"### run_diagnose diagnose: success={_rd_diag.get('success')} done={_rd_diag.get('done')} "
+              f"verdict={_rd_diag.get('verdict')} redo={_rd_diag.get('redo_queue')} counts={_rd_diag.get('counts')}")
+        # replan: a failed step replaced from a catalog -> remaining plan keeps completed work.
+        _rd_plan = [{"label": "a", "app_id": "read_from_file"}, {"label": "s1", "app_id": "fetch_url"}]
+        _rd_replan = _rd_exec({"mode": "replan", "goal_json": _rd_json.dumps(_rd_goal),
+            "plan_json": _rd_json.dumps(_rd_plan),
+            "trace_json": _rd_json.dumps([{"label": "a", "status": "ok"}, {"label": "s1", "status": "fail"}]),
+            "opts_json": _rd_json.dumps({"catalog": [{"app_id": "python_sandbox"}]})})
+        print(f"### run_diagnose replan: success={_rd_replan.get('success')} verdict={_rd_replan.get('verdict')} "
+              f"remaining={_rd_replan.get('remaining_steps')} counts={_rd_replan.get('counts')}")
+        # report: a mixed run -> outcome + gaps + cost from flags/values/costs.
+        _rd_report = _rd_exec({"mode": "report", "goal_json": _rd_json.dumps(_rd_goal),
+            "trace_json": _rd_json.dumps({"steps": [{"step": "a", "status": "ok"}, {"step": "s1", "status": "fail"}]}),
+            "opts_json": _rd_json.dumps({"flags": [{"name": "scorecard", "status": "red"}], "costs": {"fetches": 2, "retries": 1}})})
+        print(f"### run_diagnose report: success={_rd_report.get('success')} outcome={_rd_report.get('outcome')} "
+              f"trustworthy={_rd_report.get('trustworthy')} gaps={len(_rd_report.get('rows', []))} "
+              f"score={_rd_report.get('score')}")
+        show("run_diagnose report", _rd_report.get("report", ""), 10)
+        # bridge: a nested output coerced into next params + valid flag.
+        _rd_bridge = _rd_exec({"mode": "bridge",
+            "mapping_json": _rd_json.dumps([{"target": "url", "source_path": "a.b", "type": "string", "required": True},
+                                            {"target": "retries", "source_path": "n", "type": "integer"}]),
+            "opts_json": _rd_json.dumps({"source": {"a": {"b": "http://local"}, "n": "3"}})})
+        print(f"### run_diagnose bridge: success={_rd_bridge.get('success')} valid={_rd_bridge.get('valid')} "
+              f"params={_rd_bridge.get('resolved_params')} counts={_rd_bridge.get('counts')}")
+        # shape: observe -> diff on a dropped key -> breaking=true + compatible score.
+        _rd_obs = _rd_exec({"mode": "shape", "op": "observe",
+            "opts_json": _rd_json.dumps({"app_id": "fetch_url", "params": {"url": "x"},
+                                         "result": {"body": "y", "status": 200}})})
+        _rd_snap = _rd_json.loads(_rd_obs.get("shapes_json", "{}"))
+        _rd_snap["observed"] = {"body": "y"}
+        _rd_diff = _rd_exec({"mode": "shape", "op": "diff", "shapes_json": _rd_json.dumps(_rd_snap)})
+        print(f"### run_diagnose shape: observe={_rd_obs.get('verdict')} diff={_rd_diff.get('verdict')} "
+              f"breaking={_rd_diff.get('breaking')} score={_rd_diff.get('score')} findings={[r.get('key') for r in _rd_diff.get('rows', [])]}")
+        # lineage: trace a field with an untrusted origin -> trustworthy=false.
+        _rd_lineage = _rd_exec({"mode": "lineage",
+            "edges_json": _rd_json.dumps([{"field": "answer", "step": "s1", "status": "uncertain", "value": "x"}]),
+            "opts_json": _rd_json.dumps({"require_check": False})})
+        print(f"### run_diagnose lineage: success={_rd_lineage.get('success')} verdict={_rd_lineage.get('verdict')} "
+              f"trustworthy={_rd_lineage.get('trustworthy')} flags={_rd_lineage.get('flag_counts')}")
+
+        # chain proof: diagnose.redo_queue -> replan.trace -> report.steps, prior outputs only.
+        _rd_q = _rd_json.loads(_rd_diag.get("redo_queue") or "[]")
+        _rd_c_replan = _rd_exec({"mode": "replan", "goal_json": _rd_json.dumps(_rd_goal),
+            "plan_json": _rd_json.dumps(_rd_plan),
+            "trace_json": _rd_json.dumps([{"label": x.get("step"), "status": "fail"} for x in _rd_q]),
+            "opts_json": "{}"})
+        _rd_c_steps = _rd_json.loads(_rd_c_replan.get("remaining_steps") or "[]")
+        _rd_c_report = _rd_exec({"mode": "report", "goal_json": _rd_json.dumps(_rd_goal),
+            "trace_json": _rd_json.dumps([{"step": s.get("label"), "status": "fail"} for s in _rd_c_steps]),
+            "opts_json": "{}"})
+        print(f"### run_diagnose chain diagnose->replan->report: "
+              f"{_rd_diag.get('success')}/{_rd_c_replan.get('success')}/{_rd_c_report.get('success')} "
+              f"outcome={_rd_c_report.get('outcome')}")
+
+        # caps + errors + interface budget.
+        _rd_cap = _rd_exec({"mode": "drift", "max_rows": 2,
+            "plan_json": _rd_json.dumps([{"label": f"p{i}"} for i in range(8)]), "actual_json": "[]"})
+        _rd_empty = _rd_exec({"mode": "report"})
+        _rd_bad = _rd_exec({"mode": "nope"})
+        print(f"### run_diagnose caps/errors: trunc={_rd_cap.get('truncated')} "
+              f"empty_ok={not _rd_empty.get('success')} bad_mode_ok={not _rd_bad.get('success')}")
+        from apps.run_diagnose.handler import generate_run_diagnose_interface as _rd_gen
+        for _rd_m, _rd_r in (("check", _rd_check), ("drift", _rd_drift), ("diagnose", _rd_diag),
+                             ("replan", _rd_replan), ("report", _rd_report), ("bridge", _rd_bridge),
+                             ("shape", _rd_diff), ("lineage", _rd_lineage)):
+            _rd_txt = _rd_gen({"mode": _rd_m, "result": _rd_r})
+            print(f"### run_diagnose interface lines {_rd_m}={len(_rd_txt.splitlines())}")
+        _rd_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("run_diagnose tab in context (final)", "\n".join(
+            line for line in _rd_ctx.splitlines()
+            if "[run_diagnose]" in line or "Mode:" in line or "Verdict:" in line
+        ) or "(no run_diagnose lines found)", 14)
+        dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rd_open.get("tab_id", "")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

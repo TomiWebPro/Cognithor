@@ -1,6 +1,13 @@
 # MERGE SPEC — `run_control` cluster, SPLIT B (`run_diagnose` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/run_diagnose/` built (8 modes check/drift/
+diagnose/replan/report/bridge/shape/lineage over one plan/step comparison
+engine + one value lens); folded `step_check` / `plan_drift` / `criterion_trace`
+/ `replan` / `run_report` / `param_bridge` / `contract_ledger` /
+`contract_diff` / `value_provenance` deleted. Bloat gate PASS (modes 8<=8,
+params 14<=14, handler <900 LOC, stdlib-only, deleted 9>=2, net 9 deleted -
+1 created = 8>=1); simulator smoke per mode observed in `tests/sim_observe.py`,
+interface <=50 lines per mode.
 SPLIT B of the original 23-mode `run_control` cluster SPEC (split 2026-11-20:
 the original sketch exceeded bloat budgets — 23 modes > 8, 50 params > 14,
 handler > 900 LOC estimated). The diagnose / shape-lineage half of the original
