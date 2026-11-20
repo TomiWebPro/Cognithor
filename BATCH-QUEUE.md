@@ -33,11 +33,8 @@
 - [x] answer_draft
 - [x] source_rank
 - [x] handoff_card
-- [x] branch_gate
-- [x] loop_control
 - [x] plan_validate
 - [x] commit_message
-- [x] task_board
 - [x] answer_review
 - [x] run_log
 - [x] test_selector
@@ -60,7 +57,6 @@
 - [x] provenance_check
 - [x] change_impact
 - [x] step_check
-- [x] capability_match
 - [x] edit_plan
 - [x] answer_seed
 - [x] data_profile
@@ -70,8 +66,6 @@
 - [x] answer_outline
 - [x] flaky_detector
 - [x] effect_audit
-- [x] recipe_capture
-- [x] recipe_match
 - [x] rollback_plan
 - [x] regression_proof
 - [x] toolchain_probe
@@ -80,11 +74,9 @@
 - [x] query_reformer
 - [x] source_dedup
 - [x] replan
-- [x] goal_decompose
 - [x] agent_mail
 - [x] repo_map
 - [x] agent_chat
-- [x] branch_merge
 - [x] run_report
 - [x] source_appraisal
 - [x] change_brief
@@ -99,3 +91,4 @@
 - [x] launch_decision
 - [x] plan_rehearsal
 - [x] research_loop
+- [x] run_compose
