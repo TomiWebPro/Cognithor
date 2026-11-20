@@ -87,7 +87,7 @@ def main() -> int:
 
     services, agent_id = make_services(tmp)
     try:
-        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit", "plan_rehearsal"):
+        for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_report", "goal_decompose", "workflow", "agent_mail", "agent_chat", "task_board", "run_log", "run_budget", "claim_audit", "plan_rehearsal", "plan_validate"):
             bad = check_manifest(app_id)
             print(f"manifest {app_id}: {'OK' if not bad else bad}")
             install_app(services, agent_id, app_id)
@@ -4151,6 +4151,106 @@ def main() -> int:
         show("plan_rehearsal tab in context (final execute)", _pr_block, 30)
         print(f"### plan_rehearsal interface lines (final)={len(_pr_block.splitlines())}")
         dispatch(services, agent_id, {"command": "close_tab", "tab_id": _pr_open.get("tab_id")})
+
+        import json as _pvj
+        # 5z. plan_validate (preflight SPLIT A survivor): one read-only offline
+        # step-list front end, 3 modes (shape/order/waves) over ONE shared
+        # producer-consumer graph. Open once, execute each mode, READ the tab.
+        _pv_open = next(r["data"] for r in dispatch(
+            services, agent_id,
+            {"command": "open", "app_id": "plan_validate", "tab_label": "Plan", "params": {}})
+            if r.get("command") == "open")
+        print(f"### plan_validate open: status={_pv_open.get('status')} tab={_pv_open.get('tab_id')}")
+
+        def _pv_exec(action):
+            return next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "plan_validate", "tab_label": "Plan",
+                 "action": action})
+                if r.get("command") == "execute")
+
+        # shape: unknown app_id + unbound ref named, valid=false under strict.
+        _pv_shape = _pv_exec({
+            "mode": "shape", "known_apps": ["fetch_url"],
+            "steps": [
+                {"app_id": "fetch_url", "tab_label": "a", "params": {"url": "{{missing.url}}"}},
+                {"app_id": "totally_unknown_app", "tab_label": "b", "params": {}},
+            ]})
+        print(f"### plan_validate shape: success={_pv_shape.get('success')} "
+              f"valid={_pv_shape.get('valid')} issues={_pv_shape.get('issue_count')} "
+              f"reasons={[i.get('reason', '')[:44] for i in _pv_shape.get('issues', [])]}")
+
+        # order: consumer-before-producer is reordered, move named.
+        _pv_chain = [
+            {"app_id": "write_to_file", "tab_label": "b", "params": {"filePath": "{{a.url}}"}},
+            {"app_id": "fetch_url", "tab_label": "a", "produces": ["url"], "params": {"url": "http://x"}},
+        ]
+        _pv_order = _pv_exec({"mode": "order", "steps": _pv_chain})
+        print(f"### plan_validate order: success={_pv_order.get('success')} "
+              f"ready={_pv_order.get('ready')} moved={_pv_order.get('moved_count')} "
+              f"moves={_pv_order.get('moves')} "
+              f"ordered_steps={str(_pv_order.get('ordered_steps'))[:90]!r}")
+
+        # waves: two independent producers share a wave; same field serializes.
+        _pv_ind = [
+            {"app_id": "fetch_url", "tab_label": "p", "produces": ["pbody"], "params": {"url": "http://p"}},
+            {"app_id": "fetch_url", "tab_label": "q", "produces": ["qbody"], "params": {"url": "http://q"}},
+        ]
+        _pv_waves = _pv_exec({"mode": "waves", "steps": _pv_ind})
+        print(f"### plan_validate waves independent: success={_pv_waves.get('success')} "
+              f"ready={_pv_waves.get('ready')} waves={_pv_waves.get('waves')} "
+              f"saved={_pv_waves.get('saved_slots')}")
+        _pv_conf = [
+            {"app_id": "write_to_file", "tab_label": "w1", "produces": ["doc"], "params": {"filePath": "a"}},
+            {"app_id": "write_to_file", "tab_label": "w2", "produces": ["doc"], "params": {"filePath": "b"}},
+        ]
+        _pv_wc = _pv_exec({"mode": "waves", "steps": _pv_conf})
+        print(f"### plan_validate waves conflict: success={_pv_wc.get('success')} "
+              f"ready={_pv_wc.get('ready')} serialized={_pv_wc.get('serialized')}")
+
+        # chain proof: shape workflow_params -> workflow; waves flatten == order.
+        _pv_valid = _pv_exec({"mode": "shape", "known_apps": ["fetch_url"],
+            "steps": [{"app_id": "fetch_url", "tab_label": "s1", "params": {"url": "http://x"}}]})
+        print(f"### plan_validate shape valid: valid={_pv_valid.get('valid')} "
+              f"workflow_params={str(_pv_valid.get('workflow_params'))[:90]!r}")
+        if _pv_valid.get("workflow_params"):
+            _pv_wf = next(r["data"] for r in dispatch(
+                services, agent_id,
+                {"command": "execute", "app_id": "workflow",
+                 "action": _pvj.loads(_pv_valid["workflow_params"])})
+                if r.get("command") == "execute")
+            print(f"### plan_validate shape->workflow: success={_pv_wf.get('success')} "
+                  f"steps={_pv_wf.get('step_count')}")
+        _pv_wave_chain = _pv_exec({"mode": "waves", "steps": _pv_chain})
+        _pv_flat = [lbl for w in _pv_wave_chain.get("waves", []) for lbl in w.get("labels", [])]
+        _pv_order_labels = [s.get("tab_label") for s in _pvj.loads(_pv_order["ordered_steps"])] \
+            if _pv_order.get("ordered_steps") else []
+        print(f"### plan_validate chain: waves_flat={_pv_flat} order_labels={_pv_order_labels} "
+              f"agree={_pv_flat == _pv_order_labels}")
+
+        # caps: oversized step list truncated; empty input is a clean error.
+        _pv_cap = _pv_exec({"mode": "shape", "max_steps": 2,
+            "steps": [{"app_id": "fetch_url", "tab_label": f"x{i}"} for i in range(6)]})
+        print(f"### plan_validate caps: truncated={_pv_cap.get('truncated')} "
+              f"steps={_pv_cap.get('step_count')}")
+        _pv_empty = _pv_exec({"mode": "shape", "steps": ""})
+        print(f"### plan_validate empty: success={_pv_empty.get('success')} "
+              f"error={_pv_empty.get('error')!r}")
+
+        # interface budget: <=50 lines in each of the three modes.
+        from apps.plan_validate.handler import generate_plan_validate_interface as _pv_gen
+        for _pv_m, _pv_r in (("shape", _pv_shape), ("order", _pv_order), ("waves", _pv_waves)):
+            _pv_txt = _pv_gen({"mode": _pv_m}, result=_pv_r)
+            print(f"### plan_validate interface lines {_pv_m}={len(_pv_txt.splitlines())}")
+
+        _pv_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+        show("plan_validate tab in context (final)", "\n".join(
+            line for line in _pv_ctx.splitlines()
+            if "[plan_validate]" in line or "Mode:" in line or "Valid:" in line
+            or "Waves:" in line or "Next (workflow):" in line
+        ) or "(no plan_validate lines found)", 22)
+        dispatch(services, agent_id, {"command": "close_tab", "tab_id": _pv_open.get("tab_id", "")})
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

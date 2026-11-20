@@ -1,6 +1,16 @@
 # MERGE SPEC — `preflight` cluster, SPLIT A (`plan_validate` survivor)
 
-Status: proposed (merge plan only — NO code edits, NO new apps built).
+Status: IMPLEMENTED — survivor `apps/plan_validate/` built (3 modes
+shape/order/waves over one shared step-parse + token-extract/graph-build core;
+folded `apps/step_orderer/` + `apps/parallel_planner/` deleted). Bloat gate PASS
+(modes 3<=8, params 13<=14, handler 809<=900 LOC, interface <=10 lines/mode,
+stdlib+requirements only, deleted 2>=2, net 2 deleted - 0 created = -2>=1
+decrease); simulator smoke per mode observed in `tests/sim_observe.py` (shape
+unbound_ref/unknown_app named, order move named, waves 2-label fan-out +
+write-write serialization, shape workflow_params -> workflow, waves flatten ==
+order, caps truncated, empty steps clean error). Merge-check #9657 PASS
+(2026-11-20): BLOAT/SMOKE/PATHS all PASS; README app table + BATCH-QUEUE
+regenerated for the survivor.
 SPLIT A of the original 9-mode `preflight` cluster SPEC (split 2026-11-20:
 the original sketch exceeded bloat budgets — 9 modes > 8, 35 params > 14,
 handler > 900 LOC estimated). This slice owns the **step-list front end**:
