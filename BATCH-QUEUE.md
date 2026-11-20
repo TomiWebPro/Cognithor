@@ -74,8 +74,6 @@
 - [x] effect_audit
 - [x] recipe_capture
 - [x] recipe_match
-- [x] parallel_planner
-- [x] step_orderer
 - [x] rollback_plan
 - [x] evidence_saturation
 - [x] evidence_sufficiency
