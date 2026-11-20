@@ -30,7 +30,6 @@
 - [x] code_outline
 - [x] data_join
 - [x] recipe_book
-- [x] query_planner
 - [x] answer_draft
 - [x] source_rank
 - [x] handoff_card
@@ -70,13 +69,10 @@
 - [x] patch_sketch
 - [x] answer_outline
 - [x] flaky_detector
-- [x] question_intake
 - [x] effect_audit
 - [x] recipe_capture
 - [x] recipe_match
 - [x] rollback_plan
-- [x] evidence_saturation
-- [x] evidence_sufficiency
 - [x] regression_proof
 - [x] toolchain_probe
 - [x] plan_drift
@@ -84,7 +80,6 @@
 - [x] query_reformer
 - [x] source_dedup
 - [x] replan
-- [x] fetch_queue
 - [x] goal_decompose
 - [x] agent_mail
 - [x] repo_map
@@ -103,3 +98,4 @@
 - [x] evidence_synth
 - [x] launch_decision
 - [x] plan_rehearsal
+- [x] research_loop
