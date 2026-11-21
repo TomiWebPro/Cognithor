@@ -1,121 +1,153 @@
-# MERGE SPEC: `source_hygiene` cluster (A)
+# MERGE SPEC — `source_hygiene` cluster, SPLIT A (`source_hygiene` survivor)
 
-Status: draft for gate/ideate review. No code edits, no new apps — SPEC only.
-Scope: fold 7 built apps + 4 queued (gate-accepted, unbuilt) proposals into ONE
-survivor app `source_hygiene` with a `mode` param.
+Status: proposed (merge plan only — NO code edits, NO new apps built).
+SPLIT A of the original 11-mode `source_hygiene` cluster SPEC (split 2026-11-21:
+the original sketch exceeded bloat budgets — **11 modes > 8**; params 9 ≤ 14,
+handler < 900 LOC only if one walker serves all 11 modes, so the mode count is
+the binding violation). This slice owns the **canonical-source registry**:
+pool → dedupe → rank → diversity, the single authority that assigns
+dedup-corrected canonical ids. The source-judgment half (appraise/provenance/
+compare + the 4 queued analytical modes contradictions/loadmap/matrix/strategy)
+is SPLIT B: `proposals/merge/source_judgment.md` (survivor
+`apps/source_judgment/`, 7 modes). Do NOT implement this file together with
+SPLIT B — each split is an independent SPEC with its own survivor, deletion
+list and commit.
+Scope: 4 live apps folded as modes of ONE survivor `apps/source_hygiene/`.
 
-## 1. Overlap table (with file refs)
+## 1. Overlap table
+
+All refs are `apps/<id>/manifest.py` + `apps/<id>/handler.py` (rows from the
+superseded 11-mode SPEC that belong to this half).
 
 | # | Overlap | Apps involved | File refs |
-|---|---|---|---|
-| 1 | **URL-dedupe triplication (actually ×5).** Identical canonicalizer: lowercase scheme/host, drop fragment + `utm_*`/tracking params + trailing slash, same tracking-param block. | `search_pool` vs `source_rank` vs `source_notebook` (+ `citation_builder`, `fetch_queue` in cluster B — same copy) | `apps/search_pool/handler.py:39` (`_TRACKING_PARAMS`), `:86` (`def _canonical_url`) · `apps/source_rank/handler.py:25` (`_TRACKING_PARAMS`), `:69` (`def _normalize_url`) · `apps/source_notebook/handler.py:15` (`_TRACKING_PARAMS`), `:83` (`def _normalize_sources`) · `apps/citation_builder/handler.py:45` (`_DEFAULT_STRIP`), `:144` (`def _canonical_url`) · `apps/fetch_queue/handler.py:61` (`_TRACKING_PARAMS`), `:144` (`def _canonical_url`) |
-| 2 | **Content-similarity clustering duplicated.** Shingle/token-overlap + threshold + canonical representative. `source_dedup` clusters *sources* by shingle Dice; `claim_cluster` (stays in cluster B) clusters *claims* by token overlap — same machinery, adjacent inputs. Survivor keeps one implementation, two entry shapes. | `source_dedup` (+ `claim_cluster`, cluster B, for the shared helper note) | `apps/source_dedup/handler.py:160` (`def _tokens`), `:170` (`def _shingles`), `:179` (`def _dice`) · `apps/claim_cluster/handler.py:163` (`def _tokens`), `:172` (`def _similarity`), `:181` (`def _cluster_claims`) |
-| 3 | **Novelty counting assumes deduped input.** `search_pool` dedupes URLs, `source_dedup` collapses mirrors, but `source_diversity` / `source_rank` score whatever they are handed — a syndicated copy counted N times. No single gate owns "distinct". | `search_pool` + `source_dedup` + `source_diversity` + `source_rank` | `apps/source_dedup/handler.py:336-338` (canonical reps), `:348-361` (saturation/diversity/rank handoffs) · `apps/search_pool/handler.py:154` (collapse rows) |
-| 4 | **Pairwise-comparison machinery ×2.** `source_compare` aligns two sources into agree/contradict/unique rows; queued `contradiction_map` parses claims into subject/attribute/polarity and flags exclusive pairs. Same pairwise-compare core, different granularity (source prose vs claim shape). | `source_compare` + queued `contradiction_map` | `apps/source_compare/manifest.py` (op `compare`, `agree/contradict/unique_a/unique_b` outputs) · `proposals/contradiction_map/SPEC.md` (subject/attribute/polarity/quantity shape, three flag rules) |
-| 5 | **Single-vendor / echo detection ×2.** `provenance_check` resolves origin/cites links to roots per claim; `source_appraisal` flags single-vendor corroboration within one doc set; queued `source_load_map` inverts the index (source→claims). Three views of one question: "is this independent?". | `provenance_check` + `source_appraisal` + queued `source_load_map` | `apps/provenance_check/handler.py` (root resolution, echo_factor) · `apps/source_appraisal/handler.py` (`single_vendor_corroboration`) · `proposals/source_load_map/SPEC.md` (load-bearing sources, fragile claims, concentration) |
-| 6 | **Queued `comparison_matrix` is an options×dimensions grid over the same evidence rows** (`claim_extract`/`claim_verdict`/`metric_reconcile` shapes). It needs hygiened, canonical sources or its cells inherit mirror-inflation — belongs as a mode here, not a standalone app. | queued `comparison_matrix` | `proposals/comparison_matrix/SPEC.md` (ops `set`/`add`/`matrix`, cell states supported\|contested\|unsupported\|empty) |
-| 7 | **Queued `research_strategy` picks the recipe before the run** (question-type → app sequence). As a standalone app it is an offline template emitter; as a `strategy` mode of the hygiene gate it becomes the entry point that selects which hygiene modes to run. | queued `research_strategy` | `proposals/research_strategy/SPEC.md` (8-type taxonomy, evidence-shape checklist, recommended app sequence, stop criteria) |
+|---|---------|---------------|-----------|
+| 1 | **URL-dedupe triplication (registry side).** Identical canonicalizer: lowercase scheme/host, drop fragment + `utm_*`/tracking params + trailing slash, same tracking-param block. | `search_pool`, `source_rank` (+ `source_notebook`/`citation_builder`/`fetch_queue`, already folded in other survivors — the helper is shared, not reimplemented) | `apps/search_pool/handler.py:39` (`_TRACKING_PARAMS`), `:86` (`def _canonical_url`) · `apps/source_rank/handler.py:25` (`_TRACKING_PARAMS`), `:69` (`def _normalize_url`) |
+| 2 | **Content-similarity clustering.** Shingle/token-overlap + threshold + canonical representative. `source_dedup` collapses mirror sources; one core serves `dedupe` here (`compare`/`contradictions` reuse the same helper in SPLIT B, not a second copy). | `source_dedup` | `apps/source_dedup/handler.py:160` (`def _tokens`), `:170` (`def _shingles`), `:179` (`def _dice`) |
+| 3 | **Novelty counting assumes deduped input.** `search_pool` dedupes URLs, `source_dedup` collapses mirrors, but `source_rank` / `source_diversity` score whatever they are handed — a syndicated copy counted N times. This survivor is the one gate that owns "distinct" before those scores are emitted. | `search_pool`, `source_dedup`, `source_rank`, `source_diversity` | `apps/source_dedup/handler.py:336-338` (canonical reps), `:348-361` (saturation/diversity/rank handoffs) · `apps/search_pool/handler.py:154` (collapse rows) |
 
-## 2. Survivor design: `source_hygiene` (ONE app, `mode` param)
+## 2. Survivor design — one app: `source_hygiene` (SPLIT A)
 
-Control primitive (why this survivor is not just an offline template): it owns
-the **canonical source registry** — the single authority that assigns canonical
-ids. Every downstream handoff carries dedup-corrected ids, and the
-`distinct_count` / `clean` outputs gate the pipeline (dirty registry blocks
-rank/appraise/diversity passes). No other app may mint source ids.
+One tab-state, offline, read-only app. The `mode` param selects the registry
+pass; every mode keeps its current input/output contract (params/outputs below
+are the union of the existing manifests, namespaced per mode where they clash,
+consolidated to ≤14 params). Extension-only: imports
+`core.app.app_manager.AppHandler` + `apps/_lib.*` only; stdlib `json/re`;
+no execution, no writes, no network. One bounded canonical-source registry
+persists in this app's own tab (`op=list|clear`) so every downstream app
+consumes dedup-corrected ids from the same authority.
 
-Enriched manifest sketch:
+### 2.1 Enriched manifest sketch
 
 ```python
 MANIFEST = {
     "app_id": "source_hygiene",
     "name": "Source Hygiene",
     "description": (
-        "Single canonical-source gate for the research loop: pool, dedupe, "
-        "rank, appraise, audit, lineage-check, compare and grid sources, "
-        "emitting dedup-corrected canonical ids every downstream app consumes. "
-        "Offline, stdlib, no I/O."
+        "Single canonical-source registry for the research loop: pool, dedupe, "
+        "rank and diversity passes over result sets and source rows, emitting "
+        "dedup-corrected canonical ids and a distinct_count clean gate that "
+        "every downstream judgment app consumes. One canonicalizer and one "
+        "shingle-overlap core. Stdlib, tab-state, no I/O."
     ),
     "parameters": [
         {"name": "mode", "type": "string", "required": True,
-         "enum": ["pool", "dedupe", "rank", "appraise", "diversity",
-                  "provenance", "compare", "contradictions", "loadmap",
-                  "matrix", "strategy"],
-         "description": "Which hygiene pass to run (one per call)."},
-        # shared caps
-        {"name": "max_sources", "type": "integer", "required": False, "default": 40},
-        {"name": "max_chars", "type": "integer", "required": False, "default": 240},
-        # per-mode inputs (only the selected mode's inputs are read)
-        {"name": "sets_json", ...},        # pool
-        {"name": "sources_json", ...},     # dedupe | rank | diversity | provenance
-        {"name": "docs_json", ...},        # appraise | compare | contradictions
-        {"name": "edges_json", ...},       # provenance (+loadmap rows)
-        {"name": "options_json", ...},     # matrix (options×dimensions grid)
-        {"name": "question", ...},         # strategy (classify + recipe)
+         "enum": ["pool", "dedupe", "rank", "diversity"],
+         "description": "Which registry pass to run (one per call)."},
+        {"name": "op", "type": "string", "default": "run",
+         "enum": ["run", "list", "clear"]},
+        {"name": "max_sources", "type": "integer", "default": 40},
+        {"name": "max_chars", "type": "integer", "default": 240},
+        {"name": "sets_json", ...},       # pool: N result sets
+        {"name": "sources_json", ...},    # dedupe | rank | diversity
+        {"name": "opts_json", ...},       # tracking-param set, shingle threshold,
+                                          # rank weights, diversity dimension keys
     ],
     "outputs": [
         {"name": "success", ...}, {"name": "mode", ...},
         {"name": "canonical_ids", ...},   # THE control output: dedup-corrected ids
         {"name": "distinct_count", ...}, {"name": "clean", ...},
         {"name": "rows", ...},            # mode-specific capped rows
-        {"name": "flags", ...},           # appraise/diversity/provenance/loadmap findings
         {"name": "handoff", ...},         # ready-to-paste next-app params
+        {"name": "state", ...},           # own-tab registry echo
         {"name": "truncated", ...}, {"name": "error", ...},
     ],
 }
 ```
 
-Every mode and the user-visible capability it adds:
+Budget accounting (binding, mirrors `scripts/bloat_check.py`):
+modes = `len(mode.enum)` = **4 ≤ 8** (largest enum anywhere is `op` = 3);
+params = **7 ≤ 14**; handler target **< 900 LOC** (one canonicalizer + one
+shingle-overlap/rank/diversity core, no per-mode re-implemented walkers);
+interface ≤ **50 lines per mode** via `apps/_lib/interface`
+(`_INTERFACE_MAX_LINES=50`, one compact line per output); no third-party
+imports (stdlib + `requirements.txt` only); deletions **4 ≥ 2**, catalog net
+**4 deleted − 1 created = 3 ≥ 1**.
 
-| Mode | Folded from | User-visible capability added |
-|---|---|---|
-| `pool` | `search_pool` | Unified deduped source list from N result sets + per-query yield |
-| `dedupe` | `source_dedup` | Mirror-collapse: distinct count + canonical reps, corrected downstream ids |
-| `rank` | `source_rank` | Authority/freshness-ranked list + best-source fetch hint |
-| `appraise` | `source_appraisal` | Credibility tier + COI caveats per source |
-| `diversity` | `source_diversity` | Balance verdict + gap-filling queries for skewed dimensions |
-| `provenance` | `provenance_check` | Echo flag: independent-roots count per claim |
-| `compare` | `source_compare` | Two-source agree/contradict alignment + has_conflict flag |
-| `contradictions` | queued `contradiction_map` | Cross-claim mutual-exclusivity pairs + clean flag |
-| `loadmap` | queued `source_load_map` | Load-bearing sources + fragile single-source claims + concentration score |
-| `matrix` | queued `comparison_matrix` | Options×dimensions coverage grid + balanced flag, empty/contested cells named |
-| `strategy` | queued `research_strategy` | Question-type → recommended hygiene-mode sequence + stop criteria |
+`opts_json` consolidates the original per-mode knobs unchanged: tracking-param
+set, shingle threshold, rank weights and diversity dimension keys. No
+classifier is reimplemented per mode.
 
-Shared internals (one copy): `_canonical_url` (replacing the ×5 copies in
-overlap row 1), `_shingles/_dice` token-overlap core (serving `dedupe`,
-`compare`, `contradictions`), one tracking-param block, one tab-state registry
-shape.
+### 2.2 Shared internals (one copy each)
 
-## 3. Deletion list (after survivor lands + sim smoke passes)
+- **Canonicalizer** (`pool` + `dedupe` + `rank` + `diversity`): one
+  lowercase-scheme/host + tracking-param-strip + fragment/trailing-slash
+  helper replaces the ×5 copies; the registry assigns the one canonical id.
+- **Shingle-overlap core** (`dedupe`): one `_tokens`/`_shingles`/`_dice`
+  mirror-collapse implementation with a canonical representative; the same
+  helper is exposed to SPLIT B's `compare`/`contradictions` modes rather than
+  copied.
+- **One registry, four views**: `distinct_count` is computed once from the
+  canonical ids; `rank`/`diversity` score the deduped set, never the raw one.
 
-Delete these 7 app dirs entirely (`apps/<id>/manifest.py + handler.py`):
+### 2.3 Per-mode user-visible capability (why not just a handoff sketch)
 
-- `apps/source_dedup/`
-- `apps/search_pool/`
-- `apps/source_rank/`
-- `apps/source_appraisal/`
-- `apps/source_diversity/`
-- `apps/provenance_check/`
-- `apps/source_compare/`
+| Mode (folds) | Thing the agent could NOT do before |
+|---|---|
+| `pool` (search_pool) | Get one deduped source list from N result sets with per-query yield instead of eyeballing overlapping tabs |
+| `dedupe` (source_dedup) | Get mirror-collapse with a dropped `distinct_count` and corrected downstream ids — a syndicated copy is no longer counted N times |
+| `rank` (source_rank) | Get authority/freshness ranking over the deduped set with a best-source fetch hint — no mirror inflation of rank |
+| `diversity` (source_diversity) | Get a balance verdict and gap-filling queries over distinct sources only — a skewed dimension is named |
 
-## 4. Queued proposals to mark SUPERSEDED
+## 3. Deletion list
 
-- `proposals/contradiction_map/SPEC.md` → superseded by `source_hygiene(mode=contradictions)`; remove `queues/net.md:14` line.
-- `proposals/source_load_map/SPEC.md` → superseded by `source_hygiene(mode=loadmap)`; remove `queues/net.md:15` line.
-- `proposals/comparison_matrix/SPEC.md` → superseded by `source_hygiene(mode=matrix)`; remove `queues/net.md:16` line.
-- `proposals/research_strategy/SPEC.md` → superseded by `source_hygiene(mode=strategy)`; remove `queues/net.md:4` line.
+Delete these 4 app dirs on implementation (handler + manifest each):
+`apps/search_pool/`, `apps/source_dedup/`, `apps/source_rank/`,
+`apps/source_diversity/`.
+Single survivor: `apps/source_hygiene/` (`manifest.py` + `handler.py` per §2).
 
-(SPEC status flips + queue-line removal are gate/ideate-owned; this SPEC only
-records the mapping.)
+## 4. Migration notes
 
-## 5. Simulator checks (for implementation time, per agent.md binding)
+- SPLIT of the superseded 11-mode `proposals/merge/source_hygiene.md`
+  (original sketch exceeded the modes budget). The judgment/analytical half
+  folds under SPLIT B `proposals/merge/source_judgment.md` —
+  `appraise|provenance|compare|contradictions|loadmap|matrix|strategy`;
+  do not re-add those as modes here.
+- Cross-survivor handoff (fixed at implementation time): this survivor's
+  `canonical_ids` + `distinct_count` are the inputs to SPLIT B's
+  `appraise`/`provenance`/`compare`/`matrix` modes. SPLIT B never mints source
+  ids; the registry authority stays here.
+- The queued `contradiction_map` / `source_load_map` / `comparison_matrix` /
+  `research_strategy` proposals belong to SPLIT B, NOT here; `research_strategy`
+  may recommend this survivor's modes by name but is not built here.
+- No `_lib` changes in this SPEC; if the implementer finds the canonicalizer
+  worth lifting for other survivors, file `proposals/_lib-requests.md`
+  (gate owns `_lib`).
 
-Run via `tests/sim_observe.py` semantics — observe, don't assert; one smoke per
-mode (11 smokes, may batch 2 modes per run per COORDINATION.md rule 1):
+## 5. Simulator checks (run at implementation time, agent.md binding)
 
-1. Manifest parses, `AppRegistry.scan_apps_directory` picks up `source_hygiene`, no core edits.
-2. Per mode: open tab → execute with minimal representative input → READ full context → close. Observe: `success`, capped rows, `canonical_ids` stable across `pool→dedupe→rank` chaining (same input yields same canonical ids — the registry-authority property).
-3. Observe `dedupe` mirror-collapse (syndicated copy collapses, `distinct_count` drops, downstream `diversity_json`-equivalent handoff carries canonical ids only).
-4. Observe `contradictions` + `loadmap` + `matrix` + `strategy` each fire once on their queued-SPEC canonical example (exclusive pair; single-publisher cluster; gappy grid; causal-question recipe).
-5. Observe caps path (`max_sources=1`, tiny `max_chars`) → `truncated=True`, no exception; malformed JSON → clean `success=False`, state unchanged.
-6. Sim/runner parity: same action dict through simulator `_dispatch` and `AgentRunner` funnels through `AppTabManager.process_tab_operations`; own-tab state echo readable in `generate_interface` (≤50 lines).
+Observe, don't assert — one smoke per bullet via `tests/sim_observe.py`
+semantics (open → execute → READ full context):
+1. Manifest parses (`check_manifest` clean); interface renders ≤50 lines;
+   `AppRegistry.scan_apps_directory` picks up `source_hygiene`, no core edits.
+2. One smoke per mode (4): `pool` on two overlapping result sets (deduped list
+   + per-query yield); `dedupe` on sources with a syndicated mirror
+   (`distinct_count` drops, canonical rep named); `rank` on deduped sources
+   (ranked list + fetch hint); `diversity` on skewed dimensions (balance verdict
+   + gap queries).
+3. Registry-authority proof: `pool → dedupe → rank → diversity` on the same
+   `sources_json` yields byte-stable `canonical_ids`; no re-mint of ids.
+4. Caps proof: `max_sources=1`, tiny `max_chars` → `truncated=True`, no
+   exception; malformed JSON → clean `success=False`, registry unchanged.
+5. Sim/runner parity: same action dict through simulator `_dispatch` and
+   production `AgentRunner` funnels through `AppTabManager.process_tab_operations`;
+   own-tab `state` echo readable in `generate_interface` (≤50 lines).
