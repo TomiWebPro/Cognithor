@@ -1,10 +1,11 @@
-"""web_search: manifest validity + one offline error-path smoke.
+"""web_search: manifest validity + the offline error path through the simulator.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
-then drive a real execute through the simulator path with a blank query. The
-handler rejects blank queries before building any request, so this exercises
-the clean error path WITHOUT ever reaching the external search endpoint. No
-local HTTP server is needed here — web_search is the offline case.
+web_search is the one network app that cannot be smokes-tested against a local
+server (it POSTs to a fixed third-party endpoint), so this file stays fully
+offline (agent.md Testing rules): manifest check, install, open a tab, and one
+clean error path — an empty query is rejected before any network access. A
+non-empty query is deliberately never dispatched here: the tests must not hit
+the external network.
 """
 
 from __future__ import annotations
@@ -19,29 +20,40 @@ def test_manifest_valid() -> None:
     assert check_manifest("web_search") == []
 
 
-def test_open_and_empty_query_blocks_without_network() -> None:
+def test_open_without_network() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "web_search")
 
-            # open a tab (protocol loop step) — observe status + app_id only
+            # open a tab (protocol loop step); assert status + app_id only
+            # (KNOWN BASELINE: results appear only after execute)
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "web_search",
-                "params": {"query": ""},
+                "params": {},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "web_search"
+        finally:
+            stop_services(services)
 
-            # blank query is rejected before urllib builds/opens a request, so
-            # no network call is made; this is the clean error path.
+
+def test_empty_query_fails_cleanly_offline() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "web_search")
+
+            # no query -> rejected before any request leaves the box
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "web_search",
-                "action": {"query": "   "},
+                "action": {},
             }), "execute")
             assert executed["success"] is False
-            assert "query" in executed["error"]
+            assert executed.get("error") and "query" in executed["error"]
         finally:
             stop_services(services)
