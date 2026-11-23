@@ -184,6 +184,28 @@ def _context(
     return ctx
 
 
+def _context_kwargs_from_agent(agent: Optional[object]) -> dict:
+    """Resolve every context-visibility flag from the agent in one place.
+
+    Single source of truth shared by the dispatch path (``_dispatch._ctx``)
+    and the plain-input path (``_handle_input``), so a flag added to one can
+    never silently drift from the other (issue #096). Defaults mirror the
+    production AgentRunner.
+    """
+    def flag(name: str, default):
+        return getattr(agent, name, default) if agent is not None else default
+
+    return {
+        "max_past_actions": clamp_max_past_actions(flag("max_past_actions", 15)),
+        "show_context_window": flag("show_context_window", False),
+        "context_window": flag("context_window", 4096),
+        "agent_can_change_max_past_actions": flag("agent_can_change_max_past_actions", False),
+        "show_notes": flag("show_notes", True),
+        "show_diary": flag("show_diary", True),
+        "show_time": flag("show_time", True),
+    }
+
+
 def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
     app_id = args.get("app_id") or args.get("_raw")
     tab_label = args.get("tab_label")
@@ -244,30 +266,35 @@ def _handle_input(
         parsed = {"raw": content}
 
     app_tab_mgr = services["app_tab_mgr"]
-    max_pa = clamp_max_past_actions(getattr(agent, "max_past_actions", 15) if agent else 15)
-    scw = getattr(agent, "show_context_window", False) if agent else False
-    cw = getattr(agent, "context_window", 4096) if agent else 4096
-    acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
-    st = getattr(agent, "show_time", True) if agent else True
+    # Issue #096: use the same flag resolution as every dispatch command so the
+    # plain-input view no longer exposes __notes__/__diary__ tabs that
+    # production hides for this agent (a human must see what the agent sees).
+    flags = _context_kwargs_from_agent(agent)
 
     ctx = _context(
         agent_id, app_tab_mgr,
-        max_past_actions=max_pa,
-        show_context_window=scw,
-        context_window=cw,
-        agent_can_change_max_past_actions=acc,
-        show_time=st,
         notes_manager=services.get("notes_manager"),
         agent_mgr=services.get("agent_mgr"),
+        **flags,
     )
 
     combined = ctx + "\n\n" + content if ctx else content
+
+    # Bounded observability marker (issue #096): let a human in the simulator
+    # see *why* the context looks the way it does, without leaking any content
+    # or adding tokens to the rebuilt context itself.
+    hidden_tabs = []
+    if not flags["show_notes"]:
+        hidden_tabs.append("__notes__")
+    if not flags["show_diary"]:
+        hidden_tabs.append("__diary__")
 
     return {
         "status": "received",
         "input": parsed,
         "context": ctx,
         "combined_payload": combined,
+        "hidden_tabs": hidden_tabs,
     }
 
 
@@ -327,29 +354,22 @@ def _dispatch(
     past_actions_svc = services.get("past_actions_svc")
     notes_manager = services.get("notes_manager")
     diary_svc = services.get("diary_svc")
-    max_pa = clamp_max_past_actions(getattr(agent, "max_past_actions", 15) if agent else 15)
-    scw = getattr(agent, "show_context_window", False) if agent else False
-    cw = getattr(agent, "context_window", 4096) if agent else 4096
-    acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
-    sn = getattr(agent, "show_notes", True) if agent else True
-    sd = getattr(agent, "show_diary", True) if agent else True
-    st = getattr(agent, "show_time", True) if agent else True
+    # Issue #096: resolve flags through the shared helper so dispatch and the
+    # plain-input path cannot drift when a visibility flag is added later.
+    flags = _context_kwargs_from_agent(agent)
+    max_pa = flags["max_past_actions"]
+    acc = flags["agent_can_change_max_past_actions"]
 
     def _ctx() -> str:
         # Mirror production AgentRunner: every context we emit during dispatch
         # is also persisted as the agent's saved-context snapshot, so saved
         # state matches what the human/agent was just shown (issue #081).
+        # Re-resolve flags each call so config-command updates are respected.
         return _context(
             agent_id, services["app_tab_mgr"],
-            max_past_actions=max_pa,
-            show_context_window=scw,
-            context_window=cw,
-            agent_can_change_max_past_actions=acc,
-            show_notes=sn,
-            show_diary=sd,
-            show_time=st,
             notes_manager=notes_manager,
             agent_mgr=services.get("agent_mgr"),
+            **_context_kwargs_from_agent(agent),
         )
 
     def _record_observation(payload: dict) -> None:
