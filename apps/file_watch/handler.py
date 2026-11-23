@@ -14,6 +14,19 @@ from core.app.app_manager import AppHandler
 _MAX_RESULT_ENTRIES = 200
 _MAX_RESULT_CHANGES = 50
 
+# Collection itself must be bounded too: scanning a huge recursive tree before
+# diffing can stall a simulator turn. Per-agent config may only tighten this
+# hard cap, never raise it, and traversal stops at the budget with a flag.
+_MAX_SCAN_ENTRIES = 2000
+
+
+def _scan_limit(app_config: Optional[dict]) -> int:
+    try:
+        configured = int((app_config or {}).get("max_scan_entries", _MAX_SCAN_ENTRIES))
+    except (TypeError, ValueError):
+        configured = _MAX_SCAN_ENTRIES
+    return min(max(configured, 1), _MAX_SCAN_ENTRIES)
+
 
 def _bounded_snapshot(snapshot: dict) -> tuple[dict, int, bool]:
     """Return (sorted bounded sample, real entry count, truncated flag)."""
@@ -60,9 +73,9 @@ def _build_snapshot(
     recursive: bool = False,
     include_hidden: bool = False,
     app_config: Optional[dict] = None,
-) -> tuple[dict | None, str | None, str]:
+) -> tuple[dict | None, str | None, str, bool]:
     if not path:
-        return None, "path is required", ""
+        return None, "path is required", "", False
 
     try:
         abs_path = resolve_fs_path(
@@ -73,30 +86,48 @@ def _build_snapshot(
         )
     except Exception as e:
         err = path_error_result(e, path)
-        return None, err.get("error", str(e)), err.get("path", "")
+        return None, err.get("error", str(e)), err.get("path", ""), False
 
+    limit = _scan_limit(app_config)
     snapshot: dict[str, dict] = {}
+    truncated = False
 
     if os.path.isfile(abs_path):
         snapshot["."] = _entry_info(abs_path, is_dir=False)
-        return snapshot, None, abs_path
+        return snapshot, None, abs_path, False
 
     if not os.path.isdir(abs_path):
-        return None, f"Not a file or directory: {abs_path}", abs_path
+        return None, f"Not a file or directory: {abs_path}", abs_path, False
 
     if recursive:
         for dirpath, dirnames, filenames in os.walk(abs_path, followlinks=False):
+            if len(snapshot) >= limit:
+                truncated = True
+                dirnames[:] = []
+                break
             if not include_hidden:
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
                 filenames = [f for f in filenames if not f.startswith(".")]
+            # Stable iteration order makes repeated bounded watches comparable.
+            dirnames.sort()
             rel_dir = os.path.relpath(dirpath, abs_path)
             if rel_dir != ".":
                 snapshot[rel_dir] = _entry_info(dirpath, is_dir=True)
             for name in sorted(filenames):
+                if len(snapshot) >= limit:
+                    truncated = True
+                    dirnames[:] = []
+                    break
                 fp = os.path.join(dirpath, name)
                 rel = os.path.relpath(fp, abs_path)
                 snapshot[rel] = _entry_info(fp, is_dir=False)
-            for name in sorted(dirnames):
+            if truncated:
+                break
+            for name in dirnames:
+                if len(snapshot) >= limit:
+                    truncated = True
+                    dirnames[:] = []
+                    break
                 dp = os.path.join(dirpath, name)
                 rel = os.path.relpath(dp, abs_path)
                 snapshot[rel] = _entry_info(dp, is_dir=True)
@@ -104,6 +135,9 @@ def _build_snapshot(
         try:
             with os.scandir(abs_path) as it:
                 for entry in it:
+                    if len(snapshot) >= limit:
+                        truncated = True
+                        break
                     if not include_hidden and entry.name.startswith("."):
                         continue
                     try:
@@ -112,9 +146,10 @@ def _build_snapshot(
                         is_dir = False
                     snapshot[entry.name] = _entry_info(entry.path, is_dir=is_dir)
         except OSError as e:
-            return None, str(e), abs_path
+            return None, str(e), abs_path, False
 
-    return snapshot, None, abs_path
+    # Traversal stops at the budget, so no stats are spent on entries past it.
+    return snapshot, None, abs_path, truncated
 
 
 def _diff_snapshots(previous: dict, current: dict) -> dict:
@@ -138,7 +173,7 @@ def execute_file_watch(
     previous_snapshot: Optional[dict] = None,
     app_config: Optional[dict] = None,
 ) -> dict:
-    snapshot, error, abs_path = _build_snapshot(
+    snapshot, error, abs_path, scan_truncated = _build_snapshot(
         path,
         recursive=recursive,
         include_hidden=include_hidden,
@@ -173,7 +208,9 @@ def execute_file_watch(
         "snapshot": stored_snapshot,
         "entry_count": entry_count,
         "stored_entry_count": len(stored_snapshot),
-        "snapshot_truncated": snapshot_truncated,
+        "snapshot_truncated": snapshot_truncated or scan_truncated,
+        "scan_truncated": scan_truncated,
+        "scan_limit": _scan_limit(app_config),
         "changes": bounded_changes,
         "change_counts": change_counts,
         "changes_truncated": changes_truncated,
@@ -208,6 +245,8 @@ def generate_file_watch_interface(
         if result.get("snapshot_truncated"):
             entries_line += f" (showing {result.get('stored_entry_count', 0)}, truncated)"
         lines.append(entries_line)
+        if result.get("scan_truncated"):
+            lines.append(f"  Scan: truncated at {result.get('scan_limit', _MAX_SCAN_ENTRIES)} entries — narrow path or recursive scope")
         if result.get("compared"):
             changes = result.get("changes", {})
             counts = result.get("change_counts", {})
