@@ -1,6 +1,6 @@
 # [P2] FS mutation app tabs lose original request context after execute (weaker simulator observability)
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -29,4 +29,25 @@ App-local, one-session fix (no core change expected):
 4. Verify by observing an open→execute→see flow in `python main.py -s` that target/request remains visible after execution.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed app-locally, no core change. Added a small `_tab_params_for_result()` in
+`write_to_file`, `edit_file`, `read_from_file` and `list_directory` handlers:
+`_update_tabs` now persists the original request fields (`filePath` / `path`,
+plus `offset` / `max_chars` for `read_from_file`) alongside a compact result,
+while stripping internal `_` keys (including the self-referential
+`_update_tabs`) and never persisting bulky payloads (write/edit bodies).
+Each `generate_interface()` now prefers the explicit request field and falls
+back to the result path, so pre/post-execute views stay self-describing even
+for tabs persisted before this fix.
+
+Because builders may not edit `apps/_lib/`, the four local copies are stand-ins
+for a shared primitive; a `request_aware_tab_params` request was appended to
+`proposals/_lib-requests.md` for gate to land later.
+
+Verified by observation: `python3 tests/sim_observe.py` exits 0 (read full
+output: labeled-tab list_directory, write→read roundtrip and edit_file tab all
+healthy); `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed;
+the four affected app smoke suites → 12 passed. A direct open→execute→refresh
+observation confirmed the `Target file` / `Requested file` / `Requested path`
+line survives execute in all four tabs.
+
+Code commit: `90227c9` (`fix: 072-fs-mutation-tabs-drop-request-context-after-execute-p2`).
