@@ -19,6 +19,23 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
+def _tab_params_for_result(params: dict, result: dict) -> dict:
+    """Keep the target path alongside a compact result (issue #072).
+
+    ``oldString``/``newString`` are deliberately not persisted — they are the
+    bulky part of the request and would bloat every rebuilt interface. Internal
+    ``_`` keys (including the self-referential ``_update_tabs``) are dropped.
+    A shared primitive in ``apps/_lib/`` is requested in
+    ``proposals/_lib-requests.md``; builders may not edit ``_lib``.
+    """
+    stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    tab_params = {"result": stored}
+    file_path = params.get("filePath")
+    if file_path not in (None, ""):
+        tab_params["filePath"] = file_path
+    return tab_params
+
+
 def execute_edit_file(
     file_path: str,
     old_string: str,
@@ -167,7 +184,9 @@ def generate_edit_file_interface(
 
     lines = [app_header("edit_file", tab_label), status_open(), ""]
 
-    file_path = params.get("filePath", "")
+    # Prefer the explicit request field; fall back to the result path so tabs
+    # persisted before issue #072 still render a target.
+    file_path = params.get("filePath") or (result or {}).get("path", "")
     if file_path:
         lines.append(f"  Target file: {file_path}")
 
@@ -209,7 +228,7 @@ class EditFileHandler(AppHandler):
                 {
                     "app_id": "edit_file",
                     "tab_label": tab_label,
-                    "params": {"result": result},
+                    "params": _tab_params_for_result(params, result),
                 }
             ]
         return result

@@ -11,6 +11,21 @@ DEFAULT_LIMIT = 200
 MAX_LIMIT = 200
 
 
+def _tab_params_for_result(params: dict, result: dict) -> dict:
+    """Keep the requested path alongside a compact result (issue #072).
+
+    Internal ``_`` keys (including the self-referential ``_update_tabs``) are
+    dropped from the persisted copy. A shared primitive in ``apps/_lib/`` is
+    requested in ``proposals/_lib-requests.md``; builders may not edit ``_lib``.
+    """
+    stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    tab_params = {"result": stored}
+    path = params.get("path")
+    if path not in (None, ""):
+        tab_params["path"] = path
+    return tab_params
+
+
 def execute_list_directory(
     path: str,
     offset: int = 0,
@@ -115,7 +130,9 @@ def generate_list_directory_interface(
     if result is None:
         result = params.get("result") or params.get("last_result")
 
-    path = params.get("path", "")
+    # Prefer the explicit request field; fall back to the result path so tabs
+    # persisted before issue #072 still render a target.
+    path = params.get("path") or (result or {}).get("path", "")
     request_lines = [f"  Requested path: {path}"] if path else []
 
     def success_lines(res: dict):
@@ -187,7 +204,7 @@ class ListDirectoryHandler(AppHandler):
                 {
                     "app_id": "list_directory",
                     "tab_label": tab_label,
-                    "params": {"result": result},
+                    "params": _tab_params_for_result(params, result),
                 }
             ]
         return result

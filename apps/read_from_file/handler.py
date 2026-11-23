@@ -24,6 +24,24 @@ def _coerce_non_negative_int(value, default: int = 0) -> int:
     return iv if iv >= 0 else default
 
 
+def _tab_params_for_result(params: dict, stored: dict) -> dict:
+    """Keep the request context alongside the compact result (issue #072).
+
+    Only small paging inputs are carried over; the (already capped) preview
+    lives in ``stored["content"]`` and is not duplicated here. A shared
+    primitive in ``apps/_lib/`` is requested in ``proposals/_lib-requests.md``;
+    builders may not edit ``_lib``.
+    """
+    tab_params = {"result": stored}
+    file_path = params.get("filePath")
+    if file_path not in (None, ""):
+        tab_params["filePath"] = file_path
+    for key in ("offset", "max_chars"):
+        if key in params and params[key] not in (None, ""):
+            tab_params[key] = params[key]
+    return tab_params
+
+
 def execute_read_file(
     file_path: str,
     app_config: Optional[dict] = None,
@@ -109,7 +127,9 @@ def generate_read_file_interface(
     if result is None:
         result = params.get("result") or params.get("last_result")
 
-    file_path = params.get("filePath", "")
+    # Prefer the explicit request field; fall back to the result path so tabs
+    # persisted before issue #072 still render a target.
+    file_path = params.get("filePath") or (result or {}).get("path", "")
     req = f"  Requested file: {file_path}" if file_path else ""
     extra = []
     off = params.get("offset")
@@ -190,7 +210,7 @@ class ReadFileHandler(AppHandler):
                 {
                     "app_id": "read_from_file",
                     "tab_label": tab_label,
-                    "params": {"result": stored},
+                    "params": _tab_params_for_result(params, stored),
                 }
             ]
         return result

@@ -1256,3 +1256,37 @@ than being duplicated per app (VISION.md auditor lens #4).
 Gate acceptance: add the helper, then replace these local persistence-shaping
 blocks with imports and keep interfaces/results byte-identical. No core change;
 extension-only.
+
+## REQUEST: `apps/_lib/output.py` — `request_aware_tab_params` (issue #072)
+
+**Status:** open — filed by the fix loop while preserving request context
+across execute in `write_to_file`, `edit_file`, `read_from_file` and
+`list_directory` (issue #072). Gate owns `apps/_lib/`.
+
+Need one generic primitive for the "keep the request, drop the bulk" shaping
+every `_update_tabs` writer now hand-rolls locally:
+```python
+def request_aware_tab_params(
+    params: dict,
+    result: dict,
+    request_keys: Iterable[str] = ("filePath", "path"),
+    *,
+    paging_keys: Iterable[str] = ("offset", "max_chars", "limit"),
+) -> dict: ...
+```
+It should return `{"result": <compact copy of result>, **carried request keys}`:
+drop internal `_*` keys from the result (notably the self-referential
+`_update_tabs`), carry over only present/non-empty request keys, and NEVER copy
+bulky request payloads (file bodies, `oldString`/`newString`, snapshots). The
+caller decides which keys are safe to persist.
+
+Why: the four FS apps above each carry a local `_tab_params_for_result` because
+builders may not edit `apps/_lib/`. Dropping `filePath`/`path` from persisted
+tab params made post-execute interfaces lose their request/target line,
+weakening simulator observability (VISION.md: human-drivable, self-describing
+tabs; auditor lens #4 — shared helpers N apps reimplement). The same shape
+applies to every app that updates a tab with `{"result": ...}`.
+
+Gate acceptance: add the helper, then replace the four local
+`_tab_params_for_result` functions with imports and keep rendered interfaces
+and execute results byte-identical. No core change; extension-only.
