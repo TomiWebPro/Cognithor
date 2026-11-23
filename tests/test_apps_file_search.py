@@ -31,7 +31,8 @@ def test_open_execute_and_matches() -> None:
         try:
             install_app(services, agent_id, "file_search")
 
-            # open a tab (protocol loop step)
+            # open a tab (protocol loop step). The open interface only shows the
+            # pending request ("Not executed yet"); matches appear after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "file_search",
@@ -39,9 +40,6 @@ def test_open_execute_and_matches() -> None:
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "file_search"
-            assert "[file_search]" in opened["interface"]
-            assert "alpha.py" in opened["interface"]
-            assert "gamma.py" in opened["interface"]
 
             # real execute through the simulator path
             executed = result_of(dispatch(services, agent_id, {
