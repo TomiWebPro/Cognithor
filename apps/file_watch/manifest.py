@@ -4,8 +4,9 @@ MANIFEST = {
     "description": "Snapshot a file or directory and detect changes (added, removed, "
                    "modified) by comparing against a previous snapshot. Pass back the "
                    "returned snapshot as 'previous_snapshot' on subsequent executes to "
-                   "see what changed.",
-    "version": "1.0.0",
+                   "see what changed. Results and persisted state are bounded: a "
+                   "deterministic sample plus real counts and truncation flags.",
+    "version": "1.0.1",
     "author": "system",
     "icon": "👁️",
     "parameters": [
@@ -40,7 +41,7 @@ MANIFEST = {
         {
             "name": "snapshot",
             "type": "object",
-            "description": "Current snapshot mapping relative paths to {type, size, mtime}",
+            "description": "Bounded snapshot sample mapping relative paths to {type, size, mtime} (see entry_count, snapshot_truncated)",
             "required": True,
         },
         {

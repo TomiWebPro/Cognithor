@@ -1,6 +1,6 @@
 # [P1] `file_watch` stores unbounded snapshots in results and tab params (context/DB bloat)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -29,4 +29,9 @@ App-shaped, one-session fix in `apps/file_watch`:
 4. Reuse/introduce shared truncation helpers in `apps/_lib/` only if straightforward; otherwise keep localized to avoid scope creep.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Bounded what leaves `apps/file_watch` so the full result can no longer bloat tab params or past actions (context is rebuilt every turn). App-shaped fix only in `apps/file_watch/{handler,manifest}.py` — no core, `apps/_lib/`, README, BATCH-QUEUE, or queue edits.
+  - `handler.py`: `_bounded_snapshot` caps the returned/stored snapshot to a deterministic sorted sample (`_MAX_RESULT_ENTRIES = 200`) and keeps real `entry_count` + `stored_entry_count` + `snapshot_truncated`; `_bounded_changes` caps each change-name list at 50 with real `change_counts` + `changes_truncated`. Original full snapshot is used in-memory for diffing (against a bounded previous sample) so additions/removals/mods beyond the stored sample are still reported; only persistence is bounded. Interface renders the truncation signals ("Entries: N (showing M, truncated)", "X of Y", "change lists capped at 50 each").
+  - `manifest.py`: version 1.0.1, description and `snapshot` output doc now state the bounded-sample semantics.
+- Verified by observation, not assertion: a 260-entry watch returned `snapshot` of 200 entries (`entry_count=260`, `stored_entry_count=200`, `snapshot_truncated=True`); adding one file reported `change_counts.added=61` with a 50-name capped list; 120 removals reported `change_counts.removed=120` with a 50-name capped list and `changes_truncated=True` — real totals and truncation visible in the rebuilt interface.
+- `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`, no handler exceptions); `python3 -m pytest tests/test_apps_file_search.py -q` shows only the known baseline failure (`test_open_execute_and_matches` open-interface expectation) — 1 failed, 2 passed, no new failures.
+- Commit: `fix: 023-file-watch-unbounded-snapshot-persistence-p1`.
