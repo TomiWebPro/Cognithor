@@ -1,0 +1,212 @@
+"""core/agent/runner.py <-> sim_agent_service/simulator.py parity smokes.
+
+agent.md (Testing rules) makes the simulator the contract: the same command
+driven through ``_dispatch`` and through ``AgentRunner._handle_commands_in_order``
+must leave the same observable state. These smokes drive BOTH paths against
+clean agents and compare state (never wording).
+
+Four drifts are already filed by the auditor and owned by the fix department
+(#148 message coercion/clamp, #155 missing-time past action, #110 leading
+slash, #118 note/diary coercion). Their assertions still encode the intended
+contract and are marked xfail with the issue number: the file passes today,
+and a fix flips each case to XPASS so the marker can be removed.
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from app_check import make_services, stop_services
+from core.agent.runner import AgentRunner
+
+FUTURE = "2099-01-01T00:00:00+00:00"
+
+
+def _runner(services: dict) -> AgentRunner:
+    """Build a production runner over the same service stack the sim uses."""
+    return AgentRunner(
+        app_tab_mgr=services["app_tab_mgr"],
+        endpoint_mgr=None,  # _handle_commands_in_order never calls the LLM
+        agent_mgr=services["agent_mgr"],
+        past_actions_svc=services.get("past_actions_svc"),
+        notes_manager=services.get("notes_manager"),
+        diary_svc=services.get("diary_svc"),
+        alarm_svc=services.get("alarm_svc"),
+        agent_app_mgr=services.get("agent_app_mgr"),
+        time_svc=services.get("time_svc"),
+    )
+
+
+def _fresh_agent(services: dict, name: str) -> str:
+    return services["agent_mgr"].create_agent(name=name).agent_id
+
+
+def _sim(services: dict, agent_id: str, command: dict):
+    from app_check import dispatch
+
+    return dispatch(services, agent_id, command)
+
+
+def _run(services: dict, agent_id: str, command: dict):
+    agent = services["agent_mgr"].get_agent(agent_id)
+    return _runner(services)._handle_commands_in_order(json.dumps(command), agent, agent_id)
+
+
+def _alarm_messages(services: dict, agent_id: str) -> list[str]:
+    return [a["message"] for a in services["alarm_svc"].list_alarms(agent_id)]
+
+
+def _assistant_actions(services: dict, agent_id: str) -> list[str]:
+    rows = services["past_actions_svc"].get_recent_actions(agent_id, 50)
+    return [r.content for r in rows if r.role == "assistant"]
+
+
+def _diary_contents(services: dict, agent_id: str) -> list[str]:
+    return [e.content for e in services["diary_svc"].list_entries(agent_id)]
+
+
+def _wait_observed(results) -> bool:
+    """True if a wait actually executed (simulator result or runner wait value)."""
+    if isinstance(results, list):
+        return any(r.get("command") == "wait" or r.get("data", {}).get("status") == "finished_waiting"
+                   for r in results)
+    # runner returns (response, wait_seconds, visible_results, result_only)
+    return results[1] is not None
+
+
+def test_set_alarm_normal_message_same_state() -> None:
+    """Control case: an ordinary string message must persist identically."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-alarm-{path}")
+                drive(services, aid, {
+                    "command": "set_alarm", "time": FUTURE, "message": "check-in",
+                })
+                observed[path] = _alarm_messages(services, aid)
+            assert observed["sim"] == observed["run"] == ["check-in"]
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #148: simulator does not clamp set_alarm message (500-char runner clamp)", strict=False)
+def test_set_alarm_message_clamp_same_state() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-clamp-{path}")
+                drive(services, aid, {
+                    "command": "set_alarm", "time": FUTURE, "message": "x" * 600,
+                })
+                observed[path] = _alarm_messages(services, aid)
+            assert observed["sim"] == observed["run"]
+            assert all(len(m) == 500 for m in observed["run"])
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #148: non-string set_alarm message crashes the simulator but is stringified by the runner", strict=False)
+def test_set_alarm_message_nonstring_survives_both_paths() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-msgtype-{path}")
+                drive(services, aid, {
+                    "command": "set_alarm", "time": FUTURE, "message": {"note": "x"},
+                })
+                observed[path] = _alarm_messages(services, aid)
+            assert observed["sim"] == observed["run"] == ["{'note': 'x'}"]
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #155: simulator omits the assistant past action for set_alarm with missing time", strict=False)
+def test_set_alarm_missing_time_records_same_past_action() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-notime-{path}")
+                drive(services, aid, {"command": "set_alarm"})
+                observed[path] = _assistant_actions(services, aid)
+            assert observed["sim"] == observed["run"]
+            assert len(observed["run"]) == 1
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #110: simulator strips a leading '/' from command names, runner does not", strict=False)
+def test_leading_slash_command_executes_in_both_paths() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-slash-{path}")
+                results = drive(services, aid, {"command": "/wait", "duration": 0.25})
+                observed[path] = (
+                    _wait_observed(results),
+                    len(_assistant_actions(services, aid)),
+                )
+            assert observed["sim"] == observed["run"] == (True, 1)
+        finally:
+            stop_services(services)
+
+
+def test_write_diary_nonstr_content_same_state() -> None:
+    """Control case: a numeric content value is stored the same on both paths."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-diary-{path}")
+                drive(services, aid, {"command": "write_diary", "content": 12345})
+                observed[path] = _diary_contents(services, aid)
+            assert observed["sim"] == observed["run"] == ["12345"]
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #118: simulator appends an empty diary entry when content is absent; runner skips it", strict=False)
+def test_write_diary_missing_content_same_state() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-diarynone-{path}")
+                drive(services, aid, {"command": "write_diary"})
+                observed[path] = _diary_contents(services, aid)
+            assert observed["sim"] == observed["run"] == []
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #118: non-string create_note values crash the simulator but are coerced by the runner", strict=False)
+def test_create_note_nonstr_values_survive_both_paths() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-note-{path}")
+                drive(services, aid, {
+                    "command": "create_note", "title": 42, "content": ["a", "b"],
+                })
+                tabs = services["app_tab_mgr"].list_open_apps(aid)
+                observed[path] = [t.tab_label for t in tabs if t.app_id == "__note__"]
+            assert observed["sim"] == observed["run"] == ["42"]
+        finally:
+            stop_services(services)
