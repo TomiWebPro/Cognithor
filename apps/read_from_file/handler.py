@@ -9,6 +9,10 @@ from core.app.app_manager import AppHandler
 
 _MAX_CONTENT_CHARS = 4000
 _HARD_MAX_CONTENT_CHARS = 16000
+# Issue #051: the execute result may carry the full windowed preview, but the
+# copy persisted into tab params (re-rendered every turn) is capped to a short
+# excerpt. Metadata (char/line counts, size) always stays accurate.
+_MAX_PERSISTED_PREVIEW_CHARS = 1000
 _TRUNC_MARKER = "\n... [truncated]"
 
 
@@ -134,6 +138,11 @@ def generate_read_file_interface(
         if res.get("truncated") or res.get("content_truncated"):
             meta += " (truncated)"
         out.append(meta)
+        if res.get("content_preview_persist_truncated"):
+            out.append(
+                f"  (preview capped to {_MAX_PERSISTED_PREVIEW_CHARS} chars for storage; "
+                "re-run execute to refresh a longer window)"
+            )
         if res.get("truncated") or res.get("content_truncated"):
             next_off = offset + returned_chars
             if next_off < total_chars:
@@ -171,6 +180,12 @@ class ReadFileHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            # Persist only a compact excerpt of the preview; the full window is
+            # still returned by execute() and shown in this turn's result.
+            preview = stored.get("content")
+            if isinstance(preview, str) and len(preview) > _MAX_PERSISTED_PREVIEW_CHARS:
+                stored["content"] = preview[:_MAX_PERSISTED_PREVIEW_CHARS]
+                stored["content_preview_persist_truncated"] = True
             result["_update_tabs"] = [
                 {
                     "app_id": "read_from_file",
