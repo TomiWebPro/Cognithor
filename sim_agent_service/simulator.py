@@ -924,8 +924,14 @@ def _dispatch(
             }
             results.append({"type": "help", "commands": help_data})
             if past_actions_svc:
+                # Issue #084: pair the user's `help` with an assistant action,
+                # but persist only a small marker. The full catalog is already
+                # in this turn's result; replaying every usage string in the
+                # past-actions tab on every later turn is pure context bloat.
                 past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"help": help_data}), time_svc=time_svc,
+                    agent_id, "assistant",
+                    json.dumps({"command": "help", "command_count": len(help_data)}),
+                    time_svc=time_svc,
                 )
         elif command in ("quit", "exit"):
             results.append({"type": "quit"})
