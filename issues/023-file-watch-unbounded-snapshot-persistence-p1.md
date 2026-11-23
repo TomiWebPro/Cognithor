@@ -34,4 +34,4 @@ App-shaped, one-session fix in `apps/file_watch`:
   - `manifest.py`: version 1.0.1, description and `snapshot` output doc now state the bounded-sample semantics.
 - Verified by observation, not assertion: a 260-entry watch returned `snapshot` of 200 entries (`entry_count=260`, `stored_entry_count=200`, `snapshot_truncated=True`); adding one file reported `change_counts.added=61` with a 50-name capped list; 120 removals reported `change_counts.removed=120` with a 50-name capped list and `changes_truncated=True` — real totals and truncation visible in the rebuilt interface.
 - `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`, no handler exceptions); `python3 -m pytest tests/test_apps_file_search.py -q` shows only the known baseline failure (`test_open_execute_and_matches` open-interface expectation) — 1 failed, 2 passed, no new failures.
-- Commit: `fix: 023-file-watch-unbounded-snapshot-persistence-p1`.
+- Commit: `58cda9e` — `fix: 023-file-watch-unbounded-snapshot-persistence-p1`.
