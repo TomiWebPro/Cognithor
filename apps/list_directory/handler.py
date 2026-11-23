@@ -52,18 +52,19 @@ def execute_list_directory(
                     elif is_file:
                         file_count += 1
 
+                    # Keep only raw data in the persisted result. Display-only
+                    # strings are derived at render time (issue #030) so the
+                    # stored tab params / past actions stay compact.
                     entries.append({
                         "name": entry.name,
                         "type": "dir" if is_dir else "file" if is_file else "other",
                         "size": size,
-                        "size_formatted": format_size(size) if is_file else "-",
                     })
                 except OSError:
                     entries.append({
                         "name": entry.name,
                         "type": "unknown",
                         "size": 0,
-                        "size_formatted": "?",
                     })
 
         entry_count = len(entries)
@@ -80,7 +81,6 @@ def execute_list_directory(
             "dir_count": dir_count,
             "file_count": file_count,
             "total_size": total_size,
-            "total_size_formatted": format_size(total_size),
             "offset": offset,
             "limit": limit,
             "returned_count": returned_count,
@@ -122,6 +122,8 @@ def generate_list_directory_interface(
         out = [
             f"  Path: {res.get('path', path)}",
             f"  Entries: {res.get('entry_count', 0)} ({res.get('dir_count', 0)} dirs, {res.get('file_count', 0)} files)",
+            # Derive display strings from raw fields; fall back to the legacy
+            # stored field for results persisted before issue #030.
             f"  Total size: {res.get('total_size_formatted', format_size(res.get('total_size', 0)))}",
         ]
         returned = res.get("returned_count", len(res.get("entries", [])))
@@ -136,9 +138,17 @@ def generate_list_directory_interface(
         out.append("")
         entries = res.get("entries", [])
         for entry in entries[:50]:
-            ic = "+" if entry.get("type") == "dir" else " " if entry.get("type") == "file" else "?"
+            etype = entry.get("type")
+            ic = "+" if etype == "dir" else " " if etype == "file" else "?"
             name = entry.get("name", "")
-            size_str = entry.get("size_formatted", "-")
+            if "size_formatted" in entry:  # legacy stored result (#030)
+                size_str = entry["size_formatted"]
+            elif etype == "file":
+                size_str = format_size(entry.get("size", 0))
+            elif etype == "unknown":
+                size_str = "?"
+            else:
+                size_str = "-"
             out.append(f"  [{ic}] {name:<30} {size_str:>10}")
         if len(entries) > 50:
             out.append(f"  ... and {len(entries) - 50} more entries in this slice")

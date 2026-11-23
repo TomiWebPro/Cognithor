@@ -80,20 +80,24 @@ def execute_file_search(
                 fp = os.path.join(dirpath, name)
                 try:
                     size = os.path.getsize(fp)
+                    # Keep raw data only; display strings are derived by the
+                    # interface renderer (issue #030) so persisted tab params
+                    # and past actions stay compact.
                     matches.append({
                         "path": fp,
                         "name": name,
                         "type": "file",
                         "size": size,
-                        "size_formatted": format_size(size),
                     })
                 except OSError:
+                    # Minimal marker instead of a formatted string so the
+                    # renderer can still show "?" for an unreadable size.
                     matches.append({
                         "path": fp,
                         "name": name,
                         "type": "file",
                         "size": 0,
-                        "size_formatted": "?",
+                        "size_unknown": True,
                     })
         if scan_truncated:
             break
@@ -114,7 +118,6 @@ def execute_file_search(
                     "name": name,
                     "type": "dir",
                     "size": 0,
-                    "size_formatted": "-",
                 })
         if scan_truncated:
             break
@@ -175,7 +178,15 @@ def generate_file_search_interface(
         shown = matches[:20]
         for m in shown:
             ic = "+" if m.get("type") == "dir" else " "
-            lines.append(f"  [{ic}] {m.get('path', '')}  ({m.get('size_formatted', '-')})")
+            if "size_formatted" in m:  # legacy stored result (#030)
+                size_str = m["size_formatted"]
+            elif m.get("size_unknown"):
+                size_str = "?"
+            elif m.get("type") == "dir":
+                size_str = "-"
+            else:
+                size_str = format_size(m.get("size", 0))
+            lines.append(f"  [{ic}] {m.get('path', '')}  ({size_str})")
         if len(matches) > len(shown):
             lines.append(f"  ... and {len(matches) - len(shown)} more matches")
     elif result:
