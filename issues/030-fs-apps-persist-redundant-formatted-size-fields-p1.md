@@ -1,6 +1,6 @@
 # [P1] Filesystem apps persist redundant formatted fields in results (per-turn context bloat)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit
 - App/core paths:
@@ -50,4 +50,9 @@ These results are returned from `execute()` and stored via `_update_tabs` params
 Optimize the persisted payload shape in an app-shaped way (no core change): keep raw fields (`size`, counts, paths/types) in execute results/tab params and compute formatted strings only when rendering `generate_interface()` (and in any compact `past_action_summary` text if needed). Remove or stop storing per-entry/top-level `size_formatted` (and similar display-only duplicates) from the structured result object that gets persisted/recorded, while preserving the same visible interface output. As an inventive extra, have both handlers share one formatting helper in `apps/_lib/` (or an equivalent app-local reuse) to avoid reimplementing `_format_size` logic in each app. Verify via `python main.py -s` that directory/search interfaces look the same to a human but stored/serialized results are smaller.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Removed display-only `size_formatted` / `total_size_formatted` from the structured results that get persisted into tab params and recorded in past actions, in `apps/list_directory/handler.py` and `apps/file_search/handler.py`. Raw fields (`size`, counts, paths/types) are kept. No core, `apps/_lib/`, README, BATCH-QUEUE or queue edits (formatting helper already existed in `apps._lib.fs`; no new shared helper needed — app-local render-time derivation).
+  - `list_directory`: per-entry `size_formatted` and top-level `total_size_formatted` dropped from `execute_list_directory`; `generate_list_directory_interface` now derives them from `size`/`total_size` (file -> `format_size`, dir/other -> `-`, stat failure -> `?`).
+  - `file_search`: per-match `size_formatted` dropped; unreadable-size matches carry a minimal `size_unknown: True` marker (dir -> `-`, file -> `format_size(size)`). Display strings are derived only in `generate_file_search_interface`.
+  - Both renderers keep a read-only fallback to a legacy stored `size_formatted` value, so tab params persisted before this fix still render identically.
+- Verified by observation, not assertion: direct smoke on a temp dir confirmed identical interfaces (`2.0 KB` / `2 B` / `-`) while results contain no formatted fields; legacy stored results still render their old strings. `python3 tests/sim_observe.py` -> exit 0, full READ session (`###` key lines, `OBSERVE SESSION COMPLETE`), no handler exceptions. `python3 -m pytest tests/test_apps_file_search.py -q` -> 3 passed, no new failures vs the 3-passed baseline.
+- Code fix commit: `4c64682` — `fix: 030-fs-apps-persist-redundant-formatted-size-fields-p1`.
