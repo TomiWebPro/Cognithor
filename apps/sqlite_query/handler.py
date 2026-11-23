@@ -13,6 +13,32 @@ from core.app.app_manager import AppHandler
 _CELL_MAX = 200
 _TOTAL_TEXT_MAX = 8000
 
+# Issue #059: tab params are persisted and the interface rebuilt every turn,
+# so store only what the renderer actually shows.
+_PERSIST_ROW_CAP = 20
+_PERSIST_QUERY_CHARS = 200
+
+
+def _compact_result_for_tab_params(result: dict) -> dict:
+    """Return a persistence-safe copy of a query result (issue #059).
+
+    Keep outcome metadata and a preview matching the interface render budget;
+    record what was dropped so the human reading the rebuilt tab can see that
+    stored state is compacted rather than assuming the rows are gone.
+    """
+    stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    rows = stored.get("rows")
+    if isinstance(rows, list) and len(rows) > _PERSIST_ROW_CAP:
+        stored["rows"] = rows[:_PERSIST_ROW_CAP]
+        stored["rows_omitted"] = len(rows) - _PERSIST_ROW_CAP
+        stored["params_compacted"] = True
+    query = stored.get("query")
+    if isinstance(query, str) and len(query) > _PERSIST_QUERY_CHARS:
+        stored["query"] = query[:_PERSIST_QUERY_CHARS] + f"... ({len(query) - _PERSIST_QUERY_CHARS} more chars)"
+        stored["query_persist_truncated"] = True
+        stored["params_compacted"] = True
+    return stored
+
 # Issue #095: sqlite3.connect(timeout=...) is only the lock-acquisition wait,
 # not a statement-execution deadline. Bound execution with a VM progress
 # handler so a pathological plan aborts instead of hanging the agent turn.
@@ -324,8 +350,17 @@ def generate_sqlite_query_interface(
                     val = row[i] if i < len(row) else None
                     pairs.append(f"{col}={val!r}")
                 lines.append("  - " + ", ".join(pairs))
-            if len(rows) > 20:
-                lines.append(f"  ... and {len(rows) - 20} more rows")
+            # Issue #059: rows beyond the render budget are dropped from
+            # persisted params; `rows_omitted` keeps the count observable.
+            try:
+                omitted = int(result.get("rows_omitted") or 0)
+            except (TypeError, ValueError):
+                omitted = 0
+            omitted += max(0, len(rows) - 20)
+            if omitted:
+                lines.append(f"  ... and {omitted} more rows")
+            if result.get("params_compacted"):
+                lines.append("  (stored result compacted for tab params; re-run execute for full detail)")
         else:
             lines.append(f"  Changes: {result.get('changes', 0)}")
             if result.get("last_row_id") is not None:
@@ -364,7 +399,7 @@ class SqliteQueryHandler(AppHandler):
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            stored = _compact_result_for_tab_params(result)
             result["_update_tabs"] = [
                 {
                     "app_id": "sqlite_query",
