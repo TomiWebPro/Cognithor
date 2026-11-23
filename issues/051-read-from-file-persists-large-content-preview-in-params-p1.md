@@ -1,6 +1,6 @@
 # [P1] read_from_file persists full content_preview (up to 4KB) into tab params on every execute (waste)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -25,4 +25,8 @@ One-session, app-shaped:
 3. (Inventive) Reuse `apps/_lib/output.compact_for_past_action`-style shaping for stored `params.result` (or add a small helper) so future apps don’t accidentally persist large blobs; document the pattern.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- App-shaped fix in `apps/read_from_file/handler.py` only — no core, `apps/_lib/`, README, BATCH-QUEUE or queue edits. The issue's `content_preview` name is stale in this checkout: the persisted preview field is `content` (the windowed read result).
+  - Added `_MAX_PERSISTED_PREVIEW_CHARS = 1000`. In `ReadFileHandler.execute`, the dict written into `_update_tabs` `params.result` now stores at most 1000 chars of `content`; when shortened it sets `content_preview_persist_truncated: True`. `char_count`, `line_count`, `size`, `offset`, `returned_chars` stay accurate. The `execute()` result returned to the agent/past actions is unchanged, so the human's current-turn observation is identical.
+  - `generate_read_file_interface` surfaces the storage cap as `  (preview capped to 1000 chars for storage; re-run execute to refresh a longer window)` so a human reading the rebuilt tab knows the displayed excerpt is capped, not the whole requested window. Existing truncation/next-offset notes are preserved.
+- Verified by observation, not assertion: a 3000-char read returned the full ~3000-char preview in `execute()` while the persisted tab result held exactly 1000 chars with the flag set and intact metadata; the rebuilt stored-result interface showed the cap note. `python3 tests/sim_observe.py` -> exit 0, full READ session (`### write->read roundtrip: ... read_back='written by agent'`, `OBSERVE SESSION COMPLETE`), no handler exceptions. `python3 -m pytest tests/test_apps_file_search.py -q` -> 3 passed, no new failures vs the 3-passed baseline.
+- Code fix commit: `7b2da1f` — `fix: 051-read-from-file-persists-large-content-preview-in-params-p1`.
