@@ -289,6 +289,28 @@ class AgentRunner:
                 time_svc=self.time_svc,
             )
 
+    def _record_note_outcome(self, agent_id: str, action: str, note_id: str,
+                             summary: str, **extra) -> None:
+        """Persist a compact assistant past action for a consumed note command.
+
+        Issue #052: note commands (create/edit/reset-lifetime/delete) used to
+        mutate notes and tabs but only log, so a human stepping through the
+        production runner saw no trace of them in ``__past_actions__`` while
+        the simulator records one. Mirror the simulator's bounded result shape
+        (success/type/action/note_id, plus max_interactions for lifetime
+        resets) and summary so both paths stay observable and identical. Never
+        stores note titles or bodies, which keeps rebuilt contexts lean.
+        """
+        if self.past_actions_svc is None:
+            return
+        result = {"success": True, "type": "notes", "action": action,
+                  "note_id": note_id}
+        result.update(extra)
+        self.past_actions_svc.record_action(
+            agent_id, "assistant", json.dumps(result),
+            summary=summary, time_svc=self.time_svc,
+        )
+
     def _handle_commands_in_order(self, response: str, agent, agent_id: str) -> tuple[str, Optional[float]]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -399,6 +421,10 @@ class AgentRunner:
                     params={"note_id": note_id, "agent_id": agent_id},
                     is_persistent=False,
                 )
+                # Issue #052: mirror the simulator's compact past action so the
+                # note creation is observable in __past_actions__ on both paths.
+                self._record_note_outcome(
+                    agent_id, "created", note_id, "SUCCESS: Note created")
                 logger.info("Agent %s created note %s", agent_id, note_id)
                 consumed = True
             elif command == "edit_note" and self.notes_manager is not None:
@@ -415,6 +441,10 @@ class AgentRunner:
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
+                        # Issue #052: record the successful edit (compact shape,
+                        # no note body) for simulator parity.
+                        self._record_note_outcome(
+                            agent_id, "updated", note_id, "SUCCESS: Note edited")
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
                     consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
@@ -433,6 +463,11 @@ class AgentRunner:
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
+                        # Issue #052: record the lifetime reset, including the
+                        # new cap, with the simulator's bounded result shape.
+                        self._record_note_outcome(
+                            agent_id, "extended", note_id,
+                            "SUCCESS: Note lifetime reset", max_interactions=max_int)
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
                     consumed = True
             elif command == "delete_note" and self.notes_manager is not None:
@@ -448,6 +483,10 @@ class AgentRunner:
                                 self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
                             except ValueError:
                                 pass
+                        # Issue #052: record the successful deletion so the
+                        # trace survives even after the note tab is closed.
+                        self._record_note_outcome(
+                            agent_id, "deleted", note_id, "SUCCESS: Note deleted")
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
                     consumed = True
             elif command == "write_diary" and self.diary_svc is not None:

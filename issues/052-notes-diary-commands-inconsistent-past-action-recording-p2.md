@@ -1,6 +1,6 @@
 # [P2] Notes/diary commands have inconsistent past-action recording (observability gap)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -25,4 +25,4 @@ One-session, core/app-adjacent:
 4. (Inventive) Add a lightweight “command audit” helper in runner that records all consumed commands in a uniform shape (command name + minimal args/result flags) so future commands can’t drift unnoticed.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (commit subject: `fix: #052 notes/diary commands record consistent compact past actions`). `write_diary`/`list_diary` already recorded past actions via later fixes #074/#063, so the remaining gap was the four note commands. Added `AgentRunner._record_note_outcome()` (`core/agent/runner.py`) and wired it into the successful `create_note`, `edit_note`, `reset_note_lifetime` and `delete_note` branches. Each records one bounded assistant past action mirroring the simulator exactly — result `{"success": true, "type": "notes", "action": <created|updated|extended|deleted>, "note_id": ...}` (plus `max_interactions` for lifetime resets) with summary `SUCCESS: Note ...`. No note titles/bodies are stored, so rebuilt contexts stay lean. Owner-scoped no-ops/errors still record nothing, matching the simulator. No `apps/_lib/` or core API change beyond the runner; no shared helper needed (local helper suffices). Observed both paths against clean agents: simulator and runner emit identical summaries + result shapes. `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_apps_file_search.py -q` unchanged from baseline (1 pre-existing `file_search` open-interface assertion failure, 2 passed).
