@@ -1198,3 +1198,33 @@ first, then `ctx._agent_app_mgr.list_open_apps` (for forward compatibility),
 then falls back to a read-only query of `agent_open_apps` through the same
 `ctx._agent_app_mgr._svc` handle `memory_search` uses. When gate lands the
 helper, drop the SQL fallback; the normalized row shape is already identical.
+
+## REQUEST: `apps/_lib/interface.py` — compact key/value + error-detail lines (issue #071)
+
+**Status:** open — filed by the fix loop while adopting the shared interface
+helper in `apps/edit_file/handler.py` (issue #071). Gate owns `apps/_lib/`.
+
+Requested by: `edit_file` (and reusable by `file_watch`, `terminal`, and other
+hand-rolled handlers still listed in `issues/071-...`).
+
+Need two small generic primitives in `apps/_lib/interface.py`:
+```python
+def kv_lines(result: dict, keys: Iterable[str], labels: dict | None = None) -> list[str]: ...
+def error_detail_lines(result: dict, keys: Iterable[str] = ("path", "size", "matches")) -> list[str]: ...
+```
+`kv_lines` renders present, non-empty keys as `  Label: value` lines (with an
+optional max-bytes suffix for `size`/`max_bytes`); `error_detail_lines` is the
+error-path specialization used after `error_line()`.
+
+Why: `edit_file`'s render needed a few app-detail lines (File/Size/Matches)
+that `build_interface`'s `error_line()` does not cover. Because builders may not
+edit `apps/_lib/`, `edit_file` currently carries a local stand-in
+(`_error_detail_lines` in its handler). Several remaining hand-rolled handlers
+have the same shape — an `Error:` line plus one or two key/value detail lines —
+so this belongs in the shared helper rather than duplicated per app (VISION.md
+auditor lens #4: "missing shared helpers in `apps/_lib/` that N apps
+reimplement").
+
+Gate acceptance: when these land, replace `edit_file`'s local
+`_error_detail_lines` with an import from `apps._lib.interface` and keep the
+output byte-identical. No core change; extension-only.

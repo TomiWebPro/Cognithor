@@ -1,6 +1,6 @@
 # [P1] Remaining app handlers bypass shared interface helper, duplicating per-turn render logic (inventive)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -32,4 +32,28 @@ Extension-only, one-session refactor (inventive optimization):
 4. Leave a brief docstring/example in the helper to guide future handlers; avoid core changes.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Adopted the shared `apps/_lib/interface.py` helper in two of the listed
+hand-rolled handlers, without changing command/result semantics or dropping
+any human-observable field (build/test):
+
+- `apps/fetch_url/handler.py` — `generate_fetch_url_interface` now calls
+  `build_interface` directly: header/open-status, error line and empty-state
+  hint come from the helper; fetch-specific URL/Method request lines and the
+  HTTP/status/final-URL/content-type/body-preview detail live in a
+  `success_lines` closure. Output is unchanged.
+- `apps/edit_file/handler.py` — `generate_edit_file_interface` now builds
+  scaffolding from the shared primitives (`app_header`, `status_open`,
+  `error_line`, `not_executed`, `join_lines`). The extra error detail lines
+  (File/Size/Matches) that `build_interface`'s `error_line()` does not cover
+  are implemented by a small local stand-in `_error_detail_lines`.
+
+No `apps/_lib/` edit (gate-owned). Filed a request for a generic
+compact key/value + error-detail-lines primitive in
+`proposals/_lib-requests.md` ("REQUEST: apps/_lib/interface.py — compact
+key/value + error-detail lines (issue #071)"); `edit_file` drops its local
+stand-in when gate lands it. No core/docs/queue edits.
+
+Verified: `python3 tests/sim_observe.py` exits 0; `python3 -m pytest
+tests/test_apps_file_search.py -q` shows no new failures.
+
+Commit: `fix: 071-adopt-shared-interface-helper-remaining-apps`

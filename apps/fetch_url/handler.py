@@ -392,45 +392,56 @@ def generate_fetch_url_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    label = f" ({tab_label})" if tab_label else ""
-    lines = [f"[fetch_url]{label}", "  Status: Open", ""]
+    """Render the tab via the shared interface helper (issue #071).
+
+    Only fetch-specific request/result detail lives here; header, open status,
+    error and empty-state scaffolding come from ``apps._lib.interface``.
+    """
+    from apps._lib.interface import build_interface
 
     if result is None:
         result = params.get("result") or params.get("last_result")
 
     url = params.get("url") or (result or {}).get("url") or ""
-    if url:
-        lines.append(f"  URL: {url}")
     method = params.get("method") or "GET"
-    lines.append(f"  Method: {method}")
 
-    if result and result.get("success"):
-        status = result.get("status")
-        lines.append(f"  HTTP: {status} (ok={result.get('ok')})")
-        if result.get("final_url") and result.get("final_url") != url:
-            lines.append(f"  Final URL: {result.get('final_url')}")
-        if result.get("content_type"):
-            lines.append(f"  Content-Type: {result.get('content_type')}")
-        lines.append(f"  Body bytes: {result.get('body_bytes_read', 0)}"
-                     + (" (truncated)" if result.get("truncated") else ""))
-        if result.get("error"):
-            lines.append(f"  Note: {result.get('error')}")
-        body = result.get("body") or ""
+    request_lines = []
+    if url:
+        request_lines.append(f"  URL: {url}")
+    request_lines.append(f"  Method: {method}")
+
+    def success_lines(res: dict):
+        out = [f"  HTTP: {res.get('status')} (ok={res.get('ok')})"]
+        if res.get("final_url") and res.get("final_url") != url:
+            out.append(f"  Final URL: {res.get('final_url')}")
+        if res.get("content_type"):
+            out.append(f"  Content-Type: {res.get('content_type')}")
+        out.append(
+            f"  Body bytes: {res.get('body_bytes_read', 0)}"
+            + (" (truncated)" if res.get("truncated") else "")
+        )
+        if res.get("error"):
+            out.append(f"  Note: {res.get('error')}")
+        body = res.get("body") or ""
         if body:
-            lines.append("")
+            out.append("")
             preview = body if len(body) <= 1200 else body[:1200] + "\n... (preview truncated)"
             for line in preview.splitlines()[:40]:
-                lines.append(f"  {line}")
+                out.append(f"  {line}")
             if len(preview.splitlines()) > 40:
-                lines.append("  ... (more lines omitted)")
+                out.append("  ... (more lines omitted)")
         elif method != "HEAD":
-            lines.append("  Body: (empty)")
-    elif result:
-        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
-    else:
-        lines.append("  Not executed yet. Run execute with {\"url\": \"https://...\"}.")
+            out.append("  Body: (empty)")
+        return out
 
-    return "\n".join(lines)
+    return build_interface(
+        "fetch_url",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"url": "https://..."}.',
+    )
 
 
 class FetchUrlHandler(AppHandler):
