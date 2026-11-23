@@ -1228,3 +1228,31 @@ reimplement").
 Gate acceptance: when these land, replace `edit_file`'s local
 `_error_detail_lines` with an import from `apps._lib.interface` and keep the
 output byte-identical. No core change; extension-only.
+
+## REQUEST: `apps/_lib/output.py` — `compact_result_for_tab_params` (issue #056)
+
+**Status:** open — filed by the fix loop while bounding `fetch_url`'s persisted
+tab params (issue #056). Gate owns `apps/_lib/`.
+
+Need a small generic primitive for the "return vs persist" shaping that several
+apps now hand-roll before writing `_update_tabs` params:
+```python
+def compact_result_for_tab_params(
+    result: dict, *, field_caps: dict[str, int] | None = None,
+    default_cap: int = 800,
+) -> dict: ...
+```
+It should deep-copy the result, cap the named long fields (with a short marker
+plus `*_chars` / `*_persist_truncated` observability flags), keep outcome keys
+(`success`, `status`, `error`, counts, summaries) untouched, and drop internal
+`_*` keys.
+
+Why: `fetch_url` (issue #056) now caps its persisted `body` at 800 chars using
+the existing `truncate_text`; `read_from_file` (issue #051) caps its persisted
+`content` at 1000 chars, and other handlers have the same shape. Builders may
+not edit `apps/_lib/`, so this convention belongs in the shared helper rather
+than being duplicated per app (VISION.md auditor lens #4).
+
+Gate acceptance: add the helper, then replace these local persistence-shaping
+blocks with imports and keep interfaces/results byte-identical. No core change;
+extension-only.

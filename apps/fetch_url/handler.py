@@ -8,12 +8,16 @@ import urllib.parse
 from typing import Optional
 
 from core.app.app_manager import AppHandler
+from apps._lib.output import truncate_text
 
 _DEFAULT_TIMEOUT = 10
 _MAX_TIMEOUT = 30
 _DEFAULT_MAX_BYTES = 65536
 _MAX_MAX_BYTES = 262144
 _BODY_PREVIEW_CHARS = 4000
+# Issue #056: tab params are persisted and the interface is rebuilt every
+# turn, so a separate, much smaller cap applies to the body stored there.
+_PERSIST_BODY_CHARS = 800
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
@@ -463,6 +467,20 @@ class FetchUrlHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            # Issue #056: keep the full bounded preview in the immediate
+            # execute return (current-turn observation), but persist only a
+            # short excerpt in tab params — those are re-rendered on EVERY
+            # turn, so carrying a multi-KB body is avoidable per-turn bloat.
+            body = stored.get("body")
+            if isinstance(body, str):
+                stored["body_chars"] = len(body)
+                stored["body_persist_truncated"] = len(body) > _PERSIST_BODY_CHARS
+                if stored["body_persist_truncated"]:
+                    stored["body"], _, _ = truncate_text(
+                        body,
+                        max_chars=_PERSIST_BODY_CHARS,
+                        marker="\n... [persisted preview truncated]",
+                    )
             result["_update_tabs"] = [
                 {
                     "app_id": "fetch_url",
