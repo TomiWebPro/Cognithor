@@ -5,11 +5,12 @@ driven through ``_dispatch`` and through ``AgentRunner._handle_commands_in_order
 must leave the same observable state. These smokes drive BOTH paths against
 clean agents and compare state (never wording).
 
-Four drifts are already filed by the auditor and owned by the fix department
+Drifts are already filed by the auditor and owned by the fix department
 (#148 message coercion/clamp, #155 missing-time past action, #110 leading
-slash, #118 note/diary coercion). Their assertions still encode the intended
-contract and are marked xfail with the issue number: the file passes today,
-and a fix flips each case to XPASS so the marker can be removed.
+slash, #118 note/diary coercion, #137 max_interactions coercion). Their
+assertions still encode the intended contract and are marked xfail with the
+issue number: the file passes today, and a fix flips each case to XPASS so the
+marker can be removed.
 """
 
 from __future__ import annotations
@@ -208,5 +209,45 @@ def test_create_note_nonstr_values_survive_both_paths() -> None:
                 tabs = services["app_tab_mgr"].list_open_apps(aid)
                 observed[path] = [t.tab_label for t in tabs if t.app_id == "__note__"]
             assert observed["sim"] == observed["run"] == ["42"]
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.parametrize("raw, expected", [(None, 10), (7.9, 7)])
+@pytest.mark.xfail(reason="known drift #137: simulator passes raw max_interactions where runner int-coerces (fallback 10)", strict=False)
+def test_create_note_max_interactions_coerced_same_state(raw, expected) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-maxint-{path}")
+                drive(services, aid, {
+                    "command": "create_note", "title": "T", "content": "C",
+                    "max_interactions": raw,
+                })
+                rows = services["notes_manager"].list_notes(aid)
+                observed[path] = [r["max_interactions"] for r in rows]
+            assert observed["sim"] == observed["run"]
+            assert observed["run"] == [expected]
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #118: simulator stores raw falsy title/content where runner str-coerces to empty", strict=False)
+def test_create_note_falsy_values_same_state() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-falsy-{path}")
+                drive(services, aid, {
+                    "command": "create_note", "title": None, "content": 0,
+                })
+                rows = services["notes_manager"].list_notes(aid)
+                observed[path] = [(r["title"], r["content"]) for r in rows]
+            assert observed["sim"] == observed["run"]
+            assert observed["run"] == [("", "")]
         finally:
             stop_services(services)
