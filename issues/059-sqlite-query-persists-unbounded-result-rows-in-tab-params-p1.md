@@ -1,6 +1,6 @@
 # [P1] `sqlite_query` persists full query result rows in tab params on every execute
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #current)
 - App/core paths:
@@ -30,4 +30,9 @@ App-shaped fix (one session):
 4. Validate via `python main.py -s` that executing a multi-row query keeps the tab readable while stored/rendered state stays bounded across turns.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- App-shaped fix in `apps/sqlite_query/handler.py` only — no core, `apps/_lib/`, README, BATCH-QUEUE or queue edits.
+  - Added `_PERSIST_ROW_CAP = 20` / `_PERSIST_QUERY_CHARS = 200` and `_compact_result_for_tab_params()`. `SqliteQueryHandler.execute` now calls it before writing `_update_tabs` `params.result`: stored `rows` are capped at 20 (the interface render budget), the query preview is capped at 200 chars, and `rows_omitted` / `query_persist_truncated` / `params_compacted` flags record what was dropped. `row_count`, `truncated`, `columns`, `success`, `query_mode`, `dbPath`, `elapsed_ms` and write-mode fields stay intact; the immediate execute return is unchanged.
+  - `generate_sqlite_query_interface` now adds the omitted-row count to its "... and N more rows" line (using `rows_omitted`) and shows a "stored result compacted..." note when `params_compacted` is set, so a human re-reading the rebuilt tab still sees the true result size.
+  - No new shared helper in gate-owned `apps/_lib/`; the generic `compact_result_for_tab_params` primitive was already requested in `proposals/_lib-requests.md` (issue #056).
+- Verified by observation, not assertion: a 50-row SELECT returned 50 rows from `execute()` while persisted params held 20 rows with `rows_omitted: 30` and `row_count: 50`; the rebuilt interface showed "Rows: 50", "... and 30 more rows" and the compaction note. A 2-row query left no compaction flags. `python3 tests/sim_observe.py` -> exit 0, 536 `###` sections, `OBSERVE SESSION COMPLETE`, no handler exceptions. `python3 -m pytest tests/test_apps_file_search.py -q` -> 3 passed, no new failures vs the 3-passed baseline.
+- Code fix commit: `4f1a442` — `fix: 059-sqlite-query-persists-unbounded-result-rows-in-tab-params-p1`.
