@@ -2070,3 +2070,62 @@ touched app with a representative glob. Distinct from #005 (`format_size` /
 `normalize_path`), #098 (network destination guard), #120 (source loader),
 #130 (`is_within` containment) and #131 (`str_list`) requests — none covers
 glob-boundary splitting.
+
+## REQUEST: `apps/_lib/output.py` — `cap_field_ex(value, max_chars)` (issue #142)
+
+Fourteen live handlers carry some form of "collapse whitespace, cap with
+`truncate_text(marker="")`, return `(text, truncated_flag)`". The five apps
+named in #142 are partly stale: `evidence_passage` and `metric_reconcile` no
+longer exist as dirs (gate SPEC merges). The three survivors and the `search_pool`
+variant are the live core of this request:
+
+- `apps/source_diversity/handler.py:81`
+- `apps/field_extract/handler.py:111`
+- `apps/provenance_check/handler.py:70`
+- `apps/search_pool/handler.py:68` (was `_cap_with_flag`, now the canonical `_cap_ex`)
+
+A wider family of behaviourally-equivalent `(v, n)`-shaped copies remains for
+gate to sweep: `answer:67`, `change_brief:78`, `claim_audit:43`, `diagnose:119`,
+`evidence_synth:41`, `generality_audit:130`, `query_reformer:67`,
+`source_appraisal:87`, `source_dedup:80`, `temporal_audit:82`. Note two of these
+(`query_reformer`, `source_dedup`) lack the `None` guard and therefore render
+`str(None)` → `"None"`; do **not** blindly replace them without checking their
+call sites. `source_appraisal` uses an equivalent regex whitespace collapse.
+
+### Proposed API
+```python
+# apps/_lib/output.py
+def cap_field_ex(value, max_chars: int) -> tuple[str, bool]:
+    """Return (capped single-line text, was_truncated)."""
+    if value is None:
+        return "", False
+    text = " ".join(str(value).split())
+    out, tr, _total = truncate_text(text, max_chars=max_chars, marker="")
+    return out, tr
+```
+
+### Local action this run
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. The three surviving named apps already carried the exact proposed body;
+each received only an in-code `#142` stand-in note. `search_pool` was the real
+drift: its flag used `len(text) < len(raw.strip())`, which reports `False` for a
+char-truncated field and `True` for whitespace-only collapse — the opposite of
+the shared helper's `truncate_text` flag. It now uses the canonical `_cap_ex`
+body (flag = `tr` from `truncate_text`), `_cap` delegates to it, and all four
+flag call sites in `_normalize_row` were updated.
+
+A 52-case old-vs-new matrix (values × caps: `None`, whitespace, tabs/newlines,
+long runs, brackets, non-ASCII, numeric; caps 5/10/20/50) showed **0 output-text
+changes and 0 flag changes** for the canonical apps; only `search_pool`'s flag
+changed, in 23 cases, always from the wrong legacy value to the canonical one.
+After the change all four helpers are AST-verified byte-identical and all 52
+cases agree across apps. `search_pool`'s `truncated` output field now truthfully
+reflects char truncation of its capped title/snippet/date/query fields.
+
+Gate acceptance: add `cap_field_ex` to `apps/_lib/output.py` with the body
+above, replace the four local `_cap_ex` copies with imports, and sweep the wider
+family only after checking each call site's `None`/whitespace semantics (rendered
+text and flags for the canonical callers stay byte-identical). Observe one smoke
+per touched app. Distinct from #121 (`cap_field` plain `[:limit]` slicing with no
+flag, and `norm_key`), #105 (`cap_lines`), #106 (`sanitize_text`) and #158
+requests.
