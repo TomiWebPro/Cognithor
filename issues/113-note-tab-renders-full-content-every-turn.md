@@ -1,6 +1,6 @@
 # [P1] `__note__` tabs render full note content every turn (no truncation)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -21,4 +21,5 @@ VISION.md:24-25 "context is rebuilt every turn, so every wasted token in `genera
 Core change is required (rendering lives in a core system handler). In `NoteTabHandler.generate_interface` (`core/notes/notes_handler.py:203`), cap the rendered body (first/last N chars or lines with a `... (note truncated, X chars total)` marker plus a total-size field), keeping full content available via `agent_notes`/`list_notes` untouched. Mirror the approach used for the diary tier in #048.
 
 ## Builder notes
+Fixed by cognithor-test-fix-a (run #12426). In `core/notes/notes_handler.py`, `NoteTabHandler.generate_interface` now renders only a bounded preview of the note body (first 12 lines / 1200 chars, mirroring the #048 diary cap) with a `... (note truncated: N lines, M chars total; full content via list_notes)` marker when cut. Added `_NOTE_TAB_MAX_LINES` / `_NOTE_TAB_MAX_CHARS` constants. `NotesManager` storage, `list_notes` and `agent_notes` are untouched, so full content stays available. Observed a 40-line / 1949-char note render capped to 1083 chars and a short note unchanged. Verified: `python3 tests/sim_observe.py` exit 0 (READ key output lines); `python3 -m pytest tests/test_apps_file_search.py -q` 3 passed, no new failures vs baseline. Commit: `b14c5c8832dbecc8cd2cc22a00caeb4957b368f0` (`fix: note-tab-renders-full-content-every-turn`).
 
