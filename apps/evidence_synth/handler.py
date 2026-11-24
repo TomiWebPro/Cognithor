@@ -113,22 +113,12 @@ def _row_get(row, key: str, default=None):
 def _tab_state(ctx, agent_id, tab_label):
     if not agent_id:
         return {}
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    rows = None
-    finder = getattr(mgr, "list_open_apps", None)
-    if callable(finder):
-        try:
-            rows = finder(agent_id)
-        except Exception:
-            pass
-    if rows is None:
-        query = getattr(getattr(mgr, "_svc", None), "query", None)
-        if callable(query):
-            try:
-                rows = query("SELECT app_id, tab_label, params FROM agent_open_apps "
-                             "WHERE agent_id = ? ORDER BY opened_at LIMIT ?", (agent_id, 40))
-            except Exception:
-                pass
+    # Issue #196: read own tab state via the sanctioned context accessor
+    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
+    except Exception:
+        rows = []
     for row in (rows or []):
         try:
             aid, label = str(_row_get(row, "app_id", "") or ""), str(_row_get(row, "tab_label", "") or "")

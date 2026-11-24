@@ -753,26 +753,13 @@ def _load_tab_state(params: dict, handler=None) -> dict:
     ctx = getattr(handler, "ctx", None) if handler is not None else None
     if not agent_id or ctx is None:
         return _seed_state("")
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    svc = getattr(mgr, "_svc", None)
-    query = getattr(svc, "query", None)
-    records = []
-    if callable(query):
-        try:
-            records = query(
-                "SELECT tab_label, params FROM agent_open_apps "
-                "WHERE agent_id = ? AND app_id = ? ORDER BY opened_at LIMIT 20",
-                (agent_id, _APP_ID),
-            ) or []
-        except Exception:
-            records = []
-    if not records:
-        finder = getattr(mgr, "list_open_apps", None)
-        if callable(finder):
-            try:
-                records = finder(agent_id) or []
-            except Exception:
-                records = []
+    # Issue #196: use the sanctioned context accessor. The old raw query
+    # selected only tab_label/params yet filtered on app_id, so every row was
+    # skipped; list_open_tabs returns app_id and makes the filter meaningful.
+    try:
+        records = ctx.list_open_tabs(agent_id, max_tabs=20) or []
+    except Exception:
+        records = []
     for rec in records:
         if _field(rec, "app_id") != _APP_ID:
             continue

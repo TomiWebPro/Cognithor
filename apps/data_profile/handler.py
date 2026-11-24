@@ -175,34 +175,13 @@ def _live_tabs(ctx, agent_id: str, max_tabs: int = 40) -> list[dict]:
     """Read the agent's open tabs through the injected context (read-only)."""
     if not agent_id:
         return []
-    list_tabs = getattr(ctx, "list_open_tabs", None)
-    if callable(list_tabs):
-        try:
-            rows = list_tabs(agent_id, max_tabs=max_tabs)
-            if isinstance(rows, list):
-                return [_normalise_tab(r, 200) for r in rows]
-        except Exception:
-            pass
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    records = None
-    finder = getattr(mgr, "list_open_apps", None)
-    if callable(finder):
-        try:
-            records = finder(agent_id)
-        except Exception:
-            records = None
-    if records is None:
-        query = getattr(getattr(mgr, "_svc", None), "query", None)
-        if callable(query):
-            try:
-                records = query(
-                    "SELECT app_id, tab_label, params FROM agent_open_apps "
-                    "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                    (agent_id, max_tabs),
-                )
-            except Exception:
-                records = None
-    return [_normalise_tab(r, 200) for r in (records or [])]
+    # Issue #196: the context accessor is authoritative; drop the private
+    # _svc/list_open_apps fallbacks that bypassed the tab-state contract.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
+    except Exception:
+        rows = []
+    return [_normalise_tab(r, 200) for r in rows]
 
 
 def execute_data_profile(
