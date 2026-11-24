@@ -4,9 +4,11 @@ Extension-only: imports are limited to AppHandler + apps._lib.*. A recipe is a
 named list of workflow-compatible steps ({app_id, tab_label?, params?}); `export`
 emits a capped ``stepsJson`` string that drops straight into
 ``workflow(recipe=custom)``. No filesystem/DB/network I/O and no new shared
-helper: recipes are held in a bounded per-agent/per-tab ledger (keyed by the
-injected agent_id + tab label, the proven source_notebook pattern) and echoed
-to this tab's params after every op so a human can read the store.
+helper: the labeled tab row is the single source of truth (issue #115). State
+is echoed into this tab's params after every op and read back through the
+injected context's authoritative ``list_open_tabs`` accessor, so clearing the
+process (or restarting it) cannot silently reset a labeled tab. The module
+ledger is only a cache for tab-less/offline calls.
 """
 from __future__ import annotations
 
@@ -31,8 +33,10 @@ _STEP_STR_CHARS = 200
 _INTERFACE_LINES = 50
 _VALID_OPS = ("save", "list", "load", "export", "delete", "clear")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_APP_ID = "recipe_book"
 
-# Bounded, per-agent/per-tab state (see source_notebook for the proven pattern).
+# Bounded cache for tab-less/offline calls only (issue #115). A labeled tab's
+# persisted params are authoritative and are read through ctx.list_open_tabs.
 _LEDGERS: dict[tuple[str, str], dict] = {}
 _MAX_LEDGERS = 64
 
@@ -51,6 +55,45 @@ def _ledger_set(key: tuple[str, str], state: dict) -> None:
         for oldest in list(_LEDGERS)[: max(1, _MAX_LEDGERS // 4)]:
             _LEDGERS.pop(oldest, None)
     _LEDGERS[key] = state
+
+
+def _tab_recipe_state(ctx, agent_id: str, tab_label: str) -> dict:
+    """Read this app's authoritative state from its own persisted tab (issue #115).
+
+    Uses the context's agent-scoped ``list_open_tabs`` accessor — the same
+    controlled read path every app uses — so no private service handle or
+    hardcoded SQL is needed. Returns {} when there is no matching tab/state.
+    """
+    if not agent_id or ctx is None:
+        return {}
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
+    except Exception:
+        return {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("app_id") != _APP_ID:
+            continue
+        label = str(row.get("tab_label") or "")
+        if tab_label and label and label != tab_label:
+            continue
+        raw = row.get("params")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+        if not isinstance(raw, dict):
+            continue
+        state = raw.get("recipe_state")
+        if isinstance(state, str) and state.strip():
+            try:
+                parsed = json.loads(state)
+            except (ValueError, TypeError):
+                continue
+            state = parsed if isinstance(parsed, dict) else None
+        if isinstance(state, dict):
+            return state
+    return {}
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -281,7 +324,22 @@ class RecipeBookHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         key = _ledger_key(agent_id, tab_label)
         recipes_in = params.get("recipe_state")
-        if not isinstance(recipes_in, dict):
+        if isinstance(recipes_in, str) and recipes_in.strip():
+            try:
+                parsed = json.loads(recipes_in)
+            except (ValueError, TypeError):
+                parsed = None
+            recipes_in = parsed if isinstance(parsed, dict) else None
+        if not isinstance(recipes_in, dict) or not recipes_in:
+            # Tab params are authoritative (issue #115): read the persisted
+            # state for THIS labeled tab through the injected context, never a
+            # process-global dict that a restart wipes or that another tab of
+            # the same app could overwrite.
+            recipes_in = _tab_recipe_state(
+                getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or "")
+            )
+        # Only tab-less/offline calls fall back to the in-process cache.
+        if not recipes_in and not tab_label:
             recipes_in = _ledger_get(key).get("recipes")
         config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
         result = execute_recipe_book(
@@ -298,6 +356,7 @@ class RecipeBookHandler(AppHandler):
             agent_id=agent_id,
         )
         state_out = result.get("recipe_state", {})
+        # Cache for tab-less calls only; a labeled tab re-reads its own params.
         _ledger_set(key, {"recipes": state_out})
         if tab_label and result.get("success"):
             stored = {
@@ -305,7 +364,7 @@ class RecipeBookHandler(AppHandler):
                 if not k.startswith("_") and k != "recipe_state"
             }
             result["_update_tabs"] = [{
-                "app_id": "recipe_book",
+                "app_id": _APP_ID,
                 "tab_label": tab_label,
                 "params": {"result": stored, "recipe_state": state_out},
             }]
