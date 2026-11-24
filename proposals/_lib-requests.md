@@ -1839,3 +1839,48 @@ output must stay unchanged). The `_parse_obj`/`_parse_list` coercion and live
 open-tab read are explicitly out of scope (#122 and the accepted `_lib/tabs.py`
 request). Distinct from the #089, #111, #121, #122, #131, #142, #158 and #159
 requests.
+
+## REQUEST: `apps/_lib/path_guard.py` — public `is_within(path, root)` (issue #130)
+
+**Status:** open — filed by the fix loop for issue #130 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Three read-only code-scanning apps carry a byte-identical containment check
+that already exists in gate's `apps/_lib/path_guard.py` only as the underscore
+private `_is_within`, which apps cannot import:
+
+```python
+def _within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except Exception:
+        return False
+```
+
+- **Live copies (verbatim, safe for gate to migrate as-is):**
+  `apps/call_site_audit/handler.py:93`, `apps/code_grep/handler.py:89`,
+  `apps/code_outline/handler.py:64`.
+- **Gate's private original:** `apps/_lib/path_guard.py:67` `_is_within`
+  (same body).
+
+Proposed API:
+```python
+# apps/_lib/path_guard.py
+def is_within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except Exception:
+        return False
+# keep _is_within as an alias/back-compat wrapper for existing in-lib callers.
+```
+
+**Local action this run:** no `apps/_lib/` edit and no local rewrite — the
+three copies are byte-identical to the lib original, so there is no drift to
+de-drift; the app-local `_within` implementations remain the local fix until
+gate exposes the public helper. No behavior change.
+
+Gate acceptance: expose `is_within` (alias `_is_within` for existing callers),
+then migrate the three apps to import it and delete their local `_within`
+copies. Output must stay byte-identical; observe one path-guard/caps smoke per
+app. Distinct from #005 (`format_size`/`normalize_path`) and #098 (network
+destination validation).
