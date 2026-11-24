@@ -277,15 +277,17 @@ class NoteTabHandler(AppHandler):
             )
         for line in preview.split("\n"):
             lines.append(f"  {line}")
+        # Issue #150: the old static prose block and three full templates
+        # repeated this tab's own note_id four times on every context rebuild.
+        # Keep the live lifetime/delete state in one short line and the command
+        # forms in one compact line. JSON stays byte-compatible with the shared
+        # simulator/runner parser; the ID is read from the `ID:` line above.
         lines.extend([
             "",
-            f"  \u23f3 Auto deletes in {remaining} interactions, use command to extend it if you still need this note in memory.",
-            "  Closing this tab deletes the note.",
-            "",
-            "  Commands:",
-            f'    {{"command": "edit_note", "note_id": "{note_id}", "content": "..."}}',
-            f'    {{"command": "reset_note_lifetime", "note_id": "{note_id}", "max_interactions": <number>}}',
-            f'    {{"command": "delete_note", "note_id": "{note_id}"}}',
+            f"  \u23f3 {remaining} interactions left; closing deletes",
+            '  Commands: edit_note {"command":"edit_note","note_id":"<ID above>","content":"..."} | '
+            'reset_note_lifetime {"command":"reset_note_lifetime","note_id":"<ID above>","max_interactions":<number>} | '
+            'delete_note {"command":"delete_note","note_id":"<ID above>"}',
         ])
 
         return "\n".join(lines)
