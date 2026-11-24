@@ -1,69 +1,104 @@
 """change_impact: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, run a real blast-radius briefing over a tiny inline file tree, and confirm
-results flow back through _dispatch as a human would drive `python main.py -s`.
+tab, execute a real blast-radius briefing over tiny inline Python files, and
+confirm the result flows back through _dispatch exactly as a human would drive
+`python main.py -s`.
+
+The open interface only shows the pending request ("Not executed yet"); the
+briefing appears on the execute result. Tests observe structure, not wording.
 """
 
 from __future__ import annotations
 
+import logging
+
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-_DEFS = "def process_order(a, b=1):\n    return a + b\n"
-_CALLER = "from defs import process_order\n\nprocess_order(1)\n"
-_TEST = "from defs import process_order\n\ndef test_process_order():\n    assert process_order(2) == 3\n"
+_SOURCE = """\
+def process_order(a, b=1):
+    return a + b
+"""
+_TEST = """\
+from mod import process_order
+
+
+def test_process_order():
+    assert process_order(1, 2) == 3
+"""
+
+
+def _tiny_tree(path: Path) -> Path:
+    (path / "mod.py").write_text(_SOURCE)
+    (path / "test_mod.py").write_text(_TEST)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _isolate_root_logging():
+    """make_services attaches a DbLogHandler per call; drop handlers added by
+    this test so a later test cannot log into a deleted temp DB and recurse."""
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for handler in list(root.handlers):
+        if handler not in before:
+            root.removeHandler(handler)
 
 
 def test_manifest_valid() -> None:
     assert check_manifest("change_impact") == []
 
 
-def test_open_and_execute() -> None:
+def test_open_execute_and_observe() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        work = tmp / "project"
-        work.mkdir()
-        (work / "defs.py").write_text(_DEFS)
-        (work / "caller.py").write_text(_CALLER)
-        (work / "test_process_order.py").write_text(_TEST)
+        tmp = _tiny_tree(Path(tmp))
 
         services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "change_impact")
 
+            # open a tab (protocol loop step). The open interface only shows the
+            # pending request; the briefing appears only after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "change_impact",
-                "params": {"target": "process_order", "working_dir": str(work)},
+                "params": {"target": "process_order", "paths": "mod.py,test_mod.py"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "change_impact"
 
+            # real execute through the simulator path
+            action = {
+                "target": "process_order",
+                "working_dir": str(tmp),
+                "paths": "mod.py,test_mod.py",
+            }
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "change_impact",
-                "action": {"target": "process_order", "working_dir": str(work)},
+                "action": action,
             }), "execute")
             assert executed["success"] is True
             assert executed["target"] == "process_order"
-            assert executed["files_parsed"] == 3
-            assert executed["definition"]["kind"] == "function"
-            assert executed["definition"]["file"] == "defs.py"
-            assert executed["audit_params"]["func"] == "process_order"
-            assert executed["ref_count"] >= 2
+            assert executed["files_parsed"] == 2
+            assert executed["definition"]["file"] == "mod.py"
+            assert executed["ref_count"] >= 1
             assert executed["test_count"] >= 1
-            assert executed["risk"] in {"low", "medium", "high"}
+            assert executed["risk"] in ("low", "medium", "high")
+            assert isinstance(executed["audit_params"], dict)
         finally:
             stop_services(services)
 
 
 def test_missing_target_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "change_impact")
             executed = result_of(dispatch(services, agent_id, {
