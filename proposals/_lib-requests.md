@@ -1949,3 +1949,60 @@ smoke per touched app with list, comma/newline string, dict-key and scalar
 params. No core change; extension-only. Distinct from #089, #111, #122, #158
 and #121 requests. Verified locally against `tests/sim_observe.py` and
 `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/hints.py` — `command_hint(*commands, max_chars)` (issue #132)
+
+Four apps originally built the same "ready-to-paste next-step command" string:
+JSON-encode app params, join commands with `" | "`, cap the raw string with
+`truncate_text(marker="")`. The issue snapshot is stale — `lint_report`,
+`diff_review` and `scope_guard` were folded into `code_gate`/`run_compose` and
+no longer exist. Auditing the live tree, three survivors still carry the
+builder: `call_site_audit:146`, `code_scan:148` and `code_gate:218`.
+
+Two shapes recur: a single `read_from_file {"filePath": ...}` command
+(`call_site_audit`), and a two-command
+`read_from_file ... | code_grep ...` chain (`code_scan`, `code_gate`). Capping
+had drifted: `call_site_audit` truncated the raw hint directly while
+`code_scan`/`code_gate` routed through `_capstr` (which whitespace-normalizes
+before truncating). JSON-encoded commands with default separators have no
+redundant whitespace, so the drift was invisible but invited divergence in the
+affordances an agent pastes back into the harness (VISION.md:34).
+
+### Proposed API
+```python
+# apps/_lib/hints.py
+from apps._lib.output import truncate_text
+import json
+
+def command_hint(*commands, max_chars):
+    """Each command is (app_id, params_dict) -> 'app_id {json}' strings,
+    joined with ' | ', capped via truncate_text(marker='')."""
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
+    )
+    capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
+    return capped
+```
+
+### Live call sites (local stand-ins, behavior-preserving)
+- `apps/call_site_audit/handler.py` — `_focus_hint` now calls the local
+  `_command_hint(("read_from_file", {"filePath": abs_path, "max_chars": 2000}))`.
+- `apps/code_scan/handler.py` — `_focus` emits `read_from_file` + `code_grep`
+  (`query`, `file_glob`) via the local helper, cap `max(300, max_chars)`.
+- `apps/code_gate/handler.py` — `_focus_hint` emits the same two-command chain
+  (`context_lines: 2` kept), single command when `file` is empty, via the
+  local helper.
+
+All three now carry an identical local `_command_hint` stand-in matching the
+proposed helper body; the `_capstr` whitespace-normalization drift was removed
+(canonical raw-string cap). A 56-case old-vs-new equivalence check (varied
+paths, needles, cap widths, empty path/top) found 0 mismatches, so every
+rendered `focus_hint` is byte-identical.
+
+**Local action this run:** no `apps/_lib/` edit (gate-owned) and no core /
+README / BATCH-QUEUE / queue edit. Gate acceptance: add `command_hint` to
+`apps/_lib/hints.py` with the body above, then replace the three local
+`_command_hint` copies with imports and keep focus hints byte-identical.
+Observe one smoke per touched app. Distinct from #105 (interface line caps),
+#106 (text sanitization), #122 (param coercion) and #131 requests.

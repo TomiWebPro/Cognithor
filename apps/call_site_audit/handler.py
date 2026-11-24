@@ -143,12 +143,23 @@ def _read_source(fp: str, byte_cap: int) -> tuple[Optional[str], bool, bool]:
     return data.decode("utf-8", errors="replace"), False, False
 
 
-def _focus_hint(abs_path: str, max_chars: int) -> str:
-    hint = "read_from_file " + json.dumps(
-        {"filePath": abs_path, "max_chars": 2000}, ensure_ascii=False
+def _command_hint(*commands, max_chars):
+    # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
+    # Each command is (app_id, params_dict); JSON-dump with ensure_ascii=False,
+    # join with " | ", cap the raw string via truncate_text(marker="").
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
     )
     capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
     return capped
+
+
+def _focus_hint(abs_path: str, max_chars: int) -> str:
+    return _command_hint(
+        ("read_from_file", {"filePath": abs_path, "max_chars": 2000}),
+        max_chars=max_chars,
+    )
 
 
 def _collect_files(targets: list[str], base: str, file_glob: str,

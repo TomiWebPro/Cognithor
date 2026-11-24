@@ -145,12 +145,26 @@ def _finding(**kv):
     f = {"severity": "medium", "rule": "", "file": "", "line": 0, "symbol": "", "message": "", "reason": ""}
     f.update(kv)
     return f
+def _command_hint(*commands, max_chars):
+    # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
+    # Each command is (app_id, params_dict); JSON-dump with ensure_ascii=False,
+    # join with " | ", cap the raw string via truncate_text(marker="").
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
+    )
+    capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
+    return capped
+
+
 def _focus(row, max_chars):
     file = row.get("file", "")
     needle = row.get("rule") or (row.get("message", "").split() or [""])[0]
-    hint = ("read_from_file " + json.dumps({"filePath": file}, ensure_ascii=False)
-            + " | code_grep " + json.dumps({"query": needle, "file_glob": os.path.basename(file)}, ensure_ascii=False))
-    return _capstr(hint, max(300, max_chars))
+    return _command_hint(
+        ("read_from_file", {"filePath": file}),
+        ("code_grep", {"query": needle, "file_glob": os.path.basename(file)}),
+        max_chars=max(300, max_chars),
+    )
 def _impact(row, max_chars):
     target = row.get("symbol") or _capstr(row.get("message", ""), 40)
     return _capstr(json.dumps({"target": target, "path": row.get("file", "")}, ensure_ascii=False), max(200, max_chars))

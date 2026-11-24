@@ -214,13 +214,26 @@ def parse_diff(source, max_lines=MAX_LINES):
         elif raw.startswith(" "):
             nw += 1; ol += 1
     return out
+def _command_hint(*commands, max_chars):
+    # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
+    # Each command is (app_id, params_dict); JSON-dump with ensure_ascii=False,
+    # join with " | ", cap the raw string via truncate_text(marker="").
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
+    )
+    capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
+    return capped
+
+
 def _focus_hint(top, max_chars):
     if not top: return ""
     file = top.get("file") or ""
     needle = " ".join(str(top.get("message", "")).split())[:40] or top.get("rule", "")
-    hint = "read_from_file " + json.dumps({"filePath": file}, ensure_ascii=False)
-    if file: hint += " | code_grep " + json.dumps( {"query": needle, "file_glob": os.path.basename(file), "context_lines": 2}, ensure_ascii=False)
-    return _capstr(hint, max_chars)
+    cmds = [("read_from_file", {"filePath": file})]
+    if file:
+        cmds.append(("code_grep", {"query": needle, "file_glob": os.path.basename(file), "context_lines": 2}))
+    return _command_hint(*cmds, max_chars=max_chars)
 def _read_params(finding, max_chars):
     if not finding or not finding.get("file"): return ""
     return _capstr(json.dumps({"filePath": finding["file"], "line": int(finding.get("line") or 1)}, ensure_ascii=False), max_chars)
