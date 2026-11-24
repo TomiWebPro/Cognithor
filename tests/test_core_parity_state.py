@@ -139,6 +139,34 @@ def test_embedded_open_alias_opens_tab_in_both_paths() -> None:
             stop_services(services)
 
 
+def test_embedded_close_alias_closes_tab_in_both_paths() -> None:
+    # Issue #117: the embedded recognizer must accept the `close` alias too,
+    # not just `open` — otherwise a human replaying the runner's exact model
+    # text sees the tab stay open in `python main.py -s`.
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", dispatch), ("run", _run)):
+                aid = _fresh_agent(services, f"embedded-close-alias-{path}")
+                install_app(services, aid, "list_directory")
+                drive(services, aid,
+                      'thinking {"command":"open","app_id":"list_directory",'
+                      '"tab_label":"close-me","params":{"path":"/tmp"}} done')
+                opened = [t for t in services["app_tab_mgr"].list_open_apps(aid)
+                          if t.app_id == "list_directory" and t.tab_label == "close-me"]
+                assert len(opened) == 1
+                drive(services, aid,
+                      'thinking {"command":"close","tab_id":"%s"} done' % opened[0].id)
+                observed[path] = [
+                    t for t in services["app_tab_mgr"].list_open_apps(aid)
+                    if t.app_id == "list_directory" and t.tab_label == "close-me"
+                ]
+            assert observed["sim"] == observed["run"] == []
+        finally:
+            stop_services(services)
+
+
 @pytest.mark.xfail(reason="known drift #164: runner tags diary past actions with app_id, simulator does not", strict=False)
 def test_diary_past_actions_carry_same_provenance_both_paths() -> None:
     with tempfile.TemporaryDirectory() as tmp:
