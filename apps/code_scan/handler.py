@@ -8,7 +8,7 @@ end, one path-guarded source loader, one AST parser, one fixed severity scale
 stdlib only; no execution, no writes, no network.
 """
 from __future__ import annotations
-import ast, fnmatch, glob, json, math, os, re, sys
+import ast, fnmatch, glob, json, math, os, re, sys, time
 from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
@@ -33,6 +33,10 @@ DEF_MAX_FILES = 60; HARD_MAX_FILES = 300
 DEF_MAX_CHARS = 240; HARD_MAX_CHARS = 1000
 MAX_TEXT = 40_000; MAX_SRC = 12_000; MAX_BYTES = 512 * 1024; MAX_LINES = 2000
 EXCLUDE = {".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".tox", "dist", "build"}
+# Issue #162: backstop deadline (seconds) for filesystem path collection. The
+# primary guard is the max_files early-stop; this only catches trees with huge
+# directory counts but few matches. Generous enough not to affect normal scans.
+SCAN_DEADLINE_S = 5.0
 _MAGIC = ("*", "?", "[")
 STDLIB = set(sys.stdlib_module_names) | {"sys", "os", "re", "json", "ast", "math", "typing"}
 EMPTY_HINT = ('Not executed yet. Run execute with {"mode":"sast","sources_json":"[{\\"name\\":\\"x.py\\",\\"code\\":\\"eval(x)\\"}]"} or {"mode":"lint","text":"a.py:1:1: F401 unused import"}.')
@@ -300,12 +304,24 @@ def _glob_anchor(pattern: str) -> tuple[str, str]:
     if not anchor:
         anchor = "."
     return anchor, rel
-def _collect_paths(patterns, cfg, base, issues):
+def _collect_paths(patterns, cfg, base, issues, limit=None, deadline=None):
+    """Collect candidate .py paths, stopping at ``limit`` or ``deadline``.
+
+    Issue #162: the consolidated scanner (complexity_audit / dup_code_scan /
+    dead_symbol_scan) used to walk the entire tree and only then apply the
+    max_files cap in _load_units. The budget is now enforced inside both the
+    glob and os.walk branches so a broad root returns promptly instead of
+    stalling the human-driven simulator turn.
+    """
     files, seen = [], set()
     def add(fp):
         fp = os.path.normpath(fp)
         if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
+    def stop():
+        return ((limit is not None and len(files) >= limit)
+                or (deadline is not None and time.monotonic() >= deadline))
     for pat in patterns:
+        if stop(): break
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
         if _has_magic(cand):
             anchor, rel = _glob_anchor(cand)
@@ -313,6 +329,7 @@ def _collect_paths(patterns, cfg, base, issues):
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)}); continue
             try:
                 for fp in sorted(glob.glob(os.path.join(root, rel), recursive=True), key=str.lower):
+                    if stop(): break
                     if os.path.isfile(fp): add(fp)
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)})
         else:
@@ -320,8 +337,10 @@ def _collect_paths(patterns, cfg, base, issues):
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)}); continue
             if os.path.isdir(resolved):
                 for dp, dns, fns in os.walk(resolved, topdown=True, followlinks=False):
+                    if stop(): break
                     dns[:] = sorted(d for d in dns if d not in EXCLUDE)
                     for n in sorted(fns, key=str.lower):
+                        if stop(): break
                         if n.endswith(".py"): add(os.path.join(dp, n))
             elif os.path.isfile(resolved): add(resolved)
             else: issues.append({"path": pat, "reason": "path not found"})
@@ -342,7 +361,10 @@ def _load_units(params, cfg, max_files):
     pats = _str_list(params.get("paths"))
     if not tr_files and pats:
         wd = str(params.get("working_dir") or cfg.get("working_dir", ".") or ".").strip() or "."
-        for fp in _collect_paths(pats, cfg, wd, issues)[:max_files - len(units)]:
+        budget = max_files - len(units)
+        deadline = time.monotonic() + SCAN_DEADLINE_S
+        collected = _collect_paths(pats, cfg, wd, issues, limit=budget, deadline=deadline)
+        for fp in collected[:budget]:
             label = os.path.relpath(fp, wd)
             try:
                 if os.path.getsize(fp) > MAX_BYTES: skipped.append({"path": label, "reason": "oversized"}); continue
@@ -351,6 +373,11 @@ def _load_units(params, cfg, max_files):
                 code = data[:MAX_BYTES].decode("utf-8", errors="replace")
             except OSError as e: skipped.append({"path": label, "reason": f"unreadable: {type(e).__name__}"}); continue
             if label not in seen: seen.add(label); units.append((label, code))
+        # A full collection budget or an expired deadline means more candidate
+        # paths existed than were parsed -- surface that in the result's
+        # `truncated` flag (src_tr -> truncated via _finish), never silently.
+        if len(collected) >= budget or time.monotonic() >= deadline:
+            tr_files = True
         skipped.extend(issues[:16])
     if not units:
         raise ValueError(issues[0]["reason"] if issues else "no input: pass sources_json or path(s)")

@@ -6,9 +6,11 @@ MANIFEST = {
         "mode param selects lint/sast/secret/complexity/clones/dead/imports/"
         "deps lenses over path-guarded code or inline sources; every finding "
         "is severity-normalized to a fixed critical/high/medium/low scale "
-        "and every mode emits one clean flag. Stdlib, tab-state, no I/O."
+        "and every mode emits one clean flag. Path scans stop as soon as "
+        "max_files paths are collected (bounded by a deadline). "
+        "Stdlib, tab-state, no I/O."
     ),
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "ideate",
     "icon": "🔬",
     "parameters": [
