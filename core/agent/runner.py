@@ -8,6 +8,7 @@ from typing import Optional
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
+    MAX_ALARM_MESSAGE_CHARS,
     clamp_max_past_actions,
     normalize_command,
     normalize_item,
@@ -554,8 +555,9 @@ class AgentRunner:
                 else:
                     alarm_time = str(alarm_time)
                     # Match simulator: message is optional (defaults to "").
-                    # Clamp so a long model echo cannot bloat the alarm row.
-                    message = str(cmd_obj.get("message", "") or "")[:500]
+                    # Clamp with the shared cap (#102) so a long model echo
+                    # cannot bloat the alarm row on only one path.
+                    message = str(cmd_obj.get("message", "") or "")[:MAX_ALARM_MESSAGE_CHARS]
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:

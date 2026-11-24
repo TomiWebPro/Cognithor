@@ -170,6 +170,11 @@ def strip_reserved_action_keys(action: dict) -> dict:
 MIN_PAST_ACTIONS = 3
 MAX_PAST_ACTIONS_CAP = 200
 
+# Stored alarm-message cap for the `set_alarm` command. The production runner
+# and the simulator both clamp to this single definition (issue #102) so a long
+# model echo cannot bloat the alarm row on one path but not on the other.
+MAX_ALARM_MESSAGE_CHARS = 500
+
 
 def past_actions_error(value: int) -> Optional[str]:
     """Shared out-of-range error for a `config max_past_actions` value.

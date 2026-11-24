@@ -26,6 +26,7 @@ from core.agent.command_input import (
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
     parse_json_block as _parse_json_block_shared,
+    MAX_ALARM_MESSAGE_CHARS,
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
@@ -796,7 +797,12 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 alarm_time = item.get("time", "")
+                # Issue #102: clamp to the same stored cap the runner uses.
+                # Guard with isinstance so non-string values keep their
+                # existing behavior (tracked separately in #148).
                 message = item.get("message", "")
+                if isinstance(message, str):
+                    message = message[:MAX_ALARM_MESSAGE_CHARS]
                 time_type = _normalize_time_type(item.get("time_type", "agent"))
                 if not alarm_time:
                     err = {"error": "time required for set_alarm"}
