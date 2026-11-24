@@ -852,6 +852,13 @@ def _dispatch(
                 if not alarm_time:
                     err = {"error": "time required for set_alarm"}
                     results.append({"type": "error", "data": err})
+                    # Issue #155: match AgentRunner's _record_command_outcome —
+                    # the rejected command is still an observable assistant past
+                    # action even though the raw JSON block stays unconsumed.
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                        )
                 else:
                     alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if alarm_id:
