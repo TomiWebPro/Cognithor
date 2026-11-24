@@ -1,9 +1,9 @@
-"""cron_job: manifest validity + one real execute through the simulator path.
+"""cron_job: manifest validity + one real simulated-time execute.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, create a recurring job on the agent clock, advance simulated time, check
-that it fired, and confirm results flow back through _dispatch. No real sleep:
-agent time is advanced through the shared TimeService config.
+tab, create a recurring job on the agent clock, advance simulated time (no
+real sleep) through the shared TimeService, observe the fire through
+_dispatch, and confirm results flow back through the simulator path.
 """
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ from app_check import check_manifest, dispatch, install_app, make_services, resu
 
 
 def _advance_agent_clock(services: dict, seconds: int) -> None:
-    """Move the agent epoch forward without waiting in real time."""
+    """Jump the agent epoch forward via TimeService (simulated time, no sleep)."""
     time_svc = services["time_svc"]
-    cfg = time_svc.get_config()
-    shifted = datetime.datetime.fromisoformat(cfg.agent_epoch) + datetime.timedelta(seconds=seconds)
+    agent_epoch = datetime.datetime.fromisoformat(time_svc.get_config().agent_epoch)
+    shifted = agent_epoch + datetime.timedelta(seconds=seconds)
     time_svc.set_config(agent_epoch=shifted.isoformat())
 
 
@@ -33,6 +33,7 @@ def test_open_create_check_and_fire() -> None:
         try:
             install_app(services, agent_id, "cron_job")
 
+            # open returns the tab handle; job state appears only after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "cron_job",
@@ -42,6 +43,7 @@ def test_open_create_check_and_fire() -> None:
             assert opened["status"] == "opened"
             assert opened["app_id"] == "cron_job"
 
+            # real execute through the simulator path: create a short job
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
@@ -58,7 +60,7 @@ def test_open_create_check_and_fire() -> None:
             assert created["job"]["id"]
             assert created["job"]["interval_seconds"] == 1
 
-            # Simulated-time observation: push the agent clock past next_run.
+            # simulated-time observation: push the agent clock past next_run
             _advance_agent_clock(services, 5)
             checked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
@@ -69,7 +71,7 @@ def test_open_create_check_and_fire() -> None:
             assert checked["success"] is True
             assert checked["action"] == "check"
             assert checked["fired_count"] >= 1
-            assert any(j["name"] == "heartbeat" for j in checked["fired"])
+            assert created["job"]["id"] in {j["id"] for j in checked["fired"]}
         finally:
             stop_services(services)
 

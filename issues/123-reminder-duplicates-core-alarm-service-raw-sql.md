@@ -1,6 +1,6 @@
 # [P2] `reminder` reimplements the core `AlarmService` in raw SQL against `agent_alarms`
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17b)
 - App/core paths:
@@ -58,4 +58,33 @@ observation) unchanged. Observe one smoke in `python main.py -s` that a reminder
 set/fires/acknowledges identically before and after.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (commit subject: `fix: 123-reminder-delegate-to-core-alarm-api`).
+
+Added the controlled alarm/clock API the issue asks for to
+`AppHandlerContext` (`core/app/app_manager.py`): `agent_now()`,
+`set_alarm()`, `list_alarms()`, `get_pending_alarms()`,
+`get_triggered_alarms()`, `check_due_alarms()` and `cancel_alarm()`. All
+delegates build the authoritative `TimeService` / `AlarmService` from the
+agent-scoped DB handle **inside core**, so the private `_agent_app_mgr._svc`
+handle no longer escapes to any app. Services are built fresh per call because
+`TimeService` caches its config at construction while harnesses advance agent
+time via `TimeService.set_config` — a cached instance would go stale.
+
+`apps/reminder/handler.py` now routes set/list/cancel/check through those
+accessors. The raw-SQL `agent_alarms` INSERT/SELECT/UPDATE/DELETE, the
+hand-rolled `_agent_now()` mirror of `TimeService.now()`, the uuid-based id
+generation and every private-`svc` read are deleted. Reminder-owned filtering
+(message tag) stays in the app; result shapes are unchanged (`alarm_id`,
+`message`, `due_at`, `seconds_until`, `agent_time`, `fired`, `fired_count`,
+`next_in_seconds`, `_wait_seconds`, `_open_tabs`). Core now owns `created_at`
+(real UTC) and `check_alarms` firing semantics, so the divergence called out in
+the issue is gone. No `apps/_lib/` edit was made; `api_service/`, `endpoint/`,
+`README.md`, `BATCH-QUEUE.md` and `queues/` were not touched. Per the run's
+hard rule, `core/` was edited only in the same run as this Status flip.
+
+Verification: `python3 tests/sim_observe.py` exit 0 with `OBSERVE SESSION
+COMPLETE` (full output read; reminder observed
+`open=opened set=True ... fired=1 wait_hint=None`, identical to baseline apart
+from random ids/timestamps). `python3 -m pytest
+tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` →
+21 passed, no new failures; adding `tests/test_apps_reminder.py` → 24 passed.

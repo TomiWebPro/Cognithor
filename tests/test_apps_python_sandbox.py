@@ -26,8 +26,7 @@ def test_open_execute_print_only() -> None:
         try:
             install_app(services, agent_id, "python_sandbox")
 
-            # open returns only the tab handle ("Not executed yet"); output
-            # appears after execute. The label exercises the labeled-tab path.
+            # open returns only the tab handle; output appears after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "python_sandbox",
@@ -62,13 +61,12 @@ def test_execute_without_confirm_fails_cleanly() -> None:
         services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "python_sandbox")
-            # clean error path: code execution is a state change -> needs confirm
-            result = result_of(dispatch(services, agent_id, {
+            executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "python_sandbox",
                 "action": {"code": "print(1 + 1)"},
             }), "execute")
-            assert result["success"] is False
-            assert "confirm" in result["error"]
+            assert executed["success"] is False
+            assert "confirm" in executed["error"]
         finally:
             stop_services(services)

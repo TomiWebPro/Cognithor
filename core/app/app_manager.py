@@ -161,6 +161,70 @@ class AppHandlerContext:
             for rec in records
         ]
 
+    # --- Authoritative alarm/clock accessors (issue #123) -----------------
+    # Apps such as `reminder` previously reached into
+    # ``ctx._agent_app_mgr._svc`` and reimplemented AlarmService in raw SQL on
+    # the frozen `agent_alarms` table. These delegates keep that private handle
+    # inside core and route apps through the real core services instead.
+
+    def _alarm_services(self):
+        """Return the authoritative (TimeService, AlarmService) pair.
+
+        Build them fresh from the agent-scoped DB handle on each call:
+        TimeService caches its config at construction, and harnesses advance
+        simulated time via ``TimeService.set_config`` (which updates both the
+        in-memory config and the ``time_config`` table). A cached instance
+        here would silently go stale, so freshness is deliberate. Private
+        ``_svc`` access lives only in core, never in an app handler.
+        """
+        try:
+            from core.time.time_service import TimeService
+            from core.time.alarm_service import AlarmService
+        except ImportError:
+            return None, None
+        svc = getattr(self._agent_app_mgr, "_svc", None) if self._agent_app_mgr is not None else None
+        if svc is None:
+            return None, None
+        time_svc = TimeService(svc)
+        return time_svc, AlarmService(svc, time_svc)
+
+    def agent_now(self) -> Optional[datetime.datetime]:
+        """Current agent time from the authoritative TimeService."""
+        time_svc, _ = self._alarm_services()
+        return time_svc.now() if time_svc is not None else None
+
+    def set_alarm(self, agent_id: str, alarm_time: str, message: str = "",
+                  time_type: str = "agent") -> Optional[str]:
+        """Create a one-shot alarm via the authoritative AlarmService."""
+        _, alarm_svc = self._alarm_services()
+        if alarm_svc is None:
+            return None
+        return alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
+
+    def list_alarms(self, agent_id: str) -> list[dict]:
+        _, alarm_svc = self._alarm_services()
+        return alarm_svc.list_alarms(agent_id) if alarm_svc is not None else []
+
+    def get_pending_alarms(self, agent_id: str,
+                           limit: Optional[int] = None) -> list[dict]:
+        _, alarm_svc = self._alarm_services()
+        if alarm_svc is None:
+            return []
+        return alarm_svc.get_pending_alarms(agent_id, limit)
+
+    def get_triggered_alarms(self, agent_id: str) -> list[dict]:
+        _, alarm_svc = self._alarm_services()
+        return alarm_svc.get_triggered_alarms(agent_id) if alarm_svc is not None else []
+
+    def check_due_alarms(self, agent_id: str) -> list[dict]:
+        """Fire newly-due alarms with the authoritative AlarmService semantics."""
+        _, alarm_svc = self._alarm_services()
+        return alarm_svc.check_alarms(agent_id) if alarm_svc is not None else []
+
+    def cancel_alarm(self, alarm_id: str, agent_id: str) -> bool:
+        _, alarm_svc = self._alarm_services()
+        return alarm_svc.cancel_alarm(alarm_id, agent_id) if alarm_svc is not None else False
+
 
 class AppHandler:
     def __init__(self, context: Optional[AppHandlerContext] = None):

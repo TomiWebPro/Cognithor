@@ -2,15 +2,15 @@
 
 Extension-only: the only core import is AppHandler. Reminders are ordinary rows
 in the core-owned `agent_alarms` table, tagged with a small marker so this app
-can list/cancel its own without owning a second store. Agent time is derived
-from `time_config` (no core import). A clean `ctx.agent_now()` / reminder helper
-is requested in proposals/_lib-requests.md.
+can list/cancel its own without owning a second store. All reads/writes and the
+agent clock now go through the controlled ``AppHandlerContext`` alarm API
+(issue #123), which delegates to the authoritative core TimeService /
+AlarmService; this app no longer touches a private ``_svc`` handle or SQL.
 """
 from __future__ import annotations
 
 import datetime
 import math
-import uuid
 from typing import Optional
 
 from apps._lib.interface import (
@@ -23,7 +23,6 @@ from apps._lib.interface import (
 from core.app.app_manager import AppHandler
 
 _REMINDER_TAG = "[reminder] "
-_EPOCH = "1970-01-01T00:00:00+00:00"
 _MAX_DELAY = 30 * 24 * 3600  # 30 days
 _DEFAULT_MAX_REMINDERS = 50
 _MAX_MAX_REMINDERS = 100
@@ -34,11 +33,6 @@ _MAX_MAX_WAIT = 3600
 _MAX_INTERFACE_LINES = 50
 
 
-def _get_svc(ctx) -> object | None:
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    return getattr(mgr, "_svc", None) if mgr is not None else None
-
-
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
         n = int(value)
@@ -47,19 +41,6 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _agent_now(svc) -> datetime.datetime:
-    """Mirror TimeService.now() from time_config (no core import)."""
-    try:
-        cfg = {r["key"]: r["value"] for r in svc.query("SELECT key, value FROM time_config")}
-        real_epoch = datetime.datetime.fromisoformat(cfg.get("real_epoch", _EPOCH))
-        agent_epoch = datetime.datetime.fromisoformat(cfg.get("agent_epoch", _EPOCH))
-        ratio = float(cfg.get("ratio", "1.0"))
-        if ratio <= 0:
-            ratio = 1.0
-        elapsed = (datetime.datetime.now(datetime.timezone.utc) - real_epoch).total_seconds()
-        return agent_epoch + datetime.timedelta(seconds=elapsed * ratio)
-    except Exception:
-        return datetime.datetime.now(datetime.timezone.utc)
 
 
 def _fmt(dt: datetime.datetime) -> str:
@@ -140,27 +121,41 @@ def _strip_tag(message) -> str:
     return text[len(_REMINDER_TAG):] if text.startswith(_REMINDER_TAG) else text
 
 
-def _summary(row) -> dict:
+def _summary(row, triggered: Optional[bool] = None) -> dict:
     return {
-        "alarm_id": str(row["id"]),
-        "message": _strip_tag(row["message"]),
-        "due_at": str(row["alarm_time"] or ""),
-        "triggered": bool(row["triggered"]),
+        "alarm_id": str(row.get("id") or ""),
+        "message": _strip_tag(row.get("message")),
+        "due_at": str(row.get("alarm_time") or ""),
+        "triggered": bool(row["triggered"]) if "triggered" in row else bool(triggered),
     }
 
 
-def _pending_count(svc, agent_id: str, now: datetime.datetime) -> int:
-    row = svc.query_one(
-        "SELECT COUNT(*) AS cnt FROM agent_alarms "
-        "WHERE agent_id = ? AND triggered = 0 AND message LIKE ? AND alarm_time > ?",
-        (agent_id, _REMINDER_TAG + "%", _fmt(now)),
-    )
-    return int(row["cnt"] or 0) if row else 0
+def _tagged(ctx, agent_id: str, kind: str) -> list[dict]:
+    """Reminder-owned alarms read through the authoritative core API.
+
+    ``kind`` selects pending / triggered / all. Tag filtering stays in the app
+    (it is reminder-specific); all SQL and core-table access live in core.
+    """
+    if kind == "pending":
+        rows = ctx.get_pending_alarms(agent_id)
+    elif kind == "triggered":
+        rows = ctx.get_triggered_alarms(agent_id)
+    else:
+        rows = ctx.list_alarms(agent_id)
+    return [r for r in rows if str(r.get("message") or "").startswith(_REMINDER_TAG)]
 
 
-def _set_reminder(svc, agent_id: str, message, delay, at,
-                  max_reminders: int, max_message: int) -> dict:
-    now = _agent_now(svc)
+def _by_due(row) -> str:
+    return str(row.get("alarm_time") or "")
+
+
+def _pending_count(ctx, agent_id: str, now: datetime.datetime) -> int:
+    return sum(1 for r in _tagged(ctx, agent_id, "pending")
+               if _by_due(r) > _fmt(now))
+
+
+def _set_reminder(ctx, agent_id: str, message, delay, at,
+                  max_reminders: int, max_message: int, now: datetime.datetime) -> dict:
     text = str(message or "").strip()
     if not text:
         return {"success": False, "error": "message is required for set", "action": "set"}
@@ -176,19 +171,18 @@ def _set_reminder(svc, agent_id: str, message, delay, at,
             return {"success": False, "error": err, "action": "set"}
         due = now + datetime.timedelta(seconds=seconds or 0)
 
-    if _pending_count(svc, agent_id, now) >= max_reminders:
+    if _pending_count(ctx, agent_id, now) >= max_reminders:
         return {
             "success": False,
             "error": f"Reminder limit reached ({max_reminders}). Cancel one first.",
             "action": "set",
         }
 
-    alarm_id = uuid.uuid4().hex[:8]
-    svc.execute(
-        "INSERT INTO agent_alarms (id, agent_id, alarm_time, time_type, message, "
-        "triggered, created_at) VALUES (?, ?, ?, 'agent', ?, 0, ?)",
-        (alarm_id, agent_id, _fmt(due), _REMINDER_TAG + text, now.isoformat()),
-    )
+    # Delegate to the authoritative AlarmService: real-UTC created_at, core
+    # id generation and owner-scoped insert instead of raw SQL (issue #123).
+    alarm_id = ctx.set_alarm(agent_id, _fmt(due), message=_REMINDER_TAG + text)
+    if not alarm_id:
+        return {"success": False, "error": "Reminder time is in the past", "action": "set"}
     seconds_until = max(0, math.ceil((due - now).total_seconds()))
     return {
         "success": True,
@@ -203,13 +197,8 @@ def _set_reminder(svc, agent_id: str, message, delay, at,
     }
 
 
-def _list_reminders(svc, agent_id: str, limit: int) -> dict:
-    now = _agent_now(svc)
-    rows = svc.query(
-        "SELECT * FROM agent_alarms WHERE agent_id = ? AND message LIKE ? "
-        "ORDER BY alarm_time ASC LIMIT ?",
-        (agent_id, _REMINDER_TAG + "%", limit),
-    )
+def _list_reminders(ctx, agent_id: str, limit: int, now: datetime.datetime) -> dict:
+    rows = sorted(_tagged(ctx, agent_id, "all"), key=_by_due)[:limit]
     reminders = [_summary(r) for r in rows]
     return {
         "success": True,
@@ -222,17 +211,12 @@ def _list_reminders(svc, agent_id: str, limit: int) -> dict:
     }
 
 
-def _cancel_reminder(svc, agent_id: str, alarm_id: str) -> dict:
+def _cancel_reminder(ctx, agent_id: str, alarm_id: str) -> dict:
     alarm_id = str(alarm_id or "").strip()
     if not alarm_id:
         return {"success": False, "error": "alarm_id is required for cancel", "action": "cancel"}
-    cur = svc.execute(
-        "DELETE FROM agent_alarms WHERE id = ? AND agent_id = ? "
-        "AND message LIKE ? AND triggered = 0",
-        (alarm_id, agent_id, _REMINDER_TAG + "%"),
-    )
-    deleted = int(getattr(cur, "rowcount", 0) or 0)
-    if not deleted:
+    live = [r for r in _tagged(ctx, agent_id, "pending") if str(r.get("id")) == alarm_id]
+    if not live or not ctx.cancel_alarm(alarm_id, agent_id):
         return {"success": False, "error": f"Reminder '{alarm_id}' not found", "action": "cancel"}
     return {
         "success": True,
@@ -243,43 +227,30 @@ def _cancel_reminder(svc, agent_id: str, alarm_id: str) -> dict:
     }
 
 
-def _check_reminders(svc, agent_id: str, max_wait: int, limit: int) -> dict:
-    now = _agent_now(svc)
+def _check_reminders(ctx, agent_id: str, max_wait: int, limit: int,
+                     now: datetime.datetime) -> dict:
     now_s = _fmt(now)
-    # Mark newly-due reminders (same semantics as AlarmService.check_alarms).
-    due = svc.query(
-        "SELECT * FROM agent_alarms WHERE agent_id = ? AND triggered = 0 "
-        "AND message LIKE ? AND alarm_time <= ? ORDER BY alarm_time ASC LIMIT ?",
-        (agent_id, _REMINDER_TAG + "%", now_s, limit),
-    )
-    fresh_ids = set()
-    for r in due:
-        svc.execute("UPDATE agent_alarms SET triggered = 1 WHERE id = ?", (r["id"],))
-        fresh_ids.add(str(r["id"]))
+    # Authoritative firing: AlarmService.check_alarms marks due alarms and
+    # returns the ones it fired; only reminder-tagged ones belong in this tab.
+    fired_fresh = ctx.check_due_alarms(agent_id)
+    fresh_ids = {str(a["id"]) for a in fired_fresh
+                 if str(a.get("message") or "").startswith(_REMINDER_TAG)}
 
     # Mirror AgentRunner: surface both freshly-due and already-triggered
     # reminders (the background daemon may have fired one before this check).
-    triggered_rows = svc.query(
-        "SELECT * FROM agent_alarms WHERE agent_id = ? AND triggered = 1 "
-        "AND message LIKE ? ORDER BY alarm_time DESC LIMIT ?",
-        (agent_id, _REMINDER_TAG + "%", limit),
-    )
+    triggered_rows = sorted(_tagged(ctx, agent_id, "triggered"),
+                            key=_by_due, reverse=True)[:limit]
     fired = []
     for r in triggered_rows:
         fired.append({
-            **_summary(r),
-            "fired_at": now_s if str(r["id"]) in fresh_ids else str(r["alarm_time"] or ""),
-            "triggered": True,
+            **_summary(r, triggered=True),
+            "fired_at": now_s if str(r["id"]) in fresh_ids else _by_due(r),
         })
 
-    pending = svc.query_one(
-        "SELECT alarm_time FROM agent_alarms WHERE agent_id = ? AND triggered = 0 "
-        "AND message LIKE ? ORDER BY alarm_time ASC LIMIT 1",
-        (agent_id, _REMINDER_TAG + "%"),
-    )
+    pending = sorted(_tagged(ctx, agent_id, "pending"), key=_by_due)
     next_in = None
     if pending:
-        nxt = datetime.datetime.fromisoformat(str(pending["alarm_time"]))
+        nxt = datetime.datetime.fromisoformat(_by_due(pending[0]))
         if nxt.tzinfo is None:
             nxt = nxt.replace(tzinfo=datetime.timezone.utc)
         next_in = _clamp_int(math.ceil((nxt - now).total_seconds()), 1, 1, max_wait)
@@ -292,7 +263,7 @@ def _check_reminders(svc, agent_id: str, max_wait: int, limit: int) -> dict:
         "fired": fired,
         "fired_count": len(fired),
         "next_in_seconds": next_in,
-        "reminders": _list_reminders(svc, agent_id, limit)["reminders"],
+        "reminders": _list_reminders(ctx, agent_id, limit, now)["reminders"],
         "reminder_count": len(fired),
         "past_action_summary": (
             f"Reminder check at {now_s}: {len(fired)} due"
@@ -310,7 +281,7 @@ def _check_reminders(svc, agent_id: str, max_wait: int, limit: int) -> dict:
     return result
 
 
-def execute_reminder(svc, agent_id: str, params: dict, app_config: dict) -> dict:
+def execute_reminder(ctx, agent_id: str, params: dict, app_config: dict) -> dict:
     max_reminders = _clamp_int(app_config.get("max_reminders", _DEFAULT_MAX_REMINDERS),
                                _DEFAULT_MAX_REMINDERS, 1, _MAX_MAX_REMINDERS)
     max_message = _clamp_int(app_config.get("max_message_chars", _DEFAULT_MAX_MESSAGE),
@@ -321,17 +292,25 @@ def execute_reminder(svc, agent_id: str, params: dict, app_config: dict) -> dict
     if not agent_id:
         return {"success": False, "error": "agent_id is required"}
 
+    now = ctx.agent_now()
+    if now is None:
+        return {
+            "success": False,
+            "error": "Reminder service unavailable (no agent-scoped DB handle in handler context)",
+            "past_action_summary": "Reminder failed: no DB handle",
+        }
+
     action = str(params.get("action") or "set").lower()
     if action in ("set", "create", "add"):
         return _set_reminder(
-            svc, agent_id, params.get("message", ""),
-            params.get("in", ""), params.get("at", ""), max_reminders, max_message,
+            ctx, agent_id, params.get("message", ""),
+            params.get("in", ""), params.get("at", ""), max_reminders, max_message, now,
         )
     if action in ("cancel", "delete", "remove"):
-        return _cancel_reminder(svc, agent_id, params.get("alarm_id", ""))
+        return _cancel_reminder(ctx, agent_id, params.get("alarm_id", ""))
     if action in ("check", "due", "tick"):
-        return _check_reminders(svc, agent_id, max_wait, _MAX_INTERFACE_LINES // 2)
-    return _list_reminders(svc, agent_id, _MAX_INTERFACE_LINES // 2)
+        return _check_reminders(ctx, agent_id, max_wait, _MAX_INTERFACE_LINES // 2, now)
+    return _list_reminders(ctx, agent_id, _MAX_INTERFACE_LINES // 2, now)
 
 
 def generate_reminder_interface(
@@ -390,15 +369,8 @@ class ReminderHandler(AppHandler):
         return generate_reminder_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        svc = _get_svc(self.ctx)
-        if svc is None:
-            return {
-                "success": False,
-                "error": "Reminder service unavailable (no agent-scoped DB handle in handler context)",
-                "past_action_summary": "Reminder failed: no DB handle",
-            }
         app_config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
-        result = execute_reminder(svc, params.get("agent_id", ""), params, app_config)
+        result = execute_reminder(self.ctx, params.get("agent_id", ""), params, app_config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}

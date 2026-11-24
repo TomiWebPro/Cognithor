@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from typing import Optional
 
@@ -22,6 +23,10 @@ _DEFAULT_MAX_CHARS = 12000
 _HARD_MAX_CHARS = 40000
 _DEFAULT_TIMEOUT = 10
 _HARD_TIMEOUT = 60
+# Reject files larger than this before PdfReader parses them. pypdf reads and
+# indexes the whole file in its constructor, which no cooperative deadline can
+# interrupt (#154).
+_HARD_FILE_BYTES = 100 * 1024 * 1024
 _INTERFACE_LINES = 48
 _PREVIEW_CHARS = 6000
 
@@ -35,6 +40,47 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
+
+
+def _run_bounded(fn, timeout_seconds: float):
+    """Run ``fn`` in a daemon worker and wait at most ``timeout_seconds``.
+
+    Returns ``(value, False)`` on completion, or ``(None, True)`` if the worker
+    is still running when the budget expires. The worker is a daemon thread:
+    a pathological call is abandoned rather than allowed to block the agent
+    turn (or interpreter shutdown). Exceptions are re-raised on this thread so
+    callers keep their existing error handling (#154).
+    """
+    if timeout_seconds <= 0:
+        return None, True
+    state: dict = {}
+
+    def worker():
+        try:
+            state["value"] = fn()
+        except Exception as exc:
+            state["error"] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout_seconds)
+    if thread.is_alive():
+        return None, True
+    if "error" in state:
+        raise state["error"]
+    return state.get("value"), False
+
+
+def _pdf_timeout_result(abs_path: str, timeout_seconds: int, detail: str) -> dict:
+    return {
+        "success": False,
+        "error": f"PDF read timed out after {timeout_seconds}s: {detail}",
+        "path": abs_path,
+        "timeout_exceeded": True,
+        "past_action_summary": (
+            f"PDF read timed out after {timeout_seconds}s on {os.path.basename(abs_path)}"
+        ),
+    }
 
 
 def _sanitize_text(value) -> str:
@@ -83,10 +129,37 @@ def execute_pdf_reader(
     except Exception as e:
         return path_error_result(e, file_path)
 
+    # Budget starts at the first byte we touch, not after parsing: PdfReader()
+    # parses the entire file before any page-level deadline existed (#154).
+    deadline = time.monotonic() + timeout_seconds
+
     try:
-        reader = PdfReader(abs_path)
+        file_size = os.path.getsize(abs_path)
+    except OSError:
+        file_size = 0
+    if file_size > _HARD_FILE_BYTES:
+        return {
+            "success": False,
+            "error": (
+                f"PDF file size ({file_size} bytes) exceeds the "
+                f"{_HARD_FILE_BYTES} byte safety cap"
+            ),
+            "path": abs_path,
+            "size_bytes": file_size,
+            "too_large": True,
+            "past_action_summary": (
+                f"Rejected oversized PDF {os.path.basename(abs_path)} ({file_size} bytes)"
+            ),
+        }
+
+    try:
+        reader, timed_out = _run_bounded(
+            lambda: PdfReader(abs_path), deadline - time.monotonic()
+        )
     except Exception as e:
         return {"success": False, "error": f"Could not open PDF: {e}", "path": abs_path}
+    if timed_out:
+        return _pdf_timeout_result(abs_path, timeout_seconds, "parsing the PDF file")
 
     encrypted = bool(getattr(reader, "is_encrypted", False))
     if encrypted:
@@ -122,7 +195,6 @@ def execute_pdf_reader(
         }
 
     start = min(page, page_count) - 1
-    deadline = time.monotonic() + timeout_seconds
     truncated = False
     timeout_exceeded = False
     pages: list[dict] = []
@@ -131,15 +203,25 @@ def execute_pdf_reader(
 
     indices = list(range(start, min(page_count, start + (max_pages if extract_all else 1))))
     for idx in indices:
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             timeout_exceeded = True
             truncated = True
             break
         try:
-            raw = reader.pages[idx].extract_text()
+            # A single page's extract_text() is itself unbounded; bound the
+            # call, not just the gap between pages (#154).
+            raw, timed_out = _run_bounded(
+                lambda i=idx: reader.pages[i].extract_text(), remaining
+            )
         except Exception as e:
             raw = f"[text extraction error on page {idx + 1}: {e}]"
             truncated = True
+        else:
+            if timed_out:
+                return _pdf_timeout_result(
+                    abs_path, timeout_seconds, f"extracting text on page {idx + 1}"
+                )
         text = _sanitize_text(raw)
         remaining = max_chars - used
         if remaining <= 0:
