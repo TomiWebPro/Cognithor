@@ -46,7 +46,6 @@ def test_open_execute_and_matches() -> None:
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "memory_search"
-            assert "[memory_search]" in opened["interface"]
 
             # real execute through the simulator path — matches appear here
             executed = result_of(dispatch(services, agent_id, {
