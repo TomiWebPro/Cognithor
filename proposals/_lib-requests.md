@@ -2349,3 +2349,54 @@ already canonical and left untouched. A probe across a 15-case cap matrix, a
 one body md5. `python3 tests/sim_observe.py` exit 0;
 `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
 failures.
+
+## REQUEST: `apps/_lib/ast_utils.py` — `signature(node, max_chars)` (issue #160)
+
+**Status:** open — filed by the fix loop on issue #160 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #160 named three byte-identical `_signature` copies in `change_impact`,
+`error_path_audit` and `test_coverage_map`. `error_path_audit` is gone (gate SPEC
+merge), so the live canonical carrier set is two, still byte-identical:
+
+- `apps/change_impact/handler.py:196`
+- `apps/test_coverage_map/handler.py:230`
+
+Both render `ast.arguments` into a capped `(a, b=1, *args, c, **kw)` string and
+call `truncate_text(sig, max_chars=max_chars, marker="...")`.
+
+A near-variant lives at `apps/code_outline/handler.py:92`: it includes type
+annotations and defaults via `_unparse`, takes no `max_chars` parameter and caps
+at module-level `_MAX_SIGNATURE_CHARS`. It renders a different string, so it
+must stay local to preserve exact output (the issue's "optionally migrate" is
+declined). The unrelated `_signature` definitions in `claim_audit` (token
+signature), `data_join` (row key) and `diff_review` (regex def-line) are
+different transforms and are explicitly out of scope.
+
+Proposed API (pure):
+
+```python
+# apps/_lib/ast_utils.py
+def signature(node, max_chars: int) -> str:
+    """Capped (a, b=1, *args, c=2, **kw) string from an ast.FunctionDef node."""
+    ...
+```
+
+Gate acceptance: add `signature` to an `apps/_lib/` AST helper module, migrate
+the two carriers to import it and delete the local stand-ins, keeping output
+byte-identical. Observe one smoke per touched app (a sample function signature
+renders identically). No core change; extension-only. Distinct from #141
+(glob magic/anchor), #121 (generic `_cap`/`_norm` text helpers) and #158
+(`json_line` compact-then-cap).
+
+### Local action this run (issue #160)
+
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queues
+edit. The two live carriers already had byte-identical bodies, so each got only
+a `#160` stand-in comment for mechanical replacement when gate lands the
+helper; no body was changed. A before/after probe over six function shapes
+(posonly, kwonly, `*args`/`**kwargs`, empty, long) × six caps plus a `None`
+node reported **0 behavior changes**; touched files pass `py_compile`.
+`python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures.

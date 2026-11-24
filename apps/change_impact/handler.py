@@ -193,6 +193,7 @@ def _read_source(fp: str, byte_cap: int) -> tuple[Optional[str], bool, bool]:
     return data.decode("utf-8", errors="replace"), False, False
 
 
+# #160 stand-in: gate lands apps/_lib/ast_utils.py::signature; drop local copy.
 def _signature(node, max_chars: int) -> str:
     if node is None:
         return ""

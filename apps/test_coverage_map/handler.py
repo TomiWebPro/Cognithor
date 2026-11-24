@@ -227,6 +227,7 @@ def _read_source(fp: str, byte_cap: int):
     return data.decode("utf-8", errors="replace"), False, ""
 
 
+# #160 stand-in: gate lands apps/_lib/ast_utils.py::signature; drop local copy.
 def _signature(node, max_chars: int) -> str:
     if node is None:
         return ""
