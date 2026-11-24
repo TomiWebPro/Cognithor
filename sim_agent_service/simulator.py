@@ -24,6 +24,7 @@ from core.time.alarm_service import collect_alarm_notification
 from core.agent.command_input import (
     clamp_max_past_actions,
     is_positive_duration,
+    normalize_alarm_time as _normalize_alarm_time,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
@@ -904,16 +905,29 @@ def _dispatch(
                             agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                         )
                 else:
-                    alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
-                    if alarm_id:
-                        result = {"success": True, "alarm_id": alarm_id, "time": alarm_time, "message": message}
-                        results.append({"type": "result", "command": "set_alarm", "data": result})
+                    # Issue #172: share the runner's str coercion so a
+                    # non-string `time` raises ValueError rather than the raw
+                    # TypeError that used to kill the rehearsal session, then
+                    # surface the failure as an observable error result.
+                    alarm_time = _normalize_alarm_time(alarm_time)
+                    try:
+                        alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
+                    except (TypeError, ValueError):
+                        err = {"error": f"Invalid time format: {alarm_time}"}
+                        results.append({"type": "error", "command": "set_alarm", "data": err})
+                        if past_actions_svc:
+                            past_actions_svc.record_action(agent_id, "assistant", json.dumps(err), time_svc=time_svc)
+                        results.append({"type": "context", "content": _ctx()})
                     else:
-                        err = {"error": PAST_ALARM_ERROR}
-                        results.append({"type": "error", "data": err})
-                    if past_actions_svc:
-                        past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if alarm_id else err), time_svc=time_svc)
-                    results.append({"type": "context", "content": _ctx()})
+                        if alarm_id:
+                            result = {"success": True, "alarm_id": alarm_id, "time": alarm_time, "message": message}
+                            results.append({"type": "result", "command": "set_alarm", "data": result})
+                        else:
+                            err = {"error": PAST_ALARM_ERROR}
+                            results.append({"type": "error", "data": err})
+                        if past_actions_svc:
+                            past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if alarm_id else err), time_svc=time_svc)
+                        results.append({"type": "context", "content": _ctx()})
         elif command in ("acknowledge_alarm",):
             if not alarm_svc:
                 err = {"error": "Alarm service not available"}
