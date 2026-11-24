@@ -14,6 +14,10 @@ _HARD_MAX_CONTENT_CHARS = 16000
 # excerpt. Metadata (char/line counts, size) always stays accurate.
 _MAX_PERSISTED_PREVIEW_CHARS = 1000
 _TRUNC_MARKER = "\n... [truncated]"
+# Issue #086: read in bounded character chunks instead of materializing the
+# whole decoded file. Text mode preserves decoding + universal-newline
+# semantics, so char/line counts and offsets stay exact.
+_READ_CHUNK_CHARS = 8192
 
 
 def _coerce_non_negative_int(value, default: int = 0) -> int:
@@ -63,20 +67,33 @@ def execute_read_file(
             req_max = _MAX_CONTENT_CHARS
         req_max = min(req_max, _HARD_MAX_CONTENT_CHARS)
 
-        # Read full text for total line/char metadata (bounded by file size on disk; result stays capped).
+        # Issue #086: stream the file in bounded chunks so a small windowed read
+        # never allocates the full decoded string. Totals are counted
+        # incrementally (still exact) while only the requested window is kept;
+        # peak memory stays O(window + one chunk) regardless of file size.
+        window_parts: list[str] = []
+        total_chars = 0
+        line_count = 0
+        last_char = ""
+        window_end = offset + req_max
         with open(resolved, "r", encoding="utf-8", errors="replace") as f:
-            full = f.read()
-
-        total_chars = len(full)
-        line_count = full.count("\n") + (1 if full and not full.endswith("\n") else 0)
-
-        if offset >= total_chars and total_chars > 0:
-            window = ""
-            window_truncated = False
-        else:
-            end = min(offset + req_max, total_chars)
-            window = full[offset:end]
-            window_truncated = end < total_chars
+            while True:
+                chunk = f.read(_READ_CHUNK_CHARS)
+                if not chunk:
+                    break
+                chunk_start = total_chars
+                total_chars += len(chunk)
+                line_count += chunk.count("\n")
+                last_char = chunk[-1]
+                if chunk_start < window_end:
+                    take_start = max(offset, chunk_start)
+                    take_end = min(window_end, chunk_start + len(chunk))
+                    if take_start < take_end:
+                        window_parts.append(chunk[take_start - chunk_start:take_end - chunk_start])
+        if last_char and last_char != "\n":
+            line_count += 1
+        window = "".join(window_parts)
+        window_truncated = (offset + len(window)) < total_chars
 
         content = window
         if window_truncated:

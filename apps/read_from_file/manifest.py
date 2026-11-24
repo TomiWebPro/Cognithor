@@ -4,7 +4,7 @@ MANIFEST = {
     "description": "Read a bounded window of a file from the local filesystem. "
                    "Returns capped text content with size/line metadata and truncation info. "
                    "Use offset/max_chars to page through large files across turns.",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "author": "system",
     "icon": "📄",
     "parameters": [
