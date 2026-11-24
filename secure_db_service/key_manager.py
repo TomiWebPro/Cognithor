@@ -6,7 +6,17 @@ from typing import Optional
 
 SERVICE_NAME = "Cognithor"
 KEY_NAME = "db_key"
-FALLBACK_KEY = "debug_key_please_change_me"
+# Headless installs can supply the at-rest key here even when a caller passes
+# key_env_var=None (api_service/log_service/endpoint all do by default).
+DEFAULT_KEY_ENV_VAR = "COGNITHOR_DB_KEY"
+
+
+class NoEncryptionKeyError(RuntimeError):
+    """Encryption was requested but no real key is available.
+
+    A published, source-committed key must never be substituted: a DB that
+    merely looks encrypted is worse than one that fails closed.
+    """
 
 
 logger = __import__("logging").getLogger(__name__)
@@ -81,7 +91,11 @@ def get_or_create_key(
     service_name: str = SERVICE_NAME,
     key_name: str = KEY_NAME,
     length: int = 32,
-) -> str:
+) -> Optional[str]:
+    # Operator-supplied secret takes precedence and needs no keyring.
+    env_key = os.environ.get(DEFAULT_KEY_ENV_VAR)
+    if env_key:
+        return env_key
     existing = get_key(service_name, key_name)
     if existing:
         return existing
@@ -89,12 +103,13 @@ def get_or_create_key(
     if set_key(new_key, service_name, key_name):
         return new_key
     logger.error(
-        "Could not store encryption key '%s/%s' in keyring. "
-        "Falling back to default key.",
+        "Could not store encryption key '%s/%s' in keyring and no %s is set; "
+        "refusing to substitute a known key.",
         service_name,
         key_name,
+        DEFAULT_KEY_ENV_VAR,
     )
-    return FALLBACK_KEY
+    return None
 
 
 def resolve_key(
@@ -111,8 +126,14 @@ def resolve_key(
         if val:
             return val
 
+    # Default headless source, also used when callers pass env_var=None.
+    val = os.environ.get(DEFAULT_KEY_ENV_VAR)
+    if val:
+        return val
+
     val = get_key(service_name, key_name)
     if val:
         return val
 
-    return FALLBACK_KEY
+    # Fail closed: never encrypt with a published fallback key.
+    return None

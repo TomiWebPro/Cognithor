@@ -14,7 +14,12 @@ _request_cnx: contextvars.ContextVar[sqlite3.Connection | None] = (
     contextvars.ContextVar("_secure_db_request_cnx", default=None)
 )
 
-from .key_manager import FALLBACK_KEY, get_or_create_key, resolve_key
+from .key_manager import (
+    DEFAULT_KEY_ENV_VAR,
+    NoEncryptionKeyError,
+    get_or_create_key,
+    resolve_key,
+)
 
 ProgressCallback = Callable[[int, int], None]
 
@@ -143,7 +148,7 @@ class SecureDbService:
             key_name=self.key_name,
             env_var=self.key_env_var,
         )
-        if resolved == FALLBACK_KEY and self._cached_key:
+        if resolved is None and self._cached_key:
             return self._cached_key
         return resolved
 
@@ -152,6 +157,13 @@ class SecureDbService:
             return _DegradedConnection()
         driver = self._get_driver()
         encryption_key = self._get_encryption_key()
+
+        if self.use_encryption and not encryption_key:
+            raise NoEncryptionKeyError(
+                "Encryption requested but no encryption key is available. "
+                f"Set {DEFAULT_KEY_ENV_VAR} or store a key in the system "
+                "keyring; refusing to use a published fallback key."
+            )
 
         for attempt in range(self.retry_attempts):
             try:
@@ -342,9 +354,12 @@ class SecureDbService:
                 self._cipher_module = None
 
                 if enable:
-                    dst_key = self._get_encryption_key()
-                    if dst_key == FALLBACK_KEY and generated_key is not None:
-                        dst_key = generated_key
+                    dst_key = self._get_encryption_key() or generated_key
+                    if dst_key is None:
+                        raise NoEncryptionKeyError(
+                            "Cannot enable encryption: no key is available. "
+                            f"Set {DEFAULT_KEY_ENV_VAR} or configure a keyring key."
+                        )
                 else:
                     dst_key = None
 
