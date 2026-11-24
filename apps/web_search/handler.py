@@ -19,6 +19,14 @@ _MAX_BODY_BYTES = 262144
 _USER_AGENT = "Cognithor/1.0 (+web_search)"
 _SEARCH_URL = "https://lite.duckduckgo.com/lite/"
 
+# --- per-field result budgets (issue #090) -------------------------------
+# External search markup can carry unbounded title/url/snippet text. Bound
+# each field at parse time so both the execute result and the snapshot
+# persisted into tab params stay small regardless of upstream verbosity.
+_MAX_TITLE_CHARS = 200
+_MAX_URL_CHARS = 500
+_MAX_SNIPPET_CHARS = 240  # matches the interface render budget
+
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
@@ -26,6 +34,44 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
+
+
+def _cap_text(value, limit: int) -> tuple[str, bool]:
+    """Return ``(text, was_truncated)`` with an exact character bound."""
+    if value is None:
+        return "", False
+    text = value if isinstance(value, str) else str(value)
+    if len(text) <= limit:
+        return text, False
+    return text[: max(0, limit - 3)].rstrip() + "...", True
+
+
+def _compact_result_fields(results: list[dict]) -> tuple[list[dict], bool]:
+    """Cap external result fields once, for both results and stored tab state.
+
+    Keeps the outcome metadata (result_count / truncated / source) untouched;
+    records which fields were shortened so the human reading the rebuilt tab
+    can see that stored state is bounded rather than silently incomplete.
+    """
+    compacted: list[dict] = []
+    any_truncated = False
+    for raw in results:
+        entry = dict(raw) if isinstance(raw, dict) else {}
+        trimmed: list[str] = []
+        for key, limit in (
+            ("title", _MAX_TITLE_CHARS),
+            ("url", _MAX_URL_CHARS),
+            ("snippet", _MAX_SNIPPET_CHARS),
+        ):
+            if key in entry:
+                entry[key], was_truncated = _cap_text(entry[key], limit)
+                if was_truncated:
+                    trimmed.append(key)
+        if trimmed:
+            entry["fields_truncated"] = trimmed
+            any_truncated = True
+        compacted.append(entry)
+    return compacted, any_truncated
 
 
 # --- redirect / destination policy (issue #092) -------------------------
@@ -253,6 +299,7 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, time
                     "snippet": snippet,
                 })
 
+        results, fields_truncated = _compact_result_fields(results)
         truncated = read_truncated or len(parser.results) > max_results
         out = {
             "success": True,
@@ -262,6 +309,8 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, time
             "truncated": bool(truncated),
             "source": "duckduckgo_lite",
         }
+        if fields_truncated:
+            out["fields_truncated"] = True
         out["past_action_summary"] = f"Web search '{query}' -> {len(results)} result" + ("s" if len(results) != 1 else "")
         return out
     except _DestinationBlocked as e:
@@ -298,6 +347,8 @@ def generate_web_search_interface(params: dict, tab_label: Optional[str] = None,
         lines.append(f"  Results: {result.get('result_count', 0)}")
         if result.get("truncated"):
             lines.append("  (results truncated)")
+        if result.get("fields_truncated"):
+            lines.append("  (result fields truncated for bounded tab state)")
         lines.append("")
         results = result.get("results", [])
         for i, r in enumerate(results[:10], 1):
