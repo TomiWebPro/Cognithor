@@ -45,6 +45,10 @@ def test_open_execute_and_matches() -> None:
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "memory_search"
+            # KNOWN BASELINE: open hands back only the tab handle. Matches are
+            # produced by execute, never by the open interface.
+            assert "matches" not in opened
+            assert "match_count" not in opened
 
             # real execute through the simulator path (labeled tab)
             executed = result_of(dispatch(services, agent_id, {

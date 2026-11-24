@@ -50,6 +50,10 @@ def test_create_advance_check_fires() -> None:
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "cron_job"
+            # KNOWN BASELINE: open hands back only the tab handle. Job/fired
+            # state is produced by execute, never by the open interface.
+            assert "job" not in opened
+            assert "fired_count" not in opened
 
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
