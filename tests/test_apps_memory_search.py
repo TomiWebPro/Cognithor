@@ -35,18 +35,22 @@ def test_open_execute_and_matches() -> None:
             })
 
             # open returns the tab handle only; matches are not part of open.
+            # A label exercises the same labeled-tab path a human drives in the
+            # simulator (result must flow back into the tab via _update_tabs).
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "memory_search",
+                "tab_label": "Zebra search",
                 "params": {"query": "zebra"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "memory_search"
 
-            # real execute through the simulator path
+            # real execute through the simulator path (labeled tab)
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "memory_search",
+                "tab_label": "Zebra search",
                 "action": {"query": "zebra"},
             }), "execute")
             assert executed["success"] is True
