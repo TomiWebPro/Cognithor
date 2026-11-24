@@ -4,6 +4,23 @@ Builders must not edit `apps/_lib/`. This file records shared helpers that
 multiple apps currently reimplement locally. Gate may promote these into
 `apps/_lib/` and update consumers.
 
+## REQUEST (new, filed 2026-11-25): gate-owned helpers for open findings #190 / #182
+
+`build/test` left these open rather than edit gate-owned `apps/_lib/`:
+
+- **#190 — DNS lookup has no deadline.** Extend the queued `apps/_lib/net.py`
+  request below with a bounded resolver (e.g. `resolve_public_ips(...,
+  timeout_seconds)` that runs `getaddrinfo` on a daemon thread and
+  `join(timeout=min(timeout_seconds, cap))`, returning the existing
+  `"Could not resolve host: …"` error shape on expiry). Route the five call
+  sites (`fetch_url`, `http_api`, `feed_reader`, `web_search`, `notify`) through
+  it once it lands. Preserve allowlist, redirect and pinned-IP semantics.
+- **#182 — service DB lives inside the default FS jail root.** Add a hard,
+  non-overridable deny-list to `apps/_lib/path_guard.py` for service DB files,
+  `.git/`, key/token and credential files, evaluated *before* the allowed-roots
+  check and immune to per-agent `fs_allow_roots`/`allowed_roots`. Apply it
+  uniformly to `sqlite_query`, the fs apps and `terminal`.
+
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 
 **Status:** accepted by gate (2026-11-17) — queued for gate implementation of

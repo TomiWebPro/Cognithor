@@ -160,17 +160,29 @@ def _glob_anchor(pattern: str) -> tuple[str, str]:
     return anchor, rel
 def _collect_py(patterns, cfg, base):
     files, seen, issues = [], set(), []
-    def add(fp):
+    def add(fp, pat=None):
         fp = os.path.normpath(fp)
-        if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
+        if not os.path.isfile(fp):
+            return
+        # Issue #177: re-validate every discovered file against the jail; the
+        # non-glob anchor check alone lets `..` in a glob result escape it.
+        try:
+            resolve_fs_path(fp, app_config=cfg, default=base, must_exist=True, expect="file")
+        except Exception as e:
+            issues.append({"file": pat or fp, "reason": _capstr(f"Path outside allowed roots: {e}", 200)})
+            return
+        if fp not in seen: seen.add(fp); files.append(fp)
     for pat in patterns:
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
         if _has_magic(cand):
             anchor, rel = _glob_anchor(cand)
             try: root = resolve_fs_path(anchor, app_config=cfg, default=base, must_exist=True, expect="dir")
             except Exception as e: issues.append({"file": pat, "reason": _capstr(str(e), 200)}); continue
+            if ".." in [p for p in rel.replace("\\", "/").split("/") if p]:
+                issues.append({"file": pat, "reason": "glob pattern contains a parent-directory ('..') segment"})
+                continue
             try:
-                for fp in sorted(glob.glob(os.path.join(root, rel), recursive=True), key=str.lower): add(fp)
+                for fp in sorted(glob.glob(os.path.join(root, rel), recursive=True), key=str.lower): add(fp, pat)
             except Exception as e: issues.append({"file": pat, "reason": _capstr(str(e), 200)})
         else:
             try: resolved = resolve_fs_path(cand, app_config=cfg, default=base, must_exist=False)

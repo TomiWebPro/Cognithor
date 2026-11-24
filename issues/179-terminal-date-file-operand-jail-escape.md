@@ -1,6 +1,6 @@
 # [P1] terminal allowlists `date` but leaves its `-f` / `--file` file operand unconfined (FS-jail escape)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -75,3 +75,24 @@ App-shaped, one session, dev dept owns `apps/terminal/`:
    `stdout`/`stderr`.
 
 ## Builder notes
+
+Fixed on `build/test` with an app-local change only (`apps/terminal/handler.py`);
+no core, `sim_agent_service/`, `apps/_lib/`, `api_service/`, `endpoint/`,
+README/BATCH-QUEUE/queue edits.
+
+- Added `_date_reads_file_operand(argv)` and rejected such invocations in
+  `_validate_and_tokenize_command` before `subprocess.run`. It catches `-f`,
+  `-fPATH`, short clusters containing `f` (e.g. `-uf`), `--file`, `--file=PATH`
+  and unique long-option abbreviations (`--fi`, `--fil`). File operands have no
+  legitimate use for `date`, so refusing them closes the escape without
+  changing any result/`past_action_summary` shape.
+- Observed directly via `execute_command(..., app_config={})`: plain `date`,
+  `date -u`, `date +%Y` and `date -d 2026-01-01` still succeed with normal
+  stdout; `date -f /etc/passwd`, `date --file=/etc/hostname`, `date
+  -uf/etc/passwd` and `date --fi /etc/passwd` all return `success=False` with
+  the policy error and empty stdout/stderr — no file content leaks.
+- Verified: `python3 tests/sim_observe.py` exits 0; `python3 -m pytest
+  tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 21 passed, no new failures.
+
+Commit: `fix: #179 reject terminal date file operands (FS-jail escape)`.

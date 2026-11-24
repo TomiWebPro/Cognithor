@@ -1,6 +1,6 @@
 # [P1] code_scan / code_gate glob `..` escapes the FS jail and reads arbitrary host files
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -40,4 +40,24 @@ App-local fixes (gate owns `_lib/`, so keep this inside the two app dirs unless 
 3. Observe in `python -m cli_service.server -s`: a normal `src/**/*.py` glob still scans the same files; the `../..` pattern yields a path-outside-root issue and **no** file content, in both apps.
 
 ## Builder notes
+
+Fixed on `build/test` with app-local changes in `apps/code_scan/handler.py`
+and `apps/code_gate/handler.py` only; no core, `sim_agent_service/`,
+`apps/_lib/`, `api_service/`, `endpoint/`, README/BATCH-QUEUE/queue edits.
+
+- Both `_collect_paths` (code_scan) and `_collect_py` (code_gate) now reject a
+  glob relative segment containing `..` outright (emitting an observable
+  `issues` row with the attempted pattern) and re-validate **every** discovered
+  file through `resolve_fs_path(..., must_exist=True, expect="file")` before
+  appending it. This closes both the direct `../..` glob escape and symlinked
+  leaves, without changing result shapes, caps or the os.walk branch.
+- Observed directly: normal `apps/code_scan/*.py` glob still returns the same
+  2 files with no issues in both apps; `**/../../../etc/hostname` now returns
+  zero files and one denial row in each, and `code_scan._secret_lines` on that
+  pattern returns `([], [denial])` — no `/etc/hostname` content.
+- Verified: `python3 tests/sim_observe.py` exits 0; `python3 -m pytest
+  tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 21 passed, no new failures.
+
+Commit: `fix: #177 re-validate scanner glob results against FS jail`.
 
