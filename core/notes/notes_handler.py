@@ -10,6 +10,14 @@ from core.app.app_manager import AppHandler
 
 logger = logging.getLogger(__name__)
 
+# Issue #113: a note body has no length bound, and every open `__note__` tab is
+# re-rendered into the prompt on every context rebuild. Cap the rendered preview
+# so an arbitrarily large note is not repaid in tokens each turn. Full text stays
+# in storage (NotesManager is untouched) and remains available via list_notes /
+# agent_notes. Mirrors the diary-tier cap in core/diary/diary_handler.py (#048).
+_NOTE_TAB_MAX_LINES = 12
+_NOTE_TAB_MAX_CHARS = 1200
+
 
 class NotesManager:
     def __init__(self, svc: SecureDbService):
@@ -245,12 +253,31 @@ class NoteTabHandler(AppHandler):
         count = int(row["interaction_count"] or 0)
         remaining = max_int - count
 
+        # Issue #113: render only a bounded preview of the body. Notes are
+        # edited wholesale (not append-only like the diary), so keep the head
+        # and surface the full size when the body was cut. Storage and
+        # list_notes / agent_notes still expose the complete content.
+        all_lines = content.split("\n")
+        total_lines = len(all_lines)
+        total_chars = len(content)
+        preview = "\n".join(all_lines[:_NOTE_TAB_MAX_LINES])
+        if len(preview) > _NOTE_TAB_MAX_CHARS:
+            preview = preview[:_NOTE_TAB_MAX_CHARS]
+
         lines = [
             f"[Note: {title}]",
             "  Status: Open",
             f"  ID: {note_id}",
             "",
-            f"  {content}",
+        ]
+        if total_lines > _NOTE_TAB_MAX_LINES or total_chars > _NOTE_TAB_MAX_CHARS:
+            lines.append(
+                f"  ... (note truncated: {total_lines} lines, {total_chars} chars "
+                f"total; full content via list_notes)"
+            )
+        for line in preview.split("\n"):
+            lines.append(f"  {line}")
+        lines.extend([
             "",
             f"  \u23f3 Auto deletes in {remaining} interactions, use command to extend it if you still need this note in memory.",
             "  Closing this tab deletes the note.",
@@ -259,7 +286,7 @@ class NoteTabHandler(AppHandler):
             f'    {{"command": "edit_note", "note_id": "{note_id}", "content": "..."}}',
             f'    {{"command": "reset_note_lifetime", "note_id": "{note_id}", "max_interactions": <number>}}',
             f'    {{"command": "delete_note", "note_id": "{note_id}"}}',
-        ]
+        ])
 
         return "\n".join(lines)
 
