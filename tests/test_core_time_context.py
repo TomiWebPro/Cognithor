@@ -63,6 +63,27 @@ def test_alarm_lifecycle_progresses_with_agent_clock() -> None:
             stop_services(services)
 
 
+def test_wait_until_outcome_observable_through_dispatch() -> None:
+    """wait_until advances the agent clock and its outcome is observable in-turn."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            target = (services["time_svc"].now() + dt.timedelta(seconds=2)).isoformat()
+            results = dispatch(services, agent_id, {"command": "wait_until", "time": target})
+            outcome = next(r["data"] for r in results if r.get("command") == "wait_until")
+            assert outcome["status"] == "finished_waiting"
+            assert outcome["duration_seconds"] > 0
+
+            actions = [
+                r.content for r in services["past_actions_svc"].get_recent_actions(agent_id, 50)
+                if r.role == "assistant"
+            ]
+            assert any(outcome["status"] in a for a in actions)
+            assert _context(services, agent_id)
+        finally:
+            stop_services(services)
+
+
 def test_agent_time_ratio_scales_progression() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
