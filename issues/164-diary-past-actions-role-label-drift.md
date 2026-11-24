@@ -1,6 +1,6 @@
 # [P2] Diary past actions carry `[__diary__]` role label in runner but not simulator (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -53,4 +53,17 @@ Frozen-core change (`core/agent/runner.py` and/or `sim_agent_service/`) is
 unavoidable here; it is a two-line observability fix, not new app logic.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Added `app_id="__diary__"` to the simulator's two diary `record_action`
+calls (`write_diary` and `list_diary`) in `sim_agent_service/simulator.py`,
+matching `AgentRunner`'s provenance so both paths rebuild the same
+`HARNESS [__diary__]` role label (keeps #074's observability gain).
+
+Observed both paths side by side on fresh temp DBs: simulator and runner
+tails both read `HARNESS [__diary__]: {"success": true, ...}` and
+`HARNESS [__diary__]: {"entries": ...}`.
+
+Verification: `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+21 passed (same as pre-fix baseline, no new failures).
+
+Commit: `fix: 164-diary-past-actions-role-label-drift`
