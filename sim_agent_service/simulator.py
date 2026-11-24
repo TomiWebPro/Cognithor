@@ -31,6 +31,7 @@ from core.agent.command_input import (
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
+    note_result as _note_result,
     past_actions_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
 )
@@ -702,7 +703,7 @@ def _dispatch(
                     params={"note_id": note_id, "agent_id": agent_id},
                     is_persistent=False,
                 )
-                result = {"success": True, "type": "notes", "action": "created", "note_id": note_id}
+                result = _note_result("created", note_id)
                 results.append({"type": "result", "command": "create_note", "data": result})
                 # Gate-unblock: main's AgentRunner logs note commands but records
                 # no assistant past action for them. Keep the in-turn result for
@@ -742,7 +743,7 @@ def _dispatch(
                         # Issue #118: runner str-coerces edit content (title is
                         # deliberately left raw on both paths).
                         notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
-                        result = {"success": True, "type": "notes", "action": "updated", "note_id": note_id}
+                        result = _note_result("updated", note_id)
                         results.append({"type": "result", "command": "edit_note", "data": result})
                         # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
@@ -783,7 +784,7 @@ def _dispatch(
                         results.append({"type": "error", "data": err})
                     else:
                         notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
-                        result = {"success": True, "type": "notes", "action": "extended", "note_id": note_id, "max_interactions": max_int}
+                        result = _note_result("extended", note_id, max_interactions=max_int)
                         results.append({"type": "result", "command": "reset_note_lifetime", "data": result})
                         # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
@@ -819,7 +820,7 @@ def _dispatch(
                                         services["app_tab_mgr"].close_tab(tab.id, agent_id=agent_id)
                                     except ValueError:
                                         pass
-                        result = {"success": True, "type": "notes", "action": "deleted", "note_id": note_id}
+                        result = _note_result("deleted", note_id)
                         results.append({"type": "result", "command": "delete_note", "data": result})
                         # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
