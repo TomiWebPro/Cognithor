@@ -118,6 +118,37 @@ def test_alarm_message_clamp_same_stored_state(raw_len: int, stored_len: int) ->
             stop_services(services)
 
 
+@pytest.mark.parametrize("message", [
+    "x" * 501,                 # boundary: truncate from the front only
+    "界" * 501,                # multibyte: clamp counts code points, not bytes
+    "a" * 499 + "界界界",       # mixed: cut lands between ASCII and CJK
+])
+def test_alarm_message_clamp_exact_content_same(message: str) -> None:
+    """Both paths store and echo the *same* clamped string, not just its length.
+
+    Length-only checks cannot catch a path that clamps from the wrong end or
+    mistakes UTF-8 bytes for characters. Compare the exact values here.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path in ("sim", "run"):
+                aid = services["agent_mgr"].create_agent(name=f"clamp-exact-{path}").agent_id
+                _drive(services, aid, path, {
+                    "command": "set_alarm", "time": FUTURE, "message": message,
+                })
+                observed[path] = (
+                    _alarm_messages(services, aid),
+                    _outcome_message_lengths(services, aid),
+                )
+            assert observed["sim"] == observed["run"]
+            assert observed["run"][0] == [message[:500]]
+            assert observed["run"][1] == [len(message[:500])]
+        finally:
+            stop_services(services)
+
+
 @pytest.mark.parametrize("message", [0, False, [], {"note": "x"}])
 def test_nonstr_message_same_stored_value(message) -> None:
     """Falsy / non-string messages coerce to the same stored string on both paths."""
