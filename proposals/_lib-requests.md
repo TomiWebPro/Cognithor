@@ -2579,3 +2579,74 @@ No core change; extension-only. Distinct from #089 (`exec_utils.coerce_int`),
 #122 (JSON list/dict coercion), #131/#166 (string-list coercion) and #105/#106
 (caps/sanitization) — none of those covers boolean parsing. Verified against
 `tests/sim_observe.py` and `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/similarity.py` — `text_shingles` / `dice` / `jaccard` (issue #193)
+
+**Status:** open — filed by the fix loop on issue #193 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #193 named three independent 2/3-gram token-shingle + Dice copies that
+had drifted into three different scoring policies (`Counter` + `2·shared/total`
+returning a tuple in `code_scan`; sorted joined-string `frozenset` + rounded
+set-Dice with both-empty → `1.0` in `diagnose`; `Counter` + min/max denominator
+clamped in `source_dedup`). Apps may not import each other (COORDINATION.md:5),
+so this run replaced all three with a **byte-identical local stand-in block** in
+each handler; they now share one policy and one denominator:
+
+- `apps/code_scan/handler.py` (`run_clones`, uses `dice_shared` to keep the
+  intersection count for its "N shared" message)
+- `apps/diagnose/handler.py` (`_cluster`, rounds the canonical score to 4 places
+  before its threshold test)
+- `apps/source_dedup/handler.py` (`_analyze_batch`)
+
+Canonical policy (issue #193): multiset `Counter` of contiguous 2/3-grams,
+`dice = Σmin / Σmax` clamped to `[0, 1]`, and **both-empty → `0.0`** (two empty
+token streams are not a match). `code_scan` keeps its configured thresholds;
+`diagnose` intentionally moved from set-Dice to the single denominator, so its
+default `0.55` cluster threshold is now stricter on partial overlaps (identical
+signatures still score `1.0`). No result/tab shape changed.
+
+Proposed API (pure, stdlib only):
+
+```python
+# apps/_lib/similarity.py
+from collections import Counter
+def text_shingles(tokens, n=(2, 3)) -> Counter:
+    """Multiset of contiguous token n-grams (2/3-grams by default)."""
+    ...
+def dice_shared(a: Counter, b: Counter) -> tuple:
+    """(score, shared_count); min/max denominator, clamped to [0, 1]."""
+    ...
+def dice(a: Counter, b: Counter) -> float:
+    """Clamped multiset Dice with the single #193 policy: both-empty -> 0.0."""
+    ...
+def jaccard(a: frozenset, b: frozenset) -> float:
+    """Set Jaccard with the same both-empty -> 0.0 policy."""
+    ...
+```
+
+`evidence_synth` (`_similarity`, :150) and `source_compare` (`_jaccard`, :121)
+use set-Jaccard with a deliberately different both-empty → `1.0` "empty == empty
+is identity" policy for their clustering. They were **left local** to preserve
+that behavior; gate may fold them in only by exposing an explicit `both_empty`
+policy argument (default `0.0`) so the two call sites can opt into `1.0`.
+
+Gate acceptance: land `apps/_lib/similarity.py`, replace the three local blocks
+with imports and delete the stand-ins, then observe one smoke per touched app
+(`code_scan` clones, `diagnose` cluster, `source_dedup` analyze) confirming the
+same ranked groups and scores. No core change; extension-only. Distinct from
+#160 (AST signature), #105/#106 (text sanitization/loading), #120/#121 (field
+caps/dedupe and JSON-list coercion) and #181 (boolean coercion) — none covers
+token-overlap similarity.
+
+### Local action this run (issue #193)
+
+No `apps/_lib/` edit (gate-owned); no core / README / BATCH-QUEUE / queues edit.
+Each of the three handlers now carries the same stand-in block with the issue
+reference, so gate can replace it mechanically with a single import. The only
+behavior changes are the two documented unifications above (`diagnose` set-Dice
+→ canonical min/max with both-empty `0.0`; removal of `code_scan`'s unreachable
+short-input branch, since `run_clones` enforces `min_tokens >= 4`). All three
+files pass `py_compile`. `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures.

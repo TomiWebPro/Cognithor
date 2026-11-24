@@ -169,23 +169,32 @@ def _tokens(source: dict) -> list[str]:
     ]
 
 
-def _shingles(tokens: list[str]) -> Counter:
+# --- Issue #193: local stand-in for gate-owned apps._lib/similarity.py -------
+# Apps may not import each other and gate solely owns apps/_lib/, so this block
+# is replicated byte-for-byte in code_scan / diagnose / source_dedup until the
+# helper lands (request filed in proposals/_lib-requests.md). Change all three
+# together — do not let the scoring policies drift again.
+def text_shingles(tokens, n=(2, 3)) -> Counter:
+    """Multiset of contiguous token n-grams (2/3-grams by default)."""
+    toks = list(tokens)
     out: Counter = Counter()
-    for i in range(len(tokens) - 1):
-        out[(tokens[i], tokens[i + 1])] += 1
-    for i in range(len(tokens) - 2):
-        out[(tokens[i], tokens[i + 1], tokens[i + 2])] += 1
+    for k in n:
+        for i in range(len(toks) - k + 1):
+            out[tuple(toks[i:i + k])] += 1
     return out
-
-
-def _dice(a: Counter, b: Counter) -> float:
-    if not a or not b:
-        return 0.0
-    denom = sum((max(a.get(k, 0), b.get(k, 0)) for k in a.keys() | b.keys()))
-    if denom <= 0:
-        return 0.0
-    numer = sum(min(a.get(k, 0), b.get(k, 0)) for k in a.keys() | b.keys())
-    return max(0.0, min(1.0, numer / denom))
+def dice_shared(a: Counter, b: Counter) -> tuple:
+    """(score, shared_count); min/max denominator, clamped to [0, 1]."""
+    keys = a.keys() | b.keys()
+    numer = sum(min(a.get(k, 0), b.get(k, 0)) for k in keys)
+    denom = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
+    return (max(0.0, min(1.0, numer / denom)) if denom else 0.0), numer
+def dice(a: Counter, b: Counter) -> float:
+    """Clamped multiset Dice with the single #193 policy: both-empty -> 0.0."""
+    return dice_shared(a, b)[0]
+def jaccard(a, b) -> float:
+    """Set Jaccard with the same both-empty -> 0.0 policy."""
+    union = a | b
+    return len(a & b) / len(union) if union else 0.0
 
 
 def _year_of(source: dict) -> str:
@@ -255,7 +264,7 @@ def _analyze_batch(sources: list[dict], query: str, caps: dict):
     clusterable: list[int] = []
     for i, src in enumerate(sources):
         toks = _tokens(src)
-        sh.append(_shingles(toks) if len(toks) >= min_tokens else Counter())
+        sh.append(text_shingles(toks) if len(toks) >= min_tokens else Counter())
         years.append(_year_of(src))
         if len(toks) >= min_tokens:
             clusterable.append(i)
@@ -284,7 +293,7 @@ def _analyze_batch(sources: list[dict], query: str, caps: dict):
             yi, yj = years[i], years[j]
             if yi and yj and yi != yj:
                 continue  # conservative guard: distinct stated years stay distinct
-            score = _dice(sh[i], sh[j])
+            score = dice(sh[i], sh[j])
             if score >= threshold:
                 union(i, j, score)
 

@@ -1,6 +1,6 @@
 # [P2] Three apps reimplement token-shingle Dice similarity with divergent semantics; no shared helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -61,4 +61,5 @@ Gate-owned helper + app follow-up, no core edits:
 3. Observe via `python -m cli_service.server -s` on one fixture across `code_scan` (clone pairs), `diagnose` (failure clusters) and `source_dedup` (duplicate sources): all still return sane ranked groups, and any intentional score/threshold change is called out in the commit.
 
 ## Builder notes
+Fixed on `build/test` (commit subject: `fix: 193 shared shingle/Dice similarity helper`). No `apps/_lib/` edit (gate owns it) and no core / README / BATCH-QUEUE / queues edit — per COORDINATION.md hard rule 2 a gate request was appended to `proposals/_lib-requests.md` (`apps/_lib/similarity.py`: `text_shingles`, `dice_shared`, `dice`, `jaccard`). Because apps may not import each other and the helper has not landed, the three Dice consumers (`code_scan` clones, `diagnose` cluster, `source_dedup` analyze) now each carry the **same byte-identical stand-in block** with the `#193` marker, so gate can replace it with a single import; a `diff` of the three blocks is empty. One policy everywhere: `Counter` 2/3-gram shingles, `dice = Σmin/Σmax` clamped to `[0,1]`, both-empty → `0.0`. `code_scan` uses `dice_shared()` so its "N shared" clone message is preserved; `source_dedup` behavior is unchanged (it already used this denominator). Two deliberate score changes, called out here: `diagnose` moved from set-Dice (`2·|∩|/(|A|+|B|)`, both-empty `1.0`) to the canonical denominator, so partial overlaps score lower under its unchanged `0.55` default threshold while identical signatures still score `1.0`; and `code_scan`'s unreachable `<3 tokens` whole-tuple shingle branch was dropped (`run_clones` enforces `min_tokens >= 4`). `evidence_synth` / `source_compare` keep their deliberate set-Jaccard both-empty → `1.0` "empty == empty" identity policy local; the gate request asks for an explicit `both_empty` argument before folding them in. Observed all three execute paths on inline fixtures: `code_scan` clones → 1 near-clone (0.83, 19 shared); `diagnose` cluster → 2 groups with the two identical failures grouped; `source_dedup` analyze → 3 raw / 2 distinct / 1 collapsed. Direct boundary probe: both-empty `1.0 → 0.0`, identical `1.0 → 1.0`, partial `0.3333 → 0.2` (expected unification). All three files pass `py_compile`. `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new failures.
 

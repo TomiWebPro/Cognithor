@@ -8,6 +8,7 @@ stdlib only; no execution and no I/O beyond guarded reads.
 """
 from __future__ import annotations
 import ast, json, os, re, textwrap
+from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
@@ -648,14 +649,32 @@ def _normalize_failures(raw, rows, n, failed_only):
         failures.append({"name": name, "message": msg, "traceback": trace, "path": path, "line": line,
                          "kind": kind, "signature": signature, "tokens": sorted(tokens)})
     return failures, "", bool(truncated)
-def _shingles(tokens):
-    toks, out = sorted(tokens), set()
-    for i in range(len(toks) - 1): out.add(toks[i] + " " + toks[i + 1])
-    for i in range(len(toks) - 2): out.add(toks[i] + " " + toks[i + 1] + " " + toks[i + 2])
-    return frozenset(out)
-def _dice(a, b):
-    if not a or not b: return 1.0 if not a and not b else 0.0
-    return round(2.0 * len(a & b) / (len(a) + len(b)), 4)
+# --- Issue #193: local stand-in for gate-owned apps._lib/similarity.py -------
+# Apps may not import each other and gate solely owns apps/_lib/, so this block
+# is replicated byte-for-byte in code_scan / diagnose / source_dedup until the
+# helper lands (request filed in proposals/_lib-requests.md). Change all three
+# together — do not let the scoring policies drift again.
+def text_shingles(tokens, n=(2, 3)) -> Counter:
+    """Multiset of contiguous token n-grams (2/3-grams by default)."""
+    toks = list(tokens)
+    out: Counter = Counter()
+    for k in n:
+        for i in range(len(toks) - k + 1):
+            out[tuple(toks[i:i + k])] += 1
+    return out
+def dice_shared(a: Counter, b: Counter) -> tuple:
+    """(score, shared_count); min/max denominator, clamped to [0, 1]."""
+    keys = a.keys() | b.keys()
+    numer = sum(min(a.get(k, 0), b.get(k, 0)) for k in keys)
+    denom = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
+    return (max(0.0, min(1.0, numer / denom)) if denom else 0.0), numer
+def dice(a: Counter, b: Counter) -> float:
+    """Clamped multiset Dice with the single #193 policy: both-empty -> 0.0."""
+    return dice_shared(a, b)[0]
+def jaccard(a, b) -> float:
+    """Set Jaccard with the same both-empty -> 0.0 policy."""
+    union = a | b
+    return len(a & b) / len(union) if union else 0.0
 def _cluster(failures, threshold, rows, n):
     cnt, parent = len(failures), list(range(len(failures)))
     def find(i):
@@ -663,10 +682,10 @@ def _cluster(failures, threshold, rows, n):
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
-    shingles = [_shingles(f.get("tokens", [])) for f in failures]
+    shingles = [text_shingles(f.get("tokens", [])) for f in failures]
     for i in range(cnt):
         for j in range(i + 1, cnt):
-            if _dice(shingles[i], shingles[j]) >= threshold:
+            if round(dice(shingles[i], shingles[j]), 4) >= threshold:
                 a, b = find(i), find(j)
                 if a != b:
                     parent[max(a, b)] = min(a, b)
