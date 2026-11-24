@@ -14,6 +14,20 @@ logger = logging.getLogger(__name__)
 # (e.g. for debugging exact repetition); storage and max_count are unaffected.
 COLLAPSE_REPEATED_ACTIONS = True
 
+
+def past_actions_help_lines(max_count: int, agent_can_change: bool = False) -> list[str]:
+    """Static header lines shared by both past-actions renderers (issue #149).
+
+    The old two-sentence explanation was ~230 chars and was duplicated in this
+    module and in ``PastActionsHandler``. Keep a single compact status line;
+    the dynamic action lines and the config command form stay unchanged.
+    """
+    lines = [f"  Window: last {max_count} actions"]
+    if agent_can_change:
+        lines.append('  To change: {"command": "config", "max_past_actions": <number>}')
+    return lines
+
+
 if TYPE_CHECKING:
     from core.time import TimeService
 
@@ -181,10 +195,7 @@ class PastActionsService:
         lines = ["[Past Actions]"]
         lines.append("  Status: Open")
         lines.append("")
-        lines.append(f"  Your past actions will be truncated after {max_count} interactions and will be moved out of the window.")
-        lines.append("  You will no longer be able to see or know that action.")
-        if agent_can_change:
-            lines.append('  To change: {"command": "config", "max_past_actions": <number>}')
+        lines.extend(past_actions_help_lines(max_count, agent_can_change))
         lines.append("")
         # Issue #093: collapse runs of consecutive actions that render to the
         # same role/app label + display text into one line with a repeat count.
