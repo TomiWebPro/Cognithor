@@ -1,14 +1,8 @@
-"""Leading-slash command names for note/diary/execute parity.
+"""Command-name parity for note/diary/execute with frozen core.
 
-The sibling slash files pin ``/wait``, ``/set_alarm``, ``/open_app``,
-``/close_tab``, ``/config``, ``/acknowledge_alarm`` and ``/wait_until``. The
-remaining tool-call names — the note commands, the diary commands and
-``execute``/``run`` — were only ever driven *unslashed*, so a model writing
-``///create_note`` or ``/write_diary`` could be normalized on one path and
-dropped on the other without any smoke noticing (P0 per agent.md rule 3).
-
-Both paths funnel through the shared ``normalize_command`` helper. This file
-drives each still-uncovered name with a slash prefix through ``_dispatch`` and
+Main's shared ``normalize_command`` does not strip leading slashes; slash names
+are inert on both paths (asserted in test_core_parity.py). This file drives the
+supported canonical names through ``_dispatch`` and
 ``AgentRunner._handle_commands_in_order`` and compares only owned state we set
 (note rows, diary entries, open tabs) — never result wording.
 """
@@ -83,21 +77,20 @@ def _diary_contents(services: dict, agent_id: str) -> list[str]:
     return [e.content for e in services["diary_svc"].list_entries(agent_id)]
 
 
-@pytest.mark.parametrize("slash", ["/", "///"])
-def test_leading_slash_create_and_edit_note_same_state(slash: str) -> None:
-    """``///create_note`` + ``///edit_note`` land on the same note row."""
+def test_create_and_edit_note_same_state() -> None:
+    """Canonical create_note + edit_note land on the same note row."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                aid = _fresh_agent(services, path, "slash-note-edit")
+                aid = _fresh_agent(services, path, "note-edit")
                 _drive(services, aid, path, {
-                    "command": f"{slash}create_note", "title": "T", "content": "C",
+                    "command": "create_note", "title": "T", "content": "C",
                 })
                 note = services["notes_manager"].list_notes(aid)[0]
                 _drive(services, aid, path, {
-                    "command": f"{slash}edit_note", "note_id": note["id"],
+                    "command": "edit_note", "note_id": note["id"],
                     "content": "C2", "title": "T2",
                 })
                 observed[path] = (_note_rows(services, aid), _note_tab_count(services, aid))
@@ -107,24 +100,23 @@ def test_leading_slash_create_and_edit_note_same_state(slash: str) -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("slash", ["/", "///"])
-def test_leading_slash_reset_and_delete_note_same_state(slash: str) -> None:
-    """Slashed lifetime-reset and delete reach the same note/tab state."""
+def test_reset_and_delete_note_same_state() -> None:
+    """Lifetime-reset and delete reach the same note/tab state on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                aid = _fresh_agent(services, path, "slash-note-life")
+                aid = _fresh_agent(services, path, "note-life")
                 note_id = services["notes_manager"].create_note(
                     aid, title="T", content="C", max_interactions=3)
                 _drive(services, aid, path, {
-                    "command": f"{slash}reset_note_lifetime", "note_id": note_id,
+                    "command": "reset_note_lifetime", "note_id": note_id,
                     "max_interactions": 8,
                 })
                 reset = _note_rows(services, aid)
                 _drive(services, aid, path, {
-                    "command": f"{slash}delete_note", "note_id": note_id,
+                    "command": "delete_note", "note_id": note_id,
                 })
                 observed[path] = (reset, _note_rows(services, aid), _note_tab_count(services, aid))
             assert observed["sim"] == observed["run"]
@@ -133,17 +125,16 @@ def test_leading_slash_reset_and_delete_note_same_state(slash: str) -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("slash", ["/", "///"])
-def test_leading_slash_diary_commands_same_state(slash: str) -> None:
-    """Slashed write_diary/list_diary leave the same stored diary rows."""
+def test_diary_commands_same_state() -> None:
+    """Canonical write_diary/list_diary leave the same stored diary rows."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                aid = _fresh_agent(services, path, "slash-diary")
+                aid = _fresh_agent(services, path, "diary")
                 _drive(services, aid, path, {
-                    "command": f"{slash}write_diary", "content": "entry",
+                    "command": "write_diary", "content": "entry",
                 })
                 observed[path] = _diary_contents(services, aid)
             assert observed["sim"] == observed["run"] == ["entry"]
@@ -166,15 +157,15 @@ def _execute_outcome_shapes(services: dict, agent_id: str) -> list[tuple]:
     return shapes
 
 
-@pytest.mark.parametrize("command", ["/execute", "///run"])
-def test_leading_slash_execute_and_run_same_outcome(command: str) -> None:
-    """Slashed execute/run record the same bounded outcome on both paths."""
+@pytest.mark.parametrize("command", ["execute", "run"])
+def test_execute_and_run_same_outcome(command: str) -> None:
+    """Canonical execute/run record the same bounded outcome on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                aid = _fresh_agent(services, path, f"slash-{command.strip('/')}")
+                aid = _fresh_agent(services, path, f"exec-{command}")
                 install_app(services, aid, APP)
                 _drive(services, aid, path, {
                     "command": command, "app_id": APP, "action": {"path": str(tmp)},

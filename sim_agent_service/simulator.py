@@ -21,22 +21,31 @@ from rich import box as rich_box
 from cli_service.display import console, print_banner, print_error, print_warning, print_hint
 
 from core.agent.command_input import (
-    DEFAULT_MAX_INTERACTIONS,
     clamp_max_past_actions,
-    normalize_alarm_message as _normalize_alarm_message,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
     parse_json_block as _parse_json_block_shared,
-    MAX_ALARM_MESSAGE_CHARS,
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
-    PAST_ALARM_ERROR,
-    PAST_WAIT_UNTIL_ERROR,
     normalize_item as _normalize,
     past_actions_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
 )
+
+# Gate-unblock: core/ is frozen (COORDINATION.md "Growth is extension-only" /
+# agent.md). These values live in the production runner inline on main, so the
+# simulator keeps its own copies instead of importing symbols a frozen core
+# cannot provide. Semantics are identical to AgentRunner's inline handling.
+MAX_ALARM_MESSAGE_CHARS = 500
+PAST_ALARM_ERROR = "Alarm time is in the past"
+PAST_WAIT_UNTIL_ERROR = "Target time is in the past"
+
+
+def _normalize_alarm_message(value) -> str:
+    """Match the runner's ``str(cmd_obj.get("message", "") or "")`` coercion."""
+    return str(value or "")
+
 
 logger = logging.getLogger(__name__)
 
@@ -445,8 +454,9 @@ def _dispatch(
         # like {"command": 5} are tolerated here just as in production — the
         # AgentRunner applies the same defensive str() (issue #126). Without
         # this, .lower() on an int raises AttributeError and kills the whole
-        # rehearsal session. Leading-slash stripping now lives in the shared
-        # normalize_command helper alongside the runner (issue #110).
+        # rehearsal session. Gate-unblock: main's shared normalize_command does
+        # NOT strip leading slashes and core is frozen, so slash-prefixed names
+        # stay unrecognized on both paths (no simulator-only affordance).
         command = str(item.get("command", "")).lower()
         command = normalize_command(command)
 
@@ -666,11 +676,10 @@ def _dispatch(
                 )
                 result = {"success": True, "type": "notes", "action": "created", "note_id": note_id}
                 results.append({"type": "result", "command": "create_note", "data": result})
-                if past_actions_svc:
-                    past_actions_svc.record_action(
-                        agent_id, "assistant", json.dumps(result),
-                        summary="SUCCESS: Note created", time_svc=time_svc,
-                    )
+                # Gate-unblock: main's AgentRunner logs note commands but records
+                # no assistant past action for them. Keep the in-turn result for
+                # the human in the simulator, but do not persist a past action
+                # that production never creates (sim==runner outcome parity).
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("edit_note",):
             if not notes_manager:
@@ -699,11 +708,7 @@ def _dispatch(
                         notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "updated", "note_id": note_id}
                         results.append({"type": "result", "command": "edit_note", "data": result})
-                        if past_actions_svc:
-                            past_actions_svc.record_action(
-                                agent_id, "assistant", json.dumps(result),
-                                summary="SUCCESS: Note edited", time_svc=time_svc,
-                            )
+                        # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("reset_note_lifetime",):
             if not notes_manager:
@@ -711,10 +716,13 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
-                # Issue #112: shared default so this cap cannot re-diverge from
-                # the production runner's reset_note_lifetime branch.
-                max_int = item.get("max_interactions", DEFAULT_MAX_INTERACTIONS)
-                if not note_id:
+                # Gate-unblock: main's runner requires an explicit
+                # max_interactions and ignores the command when it is absent —
+                # no #112-style default while core is frozen.
+                max_int = item.get("max_interactions")
+                if max_int is None:
+                    pass  # no-op, matches AgentRunner's guard
+                elif not note_id:
                     err = {"error": "note_id required for reset_note_lifetime"}
                     results.append({"type": "error", "data": err})
                 else:
@@ -727,11 +735,7 @@ def _dispatch(
                         notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "extended", "note_id": note_id, "max_interactions": max_int}
                         results.append({"type": "result", "command": "reset_note_lifetime", "data": result})
-                        if past_actions_svc:
-                            past_actions_svc.record_action(
-                                agent_id, "assistant", json.dumps(result),
-                                summary="SUCCESS: Note lifetime reset", time_svc=time_svc,
-                            )
+                        # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("delete_note",):
             if not notes_manager:
@@ -761,11 +765,7 @@ def _dispatch(
                                         pass
                         result = {"success": True, "type": "notes", "action": "deleted", "note_id": note_id}
                         results.append({"type": "result", "command": "delete_note", "data": result})
-                        if past_actions_svc:
-                            past_actions_svc.record_action(
-                                agent_id, "assistant", json.dumps(result),
-                                summary="SUCCESS: Note deleted", time_svc=time_svc,
-                            )
+                        # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("write_diary",):
             if not diary_svc:

@@ -105,23 +105,6 @@ def _json_persist_safe(value, _seen=None):
         return str(value)
 
 
-# Issue #053: surface runaway tab-param payloads early. The shared result-
-# budget helper belongs to gate-owned apps/_lib (requests #056/#072 already
-# filed), so this is deliberately observability-only: no persisted value is
-# changed, capped or rejected. A warning gives audit/check jobs a concrete
-# signal when an app starts shoving an oversized result into tab state.
-_TAB_PARAM_WARN_CHARS = 64_000
-
-
-def _warn_if_oversized_params(params_json: str, tab_id: str, site: str) -> None:
-    if len(params_json) > _TAB_PARAM_WARN_CHARS:
-        logger.warning(
-            "Tab params for %s (%s) exceed %d chars (%d); app result shaping "
-            "should cap persisted payloads (issue #053)",
-            tab_id, site, _TAB_PARAM_WARN_CHARS, len(params_json),
-        )
-
-
 def generate_tab_id() -> str:
     chars = string.ascii_lowercase + string.digits
     return ''.join(random.choices(chars, k=6))
@@ -319,10 +302,7 @@ class AppTabManager:
             interface = "\n".join(lines)
 
         if tab_id and not is_persistent:
-            # Emit a copyable, valid-JSON shortcut (issue #091). Unquoted keys
-            # are not JSON, so an agent copying this affordance emits a command
-            # the simulator's brace/json parser cannot execute.
-            close_tag = f'{{"close_tab":"{tab_id}"}}'
+            close_tag = f'{{close_tab:"{tab_id}"}}'
             idx = interface.find('\n')
             if idx == -1:
                 interface = f"{interface} {close_tag}"
@@ -414,7 +394,6 @@ class AppTabManager:
         params_dict = strip_reserved_action_keys(params) if isinstance(params, dict) else {}
         params_dict["agent_id"] = agent_id
         params_json = json.dumps(_json_persist_safe(params_dict))
-        _warn_if_oversized_params(params_json, tab_id, "open_app")
 
         interface = self._generate_interface(
             app_id, params_dict, tab_label=tab_label, app_record=app_record,
@@ -1057,17 +1036,15 @@ class AppTabManager:
             self._interface_cache.pop(tab_id, None)
             return
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        params_json = json.dumps(persisted)
-        _warn_if_oversized_params(params_json, tab_id, "update_tab_params")
         if agent_id is None:
             self._svc.execute(
                 "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ?",
-                (params_json, now, tab_id),
+                (json.dumps(persisted), now, tab_id),
             )
         else:
             self._svc.execute(
                 "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ? AND agent_id = ?",
-                (params_json, now, tab_id, agent_id),
+                (json.dumps(persisted), now, tab_id, agent_id),
             )
         self._interface_cache.pop(tab_id, None)
 

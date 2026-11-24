@@ -186,18 +186,21 @@ def test_whole_input_bare_key_json_reaches_same_alarm_state() -> None:
             stop_services(services)
 
 
-def test_leading_slash_inside_bare_key_json_reaches_same_diary_state() -> None:
-    """Slash prefix + bare keys together still land on the same stored state."""
-    raw = '{command: "/write_diary", content: "slash-bare"}'
+def test_canonical_command_inside_bare_key_json_reaches_same_diary_state() -> None:
+    """Bare-key JSON shorthand lands on the same stored state on both paths.
+
+    Frozen core ignores slash prefixes; slash inertness is asserted elsewhere.
+    """
+    raw = '{command: "write_diary", content: "bare-entry"}'
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                aid = _fresh_agent(services, f"parity-slashbare-{path}")
+                aid = _fresh_agent(services, f"parity-barecmd-{path}")
                 _drive(services, aid, path, raw)
                 observed[path] = _diary_contents(services, aid)
-            assert observed["sim"] == observed["run"] == ["slash-bare"]
+            assert observed["sim"] == observed["run"] == ["bare-entry"]
         finally:
             stop_services(services)
 

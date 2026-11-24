@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 from app_check import check_manifest, dispatch, install_app, make_services, stop_services
+from core.agent.command_input import fix_json_keys
 
 APP = "list_directory"
 _BRACE = re.compile(r"\{[^{}]*\}")
@@ -67,7 +68,12 @@ def test_open_execute_and_copyable_close_loop() -> None:
 
 
 def test_rendered_affordances_are_parseable_shortcuts() -> None:
-    """Every displayed close/open brace block must be valid JSON a copy can run."""
+    """Every displayed close/open brace block is a shortcut both paths accept.
+
+    Frozen core renders bare-key JSON (``{close_tab:"id"}``); the shared
+    fix_json_keys normalizer is exactly what both dispatch paths apply before
+    json.loads, so a copied shortcut is still executable.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         work = _work_dir(tmp)
@@ -86,7 +92,7 @@ def test_rendered_affordances_are_parseable_shortcuts() -> None:
             open_blocks = [b for b in _BRACE.findall(context) if "open_app" in b]
             assert close_blocks and open_blocks
             for block in close_blocks + open_blocks:
-                parsed = json.loads(block)  # must be copyable JSON, not just text
+                parsed = json.loads(fix_json_keys(block))
                 assert isinstance(parsed, dict) and len(parsed) == 1
         finally:
             stop_services(services)

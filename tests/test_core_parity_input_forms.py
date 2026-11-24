@@ -1,10 +1,9 @@
-"""Simulator <-> runner parity for slash-prefixed and malformed command names.
+"""Simulator <-> runner parity for command-name forms with frozen core.
 
 agent.md makes the simulator the contract: ``_dispatch`` must accept exactly
 what ``AgentRunner._handle_commands_in_order`` accepts, and both must leave the
-same observable state. The sibling parity file covers ``/wait`` and
-``/set_alarm``; this file extends that same leading-slash contract (#110) to
-note/diary commands and to open/execute, and pins the defensive non-string
+same observable state. Main's core does not strip leading slashes, so slash
+names are inert on both paths; this file also pins defensive non-string
 ``command`` coercion (#126) as a regression control.
 
 Per the testing rules we compare state we supplied (stored note/diary rows,
@@ -65,15 +64,6 @@ def _drive(services: dict, agent_id: str, path: str, payload: dict):
         json.dumps(payload), agent, agent_id)
 
 
-def _note_state(services: dict, agent_id: str):
-    notes = services["notes_manager"].list_notes(agent_id)
-    tabs = [
-        t.tab_label for t in services["app_tab_mgr"].list_open_apps(agent_id)
-        if t.app_id == "__note__"
-    ]
-    return [(n["title"], n["content"]) for n in notes], tabs
-
-
 def _domain_state(services: dict, agent_id: str):
     """Only state the commands could create — not past-action wording/count.
 
@@ -92,9 +82,8 @@ def _domain_state(services: dict, agent_id: str):
     )
 
 
-def test_leading_slash_reaches_note_and_diary_state_both_paths() -> None:
-    """A slash-prefixed (even multiply-prefixed) note/diary command mutates the
-    same stored state through both dispatch paths."""
+def test_leading_slash_note_diary_is_inert_on_both_paths() -> None:
+    """Slash-prefixed note/diary names create no state on either path."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -107,18 +96,14 @@ def test_leading_slash_reaches_note_and_diary_state_both_paths() -> None:
                 _drive(services, aid, path, {
                     "command": "/write_diary", "content": "slash-diary",
                 })
-                observed[path] = (
-                    _note_state(services, aid),
-                    [e.content for e in services["diary_svc"].list_entries(aid)],
-                )
-            assert observed["sim"] == observed["run"]
-            assert observed["run"] == (([("Slash", "body")], ["Slash"]), ["slash-diary"])
+                observed[path] = _domain_state(services, aid)
+            assert observed["sim"] == observed["run"] == (0, 0, 0, [])
         finally:
             stop_services(services)
 
 
-def test_leading_slash_open_and_execute_same_tab_state() -> None:
-    """Slash-normalized open + execute must open and update the same app tab."""
+def test_leading_slash_open_execute_is_inert_on_both_paths() -> None:
+    """Slash-prefixed open + execute leave no app tab on either path."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -134,9 +119,8 @@ def test_leading_slash_open_and_execute_same_tab_state() -> None:
                     "command": "///execute", "app_id": APP,
                     "action": {"path": tmp},
                 })
-                tabs = services["app_tab_mgr"].list_open_apps(aid)
-                observed[path] = sorted(t.app_id for t in tabs if not t.is_persistent)
-            assert observed["sim"] == observed["run"] == [APP]
+                observed[path] = _domain_state(services, aid)
+            assert observed["sim"] == observed["run"] == (0, 0, 0, [])
         finally:
             stop_services(services)
 

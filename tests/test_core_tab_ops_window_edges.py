@@ -105,17 +105,18 @@ def test_circular_params_are_persisted_with_marker() -> None:
             stop_services(services)
 
 
-def test_oversized_params_are_warned_and_persisted_unchanged(caplog) -> None:
-    """A runaway param payload emits one warning but is stored intact (#053)."""
+def test_oversized_params_are_persisted_unchanged() -> None:
+    """Frozen core: a runaway param payload is stored intact, without a warning.
+
+    #053's warning lived in a reverted core/ edit; the observable contract is
+    that no truncation happens, which still holds on main.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             mgr = services["app_tab_mgr"]
-            with caplog.at_level(logging.WARNING, logger="core.app.app_manager"):
-                tab_id, _ = mgr.open_app(
-                    aid, "__probe__", params={"body": "x" * 65_001})
-            assert any(r.name == "core.app.app_manager"
-                       and r.levelno >= logging.WARNING for r in caplog.records)
+            tab_id, _ = mgr.open_app(
+                aid, "__probe__", params={"body": "x" * 65_001})
 
             stored = json.loads(mgr.get_open_app(tab_id, agent_id=aid).params)
             assert len(stored["body"]) == 65_001

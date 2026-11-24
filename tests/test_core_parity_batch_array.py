@@ -6,9 +6,9 @@ the *batch array* shape the human uses when submitting several commands in one
 interaction: ``_dispatch`` takes the dedicated ``items = parsed if isinstance(parsed, list)``
 branch while ``AgentRunner._handle_commands_in_order`` scans a concatenated
 response. agent.md rule 3 requires both to accept the same batch and leave the
-same state, so this file closes that gap for the four owned cases: set_alarm
-message clamp, missing-time past-action handling, leading-slash command names
-and note/diary param coercion.
+same state, so this file closes that gap for the owned cases: set_alarm
+message clamp, missing-time past-action handling, canonical command names
+(with frozen core, slashes are inert on both paths) and note/diary coercion.
 
 Assertions are on state we supplied (stored alarm/note/diary rows, presence of a
 clean error outcome) — never on the wording of a result. The open #155 drift is
@@ -154,11 +154,15 @@ def test_batch_missing_time_keeps_later_commands_on_both_paths() -> None:
             stop_services(services)
 
 
-def test_batch_leading_slash_commands_same_state() -> None:
-    """Slash-prefixed commands in a batch reach the same note/diary state."""
+def test_batch_note_diary_commands_same_state() -> None:
+    """Canonical note/diary commands in a batch reach the same state on both paths.
+
+    Frozen core ignores slash-prefixed names, so the batch uses the recognized
+    names; slash inertness is asserted in test_core_parity.py.
+    """
     batch = [
-        {"command": "///create_note", "title": "Slash", "content": "body"},
-        {"command": "/write_diary", "content": "slash-diary"},
+        {"command": "create_note", "title": "Batch", "content": "body"},
+        {"command": "write_diary", "content": "batch-diary"},
     ]
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -169,7 +173,7 @@ def test_batch_leading_slash_commands_same_state() -> None:
                 _drive(services, aid, path, batch)
                 observed[path] = (_note_states(services, aid), _diary_contents(services, aid))
             assert observed["sim"] == observed["run"] == (
-                [("Slash", "body")], ["slash-diary"],
+                [("Batch", "body")], ["batch-diary"],
             )
         finally:
             stop_services(services)

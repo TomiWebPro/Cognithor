@@ -129,9 +129,13 @@ def test_naive_real_time_maps_through_ratio_and_fires() -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("command", ["set_alarm", "///set_alarm"])
+@pytest.mark.parametrize("command", ["set_alarm"])
 def test_naive_time_command_same_stored_row_on_both_paths(command: str) -> None:
-    """A naive-time set_alarm command lands on the same row via sim and runner."""
+    """A naive-time set_alarm command lands on the same row via sim and runner.
+
+    Only unslashed names are in the frozen core's recognized set; slash-prefixed
+    names are inert on both paths (asserted in test_core_parity.py).
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:

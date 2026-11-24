@@ -1,11 +1,9 @@
-"""Leading-slash + alias command names must reach the same tab state.
+"""Alias command names must reach the same tab state.
 
-The sibling parity files cover a bare leading slash (``/open``) and the
-``open_app``/``close_tab`` aliases separately. A model often writes both at
-once (``///open_app``), and ``normalize_command`` is the single helper both
-``_dispatch`` and ``AgentRunner`` funnel through. This smoke proves the
-combined form — including bare-key JSON shorthand — lands on the same
-open/close tab state on both paths.
+Frozen core strips no leading slashes, so slash-prefixed names are inert on both
+paths (asserted in test_core_parity.py). This smoke instead proves the supported
+``open_app``/``close_tab`` aliases — including bare-key JSON shorthand — land on
+the same open/close tab state through both ``_dispatch`` and ``AgentRunner``.
 
 Compare only owned non-persistent tab app_ids/params, never interface wording.
 """
@@ -75,20 +73,20 @@ def _observed(services: dict, path: str, open_payload) -> tuple[list[str], list[
     tab = next(t for t in services["app_tab_mgr"].list_open_apps(agent_id=aid)
                if t.app_id == APP and not t.is_persistent)
 
-    _drive(services, aid, path, {"command": "///close_tab", "tab_id": tab.id})
+    _drive(services, aid, path, {"command": "close_tab", "tab_id": tab.id})
     closed = _app_tabs(services, aid)
 
     params = json.loads(tab.params or "{}")
     return opened, closed, params["agent_id"] == aid
 
 
-def test_slash_plus_alias_open_and_close_same_tab_state() -> None:
-    """``///open_app`` + ``///close_tab`` drive identical tab state on both paths."""
+def test_alias_open_and_close_same_tab_state() -> None:
+    """``open_app`` + ``close_tab`` drive identical tab state on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             payload = {
-                "command": "///open_app", "app_id": APP,
+                "command": "open_app", "app_id": APP,
                 "params": {"path": str(tmp)},
             }
             observed = {path: _observed(services, path, payload)
@@ -99,13 +97,13 @@ def test_slash_plus_alias_open_and_close_same_tab_state() -> None:
             stop_services(services)
 
 
-def test_bare_key_slash_plus_alias_open_same_tab_state() -> None:
-    """Bare-key JSON plus slash and alias together still open the same tab."""
+def test_bare_key_alias_open_same_tab_state() -> None:
+    """Bare-key JSON plus an alias still opens the same tab."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             raw = (
-                '{command: "///open_app", app_id: "' + APP + '", '
+                '{command: "open_app", app_id: "' + APP + '", '
                 'params: {"path": "' + str(tmp) + '"}}'
             )
             observed = {path: _observed(services, path, raw)

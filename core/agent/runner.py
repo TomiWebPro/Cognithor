@@ -8,12 +8,7 @@ from typing import Optional
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
-    DEFAULT_MAX_INTERACTIONS,
-    MAX_ALARM_MESSAGE_CHARS,
-    PAST_ALARM_ERROR,
-    PAST_WAIT_UNTIL_ERROR,
     clamp_max_past_actions,
-    normalize_alarm_message,
     normalize_command,
     normalize_item,
     normalize_time_type,
@@ -294,28 +289,6 @@ class AgentRunner:
                 time_svc=self.time_svc,
             )
 
-    def _record_note_outcome(self, agent_id: str, action: str, note_id: str,
-                             summary: str, **extra) -> None:
-        """Persist a compact assistant past action for a consumed note command.
-
-        Issue #052: note commands (create/edit/reset-lifetime/delete) used to
-        mutate notes and tabs but only log, so a human stepping through the
-        production runner saw no trace of them in ``__past_actions__`` while
-        the simulator records one. Mirror the simulator's bounded result shape
-        (success/type/action/note_id, plus max_interactions for lifetime
-        resets) and summary so both paths stay observable and identical. Never
-        stores note titles or bodies, which keeps rebuilt contexts lean.
-        """
-        if self.past_actions_svc is None:
-            return
-        result = {"success": True, "type": "notes", "action": action,
-                  "note_id": note_id}
-        result.update(extra)
-        self.past_actions_svc.record_action(
-            agent_id, "assistant", json.dumps(result),
-            summary=summary, time_svc=self.time_svc,
-        )
-
     def _handle_commands_in_order(self, response: str, agent, agent_id: str) -> tuple[str, Optional[float]]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -426,94 +399,48 @@ class AgentRunner:
                     params={"note_id": note_id, "agent_id": agent_id},
                     is_persistent=False,
                 )
-                # Issue #052: mirror the simulator's compact past action so the
-                # note creation is observable in __past_actions__ on both paths.
-                self._record_note_outcome(
-                    agent_id, "created", note_id, "SUCCESS: Note created")
                 logger.info("Agent %s created note %s", agent_id, note_id)
                 consumed = True
             elif command == "edit_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
                 content = cmd_obj.get("content")
                 title = cmd_obj.get("title")
-                # Issue #147: mirror the simulator's explicit validation.
-                # ``is not None`` used to let an empty or unknown id through,
-                # so the block was consumed and a false success logged while
-                # the underlying SQL was a no-op.
-                if not note_id:
-                    self._record_command_outcome(
-                        agent_id, {"error": "note_id required for edit_note"})
-                elif content is None:
-                    pass  # missing content is still a no-op (issue #127)
-                else:
+                if note_id is not None and content is not None:
                     note_id = str(note_id)
                     # Issue #144: only mutate notes owned by the acting agent;
-                    # a foreign/unknown id now emits the simulator's error
-                    # instead of being silently swallowed (issue #147).
-                    if self.notes_manager.get_note(note_id, agent_id) is None:
-                        self._record_command_outcome(
-                            agent_id, {"error": f"Note '{note_id}' not found"})
-                    else:
+                    # foreign/unknown ids are ignored (simulator surfaces the
+                    # matching "not found" error on its path).
+                    if self.notes_manager.get_note(note_id, agent_id) is not None:
                         self.notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
-                        # Issue #052: record the successful edit (compact shape,
-                        # no note body) for simulator parity.
-                        self._record_note_outcome(
-                            agent_id, "updated", note_id, "SUCCESS: Note edited")
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
-                        consumed = True
+                    consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
-                # Issue #112: default a missing cap from the shared definition
-                # so both dispatch paths reset to the same budget (the simulator
-                # used 10 here while the runner ignored the command entirely).
-                max_int = cmd_obj.get("max_interactions", DEFAULT_MAX_INTERACTIONS)
-                if max_int is not None:
+                max_int = cmd_obj.get("max_interactions")
+                if note_id is not None and max_int is not None:
                     try:
                         max_int = int(max_int)
                     except (TypeError, ValueError):
                         max_int = None
-                # Issue #147: explicit empty-id / missing-note errors, same
-                # payloads as the simulator, with the block left unconsumed.
-                if not note_id:
-                    self._record_command_outcome(
-                        agent_id, {"error": "note_id required for reset_note_lifetime"})
-                elif max_int is None:
-                    pass  # non-int cap keeps its prior no-op behavior
-                else:
+                if note_id is not None and max_int is not None:
                     note_id = str(note_id)
                     # Issue #144: owner-scoped like edit_note above.
-                    if self.notes_manager.get_note(note_id, agent_id) is None:
-                        self._record_command_outcome(
-                            agent_id, {"error": f"Note '{note_id}' not found"})
-                    else:
+                    if self.notes_manager.get_note(note_id, agent_id) is not None:
                         self.notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
-                        # Issue #052: record the lifetime reset, including the
-                        # new cap, with the simulator's bounded result shape.
-                        self._record_note_outcome(
-                            agent_id, "extended", note_id,
-                            "SUCCESS: Note lifetime reset", max_interactions=max_int)
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
-                        consumed = True
+                    consumed = True
             elif command == "delete_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
-                # Issue #147: mirror the simulator's explicit validation.
-                if not note_id:
-                    self._record_command_outcome(
-                        agent_id, {"error": "note_id required for delete_note"})
-                else:
+                if note_id is not None:
                     note_id = str(note_id)
-                    # Issue #144: owner-scoped like edit_note above; a missing
-                    # note is now an observable error (issue #147).
-                    if self.notes_manager.get_note(note_id, agent_id) is None:
-                        self._record_command_outcome(
-                            agent_id, {"error": f"Note '{note_id}' not found"})
-                    else:
+                    # Issue #144: owner-scoped like edit_note above.
+                    if self.notes_manager.get_note(note_id, agent_id) is not None:
                         self.notes_manager.delete_note(note_id, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
@@ -521,12 +448,8 @@ class AgentRunner:
                                 self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
                             except ValueError:
                                 pass
-                        # Issue #052: record the successful deletion so the
-                        # trace survives even after the note tab is closed.
-                        self._record_note_outcome(
-                            agent_id, "deleted", note_id, "SUCCESS: Note deleted")
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
-                        consumed = True
+                    consumed = True
             elif command == "write_diary" and self.diary_svc is not None:
                 content = cmd_obj.get("content")
                 if content is not None:
@@ -592,9 +515,8 @@ class AgentRunner:
                 else:
                     alarm_time = str(alarm_time)
                     # Match simulator: message is optional (defaults to "").
-                    # Clamp with the shared cap (#102) so a long model echo
-                    # cannot bloat the alarm row on only one path.
-                    message = normalize_alarm_message(cmd_obj.get("message", ""))[:MAX_ALARM_MESSAGE_CHARS]
+                    # Clamp so a long model echo cannot bloat the alarm row.
+                    message = str(cmd_obj.get("message", "") or "")[:500]
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:
@@ -605,7 +527,7 @@ class AgentRunner:
                         })
                     else:
                         logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
-                        self._record_command_outcome(agent_id, {"error": PAST_ALARM_ERROR})
+                        self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
                     consumed = True
             elif command == "acknowledge_alarm" and self.alarm_svc is not None:
                 alarm_id = cmd_obj.get("alarm_id")
@@ -676,7 +598,7 @@ class AgentRunner:
                             payload = {"status": "finished_waiting",
                                        "duration_seconds": diff, "until": target_str}
                         else:
-                            payload = {"error": PAST_WAIT_UNTIL_ERROR}
+                            payload = {"error": "Target time is in the past"}
                     except Exception:
                         logger.warning("Agent %s sent invalid wait_until time: %s", agent_id, target_str)
                         payload = {"error": f"Invalid time format: {target_str}"}

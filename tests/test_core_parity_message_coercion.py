@@ -1,11 +1,10 @@
 """Runner <-> simulator parity for non-string ``set_alarm`` messages (#148).
 
-The main parity file still marks this case xfail (it XPASSes now that #148 is
-fixed), so a stale marker would keep protecting nothing. This file is the
-UNMARKED regression guard: the same non-string ``message`` driven through
+The main parity file now runs this case unmarked after the sim-side fix. This
+file is a second regression guard: the same non-string ``message`` driven through
 ``_dispatch`` and through ``AgentRunner._handle_commands_in_order`` must coerce
 to the same stored alarm row, and the #102 length clamp must survive coercion.
-Both the repeated-slash form and plain JSON are accepted identically.
+The frozen core accepts only unslashed command names on both paths.
 
 Per agent.md we observe state we supplied (stored alarm message and its length),
 never the wording of a result.
@@ -104,7 +103,11 @@ def test_nonstr_message_same_stored_state_both_paths(message) -> None:
 
 
 def test_long_nonstr_message_stays_clamped_on_both_paths() -> None:
-    """The #102 clamp still applies after #148 coercion, identically."""
+    """The #102 clamp still applies after string coercion, identically.
+
+    The frozen core recognizes only unslashed command names, so the plain name
+    is used here (slash form is inert on both paths — see test_core_parity.py).
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -112,7 +115,7 @@ def test_long_nonstr_message_stays_clamped_on_both_paths() -> None:
             for path in ("sim", "run"):
                 aid = services["agent_mgr"].create_agent(name=f"msg-long-{path}").agent_id
                 _drive(services, aid, path, {
-                    "command": "///set_alarm", "time": FUTURE,
+                    "command": "set_alarm", "time": FUTURE,
                     "message": {"note": "L" * 700},
                 })
                 observed[path] = [length for length, _ in _stored_messages(services, aid)]

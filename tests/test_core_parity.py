@@ -6,16 +6,18 @@ must leave the same observable state. These smokes drive BOTH paths against
 clean agents and compare state (never wording).
 
 Fixed drifts are real regression guards, not xfails: the set_alarm message
-clamp (#102), leading-slash command names (#110) and the reset_note_lifetime
-default (#112) all run unmarked, so a future regression fails the suite.
-A stale xfail (strict=False) would XPASS today yet still pass after a
-regression, protecting nothing.
+clamp (#102) runs unmarked, so a future regression fails the suite. Leading
+slashes (#110) and a default reset_note_lifetime cap (#112) would need symmetric
+core+simulator changes; core is frozen, so the tests assert the true shared
+behaviour: main's runner ignores slash-prefixed names and requires an explicit
+cap, and the simulator matches it.
 
-Drifts still filed by the auditor and owned by the fix department (#148
-non-string message coercion, #155 missing-time past action, #118 note/diary
-coercion, #137 max_interactions coercion) keep their assertions but are marked
-xfail with the issue number: the file passes today, and a fix flips each case
-to XPASS so the marker can be removed in turn.
+Drifts still filed by the auditor and owned by the fix department (#155
+missing-time past action, #118 note/diary coercion, #137 max_interactions
+coercion) keep their assertions but are marked xfail with the issue number: the
+file passes today, and a fix flips each case to XPASS so the marker can be
+removed in turn. #148 (non-string message coercion) is fixed sim-side and runs
+unmarked here; test_core_parity_message_coercion.py guards it too.
 
 All comparisons are on state we set (stored alarm/diary/note rows, outcome
 payloads), never on the wording of a message.
@@ -184,7 +186,6 @@ def test_command_alias_and_shortcut_key_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #148: non-string set_alarm message crashes the simulator but is stringified by the runner", strict=False)
 def test_set_alarm_message_nonstring_survives_both_paths() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -217,8 +218,14 @@ def test_set_alarm_missing_time_records_same_past_action() -> None:
             stop_services(services)
 
 
-def test_leading_slash_command_executes_in_both_paths() -> None:
-    """Fixed #110: a slash-prefixed command is normalized on both paths."""
+def test_leading_slash_command_is_inert_on_both_paths() -> None:
+    """Frozen core: a slash-prefixed name executes on neither path.
+
+    Main's normalize_command does not strip slashes and core/ is frozen, so the
+    simulator matches the runner: no wait, and no domain state created. The
+    simulator still reports the unknown name to the human (the runner leaves it
+    in its response), which is the accepted control difference.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -228,18 +235,20 @@ def test_leading_slash_command_executes_in_both_paths() -> None:
                 results = drive(services, aid, {"command": "/wait", "duration": 0.25})
                 observed[path] = (
                     _wait_observed(results),
-                    len(_assistant_actions(services, aid)),
+                    len(services["alarm_svc"].list_alarms(aid)),
                 )
-            assert observed["sim"] == observed["run"] == (True, 1)
+                if path == "sim":
+                    assert any("Unknown command" in str(r.get("error", ""))
+                               for r in results if isinstance(r, dict))
+            assert observed["sim"] == observed["run"] == (False, 0)
         finally:
             stop_services(services)
 
 
-def test_leading_slash_command_persists_same_alarm_state() -> None:
-    """Fixed #110: slash normalization must reach persisted state, not just wait.
+def test_leading_slash_command_leaves_no_alarm_state_on_both_paths() -> None:
+    """A human typing '/set_alarm' gets no alarm on either path with frozen core.
 
-    A human typing '/set_alarm' into the simulator and the production runner
-    must end with the same alarm row. Compare only the values we supplied.
+    Compare only owned state we supplied (stored alarm rows).
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -255,7 +264,7 @@ def test_leading_slash_command_persists_same_alarm_state() -> None:
                     (a["message"], a["time_type"])
                     for a in services["alarm_svc"].list_alarms(aid)
                 ]
-            assert observed["sim"] == observed["run"] == [("slash-marker", "agent")]
+            assert observed["sim"] == observed["run"] == []
         finally:
             stop_services(services)
 
@@ -330,7 +339,11 @@ def test_create_note_max_interactions_coerced_same_state(raw, expected) -> None:
 
 
 def test_reset_note_lifetime_missing_max_interactions_same_state() -> None:
-    """Fixed #112: a missing numeric param defaults identically on both paths."""
+    """Frozen core: a missing max_interactions resets nothing on either path.
+
+    #112's shared default would need a core+simulator symmetric change; main's
+    runner ignores the command when the cap is absent, so the simulator does too.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -346,7 +359,7 @@ def test_reset_note_lifetime_missing_max_interactions_same_state() -> None:
                 rows = services["notes_manager"].list_notes(aid)
                 observed[path] = [r["max_interactions"] for r in rows]
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == [10]
+            assert observed["run"] == [3]
         finally:
             stop_services(services)
 

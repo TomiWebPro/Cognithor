@@ -12,9 +12,6 @@ This module is the single source of truth for those normalizations:
 2. shortcut-key objects: ``{"open_app": {"app_id": "x"}}`` ->
    ``{"command": "open", "app_id": "x"}``
 3. command aliases: ``open_app`` -> ``open``, ``close_tab`` -> ``close``
-4. leading slash: ``"/wait"`` -> ``"wait"`` (issue #110) — previously only the
-   simulator stripped it, so a human could drive slash-prefixed commands there
-   that production silently ignored.
 
 Both ``sim_agent_service.simulator._dispatch`` and
 ``core.agent.runner.AgentRunner._handle_commands_in_order`` import these so the
@@ -123,16 +120,7 @@ def normalize_item(item: dict) -> dict:
 
 
 def normalize_command(command: str) -> str:
-    """Strip a leading ``/`` and apply the shared ``command`` field aliases.
-
-    Callers pass a lowercased ``command`` field. Both the simulator's
-    ``_dispatch`` and the production ``AgentRunner`` funnel through here, so a
-    model-supplied slash-prefixed command (``"/wait"``, ``"/execute"``, ...) is
-    recognized identically on both paths (issue #110). Keeping the slash strip
-    here — rather than simulator-local — makes the accepted command set
-    impossible to drift again.
-    """
-    command = command.lstrip("/")
+    """Apply the shared ``command`` field aliases."""
     return COMMAND_ALIASES.get(command, command)
 
 
@@ -181,41 +169,6 @@ def strip_reserved_action_keys(action: dict) -> dict:
 # definition so the accepted range cannot drift (issue #058).
 MIN_PAST_ACTIONS = 3
 MAX_PAST_ACTIONS_CAP = 200
-
-# Stored alarm-message cap for the `set_alarm` command. The production runner
-# and the simulator both clamp to this single definition (issue #102) so a long
-# model echo cannot bloat the alarm row on one path but not on the other.
-MAX_ALARM_MESSAGE_CHARS = 500
-
-
-def normalize_alarm_message(value) -> str:
-    """Coerce the optional ``set_alarm`` ``message`` to the string SQLite stores.
-
-    The production runner used ``str(value or "")`` inline while the simulator
-    passed the raw JSON value into ``AlarmService.set_alarm``; a dict/list
-    message reached ``sqlite3`` as an unsupported bind parameter and aborted the
-    whole rehearsal session (issue #148). Falsy non-strings (``0``, ``False``,
-    ``[]``) also diverged. Both dispatch paths now funnel through this single
-    definition so the accepted message input cannot drift again. The #102
-    length clamp stays in each caller, separate and unchanged.
-    """
-    return str(value or "")
-
-
-# Shared error payloads for past-time commands. The production runner records
-# these verbatim into __past_actions__ and the simulator both returns them and
-# records them; defining them here keeps the wording/state from re-diverging
-# after the original drift was fixed (issue #128).
-PAST_ALARM_ERROR = "Alarm time is in the past"
-PAST_WAIT_UNTIL_ERROR = "Target time is in the past"
-
-# Default interaction budget applied when a note command omits
-# ``max_interactions``. Both the production runner and the simulator reference
-# this single value for ``reset_note_lifetime``, so a missing parameter cannot
-# make one path reset to 10 while the other silently ignores the command
-# (issue #112). ``NotesManager.create_note`` keeps its own 10 default (there is
-# no behavioral drift there — see #112).
-DEFAULT_MAX_INTERACTIONS = 10
 
 
 def past_actions_error(value: int) -> Optional[str]:

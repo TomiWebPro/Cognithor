@@ -10,8 +10,8 @@ code path on each side: the simulator's ``_extract_embedded_commands`` +
 ``_parse_json_block(fix_keys=True)`` and the runner's brace scanner in
 ``_handle_commands_in_order``. agent.md rule 3 requires that both accept the
 same commands and leave the same state, so this file closes that gap for the
-four owned cases: set_alarm message clamp, missing-time past-action handling,
-leading-slash command names and note/diary param coercion.
+owned cases: set_alarm message clamp, missing-time past-action handling,
+canonical command names and note/diary param coercion.
 
 As everywhere else in this department, assertions are on state we supplied
 (stored alarm/note/diary rows, presence of a clean error outcome) — never on
@@ -141,18 +141,21 @@ def test_embedded_set_alarm_missing_time_clean_error_both_paths() -> None:
             stop_services(services)
 
 
-def test_embedded_leading_slash_command_same_note_state() -> None:
-    """A slash-prefixed embedded command reaches the same stored note on both paths."""
-    text = 'thinking {"command":"/create_note","title":"Slash","content":"body"} done'
+def test_embedded_create_note_same_state() -> None:
+    """A canonical embedded command reaches the same stored note on both paths.
+
+    Frozen core ignores slash prefixes; slash inertness is asserted elsewhere.
+    """
+    text = 'thinking {"command":"create_note","title":"Embedded","content":"body"} done'
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path, drive in (("sim", dispatch), ("run", _run)):
-                aid = _fresh_agent(services, f"embedded-slash-{path}")
+                aid = _fresh_agent(services, f"embedded-note-{path}")
                 drive(services, aid, text)
                 observed[path] = _note_states(services, aid)
-            assert observed["sim"] == observed["run"] == [("Slash", "body")]
+            assert observed["sim"] == observed["run"] == [("Embedded", "body")]
         finally:
             stop_services(services)
 

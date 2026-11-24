@@ -3,12 +3,12 @@
 agent.md makes the simulator the contract: ``_dispatch`` and
 ``AgentRunner._handle_commands_in_order`` must accept the same command forms and
 leave the same observable state. The sibling parity files already cover the four
-named behaviours (set_alarm message clamp, missing-time set_alarm, leading-slash
+named behaviours (set_alarm message clamp, missing-time set_alarm, canonical
 note/alarm commands, note/diary param coercion). This file closes the remaining
 *form* gaps:
 
-* leading-slash on ``close`` / ``close_tab`` (slash stripping is shared, but only
-  note/alarm/open forms had been driven through both paths),
+* the ``close`` / ``close_tab`` alias pair (frozen core does not strip leading
+  slashes, so both paths use the recognized names),
 * an invalid ``wait`` duration (the time-command error surface),
 * the set_alarm clamp observed in the structured command outcome (the siblings
   assert only the stored alarm row),
@@ -87,16 +87,16 @@ def _assistant_payloads(services: dict, agent_id: str) -> list[dict]:
     return payloads
 
 
-@pytest.mark.parametrize("slash", ["/close", "/close_tab"])
-def test_leading_slash_close_same_tab_state_both_paths(slash: str) -> None:
-    """A slash-prefixed close closes the same tab on both dispatch paths."""
+@pytest.mark.parametrize("command", ["close", "close_tab"])
+def test_close_alias_same_tab_state_both_paths(command: str) -> None:
+    """The close aliases close the same tab on both dispatch paths."""
     assert check_manifest("list_directory") == []
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                agent_id = _fresh_agent(services, f"slash-close-{path}-{slash}")
+                agent_id = _fresh_agent(services, f"close-alias-{path}-{command}")
                 install_app(services, agent_id, "list_directory")
                 # Same starting state: open through the simulator contract.
                 opened = result_of(dispatch(services, agent_id, {
@@ -108,11 +108,11 @@ def test_leading_slash_close_same_tab_state_both_paths(slash: str) -> None:
 
                 if path == "sim":
                     result = result_of(dispatch(services, agent_id, {
-                        "command": slash, "tab_id": tab_id,
+                        "command": command, "tab_id": tab_id,
                     }), "close")
                     assert result["status"] == "closed"
                 else:
-                    _run(services, agent_id, {"command": slash, "tab_id": tab_id})
+                    _run(services, agent_id, {"command": command, "tab_id": tab_id})
 
                 observed[path] = _app_tabs(services, agent_id, "list_directory")
 

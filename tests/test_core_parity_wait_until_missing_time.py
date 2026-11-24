@@ -79,12 +79,12 @@ def _observed(services: dict, agent_id: str) -> tuple:
     )
 
 
-@pytest.mark.parametrize("command", ["wait_until", "/wait_until", "///wait_until"])
+@pytest.mark.parametrize("command", ["wait_until"])
 def test_omitted_time_records_same_missing_time_error_on_both_paths(command: str) -> None:
     """No ``time`` key: both paths record the same clean error, no wait/alarm.
 
-    Includes the leading-slash forms so the shared command normalization is
-    pinned for this branch too (the slash is not a separate command).
+    Frozen core ignores slash-prefixed names (inert on both paths), so only the
+    canonical command name is driven here.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))

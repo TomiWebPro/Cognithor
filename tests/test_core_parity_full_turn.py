@@ -7,8 +7,8 @@ handled by ``AgentRunner.run`` (capture endpoint, no live LLM) on one side and b
 and a bad command must surface a clean error on both sides.
 
 The four cases are the ones the department owns: set_alarm message clamp,
-missing-time past-action recording, leading-slash command names, and note/diary
-param coercion. Per agent.md we compare state we supplied (alarm/note/diary rows,
+missing-time past-action recording, canonical command names (frozen core ignores
+slashes on both paths), and note/diary param coercion. Per agent.md we compare state we supplied (alarm/note/diary rows,
 presence of an error outcome) — never the wording of a result. The known #155
 drift (simulator omits the assistant past action for missing-time set_alarm) is
 observed, not papered over: the runner's recorded error is asserted, the
@@ -117,22 +117,25 @@ def test_set_alarm_message_clamp_same_state_full_turn() -> None:
             stop_services(services)
 
 
-def test_leading_slash_note_state_same_full_turn() -> None:
-    """A slash-prefixed command reaches the same stored note on both paths."""
+def test_note_state_same_full_turn() -> None:
+    """A canonical command reaches the same stored note on both paths.
+
+    Frozen core ignores slash prefixes; slash inertness is asserted elsewhere.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
-                aid = _fresh_agent(services, f"full-slash-{path}")
+                aid = _fresh_agent(services, f"full-note-{path}")
                 _drive(services, aid, path, [{
-                    "command": "///create_note", "title": "Slash", "content": "body",
+                    "command": "create_note", "title": "Full", "content": "body",
                 }])
                 observed[path] = [
                     (n["title"], n["content"])
                     for n in services["notes_manager"].list_notes(aid)
                 ]
-            assert observed["sim"] == observed["run"] == [("Slash", "body")]
+            assert observed["sim"] == observed["run"] == [("Full", "body")]
         finally:
             stop_services(services)
 
