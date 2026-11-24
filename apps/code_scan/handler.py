@@ -92,8 +92,9 @@ def _cap(v, max_chars):
     return out, bool(tr)
 def _capstr(v, max_chars=200): return _cap(v, max_chars)[0]
 def _str_list(v):
+    # Local stand-in until gate lands apps._lib.params.str_list (issue #131).
     if v is None: return []
-    raw = list(v) if isinstance(v, (list, tuple, set)) else ([p.strip() for p in v.replace("\n", ",").split(",")] if isinstance(v, str) else [str(v)])
+    raw = list(v) if isinstance(v, (list, tuple, set)) else (v.replace("\n", ",").split(",") if isinstance(v, str) else [v])
     out = []
     for s in raw:
         s = str(s).strip()

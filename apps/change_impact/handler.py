@@ -76,6 +76,10 @@ def _as_bool(value, default: bool = False) -> bool:
 
 
 def _str_list(value) -> list[str]:
+    """Case-preserving list of stripped, deduped strings (comma/newline split).
+
+    Local stand-in until gate lands ``apps._lib.params.str_list`` (issue #131).
+    """
     if value is None:
         return []
     if isinstance(value, (list, tuple, set)):

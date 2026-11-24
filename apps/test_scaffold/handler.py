@@ -44,7 +44,11 @@ def _coerce_int(value, default: int, lo: int, hi: int) -> int:
 
 
 def _str_list(value) -> list[str]:
-    """Case-preserving list of stripped strings (case kinds must not fold case)."""
+    """Case-preserving list of stripped, deduped strings (case kinds must not fold case).
+
+    Local stand-in until gate lands ``apps._lib.params.str_list`` (issue #131).
+    Keeps this app's existing dict-key handling; the shared helper must support it.
+    """
     if value is None:
         return []
     if isinstance(value, (list, tuple, set)):

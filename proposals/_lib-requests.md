@@ -1884,3 +1884,68 @@ then migrate the three apps to import it and delete their local `_within`
 copies. Output must stay byte-identical; observe one path-guard/caps smoke per
 app. Distinct from #005 (`format_size`/`normalize_path`) and #098 (network
 destination validation).
+
+## REQUEST: `apps/_lib/params.py` — `str_list` delimiter-splitting coercion (issue #131)
+
+**Status:** open — filed by the fix loop on issue #131 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Five live handlers reimplement "coerce a param into a case-preserving, deduped
+list of stripped strings" — split a list/tuple/set or a comma/newline string,
+strip, drop empties/duplicates, preserve case. This is distinct from #089
+(numeric/bool coercion), #122 (JSON-string → list via `json.loads`) and #158
+(JSON-line helper). The issue's third named app (`scope_guard`) no longer
+exists — gate folded it into `run_compose` — so the live copies are:
+
+```python
+# apps/_lib/params.py
+def str_list(value, *, clean=None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        raw = list(value)
+    elif isinstance(value, str):
+        raw = value.replace("\n", ",").split(",")
+    elif isinstance(value, dict):
+        raw = list(value.keys())
+    else:
+        raw = [value]
+    out: list[str] = []
+    for item in raw:
+        s = str(item).strip()
+        if clean is not None:
+            s = clean(s)
+        if s and s not in out:
+            out.append(s)
+    return out
+```
+
+**Live call sites (local stand-ins, behavior-preserving):**
+
+- `apps/call_site_audit/handler.py:50` — canonical base form (no dict-key branch;
+  `_name_set` passes `list(value.keys())` explicitly before calling).
+- `apps/change_impact/handler.py:78` — canonical base form.
+- `apps/code_scan/handler.py:94` — canonical base form (previous string branch
+  pre-stripped pieces; the loop's `.strip()` made that redundant — removed).
+- `apps/code_gate/handler.py:54` — canonical base form (previous string branch
+  pre-filtered empties; the loop's `if s` made that redundant — removed).
+- `apps/test_scaffold/handler.py:46` — same core **plus** an
+  `elif isinstance(value, dict): raw = list(value.keys())` branch (issue #131's
+  documented dict-key handling) — the shared helper must keep supporting it.
+
+The `clean=` hook preserves the per-app sanitization policy the issue mentions
+(pass the app's `_clean_str`/equivalent when migrating `scope_guard`-derived
+callers); default `None` keeps the canonical stripping behavior.
+
+**Local action this run:** no `apps/_lib/` edit. The five local copies were
+de-drifted to one behavior-identical implementation (four byte-identical base
+copies + `test_scaffold`'s documented dict-key variant); no rendered result or
+interface changes. No core / README / BATCH-QUEUE / queue edit.
+
+Gate acceptance: add `str_list` to `apps/_lib/params.py` with the body above,
+then replace the five local copies with imports (passing `clean=` only where a
+call site actually sanitizes) and keep results byte-identical. Observe one
+smoke per touched app with list, comma/newline string, dict-key and scalar
+params. No core change; extension-only. Distinct from #089, #111, #122, #158
+and #121 requests. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
