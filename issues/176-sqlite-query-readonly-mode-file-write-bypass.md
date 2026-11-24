@@ -1,6 +1,6 @@
 # [P1] sqlite_query "read-only" mode silently writes files outside the FS jail via VACUUM INTO / ATTACH
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -43,4 +43,10 @@ App-shaped, no core or `_lib/` edits:
 3. Observe in `python -m cli_service.server -s`: a normal `SELECT` is unchanged; `VACUUM INTO ?` and `ATTACH DATABASE ?` return a policy error, create no file, and the tab still reports read-only honestly.
 
 ## Builder notes
+Verified against current `build/test` HEAD (already remediated by the earlier #186 hardening in `apps/sqlite_query/handler.py`, so no new code change was needed this run):
+
+- `_statement_policy_error()` (issue #186) denies `ATTACH`/`DETACH`/`VACUUM` by leading verb **before** `cur.execute`, so the file is never created; `_deny_file_side_effects` authorizer and `PRAGMA query_only=ON` back this up for both modes.
+- Probe on a throwaway DB with `fs_allow_roots` set: `SELECT * FROM t` returned 1 row (`success=true`, `query_mode=read-only`); `VACUUM INTO ?` and `ATTACH DATABASE ? AS w` both returned `success=false` with an explicit "Blocked: … outside the allowed roots" error and created **no** output files. The refusal is now truthful (no post-hoc "no result set" lie).
+- Verification after the change: `tests/sim_observe.py` exit 0; `pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` → 21 passed, no new failures.
+- Commit: `fix: #176 sqlite_query read-only file-write bypass already blocked by #186 guards (verified)`.
 
