@@ -1,6 +1,6 @@
 # [P2] `_cap_lines` interface-line cap reimplemented verbatim in four apps; no shared helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -29,3 +29,23 @@ VISION.md:34 "Leverage: missing shared helpers in `apps/_lib/` that N apps reimp
 Gate adds `apps/_lib/output.py::cap_lines(lines: list[str], limit: int = 50) -> list[str]` with the exact body above; the four net handlers import it and delete their local copies, passing their existing `_INTERFACE_LINES` constant as `limit`. No rendered-output change, so observe one smoke per app that the truncated marker still appears. (Gate is sole editor of `apps/_lib`.)
 
 ## Builder notes
+
+Shared-helper issue; `apps/_lib/output.py` is gate-owned, so no `_lib/` edit.
+The four named copies were checked with AST extraction and are byte-identical —
+same typed signature, same default `limit=_INTERFACE_LINES`, same two-space
+`... (N more lines omitted)` marker. All four apps also declare
+`_INTERFACE_LINES = 50` and call `join_lines(_cap_lines(...))`. There was
+therefore no local drift to de-drift, so the complete local action this run was
+filing the missing request: `REQUEST: apps/_lib/output.py — cap_lines
+list-in/list-out line cap (issue #105)` appended to `proposals/_lib-requests.md`
+with the exact body, all four call sites, a note that the auditor's
+`source_notebook` reference is stale (`patch_apply` carries the fourth copy),
+and a gate-acceptance note (imports pass each app's `_INTERFACE_LINES`; rendered
+output byte-identical). Distinct from the text-oriented `truncate_text`/
+`truncate_lines` helpers and the #050/#089 requests. No core/`_lib`/README/
+BATCH-QUEUE/queue edits and no app-handler changes (nothing to change locally).
+
+Verified: `python3 tests/sim_observe.py` exits 0 (`OBSERVE SESSION COMPLETE`);
+`python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.
+
+Commit: `fix: 105-shared-cap-lines-helper`

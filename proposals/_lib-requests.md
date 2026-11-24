@@ -1421,3 +1421,49 @@ an injected dict `_app_config` wins, then `ctx.get_app_config(agent_id, app_id)`
 when it returns a dict, then `{}` on absence or any exception. No core change;
 extension-only. Verified locally against `tests/sim_observe.py` and
 `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/output.py` — `cap_lines` list-in/list-out line cap (issue #105)
+
+**Status:** open — filed by the fix loop on issue #105. Gate owns `apps/_lib/`.
+
+Need one small generic primitive for capping a list of interface lines with a
+trailing omission marker. The existing `truncate_text`/`truncate_lines` helpers
+in `apps/_lib/output.py` operate on *text*, return tuples, and emit a different
+marker, so they are not a substitute:
+
+```python
+# apps/_lib/output.py
+def cap_lines(lines: list[str], limit: int = 50) -> list[str]: ...
+```
+
+Exact required body (byte-identical to the four local copies):
+
+```python
+def cap_lines(lines: list[str], limit: int = 50) -> list[str]:
+    if len(lines) <= limit:
+        return lines
+    return lines[: limit - 1] + [f"  ... ({len(lines) - limit + 1} more lines omitted)"]
+```
+
+Note: the helper returns the caller's list unchanged when it already fits, and
+prepends exactly two spaces to the omission marker. Preserve both.
+
+**Duplicated in (4 byte-identical local copies, `apps/*/handler.py`):**
+`feed_reader` (`:326`), `html_to_text` (`:199`), `http_api` (`:302`),
+`patch_apply` (`:320`). All four also declare `_INTERFACE_LINES = 50` and call
+`join_lines(_cap_lines(...))` in their `generate_interface`. No behavioural
+drift was found between the copies, so no local de-drift was needed; the
+auditor's `source_notebook` reference is stale (that app is no longer present;
+`patch_apply` carries the fourth copy).
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other, so this cannot be de-duplicated without a shared helper
+(VISION.md auditor lens #4: "missing shared helpers in `apps/_lib/` that N
+apps reimplement"). Distinct from the text-oriented truncation helpers and from
+the #050 `interface.py` / #089 `exec_utils.py` requests.
+
+Gate acceptance: add `cap_lines` to `apps/_lib/output.py`, then replace the four
+local `_cap_lines` copies with imports, passing each app's existing
+`_INTERFACE_LINES` as `limit`. No rendered-output change — the truncated marker
+must stay byte-identical. No core change; extension-only. Verified locally
+against `tests/sim_observe.py` and `tests/test_apps_file_search.py`.
