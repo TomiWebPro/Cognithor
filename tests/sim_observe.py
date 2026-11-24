@@ -4597,6 +4597,53 @@ def main() -> int:
               f"saved_banner={'[Alarm Ringing!]' in _i116_saved}")
         show("#116 simulator context head", "\n".join(_i116_ctx.splitlines()[:5]), 6)
 
+        # #115: a labeled tab must be the authoritative store for a stateful
+        # app, not a process-global dict. Write state into an open labeled tab,
+        # wipe the handler's module ledger (the equivalent of a process
+        # restart, leaving the DB/tabs untouched), then observe that the next
+        # execute still agrees with the tab — and that a different labeled tab
+        # of the same app does NOT inherit that state.
+        from app_check import result_of as _result_of
+        _i115_agent = services["agent_mgr"].create_agent(name="i115-tab-authority").agent_id
+        install_app(services, _i115_agent, "recipe_book")
+        install_app(services, _i115_agent, "data_join")
+        for _app, _label in (("recipe_book", "rb1"), ("recipe_book", "rb2"),
+                             ("data_join", "dj1"), ("data_join", "dj2")):
+            _result_of(dispatch(services, _i115_agent, {
+                "command": "open", "app_id": _app, "tab_label": _label,
+            }), "open")
+
+        def _i115_ex(_app, _label, _action):
+            return _result_of(dispatch(services, _i115_agent, {
+                "command": "execute", "app_id": _app,
+                "tab_label": _label, "action": _action,
+            }), "execute")
+
+        _rb_save = _i115_ex("recipe_book", "rb1", {
+            "op": "save", "name": "research", "title": "Research pipeline",
+            "steps": [{"app_id": "fetch_url", "tab_label": "src"}]})
+        _dj_load = _i115_ex("data_join", "dj1", {
+            "op": "load", "name": "a", "rows": [{"id": 1, "v": "x"}, {"id": 2, "v": "y"}]})
+        for _app in ("recipe_book", "data_join"):
+            services["app_tab_mgr"]._handlers[_app].execute.__globals__["_LEDGERS"].clear()
+        _rb_after = _i115_ex("recipe_book", "rb1", {"op": "list"})
+        _rb_other = _i115_ex("recipe_book", "rb2", {"op": "list"})
+        _dj_after = _i115_ex("data_join", "dj1", {"op": "join", "left": "a", "right": "a", "on": "id"})
+        _dj_other = _i115_ex("data_join", "dj2", {"op": "join", "left": "a", "right": "a", "on": "id"})
+        print(f"### #115 tab-authoritative state (globals wiped after write): "
+              f"recipe saved={_rb_save.get('recipe_count')} "
+              f"after_restart={_rb_after.get('recipe_count')} "
+              f"other_tab={_rb_other.get('recipe_count')} | "
+              f"rows loaded={_dj_load.get('sets')} "
+              f"after_restart={_dj_after.get('row_count')} "
+              f"other_tab_ok={_dj_other.get('success')}")
+        show("#115 next execute after restart (rb1 list / dj1 join)", "\n".join([
+            f"recipe_book rb1 list: recipes={[r['name'] for r in _rb_after.get('recipes', [])]}",
+            f"recipe_book rb2 list: recipes={[r['name'] for r in _rb_other.get('recipes', [])]}",
+            f"data_join dj1 join: rows={_dj_after.get('row_count')} error={_dj_after.get('error')}",
+            f"data_join dj2 join: rows={_dj_other.get('row_count')} error={_dj_other.get('error')}",
+        ]), 6)
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:

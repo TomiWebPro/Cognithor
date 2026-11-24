@@ -1,13 +1,12 @@
 """Deterministic composition over named row-sets held in tab state.
 
 Extension-only: imports are limited to AppHandler + apps._lib.*. Row-sets are
-supplied explicitly via `rows` (the offline/simulator path). A future supported
-`apps/_lib/tabs.py` + ``ctx.list_open_tabs`` helper — requested in
-``proposals/_lib-requests.md`` — can add a live-tab source; this app degrades to
-the explicit rows path when that helper is absent. No filesystem/network I/O
-and no code execution: row-sets are held in a bounded per-agent/per-tab ledger
-(keyed by the injected agent_id + tab label, the proven source_notebook pattern)
-and echoed to this tab's params after every op so a human can read the result.
+supplied explicitly via `rows` (the offline/simulator path). No filesystem/
+network I/O and no code execution: the labeled tab row is the single source of
+truth (issue #115). State is echoed into this tab's params after every op and
+read back through the injected context's authoritative ``list_open_tabs``
+accessor, so clearing the process (or restarting it) cannot silently reset a
+labeled tab. The module ledger is only a cache for tab-less/offline calls.
 """
 from __future__ import annotations
 
@@ -34,9 +33,10 @@ _INTERFACE_LINES = 50
 _VALID_OPS = ("load", "join", "union", "intersect", "dedupe", "list", "clear")
 _VALUES = (str, int, float, bool)
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_APP_ID = "data_join"
 
-# Bounded, per-agent/per-tab state. Keys are (agent_id, tab_label); a capped
-# number of ledgers are retained so an agent cannot grow memory without bound.
+# Bounded cache for tab-less/offline calls only (issue #115). A labeled tab's
+# persisted params are authoritative and are read through ctx.list_open_tabs.
 _LEDGERS: dict[tuple[str, str], dict] = {}
 _MAX_LEDGERS = 64
 
@@ -55,6 +55,45 @@ def _ledger_set(key: tuple[str, str], state: dict) -> None:
         for oldest in list(_LEDGERS)[: max(1, _MAX_LEDGERS // 4)]:
             _LEDGERS.pop(oldest, None)
     _LEDGERS[key] = state
+
+
+def _tab_sets_state(ctx, agent_id: str, tab_label: str) -> dict:
+    """Read this app's authoritative state from its own persisted tab (issue #115).
+
+    Uses the context's agent-scoped ``list_open_tabs`` accessor — the same
+    controlled read path every app uses — so no private service handle or
+    hardcoded SQL is needed. Returns {} when there is no matching tab/state.
+    """
+    if not agent_id or ctx is None:
+        return {}
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
+    except Exception:
+        return {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("app_id") != _APP_ID:
+            continue
+        label = str(row.get("tab_label") or "")
+        if tab_label and label and label != tab_label:
+            continue
+        raw = row.get("params")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+        if not isinstance(raw, dict):
+            continue
+        state = raw.get("sets_state")
+        if isinstance(state, str) and state.strip():
+            try:
+                parsed = json.loads(state)
+            except (ValueError, TypeError):
+                continue
+            state = parsed if isinstance(parsed, dict) else None
+        if isinstance(state, dict):
+            return state
+    return {}
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -403,7 +442,22 @@ class DataJoinHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         key = _ledger_key(agent_id, tab_label)
         sets_in = params.get("sets_state")
-        if not isinstance(sets_in, dict):
+        if isinstance(sets_in, str) and sets_in.strip():
+            try:
+                parsed = json.loads(sets_in)
+            except (ValueError, TypeError):
+                parsed = None
+            sets_in = parsed if isinstance(parsed, dict) else None
+        if not isinstance(sets_in, dict) or not sets_in:
+            # Tab params are authoritative (issue #115): read the persisted
+            # state for THIS labeled tab through the injected context, never a
+            # process-global dict that a restart wipes or that another tab of
+            # the same app could overwrite.
+            sets_in = _tab_sets_state(
+                getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or "")
+            )
+        # Only tab-less/offline calls fall back to the in-process cache.
+        if not sets_in and not tab_label:
             sets_in = _ledger_get(key).get("sets")
         config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
         result = execute_data_join(
@@ -423,6 +477,7 @@ class DataJoinHandler(AppHandler):
             agent_id=agent_id,
         )
         sets_out = result.get("sets_state", {})
+        # Cache for tab-less calls only; a labeled tab re-reads its own params.
         _ledger_set(key, {"sets": sets_out})
         if tab_label and result.get("success"):
             stored = {
@@ -430,7 +485,7 @@ class DataJoinHandler(AppHandler):
                 if not k.startswith("_") and k != "sets_state"
             }
             result["_update_tabs"] = [{
-                "app_id": "data_join",
+                "app_id": _APP_ID,
                 "tab_label": tab_label,
                 "params": {"result": stored, "sets_state": sets_out},
             }]

@@ -1,6 +1,6 @@
 # [P1] Stateful apps keep canonical state in process-global dicts; tabs are a non-authoritative echo
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -30,4 +30,30 @@ VISION.md:3-4 "An agent's whole world is its open tabs; every turn the world is 
 Prefer an app-shaped fix: make each stateful app round-trip its state through an explicit state param so the tab row is the single source of truth — the pattern `apps/stage_digest` and the `*_state`/`sets_state` handlers already sketch (echo state into every execute action, read it back from params, never from a module global). A shared `apps/_lib/` bounded-store helper would only cement the anti-pattern and is **not** the right fix here. A truly clean fix (`ctx.get_tab_state(tab_label)` on `AppHandlerContext`) needs a small core addition; if that route is chosen, say so explicitly as core-unavoidable. Verify via `python main.py -s` / `tests/sim_observe.py`: add a source, simulate a fresh process (clear handler globals but keep DB), confirm the tab and the next execute agree.
 
 ## Builder notes
+
+Fixed the two apps from the issue's path list that still exist on this branch
+(`apps/recipe_book/handler.py`, `apps/data_join/handler.py`); the other five
+named apps were removed/renamed by later SPEC merges, and their surviving
+successors (answer, claim_audit, evidence_synth, source_dedup, …) were already
+converted to tab-authoritative state by earlier runs referencing #115.
+
+Chose the extension-only fix (no core/sim/_lib edits): each handler now reads
+its canonical state back from its own labeled tab's persisted params via the
+injected context's authoritative `ctx.list_open_tabs()` accessor, and treats
+the process-global `_LEDGERS` dict only as a cache for tab-less/offline calls.
+String-encoded state params are parsed defensively; a tab that never echoed
+state reads as EMPTY rather than inheriting another tab's global state. The
+existing `_update_tabs` echo keeps the tab row as the single source of truth.
+
+Observed via `python3 tests/sim_observe.py` (new `#115` section): after saving
+a recipe / loading a row-set into an open labeled tab, wiping the module
+`_LEDGERS` (process-restart equivalent, DB/tabs untouched) still yields
+`recipe_count=1` and `row_count=2` on the next execute, while a second labeled
+tab of the same app stays empty (`recipe_count=0`; `Unknown set: a`). Before
+the fix the same sequence reset to `0` / crashed with `Unknown set`.
+
+Verification: `python3 tests/sim_observe.py` exits 0;
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+= 21 passed (no new failures); recipe_book + data_join app smokes = 6 passed.
+Commit: `fix: 115 tab-authoritative state for stateful apps` on build/test.
 
