@@ -7,7 +7,7 @@ lens is a stateless diagnostic view over explicit JSON, with state_json seeding
 the shape/lineage registries for the offline path.
 """
 from __future__ import annotations
-import difflib, json, re, time
+import difflib, json, re, signal, threading, time
 from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
@@ -17,6 +17,49 @@ _STATE: dict = {}
 _CTRL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 _TYPENAME = {type(None): 'null', bool: 'boolean', int: 'integer', float: 'number', str: 'string', list: 'list', dict: 'object'}
 _UNTRUSTED = frozenset('refuted uncertain failed fallback skipped'.split())
+
+# Untrusted model-supplied regexes (expect_json.rules[*].pattern) are bounded
+# like the other regex apps (issues #109/#124/#161). Nested quantifiers and
+# ambiguous alternation are rejected up front; a SIGALRM one-shot timer is the
+# hard backstop for shapes static vetting misses (issue #185).
+_TIMEOUT_ERROR = 'regex execution timeout'
+_NESTED_QUANT_RE = re.compile(r'\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)')
+_REGEX_PATTERN_CAP = 2000
+
+
+class _RegexTimeout(Exception):
+    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
+
+
+def _raise_regex_timeout(signum, frame):
+    raise _RegexTimeout()
+
+
+def _regex_search(pattern, text, deadline: float):
+    """`re.search` with a real wall-clock deadline.
+
+    On the main thread a one-shot SIGALRM timer interrupts the C regex engine
+    itself, so one catastrophic rule cannot stall the agent/simulator turn.
+    The previous handler and timer are restored in all cases. Off the main
+    thread (signals are main-thread-only) the cooperative deadline check is
+    the mitigation.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _RegexTimeout()
+    if threading.current_thread() is not threading.main_thread():
+        return re.search(pattern, text)
+    old_handler = signal.getsignal(signal.SIGALRM)
+    old_timer = signal.getitimer(signal.ITIMER_REAL)
+    try:
+        signal.signal(signal.SIGALRM, _raise_regex_timeout)
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        return re.search(pattern, text)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
+        if old_timer[0]:
+            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
 
 
 def _clamp(value, default: int, lo: int, hi: int) -> int:
@@ -187,7 +230,7 @@ def _fail(mode: str, op: str, error: str) -> dict:
     return r
 
 
-def _rule_ok(value, rule) -> bool:
+def _rule_ok(value, rule, deadline: float) -> bool:
     if not isinstance(rule, dict):
         return True
     try:
@@ -199,8 +242,13 @@ def _rule_ok(value, rule) -> bool:
         return False
     pattern = rule.get('pattern')
     if pattern and isinstance(value, str) and len(value) <= 2000:
+        pattern = str(pattern)
+        if len(pattern) > _REGEX_PATTERN_CAP or _NESTED_QUANT_RE.search(pattern):
+            # Refuse the pathological shape before the C engine sees it. The
+            # caller turns _RegexTimeout into the structured failure result.
+            raise _RegexTimeout()
         try:
-            if not re.search(str(pattern), value):
+            if not _regex_search(pattern, value, deadline):
                 return False
         except re.error:
             return False
@@ -232,9 +280,18 @@ def _mode_check(op, p, state, rc, cc):
     for key in list(nonempty)[:rc]:
         if key not in result or result[key] in ('', [], {}, None):
             issues.append({'key': key, 'reason': 'empty'})
-    for key, rule in list(rules.items())[:rc]:
-        if key in result and not _rule_ok(result[key], rule):
-            issues.append({'key': key, 'reason': 'rule', 'expected': _jline(rule, cc)})
+    # One wall-clock budget for all rules in this pass. Check it before each
+    # rule (not only in _cap after the fact) so a late rule cannot stall the
+    # turn; _regex_search additionally interrupts a single runaway search.
+    deadline = getattr(_cap, 'deadline', time.monotonic() + 5)
+    try:
+        for key, rule in list(rules.items())[:rc]:
+            if time.monotonic() > deadline:
+                raise _RegexTimeout()
+            if key in result and not _rule_ok(result[key], rule, deadline):
+                issues.append({'key': key, 'reason': 'rule', 'expected': _jline(rule, cc)})
+    except _RegexTimeout:
+        return _fail('check', op, _TIMEOUT_ERROR)
     passed = not issues
     binding.update(context)
     r = _base('check', op)
@@ -750,6 +807,8 @@ def execute_run_diagnose(p: dict, handler=None) -> dict:
         state.update(_STATE.get(agent_id, {}))
     try:
         result = _ENGINES[mode](op, p, state, rc, cc)
+    except _RegexTimeout:
+        result = _fail(mode, op, _TIMEOUT_ERROR)
     except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
         result = _fail(mode, op, f'{type(exc).__name__}: {exc}')
     _STATE[agent_id] = state

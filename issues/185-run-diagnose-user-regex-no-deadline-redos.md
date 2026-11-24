@@ -1,6 +1,6 @@
 # [P1] run_diagnose applies a model-supplied regex with no execution deadline (ReDoS)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -80,4 +80,34 @@ App-shaped, one session (dev/media-owned app dir; no core or `_lib/` edits):
    rejection error in well under a second and renders in the rebuilt context.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+App-shaped fix in `apps/run_diagnose/handler.py` only — no core, `_lib/`, frozen or
+dept-owned app-dir edits. Mirrors the existing `field_extract` (#124) / `step_check`
+(#161) guards:
+
+- Added `_NESTED_QUANT_RE` (nested quantifier / ambiguous-alternation rejection),
+  a 2000-char pattern cap, and a `_RegexTimeout` exception. `_rule_ok` now vets the
+  model-supplied pattern before compiling and runs it through `_regex_search`.
+- `_regex_search` enforces a real wall-clock deadline: on the main thread a one-shot
+  `SIGALRM`/`ITIMER_REAL` timer interrupts the C regex engine; off the main thread
+  it uses the cooperative monotonic deadline check. Previous signal handler and
+  timer are restored in `finally`.
+- `_mode_check` checks the deadline before every rule (the old deadline lived only
+  in `_cap`, after all rules had run) and converts a timeout/rejection into the
+  existing structured failure shape `_fail('check', op, 'regex execution timeout')`,
+  visible in the tab and `__past_actions__`; no new result field. Added a defensive
+  `except _RegexTimeout` in `execute_run_diagnose` so no regex path can crash execute.
+  Value cap (2000 chars), result shapes, caps and `rc` semantics unchanged.
+
+Observed, not asserted: the reported `(a+)+$` against a long non-match now returns
+in 0.000s (statically refused) with `success=False, verdict=error, error=regex
+execution timeout`; benign rules still pass/fail normally; a shape that evades
+static vetting (`(a?){24}$`) is interrupted by the SIGALRM backstop and returns the
+same structured error with handler/timer restored. Drove the catastrophic rule
+through the simulator (`_dispatch` → execute → rebuilt context): 0.051s, and the
+`HARNESS [run_diagnose]: {"success": false, "error": "regex execution timeout"}`
+entry is visible in `__past_actions__`.
+
+Verification: `python3 tests/sim_observe.py` exited 0;
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+=> 21 passed, no new failures; `tests/test_apps_run_diagnose.py` => 3 passed.
+Commit: `fix: #185 bound run_diagnose regex with deadline + ReDoS vetting`.
