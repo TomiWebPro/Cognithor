@@ -1,6 +1,6 @@
 # [P1] `file_search` persists full match payloads in tab params despite capped interface
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -34,4 +34,9 @@ App-shaped, one-session fix in `apps/file_search/handler.py`:
 4. (Inventive) consider a small shared helper in `apps/_lib/output.py` for "compact tab-state result" reuse across apps that persist `result` into params, but keep the change minimal and localized if time is tight.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- App-shaped fix in `apps/file_search/{handler,manifest}.py` only — no core, `apps/_lib/`, README, BATCH-QUEUE or queue edits (no shared helper needed; the generic tab-param compactor remains a gate-owned request).
+  - Added `_PERSIST_MATCH_CAP = 20` and `_compact_result_for_tab_params()`. `FileSearchHandler.execute` now builds `_update_tabs.params.result` through it before persisting: `matches` is capped to 20 (the interface render budget) and `matches_omitted` / `params_compacted` flags record what was dropped. All outcome metadata (`success`, `match_count`, `returned_count`, `truncated`, `scan_truncated`, `scanned_entries`, `query`, `search_root`, `case_sensitive`, `past_action_summary`) stays intact; the immediate `execute()` return is unchanged, so the current-turn observation is identical.
+  - `generate_file_search_interface` now adds `matches_omitted` to its "... and N more matches" line (so the true count stays visible from the compact stored shape) and shows a "(stored result compacted for tab params; re-run execute for full detail)" note when `params_compacted` is set. Small result sets produce no flags and render exactly as before.
+  - `manifest.py` bumped to 1.0.1 and documents that tab state stores a capped preview with counts.
+- Verified by observation, not assertion: a 30-match search returned all 30 from `execute()` while persisted params held 20 with `matches_omitted: 10` / `params_compacted: True`; the rebuilt interface still showed "Matches: 30", "... and 10 more matches" plus the compaction note; a 1-match result was untouched. `python3 tests/sim_observe.py` -> exit 0, full session (`### write->read roundtrip ... read_back='written by agent'`, `OBSERVE SESSION COMPLETE`), no handler exceptions. `python3 -m pytest tests/test_apps_file_search.py -q` -> 3 passed, no new failures vs the 3-passed baseline.
+- Code fix commit: `0972c42` — `fix: 065-file-search-persists-full-matches-in-tab-params-p1`.
