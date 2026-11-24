@@ -1,8 +1,9 @@
 """cron_job: manifest validity + one real simulated-time observation.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, create a 1s recurring job, advance the agent's simulated clock, then
-observe the fire through _dispatch exactly as a human drives the simulator.
+tab, create a 1s recurring job, advance the agent's simulated clock (no real
+sleeping), observe the fire through _dispatch, then cancel it so no recurring
+state is left behind — exactly as a human drives the simulator.
 """
 
 from __future__ import annotations
@@ -40,9 +41,12 @@ def test_create_advance_check_fires() -> None:
         try:
             install_app(services, agent_id, "cron_job")
 
+            # A label exercises the same labeled-tab path a human drives in the
+            # simulator (results must flow back into the tab via _update_tabs).
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "cron_job",
+                "tab_label": "Jobs",
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "cron_job"
@@ -50,6 +54,7 @@ def test_create_advance_check_fires() -> None:
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
+                "tab_label": "Jobs",
                 "action": {
                     "action": "create",
                     "name": "heartbeat",
@@ -58,7 +63,8 @@ def test_create_advance_check_fires() -> None:
                 },
             }), "execute")
             assert created["success"] is True
-            assert created["job"]["id"]
+            job_id = created["job"]["id"]
+            assert job_id
             assert created["job"]["interval_seconds"] == 1
 
             # simulated-time observation: push the agent clock past next_run
@@ -66,11 +72,21 @@ def test_create_advance_check_fires() -> None:
             checked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
+                "tab_label": "Jobs",
                 "action": {"action": "check"},
             }), "execute")
             assert checked["success"] is True
             assert checked["fired_count"] >= 1
+            assert any(f["id"] == job_id for f in checked["fired"])
             assert checked["next_run_in_seconds"] is not None
+
+            # leave no recurring state behind
+            cancelled = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "cron_job",
+                "action": {"action": "cancel", "job_id": job_id},
+            }), "execute")
+            assert cancelled["success"] is True
         finally:
             stop_services(services)
 
