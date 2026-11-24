@@ -7,8 +7,9 @@ never on the "Not executed yet" open interface.
 
 A second smoke observes the rendered affordances themselves: a human copying a
 displayed close/open shortcut must get input the command parser accepts, per
-agent.md ("works with any provider", brace-parsed text). The known drift is
-xfail with its issue number.
+agent.md ("works with any provider", brace-parsed text). Drift #091 was fixed;
+that smoke is now an unmarked regression guard (a stale xfail would XPASS and
+let a future regression slip through the suite).
 """
 
 from __future__ import annotations
@@ -17,8 +18,6 @@ import json
 import re
 import tempfile
 from pathlib import Path
-
-import pytest
 
 from app_check import check_manifest, dispatch, install_app, make_services, stop_services
 
@@ -67,7 +66,6 @@ def test_open_execute_and_copyable_close_loop() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #091: rendered close/open affordances use unquoted keys and are not parseable command JSON", strict=False)
 def test_rendered_affordances_are_parseable_shortcuts() -> None:
     """Every displayed close/open brace block must be valid JSON a copy can run."""
     with tempfile.TemporaryDirectory() as tmp:
