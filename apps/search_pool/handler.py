@@ -83,7 +83,11 @@ def _cap(value, limit: int) -> str:
 
 
 def _canonical_url(value) -> str:
-    """Lowercase scheme/host, drop fragment + utm_*/tracking params + trailing slash."""
+    """Lowercase scheme/host, drop fragment + utm_*/tracking params + trailing slash.
+
+    Byte-identical to source_rank._normalize_url; local stand-in until gate
+    lands apps._lib.url.canonical_url (issue #151). Keep this body unchanged.
+    """
     try:
         parts = urllib.parse.urlsplit(str(value or "").strip())
         scheme = parts.scheme.lower()

@@ -67,7 +67,11 @@ def _parse_trusted(value) -> list[str]:
 
 
 def _normalize_url(value) -> str:
-    """Lowercase scheme/host, drop fragment + tracking params + trailing slash."""
+    """Lowercase scheme/host, drop fragment + tracking params + trailing slash.
+
+    Byte-identical to search_pool._canonical_url; local stand-in until gate
+    lands apps._lib.url.canonical_url (issue #151). Keep this body unchanged.
+    """
     try:
         parts = urllib.parse.urlsplit(str(value or "").strip())
         scheme = parts.scheme.lower()

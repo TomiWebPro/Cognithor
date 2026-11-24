@@ -123,7 +123,12 @@ def _looks_url(value: str) -> bool:
 
 
 def _canon_url(raw: str) -> str:
-    """Lowercased scheme/host/path, no www./fragment/tracking params."""
+    """Lowercased scheme/host/path, no www./fragment/tracking params.
+
+    Divergent 'loose' variant (implicit http://, www. strip, lowercased+sorted
+    pairs, no port normalization) — kept byte-identical; local stand-in until
+    gate lands apps._lib.url.canonical_url (issue #151).
+    """
     try:
         candidate = raw if "://" in raw else "http://" + raw
         parsed = urllib.parse.urlparse(candidate)

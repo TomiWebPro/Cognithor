@@ -2129,3 +2129,88 @@ text and flags for the canonical callers stay byte-identical). Observe one smoke
 per touched app. Distinct from #121 (`cap_field` plain `[:limit]` slicing with no
 flag, and `norm_key`), #105 (`cap_lines`), #106 (`sanitize_text`) and #158
 requests.
+
+## REQUEST: `apps/_lib/url.py` — `canonical_url` (issue #151)
+
+**Status:** open — filed by the fix loop on issue #151 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Five handlers reimplement "canonicalize an http(s) URL into a dedupe key". The
+issue's named app dirs are partly stale after gate's SPEC merges:
+`answer_seed`/`answer_draft` folded into `answer`, `source_notebook` into
+`evidence_synth`, and `research_loop` is now a fifth live copy. Live state:
+
+- `apps/source_rank/handler.py:69` `_normalize_url` — strict family; fixed
+  `_TRACKING_PARAMS` (13 keys); no cap.
+- `apps/search_pool/handler.py:85` `_canonical_url` — byte-identical to
+  `source_rank`'s (apart from docstring); same fixed set; no cap.
+- `apps/research_loop/handler.py:210` `_canonical_url(value, strip)` — strict;
+  caller-supplied strip set (`set(_TRACKING) | tracking_params`); capped at
+  `_URL_CAP = 400`.
+- `apps/evidence_synth/handler.py:169` `_canonical_url(value, strip=None)` —
+  strict; strip defaults to `_TRACKING` (10 keys); capped at 500. Its filter
+  order and cap were hand-inlined; this run made it a thin wrapper over the
+  same `_canonical_url_core` body as `research_loop` (AST-identical ignoring
+  docstrings) so the two cannot drift while this helper awaits gate.
+- `apps/answer/handler.py:125` `_canon_url(raw)` — divergent "loose" variant:
+  adds implicit `http://` when `://` is absent, strips `www.`, lowercases keys
+  **and values**, sorts query pairs, drops bare `utm` + `_TRACKING_KEYS`
+  (11 keys), does not normalize default ports, no cap, and falls back to a
+  lowercased/whitespace-collapsed raw value on parse failure.
+
+Strict-family core (one body in two files today): lowercase scheme/host, drop
+fragment, drop `utm_*` plus the caller's tracking keys, drop default ports,
+strip trailing slash, preserve query order, optional output cap. The loose
+`answer` variant produces different keys by design — parameterize it, do not
+silently normalize it.
+
+Proposed API (one implementation; per-app policy stays at call sites; extends
+the issue's `drop_www`/`sort_params`/`keep_query` knobs with the extra flags the
+live variants need):
+
+```python
+# apps/_lib/url.py
+_TRACKING_PARAMS = frozenset({
+    "ref", "ref_src", "fbclid", "gclid", "gbraid", "wbraid", "mc_cid",
+    "mc_eid", "igshid", "mkt_tok", "vero_id", "oly_enc_id", "spm", "scm",
+    "aff_id", "affiliate_id", "dclid", "msclkid", "source",
+})
+
+def canonical_url(
+    value,
+    *,
+    tracking_params=None,       # set of keys to drop (None -> _TRACKING_PARAMS)
+    drop_www=False,             # answer=True
+    sort_params=False,          # answer=True
+    lowercase_values=False,     # answer=True
+    implicit_scheme=False,      # answer=True: prepend http:// when '://' absent
+    normalize_port=True,        # strict=True; answer=False
+    keep_query=True,            # False -> drop query entirely
+    max_chars=None,             # research_loop=400, evidence_synth=500, else None
+    fallback=None,              # answer: lowercase + collapse whitespace on parse failure
+) -> str: ...
+```
+
+`utm_*` keys are always dropped (bare `utm` only for the loose variant). The
+central tracking set must be the union of the live per-app sets so no caller
+loses a key it currently filters; callers may still pass an explicit set.
+
+Gate acceptance: add `canonical_url` to `apps/_lib/url.py`, migrate the five
+call sites with the exact flags above (keeping each app's own strip-set source),
+delete the local canonicalizers, and render byte-identical dedupe keys for every
+app. Observe one smoke per touched app with a representative URL plus
+`www.`/`utm_`/fragment/trailing-slash variants. No core change; extension-only.
+Distinct from #098 (network destination safety) and #121 (`cap_field`/`norm_key`
+text dedupe helpers) — neither covers URL canonicalization.
+
+### Local action this run (issue #151)
+
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. `research_loop` and `evidence_synth` now share one byte-identical local
+`_canonical_url_core` (AST-identical ignoring docstrings) with per-app strip
+set + cap kept at the thin wrappers; `source_rank`/`search_pool` were already
+byte-identical and `answer`'s loose variant was left untouched — each got a
+`#151` stand-in note. A 19-case old-vs-new probe across all five helpers (plus
+`evidence_synth`'s default-strip path) produced **0 output changes**;
+`python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.

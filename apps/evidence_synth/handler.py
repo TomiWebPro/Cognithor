@@ -166,26 +166,35 @@ def _similarity(a, b):
 # --- shared internal 2: canonical-URL helper (notebook + cite) -------------
 def _strip_set(value):
     return {k for k in (p.strip().lower() for p in str(value or "").split(",")) if k and k != "#"}
-def _canonical_url(value, strip=None):
+def _canonical_url_core(value, strip, max_chars: int) -> str:
+    """Strict canonical-URL core (issue #151 stand-in).
+
+    Byte-identical to research_loop's local core until gate lands
+    apps._lib.url.canonical_url (issue #151). Per-app policy (default strip
+    set + cap) stays at the call sites.
+    """
     try:
         parts = urlsplit(str(value or "").strip())
-        strip = _TRACKING if strip is None else strip
         if parts.scheme.lower() not in ("http", "https"):
             return ""
         host = (parts.hostname or "").lower().rstrip(".")
         if not host:
             return ""
         pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                 if k.lower() not in strip and not k.lower().startswith("utm_")]
+                 if not k.lower().startswith("utm_") and k.lower() not in strip]
         netloc, port = host, parts.port
         if port and not ((parts.scheme.lower() == "http" and port == 80) or
                          (parts.scheme.lower() == "https" and port == 443)):
             netloc = f"{host}:{port}"
         norm = f"{parts.scheme.lower()}://{netloc}{(parts.path or '').rstrip('/')}"
         query = urlencode(pairs)
-        return (norm + ("?" + query if query else ""))[:500]
+        return (norm + ("?" + query if query else ""))[:max_chars]
     except (ValueError, TypeError):
         return ""
+
+
+def _canonical_url(value, strip=None):
+    return _canonical_url_core(value, _TRACKING if strip is None else strip, 500)
 # --- shared internal 3: stance fold (matrix + verdict) ---------------------
 def _fold_stances(evidence):
     def count(v):
