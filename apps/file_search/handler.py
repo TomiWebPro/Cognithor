@@ -8,6 +8,26 @@ from apps._lib.fs import format_size
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
+# Issue #065: tab params are persisted and the interface rebuilt every turn,
+# so store only the match preview the renderer actually shows.
+_PERSIST_MATCH_CAP = 20
+
+
+def _compact_result_for_tab_params(result: dict) -> dict:
+    """Return a persistence-safe copy of a search result (issue #065).
+
+    Keep outcome metadata and a preview matching the interface render budget;
+    record what was dropped so the human reading the rebuilt tab can see that
+    stored state is compacted rather than assuming the matches are gone.
+    """
+    stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    matches = stored.get("matches")
+    if isinstance(matches, list) and len(matches) > _PERSIST_MATCH_CAP:
+        stored["matches"] = matches[:_PERSIST_MATCH_CAP]
+        stored["matches_omitted"] = len(matches) - _PERSIST_MATCH_CAP
+        stored["params_compacted"] = True
+    return stored
+
 
 def _has_glob_chars(query: str) -> bool:
     return any(c in query for c in "*?[")
@@ -187,8 +207,17 @@ def generate_file_search_interface(
             else:
                 size_str = format_size(m.get("size", 0))
             lines.append(f"  [{ic}] {m.get('path', '')}  ({size_str})")
-        if len(matches) > len(shown):
-            lines.append(f"  ... and {len(matches) - len(shown)} more matches")
+        # Issue #065: matches beyond the render budget are dropped from
+        # persisted params; `matches_omitted` keeps the count observable.
+        try:
+            omitted = int(result.get("matches_omitted") or 0)
+        except (TypeError, ValueError):
+            omitted = 0
+        omitted += max(0, len(matches) - len(shown))
+        if omitted:
+            lines.append(f"  ... and {omitted} more matches")
+        if result.get("params_compacted"):
+            lines.append("  (stored result compacted for tab params; re-run execute for full detail)")
     elif result:
         lines.append(f"  Error: {result.get('error', 'Unknown error')}")
     else:
@@ -216,7 +245,7 @@ class FileSearchHandler(AppHandler):
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            stored = _compact_result_for_tab_params(result)
             result["_update_tabs"] = [
                 {
                     "app_id": "file_search",
