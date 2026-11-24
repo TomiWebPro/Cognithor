@@ -75,6 +75,7 @@ def _cap(value, max_chars: int) -> str:
     return _cap_ex(value, max_chars)[0]
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::parse_cap; drop local copy.
 def _parse_cap(value, default: int, lo: int, hi: int):
     """Return (value, ok). None/'' = default; bad/out-of-range = (default, False)."""
     if value is None or value == "":
@@ -83,7 +84,9 @@ def _parse_cap(value, default: int, lo: int, hi: int):
         n = int(value)
     except (TypeError, ValueError):
         return default, False
-    return (n, True) if lo <= n <= hi else (default, False)
+    if n < lo or n > hi:
+        return default, False
+    return n, True
 
 
 def _parse_bool(value, default: bool):
@@ -797,6 +800,7 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
     return {}
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
 def _row_get(row, key: str, default=None):
     try:
         return row[key]

@@ -98,7 +98,8 @@ def _opts(p, config):
     o = _as_obj(p.get("opts_json"))[0]
     o.update(config if isinstance(config, dict) else {})
     return o
-def _row_get(row, key, default=None):
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
+def _row_get(row, key: str, default=None):
     try:
         return row[key]
     except (TypeError, KeyError, IndexError):

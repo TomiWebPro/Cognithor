@@ -141,7 +141,8 @@ def _empty_state():
     }
 
 
-def _row_get(row, key, default=None):
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
+def _row_get(row, key: str, default=None):
     try:
         return row[key]
     except (TypeError, KeyError, IndexError):

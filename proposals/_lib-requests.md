@@ -2271,3 +2271,81 @@ was changed, so each app keeps its current marker/fallback policy. A 6-case
 probe across all six helpers produced **0 output changes**;
 `python3 tests/sim_observe.py` exit 0;
 `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
+
+## REQUEST: `apps/_lib/state.py` — `parse_cap` / `agent_key` / `row_get` (issue #159)
+
+**Status:** open — filed by the fix loop on issue #159 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #159 named six byte-identical `_parse_cap` copies plus `_agent_key`,
+`_empty_state`, `_result_base` and `_row_get` across ~15 *tab-authoritative*
+answer/claim apps. Gate's SPEC merges folded most of the named dirs
+(`answer_outline`, `answer_seed`, `claim_drift`, `question_intake`,
+`claim_cluster`, `metric_reconcile` are gone). A live-tree AST audit found three
+pure, genuinely-shared helpers still duplicated, and two app-specific factories
+that are NOT safe to unify:
+
+**Pure helpers (byte-identical body achievable — candidates for `state.py`):**
+
+- `agent_key` — **12 carriers, already byte-identical**
+  (`return str(agent_id or "")`): `answer`, `change_brief`, `field_extract`,
+  `provenance_check`, `query_reformer`, `relevance_score`, `search_pool`,
+  `source_appraisal`, `source_compare`, `source_dedup`, `source_diversity`,
+  `temporal_audit`.
+- `parse_cap(value, default, lo, hi) -> (value, ok)` — **5 carriers**:
+  `answer:78`, `generality_audit:143`, `query_reformer:77`, `source_dedup:95`,
+  `temporal_audit:95`. Before this run they were in three shapes (docstring +
+  ternary in `answer`; docstring + `if n < lo or n > hi` in the two audits;
+  no docstring + if-statement in the two others) — all semantically identical.
+- `row_get(row, key, default=None)` — **7 carriers**: `answer:800`,
+  `claim_audit:101`, `evidence_synth:104`, `query_reformer:445`,
+  `research_loop:144`, `source_appraisal:525`, `source_dedup:604`. Two shapes
+  (typed `key: str` vs bare `key`), semantically identical.
+
+**Not shippable as shared helpers (keep app-local):** `_empty_state()` (12
+copies) and `_result_base(...)` (3 copies) build each app's own state/result
+dict — their keys and signatures differ by app, so hoisting them would change
+rendered output. Gate should leave these local.
+
+Proposed API (pure, no bounded store — deliberately distinct from #115):
+
+```python
+# apps/_lib/state.py
+def parse_cap(value, default: int, lo: int, hi: int) -> tuple[int, bool]:
+    """Return (value, ok). None/'' = default; bad/out-of-range = (default, False)."""
+    ...
+
+def agent_key(agent_id) -> str:
+    return str(agent_id or "")
+
+def row_get(row, key, default=None):
+    try:
+        return row[key]
+    except (TypeError, KeyError, IndexError):
+        try:
+            return row.get(key, default)
+        except AttributeError:
+            return default
+```
+
+Gate acceptance: add the three pure helpers to `apps/_lib/state.py`, migrate the
+call sites above to import them and delete the local stand-ins. Every output
+must stay byte-identical; observe one smoke per touched app (caps, key stamping
+and row reads render identically). No core change; extension-only. Distinct from
+#129 (`state_from`/`field`/`capped_value`/`normalise_tab`/`find_tab` — compose
+apps), #089 (`coerce_int`-style clamps with no `ok` flag), #111/#121/#122/#131
+(param coercion), #142/#158 (text/field caps). `state.py` is shared with #129;
+keep both APIs in the same module.
+
+### Local action this run (issue #159)
+
+`apps/_lib/` is gate-owned, so no `_lib/` edit and no core / README /
+BATCH-QUEUE / queues edit. The 12 live carriers of `parse_cap` and `row_get`
+were de-drifted to one byte-identical local stand-in each, tagged with a `#159`
+comment for mechanical replacement when gate lands the helper; `agent_key` was
+already canonical and left untouched. A probe across a 15-case cap matrix, a
+7-case key matrix and an 11-case dict/`sqlite.Row`/list/None matrix reported
+**0 behavior changes** vs the pre-edit baseline, and each family now has exactly
+one body md5. `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures.

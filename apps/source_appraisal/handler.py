@@ -522,6 +522,7 @@ def execute_source_appraisal(params: dict, config: dict, state: dict) -> dict:
     return _execute_appraise(params, config, state, caps, promo_threshold)
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
 def _row_get(row, key: str, default=None):
     try:
         return row[key]
