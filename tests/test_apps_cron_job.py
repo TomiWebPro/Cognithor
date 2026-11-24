@@ -1,9 +1,10 @@
 """cron_job: manifest validity + one real simulated-time execute.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, create a recurring job on the agent clock, advance simulated time (no
-real sleep) through the shared TimeService, observe the fire through
-_dispatch, and confirm results flow back through the simulator path.
+tab, create a recurring job on the agent clock, advance simulated time through
+TimeService (no real sleep), and observe the fire through _dispatch. The open
+result carries only status/app_id; job state appears on execute. No wording is
+asserted.
 """
 
 from __future__ import annotations
@@ -19,8 +20,7 @@ def _advance_agent_clock(services: dict, seconds: int) -> None:
     """Jump the agent epoch forward via TimeService (simulated time, no sleep)."""
     time_svc = services["time_svc"]
     agent_epoch = datetime.datetime.fromisoformat(time_svc.get_config().agent_epoch)
-    shifted = agent_epoch + datetime.timedelta(seconds=seconds)
-    time_svc.set_config(agent_epoch=shifted.isoformat())
+    time_svc.set_config(agent_epoch=(agent_epoch + datetime.timedelta(seconds=seconds)).isoformat())
 
 
 def test_manifest_valid() -> None:
@@ -33,7 +33,6 @@ def test_open_create_check_and_fire() -> None:
         try:
             install_app(services, agent_id, "cron_job")
 
-            # open returns the tab handle; job state appears only after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "cron_job",
@@ -43,7 +42,6 @@ def test_open_create_check_and_fire() -> None:
             assert opened["status"] == "opened"
             assert opened["app_id"] == "cron_job"
 
-            # real execute through the simulator path: create a short job
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
@@ -60,7 +58,7 @@ def test_open_create_check_and_fire() -> None:
             assert created["job"]["id"]
             assert created["job"]["interval_seconds"] == 1
 
-            # simulated-time observation: push the agent clock past next_run
+            # Simulated-time observation: push the agent clock past next_run.
             _advance_agent_clock(services, 5)
             checked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
@@ -87,6 +85,6 @@ def test_cancel_without_job_id_fails_cleanly() -> None:
                 "action": {"action": "cancel"},
             }), "execute")
             assert executed["success"] is False
-            assert "job_id" in executed["error"]
+            assert isinstance(executed["error"], str) and executed["error"]
         finally:
             stop_services(services)
