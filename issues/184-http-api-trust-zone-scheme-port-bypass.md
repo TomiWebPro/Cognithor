@@ -1,6 +1,6 @@
 # [P1] http_api trust-zone check compares hostnames only — same-host http/port override leaks the configured bearer token
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -79,3 +79,24 @@ Distinct from #135, whose fix is what this bypasses (different host only);
 #171 (credential forwarding on cross-host *redirects*); and #174 (DNS rebinding
 at connect time). None of them addresses a same-host, different-scheme/port
 initial request.
+
+## Builder notes
+Fixed in `apps/http_api/handler.py`: added `_effective_origin()` which returns
+the full `(scheme, host, effective port)` triple (with 80/443 defaults and
+graceful invalid-port handling). `same_trust_zone` now requires scheme AND
+effective port AND host to match the configured `base_url`; operator-listed
+`trusted_hosts` remain the only host exception and still must keep the
+configured scheme and port. Any scheme/port mismatch therefore attaches none
+of the configured secret headers. Added an unconditional refusal for a
+configured-https → requested-http downgrade, returned with the standard
+`success`/`ok`/`url`/`error`/`past_action_summary` shape before any network
+call. Result shape, caps, timeout and `allowed_hosts` semantics unchanged.
+
+Observed with a local capture server: (A) same origin still sends
+`Authorization: Bearer SECRET`; (B) trusted host on a different port returns
+200 with no Authorization header; (C) https→http override returns the policy
+error with zero network calls; (D) `:443` normalizes to the configured 443
+origin. `python3 tests/sim_observe.py` exit 0;
+`pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+21 passed (no new failures). No core/ or `_lib/` edits.
+Commit: `fix: #184 pin http_api secret headers to full origin and refuse https downgrade`.

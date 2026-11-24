@@ -70,6 +70,26 @@ def _host_matches_allowlist(hostname: str, allowed_hosts: set[str]) -> bool:
     return any(host == ah or host.endswith("." + ah) for ah in allowed_hosts if ah)
 
 
+def _effective_origin(url: str) -> tuple[str, str, int]:
+    """Return the (scheme, host, effective port) triple of a URL.
+
+    Issue #184: hostname-only comparison lets a model keep the configured
+    host while downgrading https→http or switching to an attacker port, which
+    leaks the configured bearer token. Defaults are filled in so a URL that
+    omits the port still matches the configured origin.
+    """
+    try:
+        parsed = urllib.parse.urlparse((url or "").strip())
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except (ValueError, AttributeError):
+        return "", "", 0
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, host, port
+
+
 def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
     return bool(
         ip.is_private
@@ -357,17 +377,39 @@ class HttpApiHandler(AppHandler):
         app_config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
 
         base_url = params.get("base_url") or app_config.get("base_url") or ""
-        # Issue #135: the configured `headers` typically carry a bearer token
-        # or API key. Never let a model-chosen per-call base_url smuggle them
-        # to another host: attach them only when the effective host matches
-        # the configured base_url host (or an explicit trusted_hosts entry).
-        # Otherwise the call goes out with model-supplied headers only.
-        configured_host = (urllib.parse.urlparse(app_config.get("base_url") or "").hostname or "").lower().rstrip(".")
-        effective_host = (urllib.parse.urlparse(base_url).hostname or "").lower().rstrip(".")
+        # Issue #135: configured `headers` typically carry a bearer token or
+        # API key; never let a model-chosen per-call base_url smuggle them to
+        # another host. Issue #184: hostname-only matching was bypassable by
+        # downgrading https→http or changing the port while keeping the host,
+        # so pin the full (scheme, host, effective port) origin. Operator-listed
+        # `trusted_hosts` are the only host exception, and even they must keep
+        # the configured scheme and port. Otherwise the call goes out with
+        # model-supplied headers only — no configured secret is attached.
+        configured_scheme, configured_host, configured_port = _effective_origin(app_config.get("base_url") or "")
+        scheme, effective_host, port = _effective_origin(base_url)
+        url_for_policy = _build_url(base_url, params.get("path", ""), params.get("query"))
+
+        # A https→http downgrade sends credentials in cleartext and is never
+        # safe, not even for an explicitly trusted host.
+        if configured_scheme == "https" and scheme == "http":
+            return {
+                "success": False, "ok": False, "method": (params.get("method") or "GET").upper(),
+                "url": url_for_policy,
+                "error": (
+                    "Blocked by credential policy: configured origin is https but the "
+                    "request uses http; refusing to send configured headers over cleartext."
+                ),
+                "past_action_summary": f"HTTP API blocked by credential policy (https→http downgrade) for {url_for_policy}",
+            }
+
         trusted_hosts = _normalize_allowed_hosts(app_config.get("trusted_hosts"))
         same_trust_zone = bool(configured_host) and (
-            effective_host == configured_host
-            or _host_matches_allowlist(effective_host, trusted_hosts)
+            scheme == configured_scheme
+            and port == configured_port
+            and (
+                effective_host == configured_host
+                or _host_matches_allowlist(effective_host, trusted_hosts)
+            )
         )
         config_headers = _parse_config_headers(app_config.get("headers")) if same_trust_zone else {}
         call_headers = params.get("headers") if isinstance(params.get("headers"), dict) else {}
