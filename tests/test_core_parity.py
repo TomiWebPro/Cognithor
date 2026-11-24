@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from app_check import make_services, stop_services
+from app_check import install_app, make_services, stop_services
 from core.agent.runner import AgentRunner
 
 FUTURE = "2099-01-01T00:00:00+00:00"
@@ -110,6 +110,44 @@ def test_set_alarm_message_clamp_same_state() -> None:
                 observed[path] = _alarm_messages(services, aid)
             assert observed["sim"] == observed["run"]
             assert all(len(m) == 500 for m in observed["run"])
+        finally:
+            stop_services(services)
+
+
+def test_command_alias_and_shortcut_key_same_state() -> None:
+    """Shared input normalizations must be accepted identically on both paths.
+
+    agent.md rule 3: ``_dispatch`` accepts exactly what the runner accepts.
+    A command alias (``open_app``/``close_tab``) and a shortcut-key object
+    (``{"open_app": {...}}``) are normalized by shared helpers; a human driving
+    either form must see the same app-tab state regardless of path.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-normalize-{path}")
+                install_app(services, aid, "list_directory")
+                mgr = services["app_tab_mgr"]
+
+                drive(services, aid, {
+                    "command": "open_app", "app_id": "list_directory",
+                    "params": {"path": str(tmp)},
+                })
+                opened = [t.app_id for t in mgr.list_open_apps(aid) if not t.is_persistent]
+                tab = next(t for t in mgr.list_open_apps(aid) if t.app_id == "list_directory")
+                drive(services, aid, {"command": "close_tab", "tab_id": tab.id})
+                closed = [t.app_id for t in mgr.list_open_apps(aid) if not t.is_persistent]
+
+                drive(services, aid, {
+                    "open_app": {"app_id": "list_directory", "params": {"path": str(tmp)}},
+                })
+                shortcut = [t.app_id for t in mgr.list_open_apps(aid) if not t.is_persistent]
+
+                observed[path] = (opened, closed, shortcut, len(_assistant_actions(services, aid)))
+            assert observed["sim"] == observed["run"]
+            assert observed["sim"] == (["list_directory"], [], ["list_directory"], 3)
         finally:
             stop_services(services)
 
