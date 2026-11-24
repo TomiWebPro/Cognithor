@@ -1,6 +1,6 @@
 # [P2] `delete_note` closes every matching note tab in the simulator but only the first in the runner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -35,4 +35,4 @@ agent.md Testing rules #3: simulator is the contract; divergent tab/label state 
 Make the runner close all open `__note__` tabs whose `params.note_id` matches the deleted note (loop over `list_open_apps` like the simulator), in both the unified and legacy note handlers. Keep result shapes unchanged. Observe one smoke in `python main.py -s`: open two tabs for one note, delete it, confirm no orphan note tabs remain on the runner path.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed the simulator/runner parity drift in `core/agent/runner.py` (`AgentRunner._parse_and_dispatch`, `delete_note` branch). The runner previously closed a single note tab via `_find_note_tab` (first match only); it now iterates a snapshot of `list_open_apps(agent_id)` and closes **every** `__note__` tab whose `params.note_id` matches the deleted note, mirroring `sim_agent_service/simulator.py`. Owner-scoping (`get_note(..., agent_id)`) and the `close_tab` `ValueError` guard are preserved; JSON param parsing is guarded against malformed blobs. Result shapes unchanged. The "legacy" note handler referenced in the report no longer exists (removed by the earlier dead-handler cleanup), so only the unified path needed the change. No shared helper was needed (local parity fix), so no `proposals/_lib-requests.md` entry. Verified via `python3 tests/sim_observe.py` (exit 0) and `python3 -m pytest tests/test_apps_file_search.py -q`. Commit: `fix: 138-delete-note-closes-all-vs-first-tab-drift` on `build/test`.
