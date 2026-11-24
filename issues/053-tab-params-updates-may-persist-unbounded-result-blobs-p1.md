@@ -1,6 +1,6 @@
 # [P1] Tab param updates can persist unbounded result blobs (no shared cap enforced)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -29,4 +29,41 @@ One-session, leverage-focused:
 4. (Inventive) Optionally add a soft-size check/log in `AppTabManager` when persisting params above a threshold to surface regressions early (no core behavior change beyond logging).
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fix-dept run on `build/test` (synced with `origin/main`, no conflict). Second
+open candidate after #015. Did not touch any fs/net-owned app dirs (the four
+handlers named in the issue) — #097 established that fix runs must not edit
+dept-owned app dirs — and did not touch the concurrent run's work (#102, #106).
+
+What changed (in-scope portion of the suggested fix, step 4):
+- `core/app/app_manager.py`: added `_TAB_PARAM_WARN_CHARS = 64_000` and
+  `_warn_if_oversized_params(params_json, tab_id, site)`, a logging-only guard
+  with no persisted-value/cap/reject behaviour change. Called at both choke
+  points that funnel app-supplied params into `agent_open_apps.params` —
+  `open_app()` and `update_tab_params()` (the latter now serializes once and
+  reuses `params_json` for both the warning and the UPDATE). A runaway result
+  blob now emits a concrete warning naming the tab, the site and the actual
+  char count so audit/check jobs can spot regressions early.
+- The shared *cap* helper is gate-owned `apps/_lib/`, so per the hard rule no
+  `_lib/` edit was made. The needed primitive is already requested: #056
+  `compact_result_for_tab_params` and #072 `request_aware_tab_params` in
+  `proposals/_lib-requests.md`; the four named handlers already carry local
+  shaping (`_tab_params_for_result`, `_compact_result_for_tab_params`) and
+  `file_watch`'s result is bounded at source by #023/#046 caps. No new request
+  was filed to avoid duplicating those open requests.
+- No README.md / BATCH-QUEUE.md / `queues/` / app-dir / `apps/_lib/` edit.
+
+Verification (observe, don't assert):
+- Direct observation of the new guard: a 64,001-char payload on `tab-1`
+  produced `Tab params for tab-1 (update_tab_params) exceed 64000 chars
+  (64001); app result shaping should cap persisted payloads (issue #053)`;
+  a short payload produced no warning.
+- `python3 tests/sim_observe.py` → EXIT=0; read key lines: open→execute→READ
+  context, labeled-tab `tab_in_context=True`, write→read, file_watch diff,
+  fetch_url blocked by destination policy, `OBSERVE SESSION COMPLETE` — no
+  exceptions, no sim/runner drift.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline:
+  3 passed), no new failures.
+
+Commit: `fix: 053-tab-params-updates-may-persist-unbounded-result-blobs-p1`
+(this commit; resolve its hash with `git log --grep='^fix: 053-' --format=%H -1`).
