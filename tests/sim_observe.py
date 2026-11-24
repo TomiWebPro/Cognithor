@@ -4556,6 +4556,47 @@ def main() -> int:
         ) or "(no run_diagnose lines found)", 14)
         dispatch(services, agent_id, {"command": "close_tab", "tab_id": _rd_open.get("tab_id", "")})
 
+        # #116: the simulator's context path must surface a fired alarm exactly
+        # as production AgentRunner does — a [Alarm Ringing!] banner carrying
+        # the message + acknowledge affordance, visible in the next `context`
+        # and persisted into the saved agent context. Stop the background
+        # scheduler for a deterministic fire, then restore it.
+        import datetime as _i116_dt
+        _i116_agent = services["agent_mgr"].create_agent(name="i116-sim-alarm").agent_id
+        _i116_time = services["time_svc"]
+        _i116_alarms = services["alarm_svc"]
+        _i116_sched = services.get("alarm_scheduler")
+        _i116_msg = "WAKE UP NOW (i116)"
+        _i116_now = _i116_time.now()
+        _i116_id = _i116_alarms.set_alarm(
+            _i116_agent, (_i116_now + _i116_dt.timedelta(seconds=60)).isoformat(),
+            "agent", _i116_msg,
+        )
+        _i116_epoch = _i116_time._agent_epoch
+        if _i116_sched:
+            _i116_sched.stop()
+        try:
+            _i116_time.set_config(
+                agent_epoch=(_i116_epoch + _i116_dt.timedelta(seconds=120)).isoformat())
+            _i116_ctx = next(
+                r["content"] for r in dispatch(services, _i116_agent, {"command": "context"})
+                if r.get("type") == "context")
+            _i116_saved_row = services["svc"].query_one(
+                "SELECT last_context FROM agents WHERE agent_id = ?", (_i116_agent,))
+            _i116_saved = (_i116_saved_row["last_context"] if _i116_saved_row else "") or ""
+        finally:
+            _i116_time.set_config(agent_epoch=_i116_epoch.isoformat())
+            if _i116_id:
+                _i116_alarms.acknowledge_alarm(_i116_id)
+            if _i116_sched:
+                _i116_sched.start()
+        print(f"### #116 fired alarm in simulator context: "
+              f"banner={'[Alarm Ringing!]' in _i116_ctx} "
+              f"msg={_i116_msg in _i116_ctx} "
+              f"ack={'acknowledge_alarm' in _i116_ctx} "
+              f"saved_banner={'[Alarm Ringing!]' in _i116_saved}")
+        show("#116 simulator context head", "\n".join(_i116_ctx.splitlines()[:5]), 6)
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:

@@ -20,6 +20,53 @@ def _generate_alarm_id() -> str:
     return ''.join(secrets.choice(chars) for _ in range(8))
 
 
+def build_alarm_notification(fresh: list[dict], previous: list[dict]) -> str:
+    """Build the ``[Alarm Ringing!]`` context decoration (issues #076/#116).
+
+    Single source of truth shared by the production ``AgentRunner`` and the
+    simulator context path so the two cannot drift (agent.md: "the simulator
+    is the contract"). Only *freshly* fired alarms get the full multi-line
+    banner; previously-triggered-but-unacknowledged alarms get one bounded
+    reminder line so a rebuilt context is not spammed on every turn.
+    """
+    if fresh:
+        alarm_lines = ["[Alarm Ringing!]"]
+        for a in fresh:
+            msg = a.get("message", "") or "(no message)"
+            alarm_lines.append(f"  {msg} (id={a['id']})")
+        alarm_lines.append('  Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}')
+        alarm_lines.append("")
+        return "\n".join(alarm_lines)
+    if previous:
+        ids = [a["id"] for a in previous]
+        shown = ", ".join(ids[:3])
+        more = f" (+{len(ids) - 3} more)" if len(ids) > 3 else ""
+        return (
+            f"[Alarms awaiting acknowledgement: {shown}{more}] "
+            '— acknowledge with {"command":"acknowledge_alarm","alarm_id":"..."}'
+        )
+    return ""
+
+
+def collect_alarm_notification(alarm_svc, agent_id: str) -> str:
+    """Fire due alarms and return the context notification for ``agent_id``.
+
+    ``check_alarms`` is authoritative: it marks newly-due alarms triggered.
+    Anything already triggered but unacknowledged becomes the compact reminder
+    (never re-banner the same alarm on every context rebuild). Returns "" when
+    there is no alarm service or nothing to report (issue #116).
+    """
+    if alarm_svc is None:
+        return ""
+    fresh = alarm_svc.check_alarms(agent_id)
+    fresh_ids = {a["id"] for a in fresh}
+    previous = [
+        a for a in alarm_svc.get_triggered_alarms(agent_id)
+        if a["id"] not in fresh_ids
+    ]
+    return build_alarm_notification(fresh, previous)
+
+
 class AlarmService:
     def __init__(self, svc: SecureDbService, time_svc: TimeService):
         self._svc = svc

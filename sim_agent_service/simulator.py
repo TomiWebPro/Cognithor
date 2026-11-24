@@ -20,6 +20,7 @@ from rich.text import Text
 from rich import box as rich_box
 from cli_service.display import console, print_banner, print_error, print_warning, print_hint
 
+from core.time.alarm_service import collect_alarm_notification
 from core.agent.command_input import (
     clamp_max_past_actions,
     normalize_command,
@@ -181,6 +182,7 @@ def _context(
     show_time=True,
     notes_manager=None,
     agent_mgr=None,
+    alarm_notification: str = "",
 ) -> str:
     ctx = app_tab_mgr.get_agent_context(
         agent_id,
@@ -193,6 +195,11 @@ def _context(
         show_time=show_time,
         notes_manager=notes_manager,
     )
+    # Issue #116: mirror production AgentRunner — the fired-alarm banner is
+    # prepended to the context the human/agent actually sees, and saved in the
+    # same single source of truth (issue #082) rather than omitted entirely.
+    if alarm_notification:
+        ctx = alarm_notification + "\n\n" + ctx if ctx else alarm_notification
     if agent_mgr:
         agent_mgr.save_agent_context(agent_id, ctx)
     return ctx
@@ -285,10 +292,15 @@ def _handle_input(
     # production hides for this agent (a human must see what the agent sees).
     flags = _context_kwargs_from_agent(agent)
 
+    # Issue #116: surface fired alarms in the plain-input context too, using
+    # the same shared builder as the command-dispatch path and production.
+    alarm_notification = collect_alarm_notification(services.get("alarm_svc"), agent_id)
+
     ctx = _context(
         agent_id, app_tab_mgr,
         notes_manager=services.get("notes_manager"),
         agent_mgr=services.get("agent_mgr"),
+        alarm_notification=alarm_notification,
         **flags,
     )
 
@@ -385,6 +397,11 @@ def _dispatch(
     max_pa = flags["max_past_actions"]
     acc = flags["agent_can_change_max_past_actions"]
 
+    # Issue #116: fire due alarms and build the ringing banner once per
+    # dispatch (production AgentRunner does this once per run()), so every
+    # context emitted in this batch mirrors what the model would actually see.
+    alarm_notification = collect_alarm_notification(alarm_svc, agent_id)
+
     def _ctx() -> str:
         # Mirror production AgentRunner: every context we emit during dispatch
         # is also persisted as the agent's saved-context snapshot, so saved
@@ -394,6 +411,7 @@ def _dispatch(
             agent_id, services["app_tab_mgr"],
             notes_manager=notes_manager,
             agent_mgr=services.get("agent_mgr"),
+            alarm_notification=alarm_notification,
             **_context_kwargs_from_agent(agent),
         )
 
@@ -1083,6 +1101,7 @@ def simulation_main() -> None:
         show_time=st,
         notes_manager=services.get("notes_manager"),
         agent_mgr=services.get("agent_mgr"),
+        alarm_notification=collect_alarm_notification(services.get("alarm_svc"), agent_id),
     )
     agent_info = _oj({
         "type": "session",
