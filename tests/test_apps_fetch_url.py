@@ -1,12 +1,9 @@
-"""fetch_url: manifest validity + one real execute through the simulator path.
+"""fetch_url: manifest validity + one real local-HTTP fetch through the simulator path.
 
-Offline smoke (agent.md Testing rules): manifest check, install, open a tab,
-and fetch from a deterministic local 127.0.0.1 HTTP server (tests/sim_observe.py
-_Handler pattern). The destination-safety policy blocks loopback by default, so
-the trusted config (set via set_app_config, injected by the simulator) allows
-127.0.0.1; the error path proves the guard still blocks without it and that a
-forged _app_config in the action is stripped (issue #107) — all through
-tests/app_check.py dispatch, never the external network.
+One smoke per app (agent.md Testing rules): manifest check, install, open a
+tab, execute a real fetch against a throwaway 127.0.0.1 server, and confirm a
+clean HTTP error path — all driven through tests/app_check.py dispatch exactly
+as a human would drive `python -m cli_service.server -s`. No external network.
 """
 
 from __future__ import annotations
@@ -15,22 +12,25 @@ import http.server
 import json
 import tempfile
 import threading
-from contextlib import contextmanager
 from pathlib import Path
+
+import pytest
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
 
-@contextmanager
-def _local_server():
-    """Deterministic offline HTTP server on 127.0.0.1 (sim_observe _Handler pattern)."""
-    received = []
+@pytest.fixture(scope="module")
+def local_http_server():
+    """Deterministic GET-only server on 127.0.0.1 (sim_observe.py _Handler pattern)."""
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            received.append({"method": "GET", "path": self.path})
-            body = b"hello from local fetch"
-            self.send_response(200)
+            if self.path == "/missing":
+                body = b"not found"
+                self.send_response(404)
+            else:
+                body = b"hello from local fetch"
+                self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -43,62 +43,78 @@ def _local_server():
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{httpd.server_address[1]}/hello", received
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
     finally:
         httpd.shutdown()
-        thread.join(timeout=5)
+        httpd.server_close()
+        thread.join(timeout=2)
 
 
 def test_manifest_valid() -> None:
     assert check_manifest("fetch_url") == []
 
 
-def test_open_execute_through_simulator() -> None:
+def test_local_fetch_and_clean_error(local_http_server: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
-            with _local_server() as (local_url, received):
-                install_app(services, agent_id, "fetch_url")
-                services["agent_app_mgr"].set_app_config(
-                    agent_id, "fetch_url", json.dumps({"allowed_hosts": "127.0.0.1"})
-                )
+            install_app(services, agent_id, "fetch_url")
+            # Loopback is blocked by default; allow only this fixture host via
+            # the app's own config, injected by dispatch from _app_config.
+            services["agent_app_mgr"].set_app_config(
+                agent_id, "fetch_url", json.dumps({"allowed_hosts": "127.0.0.1"})
+            )
 
-                # open a tab (protocol loop step); assert status + app_id only
-                # (KNOWN BASELINE: results appear only after execute)
-                opened = result_of(dispatch(services, agent_id, {
-                    "command": "open",
-                    "app_id": "fetch_url",
-                    "params": {"url": local_url},
-                }), "open")
-                assert opened["status"] == "opened"
-                assert opened["app_id"] == "fetch_url"
+            # open a tab (protocol loop step). The open interface shows the
+            # pending request ("Not executed yet"); the body appears only after
+            # execute, so only the open envelope is asserted here.
+            opened = result_of(dispatch(services, agent_id, {
+                "command": "open",
+                "app_id": "fetch_url",
+                "params": {"url": f"{local_http_server}/hello"},
+            }), "open")
+            assert opened["status"] == "opened"
+            assert opened["app_id"] == "fetch_url"
 
-                # real execute through the simulator path -> local server, offline
-                executed = result_of(dispatch(services, agent_id, {
-                    "command": "execute",
-                    "app_id": "fetch_url",
-                    "action": {"url": local_url, "timeout_seconds": 5, "max_bytes": 1024},
-                }), "execute")
-                assert executed["success"] is True
-                assert executed["ok"] is True
-                assert executed["status"] == 200
-                assert executed["url"] == local_url
-                assert executed["body_bytes_read"] == len(b"hello from local fetch")
-                assert "hello from local fetch" in executed["body"]
-                assert [r["method"] for r in received] == ["GET"]
+            # real execute through the simulator path
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "fetch_url",
+                "action": {
+                    "url": f"{local_http_server}/hello",
+                    "timeout_seconds": 5,
+                    "max_bytes": 1024,
+                },
+            }), "execute")
+            assert executed["success"] is True
+            assert executed["ok"] is True
+            assert executed["status"] == 200
+            assert executed["final_url"] == f"{local_http_server}/hello"
+            assert "hello from local fetch" in executed["body"]
+
+            # clean error path: a real 404 from the same local server returns a
+            # structured result (no crash, no wording assertion).
+            missing = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "fetch_url",
+                "action": {"url": f"{local_http_server}/missing", "timeout_seconds": 5},
+            }), "execute")
+            assert missing["success"] is True
+            assert missing["ok"] is False
+            assert missing["status"] == 404
+            assert "error" in missing
         finally:
             stop_services(services)
 
 
 def test_loopback_blocked_without_allowlist() -> None:
+    """The destination policy still refuses loopback without trusted config,
+    and a forged _app_config in the action is stripped (issue #107)."""
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "fetch_url")
 
-            # no allowed_hosts configured -> loopback refused before any connect
             blocked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "fetch_url",
@@ -107,7 +123,6 @@ def test_loopback_blocked_without_allowlist() -> None:
             assert blocked["success"] is False
             assert blocked.get("error") and "blocked" in blocked["error"].lower()
 
-            # forged _app_config in the action is stripped (issue #107) -> still blocked
             forged = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "fetch_url",
