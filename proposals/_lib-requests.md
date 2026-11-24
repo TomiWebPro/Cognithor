@@ -2650,3 +2650,35 @@ short-input branch, since `run_clones` enforces `min_tokens >= 4`). All three
 files pass `py_compile`. `python3 tests/sim_observe.py` exit 0;
 `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
 failures.
+
+## REQUEST: `apps/_lib/schedule.py` — `agent_now` clock helper (issue #173)
+
+**Status:** pending gate. **Duplicated in (historically):** `apps/agent_chat/handler.py`,
+`apps/agent_mail/handler.py`, `apps/cron_job/handler.py`, `apps/notify/handler.py`,
+`apps/reminder/handler.py` — all previously mirrored `TimeService.now()` by
+reading `time_config` (`real_epoch`/`agent_epoch`/`ratio`) through a private
+`_svc` handle (issue #173).
+
+### Why
+Apps importing the same authoritative clock from five copies of raw SQL drift
+whenever `core/time/time_service.py` changes (VISION.md:34 leverage lens).
+`#173` migrated `agent_chat`/`agent_mail` off that pattern by calling the
+existing controlled `AppHandlerContext.agent_now()` accessor, which delegates
+to `TimeService.now()`. This request is for a convenience helper so apps that
+only receive a handler context can reach the same clock without repeating the
+`ctx.agent_now()` fallback boilerplate.
+
+### Proposed API
+```python
+# apps/_lib/schedule.py
+def agent_now(ctx, *, default=None) -> datetime.datetime:
+    """Authoritative agent clock (ctx.agent_now()) with a UTC fallback."""
+```
+Must delegate to `ctx.agent_now()` — never re-derive epochs/ratio locally.
+
+### Acceptance
+Gate lands `apps/_lib/schedule.py`; the five handlers import it if they still
+carry a local mirror. Behaviour must stay identical: timestamps match the
+authoritative `__time__` tab. No `apps/_lib/` edit by builders; no core change.
+Distinct from #123 (core alarm/clock accessors), #134/#133 (app record store),
+#143/#163 (tab-state SQL) — none names this helper.

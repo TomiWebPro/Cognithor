@@ -1,13 +1,14 @@
 """Ephemeral, addressed agent-to-agent short-message channel (offline).
 
-Extension-only: the only core import is AppHandler. Messages live in an
-app-owned table reached through the agent-scoped DB handle carried by the
-injected AppHandlerContext (duck-typed, exactly like apps/notify + agent_mail).
-The sender is ALWAYS the runner-injected trusted agent_id (#107). No subjects,
-threads or ack lifecycle; poll uses a monotonically increasing id cursor and a
-turn-driven wait hint (nothing can wake a sleeping agent). A shared
-app-owned-table helper is requested in proposals/_lib-requests.md (gate owns
-apps/_lib/).
+Extension-only: the only core import is AppHandler. Messages live in the
+core-owned, agent+app-scoped record store reached through the injected
+AppHandlerContext (``ctx.app_store``), and every timestamp comes from the
+authoritative agent clock (``ctx.agent_now``) — no private ``_svc`` handle and
+no hardcoded core SQL (issue #173). The sender is ALWAYS the runner-injected
+trusted agent_id (#107). No subjects, threads or ack lifecycle; poll uses a
+monotonically increasing id cursor and a turn-driven wait hint (nothing can
+wake a sleeping agent). A shared app-owned-table helper is requested in
+proposals/_lib-requests.md (gate owns apps/_lib/).
 """
 from __future__ import annotations
 
@@ -21,7 +22,9 @@ from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
 _APP_ID = "agent_chat"
-_EPOCH = "1970-01-01T00:00:00+00:00"
+# One shared record namespace for this app; recipient filtering happens in the
+# handler against the trusted agent_id, exactly as the old single table did.
+_STORE_SCOPE = "__shared__"
 _RECIPIENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")  # agent ids are mixed-case 6-char
 _VALID_OPS = ("send", "poll", "clear")
 _DEFAULT_MAX_ROWS = 20
@@ -38,9 +41,17 @@ _MAX_INTERFACE_LINES = 50
 _MAX_INTERFACE_CHARS = 6000
 
 
-def _get_svc(ctx) -> object | None:
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    return getattr(mgr, "_svc", None) if mgr is not None else None
+def _store(ctx):
+    """Return the core-owned record store, or None if no DB handle."""
+    if ctx is None:
+        return None
+    return ctx.app_store(_STORE_SCOPE, _APP_ID)
+
+
+def _now(ctx) -> datetime.datetime:
+    """Authoritative agent clock, with the same UTC fallback as the old mirror."""
+    value = ctx.agent_now() if ctx is not None else None
+    return value if isinstance(value, datetime.datetime) else datetime.datetime.now(datetime.timezone.utc)
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -60,36 +71,6 @@ def _fmt(dt: datetime.datetime) -> str:
     return dt.isoformat(timespec="seconds")
 
 
-def _agent_now(svc) -> datetime.datetime:
-    """Mirror TimeService.now() from time_config (no core import)."""
-    try:
-        cfg = {r["key"]: r["value"] for r in svc.query("SELECT key, value FROM time_config")}
-        real = datetime.datetime.fromisoformat(cfg.get("real_epoch", _EPOCH))
-        agent = datetime.datetime.fromisoformat(cfg.get("agent_epoch", _EPOCH))
-        ratio = float(cfg.get("ratio", "1.0"))
-        if ratio <= 0:
-            ratio = 1.0
-        elapsed = (datetime.datetime.now(datetime.timezone.utc) - real).total_seconds()
-        return agent + datetime.timedelta(seconds=elapsed * ratio)
-    except Exception:
-        return datetime.datetime.now(datetime.timezone.utc)
-
-
-def _ensure_table(svc) -> None:
-    svc.execute_script("""
-        CREATE TABLE IF NOT EXISTS app_agent_chat (
-            seq         INTEGER PRIMARY KEY AUTOINCREMENT,
-            id          TEXT NOT NULL UNIQUE,
-            sender      TEXT NOT NULL,
-            recipient   TEXT NOT NULL,
-            body        TEXT NOT NULL,
-            created_at  TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_app_agent_chat_recipient
-            ON app_agent_chat(recipient, id);
-    """)
-
-
 def _field(rec, name: str, default=None):
     if rec is None:
         return default
@@ -102,11 +83,8 @@ def _field(rec, name: str, default=None):
     return value if value is not None else default
 
 
-def _inbox_size(svc, recipient: str) -> int:
-    row = svc.query_one(
-        "SELECT COUNT(*) AS cnt FROM app_agent_chat WHERE recipient = ?", (recipient,)
-    )
-    return int(_field(row, "cnt", 0) or 0)
+def _for_recipient(rows, recipient: str) -> list[dict]:
+    return [r for r in rows if str(r.get("recipient", "")) == recipient]
 
 
 def _message(row, max_chars: int) -> dict:
@@ -122,7 +100,7 @@ def _message(row, max_chars: int) -> dict:
     }
 
 
-def execute_agent_chat(svc, agent_id: str, params: dict, config: dict) -> dict:
+def execute_agent_chat(ctx, agent_id: str, params: dict, config: dict) -> dict:
     op = str(params.get("op") or "poll").lower()
     max_rows = _clamp_int(
         params.get("max_rows", config.get("max_rows", _DEFAULT_MAX_ROWS)),
@@ -163,10 +141,11 @@ def execute_agent_chat(svc, agent_id: str, params: dict, config: dict) -> dict:
     if op not in _VALID_OPS:
         return done(False, f"Unknown op: {op!r}")
 
-    try:
-        _ensure_table(svc)
-    except Exception as e:
-        return done(False, f"Could not initialise chat table: {e}")
+    store = _store(ctx)
+    if store is None:
+        return done(False, "Chat service unavailable (no agent-scoped record store)")
+    now_str = _fmt(_now(ctx))
+    rows = store.all()
 
     if op == "send":
         recipient = _clean_str(params.get("to"), 64)
@@ -175,52 +154,42 @@ def execute_agent_chat(svc, agent_id: str, params: dict, config: dict) -> dict:
         body = _clean_str(params.get("body"), max_body)
         if not body:
             return done(False, "body is required")
-        if _inbox_size(svc, recipient) >= max_kept:
+        inbox = _for_recipient(rows, recipient)
+        if len(inbox) >= max_kept:
             return done(False, f"Inbox full for {recipient} ({max_kept})")
 
-        row = svc.query_one("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM app_agent_chat")
-        seq = int(_field(row, "n", 1) or 1)
+        seq = max([int(_field(r, "seq", 0) or 0) for r in rows], default=0) + 1
         # Monotonic, zero-padded prefix keeps lexicographic id order == time order;
         # the uuid4 suffix keeps ids unique across agents/restarts.
         mid = f"{seq:012d}-{uuid.uuid4().hex[:8]}"
-        svc.execute(
-            "INSERT INTO app_agent_chat (seq, id, sender, recipient, body, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (seq, mid, agent_id, recipient, body, _fmt(_agent_now(svc))),
-        )
-        pruned = svc.execute(
-            "DELETE FROM app_agent_chat WHERE recipient = ? AND seq NOT IN "
-            "(SELECT seq FROM app_agent_chat WHERE recipient = ? ORDER BY seq DESC LIMIT ?)",
-            (recipient, recipient, max_kept),
-        )
-        did_prune = int(getattr(pruned, "rowcount", 0) or 0) > 0
+        store.put(mid, {
+            "seq": seq, "id": mid, "sender": agent_id,
+            "recipient": recipient, "body": body, "created_at": now_str,
+        })
+        kept = sorted(inbox, key=lambda r: int(_field(r, "seq", 0) or 0),
+                      reverse=True)[:max_kept]
+        kept_ids = {str(_field(r, "id", "")) for r in kept}
+        did_prune = False
+        for r in inbox:
+            if str(_field(r, "id", "")) not in kept_ids:
+                store.delete(str(_field(r, "id", "")))
+                did_prune = True
         return done(True, id=mid, to=recipient, last_id=mid, new_count=0,
                     truncated=did_prune,
                     past_action_summary=f"agent_chat: send -> id={mid} to={recipient}")
 
     if op == "poll":
+        inbox = _for_recipient(rows, agent_id)
         last_id = _clean_str(params.get("last_id"), 64)
         if last_id:
-            newer = svc.query(
-                "SELECT * FROM app_agent_chat WHERE recipient = ? AND id > ? "
-                "ORDER BY id ASC LIMIT ?", (agent_id, last_id, max_rows),
-            ) or []
-            count_row = svc.query_one(
-                "SELECT COUNT(*) AS cnt FROM app_agent_chat WHERE recipient = ? AND id > ?",
-                (agent_id, last_id),
-            )
-            new_count = int(_field(count_row, "cnt", 0) or 0)
-            cursor_row = svc.query_one(
-                "SELECT id FROM app_agent_chat WHERE recipient = ? AND id > ? "
-                "ORDER BY id DESC LIMIT 1", (agent_id, last_id),
-            )
-            cursor = str(_field(cursor_row, "id", "") or last_id)
+            newer_all = [r for r in inbox if str(_field(r, "id", "")) > last_id]
+            newer = sorted(newer_all, key=lambda r: str(_field(r, "id", "")))[:max_rows]
+            new_count = len(newer_all)
+            cursor = max((str(_field(r, "id", "")) for r in newer_all), default=last_id)
         else:
-            newest = svc.query(
-                "SELECT * FROM app_agent_chat WHERE recipient = ? "
-                "ORDER BY id DESC LIMIT ?", (agent_id, max_rows),
-            ) or []
-            newer = list(reversed(newest))  # chat order: oldest first, newest last
+            newer = sorted(inbox, key=lambda r: str(_field(r, "id", "")),
+                           reverse=True)[:max_rows]
+            newer = list(reversed(newer))  # chat order: oldest first, newest last
             new_count = len(newer)
             cursor = str(newer[-1]["id"]) if newer else ""
 
@@ -242,8 +211,10 @@ def execute_agent_chat(svc, agent_id: str, params: dict, config: dict) -> dict:
         return result
 
     # op == "clear" — only this agent's received messages (sender keeps no copy)
-    cur = svc.execute("DELETE FROM app_agent_chat WHERE recipient = ?", (agent_id,))
-    return done(True, cleared=int(getattr(cur, "rowcount", 0) or 0))
+    inbox = _for_recipient(rows, agent_id)
+    for r in inbox:
+        store.delete(str(_field(r, "id", "")))
+    return done(True, cleared=len(inbox))
 
 
 def generate_agent_chat_interface(
@@ -287,8 +258,8 @@ class AgentChatHandler(AppHandler):
         return generate_agent_chat_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        svc = _get_svc(getattr(self, "ctx", None))
-        if svc is None:
+        ctx = getattr(self, "ctx", None)
+        if _store(ctx) is None:
             return {
                 "success": False, "op": params.get("op", "poll"),
                 "agent_id": params.get("agent_id", ""), "messages": [],
@@ -298,10 +269,10 @@ class AgentChatHandler(AppHandler):
         config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
         if not config:
             try:
-                config = self.ctx.get_app_config(params.get("agent_id", ""), _APP_ID) or {}
+                config = ctx.get_app_config(params.get("agent_id", ""), _APP_ID) or {}
             except Exception:
                 config = {}
-        result = execute_agent_chat(svc, params.get("agent_id", ""), params, config)
+        result = execute_agent_chat(ctx, params.get("agent_id", ""), params, config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
