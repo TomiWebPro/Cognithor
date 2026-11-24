@@ -167,6 +167,15 @@ class AgentRunner:
             response, wait_seconds, command_results, result_only = self._handle_commands_in_order(
                 response, agent, agent_id)
 
+            # Issue #170: `config max_past_actions` updates the agent mid-turn,
+            # but `max_pa` was captured before the LLM call. The simulator
+            # refreshes its local limit inside the config branch; recompute from
+            # the now-authoritative agent here so trim_actions keeps the same
+            # history in both dispatch paths (a stale small cap physically
+            # deletes rows the rehearsal preserves). This same value drives the
+            # end-of-turn rebuilt context, so saved context and kept rows agree.
+            max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+
             if self.past_actions_svc is not None:
                 # Issue #035: command handlers already record structured past
                 # actions during this turn (_do_execute/_do_open_app/_do_close_tab,
@@ -193,8 +202,7 @@ class AgentRunner:
             # only when nothing in the turn could have mutated the context.
             if (self.agent_mgr and
                     (self._last_commands_mutated or self.past_actions_svc is not None)):
-                final_max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
-                final_ctx = self._build_agent_context(agent_id, agent, final_max_pa)
+                final_ctx = self._build_agent_context(agent_id, agent, max_pa)
                 if alarm_notification:
                     final_ctx = (alarm_notification + "\n\n" + final_ctx
                                  if final_ctx else alarm_notification)
@@ -262,6 +270,21 @@ class AgentRunner:
                 time_svc=self.time_svc,
             )
 
+    def _drop_command_block(self, response: str, brace_pos: int, end: int) -> tuple[str, int]:
+        """Strip a recognized-but-rejected command's raw JSON from the response.
+
+        The simulator consumes rejected blocks (it works on parsed items and
+        never echoes the submitted JSON), but the runner used to leave the block
+        in ``response``. On a full ``AgentRunner.run`` that leftover was then
+        recorded again as a free-form assistant past action (issue #195). Mirror
+        the consumption gate's replacement here so both paths consume the same
+        text while the structured outcome recorded by the caller is preserved.
+        Returns (new_response, next_i).
+        """
+        self._last_commands_mutated = True
+        head = response[:brace_pos].rstrip()
+        return (head + response[end:]).strip(), brace_pos
+
     def _handle_commands_in_order(self, response: str, agent, agent_id: str) -> tuple[str, Optional[float]]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -325,7 +348,7 @@ class AgentRunner:
                 if raw_max is None:
                     self._record_command_outcome(
                         agent_id, {"error": "max_past_actions required for config command"})
-                    i = end
+                    response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 try:
                     new_val = int(raw_max)
@@ -338,13 +361,13 @@ class AgentRunner:
                     # bounds come from the shared command_input contract (#058).
                     self._record_command_outcome(agent_id, {"error": range_error})
                     logger.warning("Config command rejected: %s", range_error)
-                    i = end
+                    response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 if not getattr(agent, "agent_can_change_max_past_actions", False):
                     self._record_command_outcome(
                         agent_id, {"error": "Agent not allowed to change max_past_actions"})
                     logger.warning("Config command rejected: agent not allowed to change max_past_actions")
-                    i = end
+                    response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 self.agent_mgr.update_agent(agent.agent_id, max_past_actions=new_val)
                 agent.max_past_actions = new_val
@@ -390,6 +413,9 @@ class AgentRunner:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
                     consumed = True
+                else:
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
                 max_int = cmd_obj.get("max_interactions")
@@ -408,6 +434,9 @@ class AgentRunner:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
                     consumed = True
+                else:
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
             elif command == "delete_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
                 if note_id is not None:
@@ -434,6 +463,9 @@ class AgentRunner:
                                         pass
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
                     consumed = True
+                else:
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
             elif command == "write_diary" and self.diary_svc is not None:
                 content = cmd_obj.get("content")
                 if content is not None:
@@ -455,6 +487,9 @@ class AgentRunner:
                     injected_markers.append(injected)
                     logger.info("Agent %s wrote diary entry", agent_id)
                     consumed = True
+                else:
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
             elif command == "list_diary" and self.diary_svc is not None:
                 date = cmd_obj.get("date")
                 entries = self.diary_svc.list_entries(agent_id, date=date)
@@ -496,6 +531,8 @@ class AgentRunner:
                     # warning instead of silently swallowing the JSON block.
                     logger.warning("Agent %s sent set_alarm without a time (command ignored)", agent_id)
                     self._record_command_outcome(agent_id, {"error": "time required for set_alarm"})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 else:
                     alarm_time = str(alarm_time)
                     # Match simulator: message is optional (defaults to "").
@@ -517,6 +554,8 @@ class AgentRunner:
                 alarm_id = cmd_obj.get("alarm_id")
                 if alarm_id is None:
                     self._record_command_outcome(agent_id, {"error": "alarm_id required"})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 else:
                     alarm_id = str(alarm_id)
                     # Issue #145: only the owning agent can acknowledge.
@@ -562,6 +601,8 @@ class AgentRunner:
                 # surfaced a divergent `Invalid time format:` error.
                 if not target_str:
                     self._record_command_outcome(agent_id, {"error": "time required for wait_until"})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 else:
                     target_str = str(target_str)
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))

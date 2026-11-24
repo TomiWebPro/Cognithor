@@ -41,11 +41,25 @@ def _coerce_int(v, d, lo, hi):
     try: n = int(v)
     except (TypeError, ValueError): n = d
     return max(lo, min(hi, n))
-def _as_bool(v, d=False):
-    if isinstance(v, bool): return v
-    if v is None: return d
-    if isinstance(v, (int, float)): return bool(v)
-    return str(v).strip().lower() in ("1", "true", "yes", "on") if str(v).strip() else d
+def _as_bool(value, default: bool = False) -> bool:
+    """Canonical local stand-in for apps._lib.params.as_bool (issue #181).
+
+    Gate owns ``apps/_lib/``; delete this copy when the shared helper lands.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if not s:
+            return default
+        return s in ("1", "true", "yes", "y", "on")
+    return bool(value)
+
+
 def _cap(v, max_chars):
     if v is None: return "", False
     out, tr, _ = truncate_text(" ".join(str(v).split()), max_chars=max_chars, marker="")

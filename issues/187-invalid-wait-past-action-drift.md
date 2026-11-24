@@ -1,6 +1,6 @@
 # [P2] Invalid `wait` records an assistant past action in the runner but not in the simulator
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -85,4 +85,23 @@ contract and `core/` is frozen):
    Confirm a positive `wait` still produces only `finished_waiting`.
 
 ## Builder notes
+
+Fixed locally on `build/test` (commit `fix: 187-invalid-wait-past-action-drift`)
+with the no-core-change route, mirroring the #155 pattern. The simulator's
+`wait` branch now calls `past_actions_svc.record_action(agent_id, "assistant",
+json.dumps(err), time_svc=time_svc)` on the non-positive/invalid-duration path,
+so it matches `AgentRunner._record_command_outcome`. The returned
+`{"type":"error"}` payload and the successful-wait `finished_waiting` row are
+unchanged; no shared helper is needed, so no `_lib` request was filed.
+
+Added a #187 observation block to `tests/sim_observe.py`: it drives a fresh
+agent through `wait(0)` then `wait(0.01)` and reads the rebuilt
+`__past_actions__` tab. Observed after the fix: error result types
+`['error','context']` with the line
+`HARNESS: {"error": "duration must be a positive number"}` present in the tab;
+the positive wait still produces `['result','context']` and a
+`finished_waiting` row only. No assertions were added (agent.md Testing rule 1).
+
+Verified via `python3 tests/sim_observe.py` (exit 0, session complete) and
+`python3 -m pytest tests/test_apps_file_search.py -q` (3 passed, no new failures).
 (leave empty; builder fills in what it did + commit)

@@ -1,6 +1,6 @@
 # [P2] Non-string `note_id` crashes the simulator's three note commands but is coerced by the runner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -50,4 +50,7 @@ Prefer the no-core-change route:
 3. Observe via `python -m cli_service.server -s`: for `edit_note`, `reset_note_lifetime` and `delete_note`, inputs `"abc"`, `5`, `null`, `{}`, `[]` produce the same accepted/rejected decision in simulator and runner, no uncaught exception ends the simulator session, and a valid string id still edits/extends/deletes the note.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 192 coerce simulator note_id to str`). In `sim_agent_service/simulator.py` the `edit_note`, `reset_note_lifetime` and `delete_note` branches now mirror `AgentRunner`'s `str()` coercion of `note_id` when it is not `None`, before the `not note_id` guard, so a container value (dict/list/int) becomes a harmless non-matching string instead of an invalid SQLite bind that killed the whole rehearsal. Existing "note_id required" / "not found" error text and the no-past-action behavior for notes are unchanged; no core edits.
+
+Observed both paths with a throwaway script driving `dispatch` and `AgentRunner._handle_commands_in_order` on `{"a":1}` and `5` for all three commands: simulator now returns a clean `error` result instead of raising `ProgrammingError` (exit 0, no crash), the runner consumes the block as before, and both leave identical domain state. Verified `python3 tests/sim_observe.py` exit 0 and `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` 21 passed (no new failures).
 

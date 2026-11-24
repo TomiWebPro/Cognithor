@@ -714,6 +714,12 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
+                # Issue #192: mirror AgentRunner's str() coercion so a non-string
+                # id (dict/list/int) cannot reach the SQLite bind and kill the
+                # human's rehearsal session. A coerced id simply matches no note,
+                # exactly like production. Keep the existing errors/no-past-action.
+                if note_id is not None:
+                    note_id = str(note_id)
                 # A missing ``content`` means "no edit" in the runner (it guards
                 # on ``content is None``). Defaulting to "" here used to erase the
                 # note body and still apply a title-only change (#127).
@@ -745,6 +751,12 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
+                # Issue #192: mirror AgentRunner's str() coercion so a non-string
+                # id (dict/list/int) cannot reach the SQLite bind and kill the
+                # human's rehearsal session. A coerced id simply matches no note,
+                # exactly like production. Keep the existing errors/no-past-action.
+                if note_id is not None:
+                    note_id = str(note_id)
                 # Gate-unblock: main's runner requires an explicit
                 # max_interactions and ignores the command when it is absent —
                 # no #112-style default while core is frozen.
@@ -780,6 +792,12 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
+                # Issue #192: mirror AgentRunner's str() coercion so a non-string
+                # id (dict/list/int) cannot reach the SQLite bind and kill the
+                # human's rehearsal session. A coerced id simply matches no note,
+                # exactly like production. Keep the existing errors/no-past-action.
+                if note_id is not None:
+                    note_id = str(note_id)
                 if not note_id:
                     err = {"error": "note_id required for delete_note"}
                     results.append({"type": "error", "data": err})
@@ -940,6 +958,14 @@ def _dispatch(
             if duration <= 0:
                 err = {"error": "duration must be a positive number"}
                 results.append({"type": "error", "data": err})
+                # Issue #187: match AgentRunner's _record_command_outcome —
+                # a rejected wait is still an observable assistant past action,
+                # so a human rehearsing the turn sees the same future world.
+                # The successful-wait row below stays unchanged.
+                if past_actions_svc:
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                    )
             else:
                 result = {"status": "finished_waiting", "duration_seconds": duration}
                 results.append({"type": "result", "command": "wait", "data": result})
