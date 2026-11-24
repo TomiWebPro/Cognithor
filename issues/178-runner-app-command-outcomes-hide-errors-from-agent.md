@@ -1,6 +1,6 @@
 # [P1] Runner collapses app-command outcomes to summary labels while simulator shows the real error JSON
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -43,4 +43,9 @@ Align the stored outcome provenance, preferring the simulator's full-payload for
 4. Observe in `python -m cli_service.server -s` and a production-run trace: disabled app execute, missing handler, and invalid `open`/`close` leave the same rendered `__past_actions__` line in both.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 178 render full app-command outcomes in runner past actions`). Dropped the `summary=` argument from the runner's `record_action` calls for the outcomes the simulator stores as a full JSON payload with no label: denied execute, no-handler execute, successful `open`, failed `open` (summary *and* the simulator-absent `app_id=`), and all three `close_tab` outcomes (missing tab_id, success, not-found, ValueError). The handler-exception summary and the successful-execute `past_action_summary` were deliberately kept — the simulator sets those too (`simulator.py:620,635`), so they are already in parity. No domain state, result payloads or error wording changed; only the label that `past_actions.py` prefers over `content` was removed.
+
+Verified: `python3 -m py_compile core/agent/runner.py`; `tests/test_core_parity_app_outcome_display_smoke.py` flips all 4 non-strict xfails to XPASS (`1 passed, 4 xpassed`) — no-handler / execute-denied / open-denied / close-missing now render the same parsed-JSON key shapes on both paths, while the structured set_alarm control still passes; `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`); `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` → 21 passed, no new failures (baseline 21 passed).
+
+Note: this shared worktree still had concurrent, uncommitted issue #172 edits in `runner.py`. Only the #178 hunks were staged for this commit; the #172 work was left unstaged for its owning run.
 

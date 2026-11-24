@@ -732,7 +732,6 @@ class AgentRunner:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err),
                         app_id=app_id,
-                        summary="execute_denied",
                         time_svc=self.time_svc,
                     )
                 return None
@@ -751,7 +750,6 @@ class AgentRunner:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(err),
                     app_id=app_id,
-                    summary="execute_no_handler",
                     time_svc=self.time_svc,
                 )
             return None
@@ -833,7 +831,6 @@ class AgentRunner:
                     agent_id, "assistant",
                     json.dumps({"tab_id": tab_id, "app_id": app_id, "status": "opened"}),
                     app_id=app_id,
-                    summary="open_app",
                     time_svc=self.time_svc,
                 )
             logger.info("Agent %s opened app '%s' (tab %s)", agent_id, app_id, tab_id)
@@ -845,8 +842,6 @@ class AgentRunner:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant",
                     json.dumps({"error": str(e)}),
-                    app_id=app_id or None,
-                    summary="open_app_error",
                     time_svc=self.time_svc,
                 )
             return None
@@ -859,7 +854,6 @@ class AgentRunner:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant",
                     json.dumps({"error": "tab_id required"}),
-                    summary="close_tab_error",
                     time_svc=self.time_svc,
                 )
             return None
@@ -870,7 +864,6 @@ class AgentRunner:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant",
                         json.dumps({"tab_id": tab_id, "status": "closed"}),
-                        summary="close_tab",
                         time_svc=self.time_svc,
                     )
                 logger.info("Agent %s closed tab %s", agent_id, tab_id)
@@ -882,7 +875,6 @@ class AgentRunner:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant",
                         json.dumps({"error": f"Tab '{tab_id}' not found"}),
-                        summary="close_tab_error",
                         time_svc=self.time_svc,
                     )
                 return None
@@ -892,7 +884,6 @@ class AgentRunner:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant",
                     json.dumps({"error": str(e)}),
-                    summary="close_tab_error",
                     time_svc=self.time_svc,
                 )
             return None
