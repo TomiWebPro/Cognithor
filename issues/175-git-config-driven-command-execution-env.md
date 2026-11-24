@@ -1,6 +1,6 @@
 # [P0] `git` executes model-writable repo config (`diff.external` / `core.fsmonitor`) with the full host environment
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -35,3 +35,13 @@ VISION.md:26-27 "Safe by default: `terminal` jailed ... no secrets in code"; VIS
 App-shaped, one session (dev dept owns `apps/git/`, no core changes): (1) replace `os.environ.copy()` with a minimal allowlisted env mirroring `python_sandbox._SANDBOX_ENV` (add only `HOME`/`PATH` if git needs them); (2) neutralize config-driven execution by injecting fixed `-c` overrides before the subcommand and/or refusing repos whose config sets execution keys — verified effective overrides are `-c core.hooksPath=/dev/null -c core.fsmonitor= -c diff.external=/bin/true -c credential.helper= -c core.pager=cat` (note `-c diff.external=` with an empty value makes `git diff` fail rather than disable the hook, so use a benign path or reject the repo); (3) refuse `working_dir` and stage paths that resolve under `.git/`; (4) keep result shapes, caps and the `confirm` gate unchanged. Observe via `python -m cli_service.server -s`: `git diff`/`status` work on a clean repo, and after planting `diff.external` in `.git/config` the probe command does not execute (no output/side effect) and no host secret is visible to the child.
 
 ## Builder notes
+App-shaped fix in `apps/git/handler.py` (dev-owned app, no core/_lib edits):
+
+1. `_run_git` no longer copies `os.environ`. It now uses a minimal allowlisted env (`PATH`, `LANG`, `LC_ALL` + the existing git no-prompt/no-pager flags), mirroring `python_sandbox._SANDBOX_ENV` (#099). Host secrets (provider keys, JWT secret, DB key material) never reach the child.
+2. Every git invocation now prepends fixed `-c` overrides (`core.hooksPath=/dev/null`, `core.fsmonitor=`, `credential.helper=`, `core.pager=cat`, `core.sshCommand=`, `core.askpass=`) so a model-writable `.git/config` cannot turn a read-only subcommand into command execution.
+3. `_check_exec_config()` reads the effective config (includes resolved) with the minimal env and refuses the repo up front when an execution key (`diff.external`, `core.fsmonitor`, `core.sshCommand`, `core.askpass`, `credential.helper`) is set — an observable policy error rather than a silent no-op. `diff.external` is refused rather than neutralized so a legitimate `git diff` keeps its real output.
+4. `_is_in_git_dir()` rejects `working_dir` and `paths` that resolve inside `.git/`. Result shapes, caps and the `confirm` gate are unchanged.
+
+Verified by observation in throwaway repos: `status`/`diff`/`log` and a confirmed commit work normally; planting `diff.external` or `core.fsmonitor` in `.git/config` returns a refusal and executes nothing (no marker file); an evil `core.hooksPath` pre-commit hook is bypassed by the override; a `.git` working_dir is refused. Full verification: `tests/sim_observe.py` exit 0; `pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` → 21 passed, no new failures.
+
+Commit: `fix: #175 git run with minimal env and config-driven execution overrides`.
