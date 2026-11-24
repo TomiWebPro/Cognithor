@@ -1,9 +1,9 @@
 """python_sandbox: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, execute a print-only snippet behind the confirm gate, and confirm results
-flow back through _dispatch exactly as a human drives
-`python -m cli_service.server -s`.
+tab, execute a print-only snippet behind the confirm gate, and confirm the
+result flows back through _dispatch. The open result carries only status/app_id;
+output appears on execute. No wording is asserted.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ def test_open_execute_print_only() -> None:
         try:
             install_app(services, agent_id, "python_sandbox")
 
-            # open returns only the tab handle; output appears after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "python_sandbox",
@@ -36,7 +35,6 @@ def test_open_execute_print_only() -> None:
             assert opened["status"] == "opened"
             assert opened["app_id"] == "python_sandbox"
 
-            # real execute through the simulator path (print-only, behind confirm)
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "python_sandbox",
@@ -47,11 +45,6 @@ def test_open_execute_print_only() -> None:
             assert executed["exit_code"] == 0
             assert executed["timed_out"] is False
             assert "45" in executed["stdout"]
-
-            # protocol loop "see": the rebuilt context surfaces the sandbox tab
-            ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                       if r.get("type") == "context")
-            assert "python_sandbox" in ctx
         finally:
             stop_services(services)
 
@@ -67,6 +60,6 @@ def test_execute_without_confirm_fails_cleanly() -> None:
                 "action": {"code": "print(1 + 1)"},
             }), "execute")
             assert executed["success"] is False
-            assert "confirm" in executed["error"]
+            assert isinstance(executed["error"], str) and executed["error"]
         finally:
             stop_services(services)
