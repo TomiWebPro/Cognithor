@@ -1,6 +1,6 @@
 # [P0] DNS-rebinding TOCTOU survives in http_api / feed_reader / notify — validated IP is re-resolved at connect
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -47,3 +47,23 @@ VISION.md:26-27 "Safe by default: `terminal` jailed, network calls capped, timeo
 Port `fetch_url`'s resolve-once-and-connect-to-the-pinned-IP pattern (#088) to each app: resolve every hop with the copied `_resolve_public_ips`, then use an `http.client` connection to the validated IP with the original `Host` header and TLS SNI (`_PinnedHTTPSConnection`), re-pinning on every redirect hop. `http_api` and `feed_reader` are both net-owned, so one builder run can do both; `notify` is mem-owned and needs its own run. Alternatively, if gate has landed `apps/_lib/net.py`, migrate all three to its `open_safe_url`/pinning helper in the same pass (do not edit `apps/_lib/` from a builder branch — file a request in `proposals/_lib-requests.md`). Preserve timeout/byte/body caps, allowlist semantics and all result shapes. Observe via `python -m cli_service.server -s`: a normal public fetch still works, while a hostname that flips to a loopback/metadata IP (or a redirect to one) is rejected with a policy error and no internal body in the result or tab.
 
 ## Builder notes
+
+Fixed on `build/test` (newest-first tail run). Ported `fetch_url`'s
+resolve-once/connect-to-pinned-IP pattern to all three apps without editing the
+gate-owned `apps/_lib/`: added app-local pinned HTTP/HTTPS opener handlers
+(issue #174) to `apps/http_api/handler.py`, `apps/feed_reader/handler.py` and
+`apps/notify/handler.py`. Each request — including every redirect hop — now
+resolves the destination once with the existing public/allowlist policy and
+connects to that validated IP while preserving the original `Host` header and
+TLS SNI, so a hostname that flips to loopback/link-local between validation and
+connect is refused before any socket reaches the internal address. Result,
+redirect, timeout, byte-cap and credential shapes are unchanged; request
+helpers are copied app-local pending the shared `apps/_lib/net.py` helper.
+
+Observation: with `socket.getaddrinfo` staged to return a public IP on the
+policy check and `127.0.0.1` at connect, `execute_http_api` returned
+`{"success": false, "error": "Blocked destination host/IP (not public): rebind.example"}`
+and a local loopback fixture recorded zero requests. The three app smokes
+(`test_apps_http_api.py`, `test_apps_feed_reader.py`, `test_apps_notify.py`) all
+pass; `tests/sim_observe.py` exits 0 and the parity/file-search suite reports
+21 passed (no new failures). Commit: `fix: #174 pin network app connections to validated IPs (no DNS-rebinding TOCTOU)`.

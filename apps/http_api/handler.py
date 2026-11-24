@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -168,6 +170,101 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) ->
     return error
 
 
+# Issue #174: `_validate_destination` resolves the hostname to check that it is
+# public, but urllib then resolves it AGAIN when it opens the socket — the
+# check/connect skew is a DNS-rebinding TOCTOU. Pin the connection to the
+# address validated here while keeping the original Host/SNI, so the address
+# that was checked is the address that is actually connected to. These are
+# app-local copies of fetch_url's pattern pending the shared apps/_lib/net.py
+# helper (builders may not edit apps/_lib/).
+
+
+def _with_port(ip: str, host: str) -> str:
+    """Keep the port urllib supplies in ``host`` while substituting a pinned IP."""
+    if ":" in host:
+        if host.startswith("["):
+            return f"[{ip}]:" + host.rsplit(":", 1)[1]
+        return f"{ip}:" + host.rsplit(":", 1)[1]
+    return ip
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection to a pinned IP with SNI/certs for the real hostname."""
+
+    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
+        super().__init__(host, *args, **kwargs)
+        self._sni_host = sni_host or self.host
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self.host, self.port), self.timeout, self.source_address
+        )
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, resolve):
+        super().__init__()
+        self._resolve = resolve
+
+    def http_open(self, req):
+        ip, err = self._resolve(req.full_url)
+        if err:
+            raise urllib.error.URLError(err)
+        def factory(host, *args, **kwargs):
+            return http.client.HTTPConnection(_with_port(ip, host), *args, **kwargs)
+        return self.do_open(factory, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, resolve, context=None):
+        super().__init__(context=context)
+        self._resolve = resolve
+
+    def https_open(self, req):
+        ip, err = self._resolve(req.full_url)
+        if err:
+            raise urllib.error.URLError(err)
+        sni_host = urllib.parse.urlsplit(req.full_url).hostname or ""
+        def factory(host, *args, **kwargs):
+            return _PinnedHTTPSConnection(
+                _with_port(ip, host), *args, context=self._context,
+                sni_host=sni_host, **kwargs
+            )
+        return self.do_open(factory, req)
+
+
+def _pinned_ip_for(url: str, allowed_hosts: set[str]) -> tuple[Optional[str], str | None]:
+    """Resolve once (honouring the allowlist) and return (ip, error)."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return None, "Invalid URL"
+    hostname = parsed.hostname or ""
+    if not hostname:
+        return None, "URL must include a host"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if _host_matches_allowlist(hostname, allowed_hosts):
+        try:
+            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            ips = [info[4][0] for info in infos if info[4]]
+        except Exception:
+            ips = []
+        if not ips:
+            return None, f"Could not resolve host: {hostname}"
+        return ips[0], None
+    ips, err = _resolve_public_ips(hostname, port)
+    if err:
+        return None, err
+    return ips[0], None
+
+
+def _build_pinned_opener(resolve, *extra):
+    return urllib.request.build_opener(
+        _PinnedHTTPHandler(resolve), _PinnedHTTPSHandler(resolve), *extra
+    )
+
+
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def __init__(self, allowed_hosts: Optional[set[str]] = None):
         self.allowed_hosts = allowed_hosts or set()
@@ -262,7 +359,10 @@ def execute_http_api(
     data, req_headers = _prepare_body(body, req_headers)
 
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
-    opener = urllib.request.build_opener(_SafeRedirectHandler(allowed_hosts))
+    opener = _build_pinned_opener(
+        lambda u: _pinned_ip_for(u, allowed_hosts),
+        _SafeRedirectHandler(allowed_hosts),
+    )
     try:
         with opener.open(req, timeout=timeout_seconds) as resp:
             status = int(getattr(resp, "status", None) or resp.getcode())
