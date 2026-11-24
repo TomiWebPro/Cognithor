@@ -1,6 +1,6 @@
 # [P0] `wait` with NaN duration is accepted by the simulator but rejected by the runner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -55,3 +55,29 @@ VISION.md:32 drift lens "simulator vs production `AgentRunner` accepting differe
 1. Add one shared finite-positive predicate in `core/agent/command_input.py`, e.g. `is_positive_duration(v)`: coerce with `float(v)` (return `None` on `TypeError`/`ValueError`), then require `math.isfinite(x) and x > 0`.
 2. Consume it at `simulator.py:935-940` and `runner.py:533-539` so `NaN` **and** `Infinity` are rejected identically on both paths, with the existing structured `{"error": "duration must be a positive number"}` payload.
 3. Observe via `python -m cli_service.server -s`: for `"nan"`, `"NaN"`, `NaN`, `Infinity`, `0`, `"abc"` and `1.5`, simulator and runner must produce the same accepted/rejected decision and the same past-action row; a valid wait still succeeds. Keep result shapes unchanged.
+
+## Builder notes
+
+Fixed on `build/test` (fix loop, newest-first). Added one shared finite-positive
+predicate `is_positive_duration(v)` to `core/agent/command_input.py` (coerce with
+`float`, return `None` on `TypeError`/`ValueError` or when
+`not math.isfinite(x) or x <= 0`) and consumed it at the two `wait` branches:
+`sim_agent_service/simulator.py` (`elif command in ("wait",)`) and
+`core/agent/runner.py` (`elif command == "wait"`). The simulator's `<= 0` guard
+and the runner's `> 0` guard are gone, so NaN and Infinity are rejected
+identically; all other result/past-action shapes are unchanged. This is the
+allowed core/`sim_agent_service` edit tied to this same issue flip.
+
+Observed via `_dispatch` (raw JSON, so bare NaN/Infinity literals are accepted by
+`json.loads`): `{"duration":"nan"}`, `NaN`, `"NaN"`, `Infinity`, `0`, `"abc"`
+and missing duration all produced `{'error': 'duration must be a positive
+number'}`; `1.5` still produced `finished_waiting`. No bare NaN token is written
+to past actions now. Verification: `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` → 21 passed, no new failures;
+wait-parity set (`test_core_parity_wait_nonfinite_duration_smoke.py`,
+`test_core_config_wait_parity.py`, `test_core_dispatch_parity.py`,
+`test_core_parity_wait_time_type.py`,
+`test_core_parity_wait_until_missing_time.py`) → 28 passed, 6 xpassed —
+the six non-strict xfails in `test_core_parity_wait_nonfinite_duration_smoke.py`
+that documented this drift now XPASS, confirming simulator/runner parity.

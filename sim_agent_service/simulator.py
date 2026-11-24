@@ -23,6 +23,7 @@ from cli_service.display import console, print_banner, print_error, print_warnin
 from core.time.alarm_service import collect_alarm_notification
 from core.agent.command_input import (
     clamp_max_past_actions,
+    is_positive_duration,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
@@ -950,12 +951,11 @@ def _dispatch(
                     )
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("wait",):
-            duration = item.get("duration", 0)
-            try:
-                duration = float(duration)
-            except (ValueError, TypeError):
-                duration = 0
-            if duration <= 0:
+            # Issue #189: one finite-positive predicate shared with AgentRunner.
+            # NaN/Infinity are rejected here too (a bare NaN used to slip past
+            # `duration <= 0` and be written into past actions as invalid JSON).
+            duration = is_positive_duration(item.get("duration", 0))
+            if duration is None:
                 err = {"error": "duration must be a positive number"}
                 results.append({"type": "error", "data": err})
                 # Issue #187: match AgentRunner's _record_command_outcome —

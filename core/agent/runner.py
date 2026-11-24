@@ -9,6 +9,7 @@ from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     clamp_max_past_actions,
+    is_positive_duration,
     normalize_command,
     normalize_item,
     normalize_time_type,
@@ -568,14 +569,11 @@ class AgentRunner:
                         self._record_command_outcome(agent_id, {"error": f"Alarm '{alarm_id}' not found"})
                     consumed = True
             elif command == "wait":
-                duration = cmd_obj.get("duration")
-                try:
-                    wait_candidate = float(duration)
-                except (TypeError, ValueError):
-                    wait_candidate = None
-                # Issue #078: the simulator rejects missing/invalid/non-positive
-                # durations with an error; only a positive float is a valid wait.
-                if wait_candidate is not None and wait_candidate > 0:
+                # Issue #078/#189: the simulator rejects missing/invalid/
+                # non-positive durations; #189 adds NaN/Infinity via the shared
+                # finite-positive predicate so both paths decide identically.
+                wait_candidate = is_positive_duration(cmd_obj.get("duration"))
+                if wait_candidate is not None:
                     wait_seconds = wait_candidate
                     logger.info("Agent %s requested wait of %.1f seconds", agent_id, wait_seconds)
                     # Simulator records only the successful wait outcome.
