@@ -1,6 +1,6 @@
 # [P1] Simulator's embedded-command extractor skips the shared input normalizations the runner applies
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17)
 - App/core paths:
@@ -33,4 +33,19 @@ The simulator applies `_fix_json_keys`/`_normalize` only in the structured whole
 Have `_extract_embedded_commands` reuse the shared helpers before the recognized-set check: apply `fix_json_keys` inside the simulator's block parse (or share the runner's parser per #067), then `normalize_item`/`normalize_command` on `cmd_obj` before testing membership in `_RECOGNIZED_EMBEDDED_COMMANDS`. Prefer consolidating on `core/agent/command_input.py`. Add embedded-mode cases to the `tests/sim_observe.py` free-form step.
 
 ## Builder notes
+Fixed on `build/test` (2026-11-24) — simulator embedded-command parity, no core/`_lib` edits.
+- `sim_agent_service/simulator.py`: `_parse_json_block` now delegates to the shared
+  `parse_json_block(..., fix_keys=True)` so bare-key JSON is quoted before `json.loads`;
+  `_extract_embedded_commands` now runs each parsed block through `_normalize`
+  (`normalize_item`) and `normalize_command` before the recognized-set check and stores
+  the normalized object; added canonical `open`/`close` to `_RECOGNIZED_EMBEDDED_COMMANDS`
+  to mirror the runner set (aliases map `open_app`/`close_tab` to them). Reuses the
+  existing shared helpers already imported from `core/agent/command_input.py` (import
+  only, no core edits) — no new shared helper needed, so no `_lib` request.
+- `tests/sim_observe.py`: added step 8d driving three embedded free-form wire forms
+  (bare-key JSON, shortcut-key object, leading-slash alias) through both the simulator
+  extractor and the runner scanner, reading opened labels. All three now open on both
+  paths (previously "Nothing matched" in the simulator).
+- Verify: `python3 tests/sim_observe.py` exited 0; `python3 -m pytest tests/test_apps_file_search.py -q`
+  → 3 passed, no new failures. Commit: `fix: simulator-embedded-normalizers`.
 

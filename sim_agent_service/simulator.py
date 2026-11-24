@@ -306,16 +306,21 @@ def _handle_input(
 
 
 def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
-    # Delegate to the shared scanner (issue #067). The simulator feeds the raw
-    # block to json.loads (no bare-key fixing), which is the shared helper's
-    # default, so behavior here is unchanged.
-    return _parse_json_block_shared(text, start)
+    # Delegate to the shared scanner (issue #067). Issue #111: embedded blocks
+    # now get the same bare-key quoting the production runner applies before
+    # json.loads, so model shorthand such as ``{command: "wait", duration: 5}``
+    # is accepted in free-form text too (previously it only worked whole-input).
+    return _parse_json_block_shared(text, start, fix_keys=True)
 
 
 _RECOGNIZED_EMBEDDED_COMMANDS = {
     "config", "create_note", "edit_note", "reset_note_lifetime", "delete_note",
     "write_diary", "list_diary", "set_alarm", "acknowledge_alarm", "wait",
     "wait_until", "execute", "run", "open_app", "close_tab",
+    # Issue #111: normalize_command maps open_app/close_tab -> open/close, so
+    # the canonical names must be recognized here too (mirrors the runner's
+    # recognized set) or normalized embedded commands would be dropped.
+    "open", "close",
 }
 
 
@@ -332,7 +337,13 @@ def _extract_embedded_commands(raw: str) -> list[dict]:
             i = brace_pos + 1
             continue
         if isinstance(cmd_obj, dict):
-            command = str(cmd_obj.get("command", "")).lower()
+            # Issue #111: embedded free-form blocks must receive the same three
+            # input normalizations the structured path applies in _dispatch
+            # (_normalize/normalize_command) and the production runner applies
+            # in its scanner. Without this, model text that production executes
+            # yields "Nothing matched" here and breaks the human-sim loop.
+            cmd_obj = _normalize(cmd_obj)
+            command = normalize_command(str(cmd_obj.get("command", "")).lower())
             if command in _RECOGNIZED_EMBEDDED_COMMANDS:
                 commands.append(cmd_obj)
         i = end

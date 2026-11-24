@@ -2890,6 +2890,41 @@ def main() -> int:
               f"simulator={sorted(l for l in _i67_sim_labels if l and l.startswith('I67Sim'))} "
               f"runner={sorted(l for l in _i67_run_labels if l and l.startswith('I67Run'))}")
 
+        # 8d. issue #111: a command embedded in free-form text (the production
+        # wire format) must get the same three input normalizations on BOTH
+        # paths: bare-key JSON quoting, shortcut-key objects and command
+        # aliases/leading slash. Drive the exact model text production executes
+        # through the simulator's _extract_embedded_commands and the runner's
+        # scanner, then READ the opened labels with our own eyes.
+        def _i111_labels():
+            _tabs = next(r["data"] for r in dispatch(services, agent_id, {"command": "tabs"})
+                         if r.get("command") == "tabs")
+            return {t.get("tab_label") for t in _tabs}
+
+        _i111_cases = [
+            ("bare-key JSON", 'thinking {command: "open", app_id: "list_directory", tab_label: "__LABEL__"} done'),
+            ("shortcut-key object", 'thinking {"open_app": {"app_id": "list_directory", "tab_label": "__LABEL__"}} done'),
+            ("leading-slash alias", 'thinking {"command": "/open_app", "app_id": "list_directory", "tab_label": "__LABEL__"} done'),
+        ]
+        _i111_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=None,
+            agent_mgr=services["agent_mgr"], past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"), diary_svc=services.get("diary_svc"),
+            alarm_svc=services.get("alarm_svc"), agent_app_mgr=services.get("agent_app_mgr"),
+            time_svc=services.get("time_svc"))
+        _i111_agent_obj = services["agent_mgr"].get_agent(agent_id)
+        for _i111_idx, (_i111_name, _i111_tpl) in enumerate(_i111_cases, 1):
+            _i111_sim_label = f"I111Sim{_i111_idx}"
+            _i111_run_label = f"I111Run{_i111_idx}"
+            dispatch(services, agent_id, _i111_tpl.replace("__LABEL__", _i111_sim_label))
+            _i111_sim_opened = _i111_sim_label in _i111_labels()
+            _i111_runner._handle_commands_in_order(
+                _i111_tpl.replace("__LABEL__", _i111_run_label),
+                _i111_agent_obj, agent_id)
+            _i111_run_opened = _i111_run_label in _i111_labels()
+            print(f"### #111 embedded '{_i111_name}': "
+                  f"simulator_opened={_i111_sim_opened} runner_opened={_i111_run_opened}")
+
         # 9. issue #107: a model-supplied execute action must NOT override the
         # harness-owned keys (agent_id, _app_config, _tab_label, any _-prefixed
         # key). Drive BOTH dispatch paths with a capture handler and read the
