@@ -1,6 +1,6 @@
 # [P2] `agent_chat` and `agent_mail` reimplement `TimeService.now()` via private core `_svc` raw SQL (follow-up to #134)
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24)
 - App/core paths:
@@ -71,4 +71,10 @@ Observe in the simulator that a chat send and a mail send/reply stamp the
 same agent time as the canonical `__time__` tab, with no private `_svc` access.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test` (commit subject: `fix: 173-agent-chat-mail-reimplement-core-clock-via-private-svc`). No core or `sim_agent_service/` edit was needed: `AppHandlerContext` already exposes the two controlled accessors this issue asks for — `agent_now()` (delegating to the authoritative `TimeService`, issue #123) and `app_store()` (agent+app-scoped record store, issues #133/#134). The auditor's "core change unavoidable" precondition is therefore already satisfied on this tree.
+
+- Deleted `_get_svc`, the local `_agent_now` mirrors and every hardcoded `time_config` / `app_agent_chat` / `app_agent_mail` SQL statement from both handlers. `agent_chat.send`, `agent_mail.send`/`reply`/`read`/`ack` now stamp timestamps from `ctx.agent_now()` (UTC fallback preserved). Message state now lives in `ctx.app_store("__shared__", <app_id>)`; recipient/sender filtering, ordering, id-cursor polling, inbox caps, thread-participation checks and pruning are done in the handler against the trusted `agent_id`, exactly reproducing the old single-table semantics. All result shapes, message schemas, ops and `past_action_summary` strings are unchanged; no `apps/_lib/`, core, README, BATCH-QUEUE or queues edit.
+- Filed `## REQUEST: apps/_lib/schedule.py — agent_now clock helper (issue #173)` in `proposals/_lib-requests.md` (gate owns `_lib/`), so the shared clock helper can be landed later; no local `_lib` stand-in was needed because the controlled core accessor is authoritative.
+
+Observed both paths directly: with the agent epoch shifted to `2035-01-01T00:00:00+00:00`, sent chat/mail records carry `created_at=2035-01-01T00:00:00+00:00` — the authoritative agent clock, not wall time. `python3 tests/sim_observe.py` exits 0 (full output read; agent_mail send/inbox/read/ack/sent and agent_chat send/poll/reply/bad-recipient lines match baseline semantics modulo random ids). `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` → 21 passed, no new failures. `tests/test_apps_agent_chat.py` + `tests/test_apps_agent_mail.py` → 6 passed.

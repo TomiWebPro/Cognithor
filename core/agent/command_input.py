@@ -20,6 +20,7 @@ accepted input set cannot drift again.
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Optional
 
@@ -122,6 +123,27 @@ def normalize_item(item: dict) -> dict:
 def normalize_command(command: str) -> str:
     """Apply the shared ``command`` field aliases."""
     return COMMAND_ALIASES.get(command, command)
+
+
+def is_positive_duration(value) -> Optional[float]:
+    """Coerce to a finite positive float, or return None for any other value.
+
+    Shared by the production ``AgentRunner`` and the simulation ``_dispatch``
+    so a `wait` is accepted/rejected identically on both paths (issue #189).
+    Python's ``json.loads`` accepts bare ``NaN`` / ``Infinity`` tokens, and the
+    old predicates were not complements over NaN — the simulator's
+    ``duration <= 0`` accepted it (then wrote a bare, invalid-JSON NaN into past
+    actions) while the runner's ``wait_candidate > 0`` rejected it. Requiring
+    ``math.isfinite`` on one predicate closes that hole without changing result
+    shapes for ordinary durations.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return number
 
 
 def normalize_time_type(value) -> str:

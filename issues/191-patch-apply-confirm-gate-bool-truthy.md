@@ -1,6 +1,6 @@
 # [P1] `patch_apply` confirm gate uses raw `bool()`, so `"false"` / `"0"` authorize file writes
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -51,4 +51,24 @@ App-shaped, no frozen-core change:
 3. Observe via `python -m cli_service.server -s` with a small in-jail file: `confirm` values `"false"`, `"0"`, `"off"`, `0`, `false`, `null`, `{}` leave the file untouched; only `true` writes; `dry_run` remains a no-op for every spelling of false/truthy garbage. Confirm the rendered diff in the tab matches the write decision.
 
 ## Builder notes
+
+Fixed on `build/test` (fix loop, newest-first). Added a strict local `_as_bool`
+in `apps/patch_apply/handler.py` (no frozen-core, `apps/_lib/`, or other forbidden
+path touched) and switched both `dry_run` and `confirm` off raw `bool()` to it.
+Only explicit spellings (`true/1/yes/on`, `false/0/no/off`, Python bools, numeric
+0/1) are honored; anything else falls back to the safe default — `dry_run=True`,
+`confirm=False`. The write gate is unchanged in substance: a write still needs
+`confirm` explicitly true and `dry_run` explicitly false. No helper existed in
+gate-owned `apps/_lib/` (confirmed; see #181), so the parser stays local.
+
+Observed through `sim_agent_service/simulator.py` `_dispatch` (open → execute):
+`confirm` of `"false"`, `"0"`, `"off"`, `0`, `False`, `None`, `{}` all left
+`note.txt` unchanged; only `True`, `"true"`, `1`, `"yes"` wrote. `dry_run=""`
+fell back to `True` (no write), while `dry_run` of `"0"`/`0`/`"false"` with
+`confirm=true` wrote as intended. Verification: `python3 tests/sim_observe.py`
+exit 0; `python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` → 21 passed, no new failures;
+`tests/test_apps_patch_apply.py -q` → 3 passed. Note: #194 (highest open) was
+skipped this run because its fix is entirely in frozen `api_service/` (the
+issue's own unavoidable-core exception), which this loop may not edit.
 

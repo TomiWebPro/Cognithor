@@ -32,6 +32,34 @@ def _coerce_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
+# Issue #191: bool() treats every non-empty string as True, so a small local
+# model emitting "false"/"0" would sail through the confirm gate. Only explicit
+# spellings are honored; every other value falls back to the caller's safe
+# default (dry_run=True, confirm=False). Gate-owned apps/_lib/ has no as_bool
+# helper yet (see issues/181 and proposals/_lib-requests.md), so this stays local.
+_TRUE_BOOL = {"true", "1", "yes", "on"}
+_FALSE_BOOL = {"false", "0", "no", "off"}
+
+
+def _as_bool(value, default: bool) -> bool:
+    """Strict boolean coercion: only explicit true/false spellings flip default."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return default
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in _TRUE_BOOL:
+            return True
+        if token in _FALSE_BOOL:
+            return False
+    return default
+
+
 def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:
     cfg = params.get("_app_config")
     if isinstance(cfg, dict):
@@ -199,10 +227,10 @@ def _apply_hunks(lines: list[str], hunks: list[dict]):
 def execute_patch_apply(params: dict, app_config: Optional[dict] = None) -> dict:
     cfg = app_config if isinstance(app_config, dict) else {}
     diff = params.get("diff") or ""
-    dry_run = bool(params.get("dry_run", True))
+    dry_run = _as_bool(params.get("dry_run", True), True)
     if not isinstance(diff, str) or not diff.strip():
         return _fail_result("diff is required (a unified diff string)", dry_run=dry_run)
-    confirm = bool(params.get("confirm", False))
+    confirm = _as_bool(params.get("confirm", False), False)
     working_dir = str(params.get("working_dir") or cfg.get("working_dir") or ".").strip() or "."
     strip_prefix = _coerce_int(params.get("strip_prefix", 1), 1, 0, 10)
     max_files = _coerce_int(params.get("max_files", 5), 5, 1, _MAX_FILES_CAP)

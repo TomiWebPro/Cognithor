@@ -1,11 +1,12 @@
 """Async, addressed agent-to-agent delegation bus (email-like, offline).
 
-Extension-only: the only core import is AppHandler. Messages live in an
-app-owned table reached through the agent-scoped DB handle carried by the
-injected AppHandlerContext (duck-typed, exactly like apps/notify). The sender
-is ALWAYS the runner-injected trusted agent_id (#107); the model never picks a
-sender. A shared app-owned-table helper is requested in
-proposals/_lib-requests.md (gate owns apps/_lib/).
+Extension-only: the only core import is AppHandler. Messages live in the
+core-owned, agent+app-scoped record store reached through the injected
+AppHandlerContext (``ctx.app_store``), and every timestamp comes from the
+authoritative agent clock (``ctx.agent_now``) — no private ``_svc`` handle and
+no hardcoded core SQL (issue #173). The sender is ALWAYS the runner-injected
+trusted agent_id (#107); the model never picks a sender. A shared app-owned
+table helper is requested in proposals/_lib-requests.md (gate owns apps/_lib/).
 """
 from __future__ import annotations
 
@@ -20,7 +21,9 @@ from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
 _APP_ID = "agent_mail"
-_EPOCH = "1970-01-01T00:00:00+00:00"
+# One shared record namespace for this app; sender/recipient filtering happens
+# in the handler against the trusted agent_id, exactly as the old single table.
+_STORE_SCOPE = "__shared__"
 _RECIPIENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")  # agent ids are mixed-case 6-char
 _VALID_OPS = ("send", "inbox", "sent", "read", "ack", "reply", "delete", "clear")
 _DEFAULT_MAX_ROWS = 20
@@ -36,9 +39,17 @@ _MAX_INTERFACE_LINES = 50
 _MAX_INTERFACE_CHARS = 6000
 
 
-def _get_svc(ctx) -> object | None:
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    return getattr(mgr, "_svc", None) if mgr is not None else None
+def _store(ctx):
+    """Return the core-owned record store, or None if no DB handle."""
+    if ctx is None:
+        return None
+    return ctx.app_store(_STORE_SCOPE, _APP_ID)
+
+
+def _now(ctx) -> datetime.datetime:
+    """Authoritative agent clock, with the same UTC fallback as the old mirror."""
+    value = ctx.agent_now() if ctx is not None else None
+    return value if isinstance(value, datetime.datetime) else datetime.datetime.now(datetime.timezone.utc)
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -58,37 +69,35 @@ def _fmt(dt: datetime.datetime) -> str:
     return dt.isoformat(timespec="seconds")
 
 
-def _agent_now(svc) -> datetime.datetime:
-    """Mirror TimeService.now() from time_config (no core import)."""
-    try:
-        cfg = {r["key"]: r["value"] for r in svc.query("SELECT key, value FROM time_config")}
-        real = datetime.datetime.fromisoformat(cfg.get("real_epoch", _EPOCH))
-        agent = datetime.datetime.fromisoformat(cfg.get("agent_epoch", _EPOCH))
-        ratio = float(cfg.get("ratio", "1.0"))
-        if ratio <= 0:
-            ratio = 1.0
-        elapsed = (datetime.datetime.now(datetime.timezone.utc) - real).total_seconds()
-        return agent + datetime.timedelta(seconds=elapsed * ratio)
-    except Exception:
-        return datetime.datetime.now(datetime.timezone.utc)
+def _field(rec, name: str, default=None):
+    if rec is None:
+        return default
+    if isinstance(rec, dict):
+        return rec.get(name, default)
+    try:  # sqlite3.Row and other row-like objects
+        value = rec[name]
+    except (KeyError, IndexError, TypeError):
+        return getattr(rec, name, default)
+    return value if value is not None else default
 
 
-def _ensure_table(svc) -> None:
-    svc.execute_script("""
-        CREATE TABLE IF NOT EXISTS app_agent_mail (
-            id          TEXT PRIMARY KEY,
-            sender      TEXT NOT NULL,
-            recipient   TEXT NOT NULL,
-            subject     TEXT DEFAULT '',
-            body        TEXT NOT NULL,
-            thread      TEXT NOT NULL,
-            status      TEXT NOT NULL DEFAULT 'unread',
-            created_at  TEXT NOT NULL,
-            read_at     TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_app_agent_mail_recipient
-            ON app_agent_mail(recipient, status);
-    """)
+def _matching(rows, *, recipient=None, sender=None, message_id=None) -> list[dict]:
+    out = rows
+    if recipient is not None:
+        out = [r for r in out if str(_field(r, "recipient", "")) == recipient]
+    if sender is not None:
+        out = [r for r in out if str(_field(r, "sender", "")) == sender]
+    if message_id is not None:
+        out = [r for r in out if str(_field(r, "id", "")) == message_id]
+    return out
+
+
+def _sorted_desc(rows, *fields) -> list[dict]:
+    """Stable multi-key sort: last field is primary, all descending."""
+    out = list(rows)
+    for name in fields:
+        out.sort(key=lambda r: str(_field(r, name, "")), reverse=True)
+    return out
 
 
 def _summary(row) -> dict:
@@ -110,19 +119,15 @@ def _full(row) -> dict:
     return out
 
 
-def _unread_count(svc, agent_id: str) -> int:
-    row = svc.query_one(
-        "SELECT COUNT(*) AS cnt FROM app_agent_mail WHERE recipient = ? AND status = 'unread'",
-        (agent_id,),
+def _unread_count(rows, agent_id: str) -> int:
+    return sum(
+        1 for r in _matching(rows, recipient=agent_id)
+        if str(_field(r, "status", "")) == "unread"
     )
-    return int(row["cnt"] or 0) if row else 0
 
 
-def _inbox_size(svc, recipient: str) -> int:
-    row = svc.query_one(
-        "SELECT COUNT(*) AS cnt FROM app_agent_mail WHERE recipient = ?", (recipient,)
-    )
-    return int(row["cnt"] or 0) if row else 0
+def _inbox_size(rows, recipient: str) -> int:
+    return len(_matching(rows, recipient=recipient))
 
 
 def _reply_params(row) -> str:
@@ -142,9 +147,7 @@ def _task_params(row, max_chars: int) -> str:
     }, ensure_ascii=False)
 
 
-def execute_agent_mail(
-    svc, agent_id: str, params: dict, config: dict,
-) -> dict:
+def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     op = str(params.get("op") or "inbox").lower()
     max_rows = _clamp_int(params.get("max_rows", config.get("max_rows", _DEFAULT_MAX_ROWS)),
                           _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
@@ -155,10 +158,14 @@ def execute_agent_mail(
     max_chars = _clamp_int(params.get("max_chars", _DEFAULT_MAX_CHARS),
                            _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
 
+    store = _store(ctx)
+    now_str = _fmt(_now(ctx)) if store is not None else ""
+
     def done(ok, err="", **kw):
+        rows = store.all() if store is not None else []
         result = {
             "success": ok, "op": op, "agent_id": agent_id,
-            "unread_count": _unread_count(svc, agent_id),
+            "unread_count": _unread_count(rows, agent_id),
             "truncated": False, "error": err,
             "messages": [], "message": None, "task_params": "", "reply_params": "",
         }
@@ -173,26 +180,25 @@ def execute_agent_mail(
         return done(False, "agent_id is required")
     if op not in _VALID_OPS:
         return done(False, f"Unknown op: {op!r}")
+    if store is None:
+        return done(False, "Mail service unavailable (no agent-scoped record store)")
 
-    try:
-        _ensure_table(svc)
-    except Exception as e:
-        return done(False, f"Could not initialise mail table: {e}")
+    rows = store.all()
 
     if op == "inbox":
-        rows = svc.query(
-            "SELECT * FROM app_agent_mail WHERE recipient = ? "
-            "ORDER BY CASE status WHEN 'unread' THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT ?",
-            (agent_id, max_rows),
-        ) or []
-        return done(True, messages=[_summary(r) for r in rows])
+        inbox = _matching(rows, recipient=agent_id)
+        # SQL order: status unread-first, then created_at DESC, id DESC.
+        inbox = sorted(
+            inbox,
+            key=lambda r: (0 if str(_field(r, "status", "")) == "unread" else 1,
+                           _desc(str(_field(r, "created_at", ""))),
+                           _desc(str(_field(r, "id", "")))),
+        )[:max_rows]
+        return done(True, messages=[_summary(r) for r in inbox])
 
     if op == "sent":
-        rows = svc.query(
-            "SELECT * FROM app_agent_mail WHERE sender = ? "
-            "ORDER BY created_at DESC, id DESC LIMIT ?", (agent_id, max_rows)
-        ) or []
-        return done(True, messages=[_summary(r) for r in rows])
+        sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
+        return done(True, messages=[_summary(r) for r in sent])
 
     if op == "send" or op == "reply":
         recipient = _clean_str(params.get("to"), 64)
@@ -200,10 +206,8 @@ def execute_agent_mail(
         if op == "reply":
             mid = _clean_str(params.get("id"), 64)
             if mid:
-                original = svc.query_one(
-                    "SELECT * FROM app_agent_mail WHERE id = ? AND recipient = ?",
-                    (mid, agent_id),
-                )
+                found = _matching(rows, message_id=mid, recipient=agent_id)
+                original = found[0] if found else None
                 if original is None:
                     return done(False, "Unknown message id for reply")
                 recipient = str(original["sender"] or "")
@@ -217,7 +221,7 @@ def execute_agent_mail(
             return done(False, "subject is required for send")
         if op == "reply" and original is not None and not subject:
             subject = "Re: " + str(original["subject"] or "")[:_MAX_SUBJECT - 4]
-        if _inbox_size(svc, recipient) >= max_inbox:
+        if _inbox_size(rows, recipient) >= max_inbox:
             return done(False, f"Inbox full for {recipient} ({max_inbox})")
 
         thread = _clean_str(params.get("thread"), 80)
@@ -226,19 +230,21 @@ def execute_agent_mail(
         if not thread:
             thread = uuid.uuid4().hex[:8]
         else:  # continue only a thread this sender participates in
-            participates = svc.query_one(
-                "SELECT 1 FROM app_agent_mail WHERE thread = ? AND (sender = ? OR recipient = ?) LIMIT 1",
-                (thread, agent_id, agent_id),
-            )
-            if participates is None:
+            participates = [
+                r for r in rows
+                if str(_field(r, "thread", "")) == thread
+                and (str(_field(r, "sender", "")) == agent_id
+                     or str(_field(r, "recipient", "")) == agent_id)
+            ]
+            if not participates:
                 thread = uuid.uuid4().hex[:8]
 
         mid = uuid.uuid4().hex[:12]
-        svc.execute(
-            "INSERT INTO app_agent_mail (id, sender, recipient, subject, body, thread, "
-            "status, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, 'unread', ?, NULL)",
-            (mid, agent_id, recipient, subject, body, thread, _fmt(_agent_now(svc))),
-        )
+        store.put(mid, {
+            "id": mid, "sender": agent_id, "recipient": recipient,
+            "subject": subject, "body": body, "thread": thread,
+            "status": "unread", "created_at": now_str, "read_at": None,
+        })
         return done(True, id=mid, thread=thread, to=recipient,
                     past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}")
 
@@ -246,39 +252,49 @@ def execute_agent_mail(
         mid = _clean_str(params.get("id"), 64)
         if not mid:
             return done(False, "id is required")
-        row = svc.query_one(
-            "SELECT * FROM app_agent_mail WHERE id = ? AND recipient = ?", (mid, agent_id)
-        )
+        found = _matching(rows, message_id=mid, recipient=agent_id)
+        row = found[0] if found else None
         if row is None:
             return done(False, "Unknown message id (or not addressed to you)")
         if op == "read":
-            if str(row["status"]) == "unread":
-                svc.execute(
-                    "UPDATE app_agent_mail SET status = 'read', read_at = ? "
-                    "WHERE id = ? AND recipient = ? AND status = 'unread'",
-                    (_fmt(_agent_now(svc)), mid, agent_id),
-                )
             fresh = dict(row)
-            fresh["status"] = "read"
+            if str(row["status"]) == "unread":
+                fresh["status"] = "read"
+                fresh["read_at"] = now_str
+                store.put(mid, fresh)
             return done(True, id=mid, thread=str(row["thread"] or ""),
                         message=_full(fresh), task_params=_task_params(row, max_chars),
                         reply_params=_reply_params(row))
         if op == "ack":
-            svc.execute(
-                "UPDATE app_agent_mail SET status = 'acked', read_at = COALESCE(read_at, ?) "
-                "WHERE id = ? AND recipient = ?",
-                (_fmt(_agent_now(svc)), mid, agent_id),
-            )
             fresh = dict(row)
             fresh["status"] = "acked"
+            fresh["read_at"] = row["read_at"] or now_str  # COALESCE(read_at, now)
+            store.put(mid, fresh)
             return done(True, id=mid, thread=str(row["thread"] or ""),
                         message=_full(fresh), reply_params=_reply_params(row))
-        svc.execute("DELETE FROM app_agent_mail WHERE id = ? AND recipient = ?", (mid, agent_id))
+        store.delete(mid)
         return done(True, id=mid, thread=str(row["thread"] or ""))
 
     # op == "clear" — only this agent's received mail
-    cur = svc.execute("DELETE FROM app_agent_mail WHERE recipient = ?", (agent_id,))
-    return done(True, cleared=int(getattr(cur, "rowcount", 0) or 0))
+    inbox = _matching(rows, recipient=agent_id)
+    for r in inbox:
+        store.delete(str(_field(r, "id", "")))
+    return done(True, cleared=len(inbox))
+
+
+class _Desc:
+    """Sort key wrapper that reverses string comparison (SQL `DESC`)."""
+    __slots__ = ("value",)
+
+    def __init__(self, value: str):
+        self.value = value
+
+    def __lt__(self, other: "_Desc") -> bool:
+        return self.value > other.value
+
+
+def _desc(value: str) -> _Desc:
+    return _Desc(value)
 
 
 def generate_agent_mail_interface(
@@ -333,8 +349,8 @@ class AgentMailHandler(AppHandler):
         return generate_agent_mail_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        svc = _get_svc(self.ctx)
-        if svc is None:
+        ctx = getattr(self, "ctx", None)
+        if _store(ctx) is None:
             return {
                 "success": False, "op": params.get("op", "inbox"), "agent_id": params.get("agent_id", ""),
                 "unread_count": 0, "error": "Mail service unavailable (no agent-scoped DB handle)",
@@ -343,10 +359,10 @@ class AgentMailHandler(AppHandler):
         config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
         if not config:
             try:
-                config = self.ctx.get_app_config(params.get("agent_id", ""), _APP_ID) or {}
+                config = ctx.get_app_config(params.get("agent_id", ""), _APP_ID) or {}
             except Exception:
                 config = {}
-        result = execute_agent_mail(svc, params.get("agent_id", ""), params, config)
+        result = execute_agent_mail(ctx, params.get("agent_id", ""), params, config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}

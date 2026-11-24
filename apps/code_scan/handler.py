@@ -675,15 +675,32 @@ def _tokenize(node):
         elif isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes, int, float, complex, bool)): toks.append("<lit>")
         elif isinstance(n, (ast.operator, ast.cmpop, ast.unaryop, ast.boolop)): toks.append(type(n).__name__.lower())
     return toks
-def _shingles(toks):
-    sh = Counter()
-    if len(toks) < 3: sh[tuple(toks)] += 1; return sh
-    for i in range(len(toks) - 1): sh[(toks[i], toks[i + 1])] += 1
-    for i in range(len(toks) - 2): sh[(toks[i], toks[i + 1], toks[i + 2])] += 1
-    return sh
-def _dice(a, b):
-    shared = sum((a & b).values()); total = sum(a.values()) + sum(b.values())
-    return (2.0 * shared / total if total else 0.0), shared
+# --- Issue #193: local stand-in for gate-owned apps._lib/similarity.py -------
+# Apps may not import each other and gate solely owns apps/_lib/, so this block
+# is replicated byte-for-byte in code_scan / diagnose / source_dedup until the
+# helper lands (request filed in proposals/_lib-requests.md). Change all three
+# together — do not let the scoring policies drift again.
+def text_shingles(tokens, n=(2, 3)) -> Counter:
+    """Multiset of contiguous token n-grams (2/3-grams by default)."""
+    toks = list(tokens)
+    out: Counter = Counter()
+    for k in n:
+        for i in range(len(toks) - k + 1):
+            out[tuple(toks[i:i + k])] += 1
+    return out
+def dice_shared(a: Counter, b: Counter) -> tuple:
+    """(score, shared_count); min/max denominator, clamped to [0, 1]."""
+    keys = a.keys() | b.keys()
+    numer = sum(min(a.get(k, 0), b.get(k, 0)) for k in keys)
+    denom = sum(max(a.get(k, 0), b.get(k, 0)) for k in keys)
+    return (max(0.0, min(1.0, numer / denom)) if denom else 0.0), numer
+def dice(a: Counter, b: Counter) -> float:
+    """Clamped multiset Dice with the single #193 policy: both-empty -> 0.0."""
+    return dice_shared(a, b)[0]
+def jaccard(a, b) -> float:
+    """Set Jaccard with the same both-empty -> 0.0 policy."""
+    union = a | b
+    return len(a & b) / len(union) if union else 0.0
 def run_clones(params, cfg, mfiles, mf, mc, floor, fail_on):
     units, skipped, tr = _load_units(params, cfg, mfiles)
     parsed, pskip = _parse_units(units)
@@ -703,11 +720,11 @@ def run_clones(params, cfg, mfiles, mf, mc, floor, fail_on):
                     skipped.append({"path": rel, "reason": f"short function {node.name} ({len(toks)}<{min_tok})"})
                 else:
                     units_list.append((rel, node.name, int(getattr(node, "lineno", 0) or 0), toks))
-    sh = [_shingles(u[3]) for u in units_list]
+    sh = [text_shingles(u[3]) for u in units_list]
     findings, cap = [], False
     for i in range(len(units_list)):
         for j in range(i + 1, len(units_list)):
-            sim, shared = _dice(sh[i], sh[j])
+            sim, shared = dice_shared(sh[i], sh[j])
             if sim < threshold: continue
             kind = "exact" if sim >= exact else "near"
             a, b = units_list[i], units_list[j]
