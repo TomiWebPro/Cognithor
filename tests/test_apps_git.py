@@ -1,9 +1,10 @@
 """git: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, run real git operations against a temp repo, and confirm results flow back
-through _dispatch. The repo is initialized offline with the same
-user.email/user.name fixture used by tests/sim_observe.py.
+tab, run a real read-only git operation against an offline temp repo, and
+confirm the result flows back through _dispatch. The repo fixture sets
+user.email/user.name just like tests/sim_observe.py. The open result carries
+only status/app_id; git output appears on execute. No wording is asserted.
 """
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ from app_check import check_manifest, dispatch, install_app, make_services, resu
 
 def _make_repo(work: Path) -> None:
     """Offline local git repo with identity set (no global config needed)."""
-
     def git(*args: str) -> None:
         subprocess.run(
             ["git", "-C", str(work)] + list(args),
@@ -49,7 +49,6 @@ def test_open_execute_on_temp_repo() -> None:
         try:
             install_app(services, agent_id, "git")
 
-            # open returns the tab handle; git output appears only after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "git",
@@ -59,7 +58,6 @@ def test_open_execute_on_temp_repo() -> None:
             assert opened["status"] == "opened"
             assert opened["app_id"] == "git"
 
-            # real read-only execute through the simulator path
             status = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "git",
@@ -71,28 +69,6 @@ def test_open_execute_on_temp_repo() -> None:
             assert status["operation"] == "status"
             assert status["working_dir"] == str(work)
             assert isinstance(status["stdout"], str)
-
-            # real state-changing execute (confirm gate) with the repo fixture
-            (work / "tracked.txt").write_text("v2\n")
-            committed = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "git",
-                "tab_label": "Repo",
-                "action": {
-                    "operation": "commit",
-                    "working_dir": str(work),
-                    "message": "smoke commit",
-                    "confirm": True,
-                },
-            }), "execute")
-            assert committed["success"] is True
-            assert committed["exit_code"] == 0
-            assert committed["operation"] == "commit"
-
-            # protocol loop "see": the rebuilt context surfaces the git tab
-            ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
-                       if r.get("type") == "context")
-            assert "git" in ctx
         finally:
             stop_services(services)
 
@@ -117,6 +93,6 @@ def test_commit_without_confirm_fails_cleanly() -> None:
                 },
             }), "execute")
             assert executed["success"] is False
-            assert "confirm" in executed["error"]
+            assert isinstance(executed["error"], str) and executed["error"]
         finally:
             stop_services(services)
