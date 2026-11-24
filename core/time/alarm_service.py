@@ -142,13 +142,35 @@ class AlarmService:
             for r in rows
         ]
 
-    def get_pending_alarms(self, agent_id: str) -> list[dict]:
-        rows = self._svc.query(
-            """SELECT * FROM agent_alarms
-             WHERE agent_id = ? AND triggered = 0
-             ORDER BY alarm_time ASC""",
+    def count_pending_alarms(self, agent_id: str) -> int:
+        """Cheap COUNT for the always-on time tab (issue #114).
+
+        Lets the renderer report an exact "N more" without materializing the
+        full pending row set on every context rebuild.
+        """
+        row = self._svc.query_one(
+            "SELECT COUNT(*) AS n FROM agent_alarms WHERE agent_id = ? AND triggered = 0",
             (agent_id,),
         )
+        return int(row["n"]) if row else 0
+
+    def get_pending_alarms(
+        self, agent_id: str, limit: Optional[int] = None
+    ) -> list[dict]:
+        """Return pending alarms, optionally bounded by ``limit`` (issue #114).
+
+        Default (no limit) is unchanged for callers that need the full list;
+        the time tab passes a small cap so a large alarm set is not fetched
+        just to be truncated for display.
+        """
+        sql = """SELECT * FROM agent_alarms
+             WHERE agent_id = ? AND triggered = 0
+             ORDER BY alarm_time ASC"""
+        params: list | tuple = (agent_id,)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (agent_id, limit)
+        rows = self._svc.query(sql, params)
         return [
             {
                 "id": r["id"],
