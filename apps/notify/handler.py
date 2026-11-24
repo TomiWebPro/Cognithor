@@ -11,9 +11,11 @@ proposals/_lib-requests.md.
 from __future__ import annotations
 
 import datetime
+import http.client
 import ipaddress
 import json
 import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -79,6 +81,99 @@ def _validate_url(url: str, allow_private: bool) -> tuple[str, str | None]:
                     or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
                 return raw, f"Webhook host resolves to a non-public address: {host}"
     return raw, None
+
+
+# Issue #174: `_validate_url` resolves the webhook host to check public-ness,
+# but urllib then resolves it AGAIN at connect time — a DNS-rebinding TOCTOU.
+# Pin the socket to the address validated here (keeping the original Host/SNI)
+# so the checked address is the one actually connected to. App-local copies of
+# fetch_url's pattern pending the shared apps/_lib/net.py helper (builders may
+# not edit apps/_lib/).
+
+
+def _with_port(ip: str, host: str) -> str:
+    """Keep the port urllib supplies in ``host`` while substituting a pinned IP."""
+    if ":" in host:
+        if host.startswith("["):
+            return f"[{ip}]:" + host.rsplit(":", 1)[1]
+        return f"{ip}:" + host.rsplit(":", 1)[1]
+    return ip
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection to a pinned IP with SNI/certs for the real hostname."""
+
+    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
+        super().__init__(host, *args, **kwargs)
+        self._sni_host = sni_host or self.host
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self.host, self.port), self.timeout, self.source_address
+        )
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, resolve):
+        super().__init__()
+        self._resolve = resolve
+
+    def http_open(self, req):
+        ip, err = self._resolve(req.full_url)
+        if err:
+            raise urllib.error.URLError(err)
+        def factory(host, *args, **kwargs):
+            return http.client.HTTPConnection(_with_port(ip, host), *args, **kwargs)
+        return self.do_open(factory, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, resolve, context=None):
+        super().__init__(context=context)
+        self._resolve = resolve
+
+    def https_open(self, req):
+        ip, err = self._resolve(req.full_url)
+        if err:
+            raise urllib.error.URLError(err)
+        sni_host = urllib.parse.urlsplit(req.full_url).hostname or ""
+        def factory(host, *args, **kwargs):
+            return _PinnedHTTPSConnection(
+                _with_port(ip, host), *args, context=self._context,
+                sni_host=sni_host, **kwargs
+            )
+        return self.do_open(factory, req)
+
+
+def _pinned_ip_for(url: str, allow_private: bool) -> tuple[Optional[str], str | None]:
+    """Resolve the webhook host once and return (ip, error) for pinning."""
+    raw = str(url or "").strip()
+    parts = urllib.parse.urlsplit(raw)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        literals = [ipaddress.ip_address(host)]
+    except (ValueError, TypeError):
+        try:
+            infos = socket.getaddrinfo(host, port)
+            literals = [ipaddress.ip_address(info[4][0]) for info in infos if info[4]]
+        except (OSError, ValueError):
+            literals = []
+    if not literals:
+        return None, f"Could not resolve webhook host: {host}"
+    if not allow_private:
+        for ip in literals:
+            if (ip.is_private or ip.is_loopback or ip.is_link_local
+                    or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
+                return None, f"Webhook host resolves to a non-public address: {host}"
+    return str(literals[0]), None
+
+
+def _build_pinned_opener(resolve, *extra):
+    return urllib.request.build_opener(
+        _PinnedHTTPHandler(resolve), _PinnedHTTPSHandler(resolve), *extra
+    )
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -189,7 +284,10 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-        opener = urllib.request.build_opener(_SafeRedirectHandler(allow_private))
+        opener = _build_pinned_opener(
+            lambda u: _pinned_ip_for(u, allow_private),
+            _SafeRedirectHandler(allow_private),
+        )
         status = ""
         response = ""
         ok = False
