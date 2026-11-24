@@ -1,6 +1,6 @@
 # [P1] `config max_past_actions` trims with the stale pre-config limit in production, deleting history the simulator keeps
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -79,4 +79,35 @@ row counts and the rebuilt `__past_actions__` content match production.
 No app changes required; this is core-local parity plumbing.
 
 ## Builder notes
+Fix-dept run on `build/test` (synced with `origin/main`, no conflict). All 13
+issues in the assigned candidate list (015, 023, 030, 046, 051, 053, 056, 059,
+061, 065, 086, 090, 096) were already `done` from earlier runs, so this run took
+the oldest genuinely open P1 drift issue in `issues/` (#170). No dept-owned app
+dir was touched (change is core-local), and no other run's work was duplicated.
+
+What changed:
+- `core/agent/runner.py`: after `_handle_commands_in_order()` returns, recompute
+  the local `max_pa` from the now-authoritative `agent.max_past_actions` via the
+  shared `clamp_max_past_actions()` helper, before `trim_actions()`. A
+  `config max_past_actions` command could update the agent mid-turn while the
+  pre-LLM `max_pa` stayed stale, so production physically deleted history the
+  simulator keeps (the simulator refreshes its own limit in the config branch).
+  The same refreshed value now drives the end-of-turn rebuilt/saved context;
+  dropped the redundant `final_max_pa` recomputation. No app, `apps/_lib/`,
+  README.md, BATCH-QUEUE.md or `queues/` edit.
+
+Verification (observe, don't assert):
+- Direct two-path observation (`/tmp/opencode/obs_170.py`, temp DBs): agent with
+  `max_past_actions=3` + 10 seeded past actions, one `config max_past_actions=10`
+  turn. Simulator: `rows=10`, `agent.max_past_actions=10`; production runner:
+  `rows=10`, `agent.max_past_actions=10` (before the fix the runner trimmed to
+  3). Both paths preserve the raised-limit history.
+- `python3 tests/sim_observe.py` -> EXIT=0, 543 `###` sections read including
+  open→execute→READ, write→read roundtrip, file_watch diff and
+  `OBSERVE SESSION COMPLETE` — no exceptions.
+- `python3 -m pytest tests/test_apps_file_search.py -q` -> 3 passed; no new
+  failures vs baseline (known baseline failure: `test_open_execute_and_matches`
+  open-interface expectation).
+
+Code fix commit: `e9def93` — `fix: 170-config-command-trim-stale-max-past-actions`.
 
