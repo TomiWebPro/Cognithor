@@ -8,6 +8,7 @@ from typing import Optional
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
+    DEFAULT_MAX_INTERACTIONS,
     MAX_ALARM_MESSAGE_CHARS,
     clamp_max_past_actions,
     normalize_command,
@@ -450,7 +451,10 @@ class AgentRunner:
                     consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
-                max_int = cmd_obj.get("max_interactions")
+                # Issue #112: default a missing cap from the shared definition
+                # so both dispatch paths reset to the same budget (the simulator
+                # used 10 here while the runner ignored the command entirely).
+                max_int = cmd_obj.get("max_interactions", DEFAULT_MAX_INTERACTIONS)
                 if note_id is not None and max_int is not None:
                     try:
                         max_int = int(max_int)

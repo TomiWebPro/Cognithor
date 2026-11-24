@@ -21,6 +21,7 @@ from rich import box as rich_box
 from cli_service.display import console, print_banner, print_error, print_warning, print_hint
 
 from core.agent.command_input import (
+    DEFAULT_MAX_INTERACTIONS,
     clamp_max_past_actions,
     normalize_command,
     normalize_time_type as _normalize_time_type,
@@ -696,7 +697,9 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
-                max_int = item.get("max_interactions", 10)
+                # Issue #112: shared default so this cap cannot re-diverge from
+                # the production runner's reset_note_lifetime branch.
+                max_int = item.get("max_interactions", DEFAULT_MAX_INTERACTIONS)
                 if not note_id:
                     err = {"error": "note_id required for reset_note_lifetime"}
                     results.append({"type": "error", "data": err})

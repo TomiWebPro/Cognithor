@@ -187,6 +187,14 @@ MAX_PAST_ACTIONS_CAP = 200
 # model echo cannot bloat the alarm row on one path but not on the other.
 MAX_ALARM_MESSAGE_CHARS = 500
 
+# Default interaction budget applied when a note command omits
+# ``max_interactions``. Both the production runner and the simulator reference
+# this single value for ``reset_note_lifetime``, so a missing parameter cannot
+# make one path reset to 10 while the other silently ignores the command
+# (issue #112). ``NotesManager.create_note`` keeps its own 10 default (there is
+# no behavioral drift there — see #112).
+DEFAULT_MAX_INTERACTIONS = 10
+
 
 def past_actions_error(value: int) -> Optional[str]:
     """Shared out-of-range error for a `config max_past_actions` value.
