@@ -22,15 +22,16 @@ def test_manifest_valid() -> None:
 
 def test_open_execute_print_only() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "python_sandbox")
 
-            # open returns only the tab handle; output appears after execute.
+            # open returns only the tab handle ("Not executed yet"); output
+            # appears after execute. The label exercises the labeled-tab path.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "python_sandbox",
+                "tab_label": "Calc",
                 "params": {"code": _SNIPPET},
             }), "open")
             assert opened["status"] == "opened"
@@ -40,10 +41,12 @@ def test_open_execute_print_only() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "python_sandbox",
+                "tab_label": "Calc",
                 "action": {"code": _SNIPPET, "confirm": True},
             }), "execute")
             assert executed["success"] is True
             assert executed["exit_code"] == 0
+            assert executed["timed_out"] is False
             assert "45" in executed["stdout"]
 
             # protocol loop "see": the rebuilt context surfaces the sandbox tab
@@ -56,8 +59,7 @@ def test_open_execute_print_only() -> None:
 
 def test_execute_without_confirm_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "python_sandbox")
             # clean error path: code execution is a state change -> needs confirm
