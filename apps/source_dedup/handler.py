@@ -92,7 +92,9 @@ def _norm_id(value, max_chars: int) -> str:
     return _TOKEN_SPLIT.sub("_", text).strip("_")[:max_chars]
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::parse_cap; drop local copy.
 def _parse_cap(value, default: int, lo: int, hi: int):
+    """Return (value, ok). None/'' = default; bad/out-of-range = (default, False)."""
     if value is None or value == "":
         return default, True
     try:
@@ -601,6 +603,7 @@ def _load_state(raw) -> dict:
     return {}
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
 def _row_get(row, key: str, default=None):
     try:
         return row[key]

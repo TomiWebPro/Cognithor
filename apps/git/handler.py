@@ -8,6 +8,8 @@ from apps._lib.output import truncate_lines
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
+_APP_ID = "git"
+
 _ALLOWED_OPERATIONS = ("status", "diff", "log", "commit")
 _MAX_LOG_LIMIT = 50
 _MAX_TIMEOUT_SECONDS = 15
@@ -48,7 +50,7 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
         return cfg
     if handler is not None:
         try:
-            loaded = handler.ctx.get_app_config(params.get("agent_id", ""), "git")
+            loaded = handler.ctx.get_app_config(params.get("agent_id", ""), _APP_ID)
             if isinstance(loaded, dict):
                 return loaded
         except Exception:

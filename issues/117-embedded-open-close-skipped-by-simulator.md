@@ -1,6 +1,6 @@
 # [P1] Embedded `open`/`close` command aliases accepted by runner are skipped by the simulator extractor
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17b)
 - App/core paths:
@@ -57,4 +57,12 @@ observing in `tests/sim_observe.py` that embedded `open`/`close` commands open
 and close tabs and surface context, matching the runner's visible outcome.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Closed by cognithor-test-fix (branch `build/test`, 2026-11-24). The behavior fix
+had already landed in an earlier run and was verified here — no simulator/runner
+code was rewritten in this run (no duplicate work):
+
+- Behavior fix (commit `ca00e278bb5d91faaa2e1ee11d5acab37e9570ae`, `fix: simulator-embedded-normalizers`, issue #111): `sim_agent_service/simulator.py` now applies the shared `core/agent/command_input.py` normalizations inside `_extract_embedded_commands` and adds the canonical `open` / `close` names to `_RECOGNIZED_EMBEDDED_COMMANDS`, mirroring the runner's `recognized` set (`core/agent/runner.py:343-349`). Embedded `{"command":"open",...}` / `{"command":"close",...}` in free-form model text is now extracted and dispatched on both paths.
+- Regression guard already present (commit `5d7195ea24f80740276cf13a5524807ac926c3c5`, `test: add embedded-command parity regression smoke`): the `test_embedded_open_alias_opens_tab_in_both_paths` xfail for #117 was removed and replaced with an unmarked state-parity smoke.
+- Added in this run: complementary `test_embedded_close_alias_closes_tab_in_both_paths` in `tests/test_core_parity_state.py` — drives an embedded `open` alias then an embedded `close` alias (by `tab_id`) through both `dispatch` and `AgentRunner._handle_commands_in_order` and compares the resulting tab state. The prior guard covered only `open`; this closes the `close` half of the issue. No app dirs, `core/`, `apps/_lib/`, README.md, BATCH-QUEUE.md or `queues/` touched; no `_lib` request needed.
+
+Observed: a standalone both-path harness printed `### #117 embedded open alias: sim=True runner=True` and `### #117 embedded close alias: sim_closed=True runner_closed=True` (OBS_EXIT=0). Verify: `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`; `#111 embedded '*'` all `simulator_opened=True runner_opened=True`), `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new failures vs baseline, `python3 -m pytest tests/test_core_parity_state.py -q` → 3 passed / 2 xfailed (pre-existing drifts). Closing commit: `fix: 117-embedded-open-close-skipped-by-simulator`.

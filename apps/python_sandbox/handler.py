@@ -9,6 +9,8 @@ from typing import Optional
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
 
+_APP_ID = "python_sandbox"
+
 _DEFAULT_TIMEOUT_MS = 3000
 _MAX_TIMEOUT_MS = 30000
 _DEFAULT_MAX_TIMEOUT_MS = 10000
@@ -218,7 +220,7 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
         return cfg
     if handler is not None:
         try:
-            loaded = handler.ctx.get_app_config(params.get("agent_id", ""), "python_sandbox")
+            loaded = handler.ctx.get_app_config(params.get("agent_id", ""), _APP_ID)
             if isinstance(loaded, dict):
                 return loaded
         except Exception:

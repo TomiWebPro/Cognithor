@@ -8,12 +8,16 @@ import urllib.parse
 from typing import Optional
 
 from core.app.app_manager import AppHandler
+from apps._lib.output import truncate_text
 
 _DEFAULT_TIMEOUT = 10
 _MAX_TIMEOUT = 30
 _DEFAULT_MAX_BYTES = 65536
 _MAX_MAX_BYTES = 262144
 _BODY_PREVIEW_CHARS = 4000
+# Issue #056: tab params are persisted and the interface is rebuilt every
+# turn, so a separate, much smaller cap applies to the body stored there.
+_PERSIST_BODY_CHARS = 800
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
@@ -28,6 +32,35 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     if n > hi:
         n = hi
     return n
+
+
+def _attach_tab_update(
+    result: dict,
+    params: dict,
+    app_id: str,
+    *,
+    state: dict | None = None,
+    condition=None,
+) -> dict:
+    """Attach a sanitized ``_update_tabs`` payload for a labeled tab (issue #089).
+
+    Local stand-in for the shared helper requested in
+    ``proposals/_lib-requests.md``; builders may not edit ``apps/_lib/``.
+    ``condition`` is optional — callers may use it to persist only on a
+    selected outcome. Fetch_url intentionally passes none (issue #061): a
+    labeled tab must reflect the latest attempt even when it failed.
+    """
+    tab_label = params.get("_tab_label") or params.get("tab_label")
+    if not tab_label:
+        return result
+    if condition is not None and not condition(result):
+        return result
+    stored = state if state is not None else result
+    stored = {k: v for k, v in stored.items() if not k.startswith("_")}
+    result["_update_tabs"] = [
+        {"app_id": app_id, "tab_label": tab_label, "params": {"result": stored}}
+    ]
+    return result
 
 
 def _decode_body(data: bytes, content_type: str) -> str:
@@ -392,45 +425,56 @@ def generate_fetch_url_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    label = f" ({tab_label})" if tab_label else ""
-    lines = [f"[fetch_url]{label}", "  Status: Open", ""]
+    """Render the tab via the shared interface helper (issue #071).
+
+    Only fetch-specific request/result detail lives here; header, open status,
+    error and empty-state scaffolding come from ``apps._lib.interface``.
+    """
+    from apps._lib.interface import build_interface
 
     if result is None:
         result = params.get("result") or params.get("last_result")
 
     url = params.get("url") or (result or {}).get("url") or ""
-    if url:
-        lines.append(f"  URL: {url}")
     method = params.get("method") or "GET"
-    lines.append(f"  Method: {method}")
 
-    if result and result.get("success"):
-        status = result.get("status")
-        lines.append(f"  HTTP: {status} (ok={result.get('ok')})")
-        if result.get("final_url") and result.get("final_url") != url:
-            lines.append(f"  Final URL: {result.get('final_url')}")
-        if result.get("content_type"):
-            lines.append(f"  Content-Type: {result.get('content_type')}")
-        lines.append(f"  Body bytes: {result.get('body_bytes_read', 0)}"
-                     + (" (truncated)" if result.get("truncated") else ""))
-        if result.get("error"):
-            lines.append(f"  Note: {result.get('error')}")
-        body = result.get("body") or ""
+    request_lines = []
+    if url:
+        request_lines.append(f"  URL: {url}")
+    request_lines.append(f"  Method: {method}")
+
+    def success_lines(res: dict):
+        out = [f"  HTTP: {res.get('status')} (ok={res.get('ok')})"]
+        if res.get("final_url") and res.get("final_url") != url:
+            out.append(f"  Final URL: {res.get('final_url')}")
+        if res.get("content_type"):
+            out.append(f"  Content-Type: {res.get('content_type')}")
+        out.append(
+            f"  Body bytes: {res.get('body_bytes_read', 0)}"
+            + (" (truncated)" if res.get("truncated") else "")
+        )
+        if res.get("error"):
+            out.append(f"  Note: {res.get('error')}")
+        body = res.get("body") or ""
         if body:
-            lines.append("")
+            out.append("")
             preview = body if len(body) <= 1200 else body[:1200] + "\n... (preview truncated)"
             for line in preview.splitlines()[:40]:
-                lines.append(f"  {line}")
+                out.append(f"  {line}")
             if len(preview.splitlines()) > 40:
-                lines.append("  ... (more lines omitted)")
+                out.append("  ... (more lines omitted)")
         elif method != "HEAD":
-            lines.append("  Body: (empty)")
-    elif result:
-        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
-    else:
-        lines.append("  Not executed yet. Run execute with {\"url\": \"https://...\"}.")
+            out.append("  Body: (empty)")
+        return out
 
-    return "\n".join(lines)
+    return build_interface(
+        "fetch_url",
+        tab_label,
+        request_lines,
+        result,
+        success_lines,
+        'Not executed yet. Run execute with {"url": "https://..."}.',
+    )
 
 
 class FetchUrlHandler(AppHandler):
@@ -449,17 +493,39 @@ class FetchUrlHandler(AppHandler):
             max_bytes=params.get("max_bytes", _DEFAULT_MAX_BYTES),
             allowed_hosts=allowed_hosts,
         )
-        tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label and result.get("success"):
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
-            result["_update_tabs"] = [
-                {
-                    "app_id": "fetch_url",
-                    "tab_label": tab_label,
-                    "params": {"result": stored},
-                }
-            ]
-        return result
+        def _persisted_state(res: dict) -> dict:
+            stored = {k: v for k, v in res.items() if not k.startswith("_")}
+            # Issue #056: keep the full bounded preview in the immediate
+            # execute return (current-turn observation), but persist only a
+            # short excerpt in tab params — those are re-rendered on EVERY
+            # turn, so carrying a multi-KB body is avoidable per-turn bloat.
+            body = stored.get("body")
+            if isinstance(body, str):
+                stored["body_chars"] = len(body)
+                stored["body_persist_truncated"] = len(body) > _PERSIST_BODY_CHARS
+                if stored["body_persist_truncated"]:
+                    stored["body"], _, _ = truncate_text(
+                        body,
+                        max_chars=_PERSIST_BODY_CHARS,
+                        marker="\n... [persisted preview truncated]",
+                    )
+            return stored
+
+        # Issue #061: persist the tab state on EVERY outcome, not just
+        # success-shaped ones. Blocked-destination / DNS / transport errors,
+        # invalid URLs and unsupported methods all return success=False;
+        # previously no _update_tabs was emitted for them, so an open labeled
+        # tab kept its stale (or "Not executed yet") params.result and hid the
+        # real failure from the context that is rebuilt every turn. The shared
+        # interface already renders an "Error: ..." line from a stored failed
+        # result, so persisting it makes the failure immediately observable in
+        # the simulator. The immediate execute return is unchanged.
+        return _attach_tab_update(
+            result,
+            params,
+            "fetch_url",
+            state=_persisted_state(result),
+        )
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         if result.get("success"):

@@ -35,16 +35,24 @@ def _coerce_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _split_names(value) -> set[str]:
+# #166: local stand-in for apps/_lib/params.py::split_list(as_set=True)
+# (gate owns _lib/). All four live copies share this one core; thin wrappers
+# preserve each call site's return type (set here, list in api_diff/
+# test_coverage_map). See proposals/_lib-requests.md for the request.
+def _split_names_core(value) -> list[str]:
     if value is None:
-        return set()
+        return []
     if isinstance(value, str):
         parts = [p.strip() for p in value.replace("\n", ",").split(",")]
     elif isinstance(value, (list, tuple, set)):
         parts = [str(p).strip() for p in value]
     else:
         parts = [str(value).strip()]
-    return {p for p in parts if p}
+    return [p for p in parts if p]
+
+
+def _split_names(value) -> set[str]:
+    return set(_split_names_core(value))
 
 
 def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:

@@ -33,7 +33,7 @@ DEF_MAX_TESTS = 80; HARD_MAX_TESTS = 200
 MAX_TEXT = 40_000; MAX_BYTES = 512 * 1024; MAX_LINES = 5000
 MAX_SRC = 8000; MAX_OUT = 4000; MAX_OUT_PATHS = 12; SNIP = 40; MAX_LINES_ING = 400
 EXCLUDE = {".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".tox", "dist", "build"}
-MAGIC = ("*", "?", "[")
+_MAGIC = ("*", "?", "[")
 PLACEHOLDER = ("TODO: expected", "TODO: arrange")
 SUFFIXES = ("_none_empty", "_boundary", "_happy", "_raises")
 EMPTY_HINT = ('Not executed yet. Run execute with {"mode":"asserts","text":"def test_x():' '\\n    pass"} or {"mode":"diff","text":"<unified diff>"} or ' '{"mode":"triage","findings_json":"[{...}]"}.')
@@ -52,10 +52,9 @@ def _cap(v, max_chars):
     return out, bool(tr)
 def _capstr(v, max_chars=200): return _cap(v, max_chars)[0]
 def _str_list(v):
+    # Local stand-in until gate lands apps._lib.params.str_list (issue #131).
     if v is None: return []
-    if isinstance(v, (list, tuple, set)): raw = list(v)
-    elif isinstance(v, str): raw = [p.strip() for p in v.replace("\n", ",").split(",") if p.strip()]
-    else: raw = [str(v).strip()]
+    raw = list(v) if isinstance(v, (list, tuple, set)) else (v.replace("\n", ",").split(",") if isinstance(v, str) else [v])
     out = []
     for s in raw:
         s = str(s).strip()
@@ -117,15 +116,34 @@ def _read_direct(params, cfg):
     content = data[:MAX_BYTES].decode("utf-8", errors="replace").replace("\0", "")
     capped, ttr, _ = truncate_text(content, max_chars=MAX_TEXT)
     return capped, "path", (ftr or ttr)
-def _glob_anchor(pattern):
+def _has_magic(s: str) -> bool:
+    """True if s contains a glob metacharacter.
+
+    Local stand-in until gate lands apps._lib.fs.has_glob_magic (issue #141).
+    """
+    return any(ch in s for ch in _MAGIC)
+
+
+def _glob_anchor(pattern: str) -> tuple[str, str]:
+    """Split a glob pattern into a non-glob anchor dir and a relative glob.
+
+    Local stand-in until gate lands apps._lib.fs.split_glob_anchor (issue #141).
+    """
     is_abs = pattern.startswith("/")
-    parts = [p for p in pattern.replace("\\", "/").split("/") if p]
-    magic = len(parts)
+    parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
+    magic_at = len(parts)
     for i, part in enumerate(parts):
-        if any(ch in part for ch in MAGIC): magic = i; break
-    rel = "/".join(parts[magic:]); anchor = "/".join(parts[:magic])
-    if is_abs: anchor = "/" + anchor
-    return (anchor or "."), rel
+        if _has_magic(part):
+            magic_at = i
+            break
+    anchor_parts = parts[:magic_at]
+    rel = "/".join(parts[magic_at:])
+    anchor = "/".join(anchor_parts)
+    if is_abs:
+        anchor = "/" + anchor
+    if not anchor:
+        anchor = "."
+    return anchor, rel
 def _collect_py(patterns, cfg, base):
     files, seen, issues = [], set(), []
     def add(fp):
@@ -133,7 +151,7 @@ def _collect_py(patterns, cfg, base):
         if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
     for pat in patterns:
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
-        if any(ch in cand for ch in MAGIC):
+        if _has_magic(cand):
             anchor, rel = _glob_anchor(cand)
             try: root = resolve_fs_path(anchor, app_config=cfg, default=base, must_exist=True, expect="dir")
             except Exception as e: issues.append({"file": pat, "reason": _capstr(str(e), 200)}); continue
@@ -215,13 +233,26 @@ def parse_diff(source, max_lines=MAX_LINES):
         elif raw.startswith(" "):
             nw += 1; ol += 1
     return out
+def _command_hint(*commands, max_chars):
+    # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
+    # Each command is (app_id, params_dict); JSON-dump with ensure_ascii=False,
+    # join with " | ", cap the raw string via truncate_text(marker="").
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
+    )
+    capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
+    return capped
+
+
 def _focus_hint(top, max_chars):
     if not top: return ""
     file = top.get("file") or ""
     needle = " ".join(str(top.get("message", "")).split())[:40] or top.get("rule", "")
-    hint = "read_from_file " + json.dumps({"filePath": file}, ensure_ascii=False)
-    if file: hint += " | code_grep " + json.dumps( {"query": needle, "file_glob": os.path.basename(file), "context_lines": 2}, ensure_ascii=False)
-    return _capstr(hint, max_chars)
+    cmds = [("read_from_file", {"filePath": file})]
+    if file:
+        cmds.append(("code_grep", {"query": needle, "file_glob": os.path.basename(file), "context_lines": 2}))
+    return _command_hint(*cmds, max_chars=max_chars)
 def _read_params(finding, max_chars):
     if not finding or not finding.get("file"): return ""
     return _capstr(json.dumps({"filePath": finding["file"], "line": int(finding.get("line") or 1)}, ensure_ascii=False), max_chars)

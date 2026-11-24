@@ -121,7 +121,7 @@ class MyAppHandler(AppHandler):
 
 Build the text that the agent sees in its context window. The first line
 should follow the convention `[app_id] (label)` so the agent knows which
-tab it's looking at. A close-tag `{close_tab:"abc123"}` is appended
+tab it's looking at. A close-tag `{"close_tab":"abc123"}` is appended
 automatically for non-persistent tabs.
 
 ### `execute(params) -> dict`

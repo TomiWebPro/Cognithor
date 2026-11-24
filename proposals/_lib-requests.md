@@ -20,6 +20,10 @@ N apps reimplement"):
 - `_validate_destination(url, allowed_hosts)` — scheme check, literal-IP check,
   DNS resolution with all-addresses-must-be-public, allowlist matching.
 - `_normalize_allowed_hosts` / `_host_matches_allowlist` / `_is_blocked_ip`.
+- `_resolve_public_ips(hostname, port)` — resolve-once, all-addresses-public
+  check (issue #088 pinning helper); `fetch_url` already uses the canonical
+  version and `http_api`/`feed_reader` now carry byte-identical app-local copies
+  so the three cannot drift while this helper awaits gate (issue #098).
 - `_SafeRedirectHandler` — re-validate every redirect target.
 - capped/timeout fetch + body decode (`read(max_bytes + 1)`, charset from
   Content-Type, replacement decode).
@@ -32,6 +36,7 @@ is therefore structural until gate provides the helper.
 ```python
 # apps/_lib/net.py
 def normalize_allowed_hosts(value) -> set[str]: ...
+def resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None]: ...
 def validate_destination(url: str, allowed_hosts: set[str] | None = None) -> str | None: ...
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler): ...
 def fetch_capped(url, *, method="GET", headers=None, timeout_seconds=10,
@@ -1198,3 +1203,1317 @@ first, then `ctx._agent_app_mgr.list_open_apps` (for forward compatibility),
 then falls back to a read-only query of `agent_open_apps` through the same
 `ctx._agent_app_mgr._svc` handle `memory_search` uses. When gate lands the
 helper, drop the SQL fallback; the normalized row shape is already identical.
+
+## REQUEST: `apps/_lib/interface.py` — compact key/value + error-detail lines (issue #071)
+
+**Status:** open — filed by the fix loop while adopting the shared interface
+helper in `apps/edit_file/handler.py` (issue #071). Gate owns `apps/_lib/`.
+
+Requested by: `edit_file` (and reusable by `file_watch`, `terminal`, and other
+hand-rolled handlers still listed in `issues/071-...`).
+
+Need two small generic primitives in `apps/_lib/interface.py`:
+```python
+def kv_lines(result: dict, keys: Iterable[str], labels: dict | None = None) -> list[str]: ...
+def error_detail_lines(result: dict, keys: Iterable[str] = ("path", "size", "matches")) -> list[str]: ...
+```
+`kv_lines` renders present, non-empty keys as `  Label: value` lines (with an
+optional max-bytes suffix for `size`/`max_bytes`); `error_detail_lines` is the
+error-path specialization used after `error_line()`.
+
+Why: `edit_file`'s render needed a few app-detail lines (File/Size/Matches)
+that `build_interface`'s `error_line()` does not cover. Because builders may not
+edit `apps/_lib/`, `edit_file` currently carries a local stand-in
+(`_error_detail_lines` in its handler). Several remaining hand-rolled handlers
+have the same shape — an `Error:` line plus one or two key/value detail lines —
+so this belongs in the shared helper rather than duplicated per app (VISION.md
+auditor lens #4: "missing shared helpers in `apps/_lib/` that N apps
+reimplement").
+
+Gate acceptance: when these land, replace `edit_file`'s local
+`_error_detail_lines` with an import from `apps._lib.interface` and keep the
+output byte-identical. No core change; extension-only.
+
+## REQUEST: `apps/_lib/output.py` — `compact_result_for_tab_params` (issue #056)
+
+**Status:** open — filed by the fix loop while bounding `fetch_url`'s persisted
+tab params (issue #056). Gate owns `apps/_lib/`.
+
+Need a small generic primitive for the "return vs persist" shaping that several
+apps now hand-roll before writing `_update_tabs` params:
+```python
+def compact_result_for_tab_params(
+    result: dict, *, field_caps: dict[str, int] | None = None,
+    default_cap: int = 800,
+) -> dict: ...
+```
+It should deep-copy the result, cap the named long fields (with a short marker
+plus `*_chars` / `*_persist_truncated` observability flags), keep outcome keys
+(`success`, `status`, `error`, counts, summaries) untouched, and drop internal
+`_*` keys.
+
+Why: `fetch_url` (issue #056) now caps its persisted `body` at 800 chars using
+the existing `truncate_text`; `read_from_file` (issue #051) caps its persisted
+`content` at 1000 chars, and other handlers have the same shape. Builders may
+not edit `apps/_lib/`, so this convention belongs in the shared helper rather
+than being duplicated per app (VISION.md auditor lens #4).
+
+Gate acceptance: add the helper, then replace these local persistence-shaping
+blocks with imports and keep interfaces/results byte-identical. No core change;
+extension-only.
+
+## REQUEST: `apps/_lib/output.py` — `request_aware_tab_params` (issue #072)
+
+**Status:** open — filed by the fix loop while preserving request context
+across execute in `write_to_file`, `edit_file`, `read_from_file` and
+`list_directory` (issue #072). Gate owns `apps/_lib/`.
+
+Need one generic primitive for the "keep the request, drop the bulk" shaping
+every `_update_tabs` writer now hand-rolls locally:
+```python
+def request_aware_tab_params(
+    params: dict,
+    result: dict,
+    request_keys: Iterable[str] = ("filePath", "path"),
+    *,
+    paging_keys: Iterable[str] = ("offset", "max_chars", "limit"),
+) -> dict: ...
+```
+It should return `{"result": <compact copy of result>, **carried request keys}`:
+drop internal `_*` keys from the result (notably the self-referential
+`_update_tabs`), carry over only present/non-empty request keys, and NEVER copy
+bulky request payloads (file bodies, `oldString`/`newString`, snapshots). The
+caller decides which keys are safe to persist.
+
+Why: the four FS apps above each carry a local `_tab_params_for_result` because
+builders may not edit `apps/_lib/`. Dropping `filePath`/`path` from persisted
+tab params made post-execute interfaces lose their request/target line,
+weakening simulator observability (VISION.md: human-drivable, self-describing
+tabs; auditor lens #4 — shared helpers N apps reimplement). The same shape
+applies to every app that updates a tab with `{"result": ...}`.
+
+Gate acceptance: add the helper, then replace the four local
+`_tab_params_for_result` functions with imports and keep rendered interfaces
+and execute results byte-identical. No core change; extension-only.
+
+## REQUEST: `apps/_lib/exec_utils.py` — `coerce_int` + `attach_tab_update` (issue #089)
+
+**Status:** open — filed by the fix loop on issue #089. Gate owns `apps/_lib/`.
+
+Two generic primitives are reimplemented across dozens of handlers: safe
+numeric-param coercion/clamping and the `_update_tabs` snapshot plumbing.
+Builders may not edit `apps/_lib/`, so representative handlers currently carry
+local stand-ins that must be replaced once this helper lands:
+
+```python
+# apps/_lib/exec_utils.py
+def coerce_int(
+    value, default: int, *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+    clamp: bool = False,
+) -> int: ...
+def attach_tab_update(
+    result: dict, params: dict, app_id: str, *,
+    state: dict | None = None,
+    condition=None,
+) -> dict: ...
+```
+
+- `coerce_int` converts with `int()`, returns `default` on `TypeError`/
+  `ValueError`, and applies the bounds at the call site. With `clamp=False`
+  an out-of-range value falls back to `default` (the `file_search` semantics);
+  with `clamp=True` it is clamped into `[min_value, max_value]` (the
+  `list_directory`/`web_search` semantics). Keep defaults/bounds explicit at
+  every call site — centralize only the conversion and the failure policy.
+- `attach_tab_update` resolves the label from `_tab_label`/`tab_label`,
+  optionally gates on `condition(result)`, strips internal `_` keys from the
+  state, and attaches `{"app_id", "tab_label", "params": {"result": stored}}`
+  to `result["_update_tabs"]`. It must not mutate the caller's `state` dict and
+  must leave `result` untouched when there is no label or the condition fails.
+
+**Duplicated in (examples):** `coerce_int`-style helpers in
+`apps/fetch_url/handler.py`, `apps/file_search/handler.py`,
+`apps/read_from_file/handler.py`, `apps/list_directory/handler.py`,
+`apps/web_search/handler.py`, `apps/sqlite_query/handler.py` (and ~45 more
+`_coerce_int`/`_clamp_int` copies under `apps/`). `_update_tabs` snapshot
+plumbing in `apps/file_search/handler.py`, `apps/write_to_file/handler.py`,
+`apps/list_directory/handler.py`, `apps/edit_file/handler.py`,
+`apps/file_watch/handler.py`, `apps/web_search/handler.py`,
+`apps/fetch_url/handler.py`, `apps/sqlite_query/handler.py`,
+`apps/terminal/handler.py`. Apps may import only `apps._lib.*`, never each
+other, so this cannot be de-duplicated without a shared helper.
+
+This complements (does not replace) the existing
+`compact_result_for_tab_params` (#056) and `request_aware_tab_params` (#072)
+requests — `attach_tab_update` owns label resolution + `_update_tabs`
+construction, while those helpers own the shape of the persisted `result`.
+
+Gate acceptance: add `apps/_lib/exec_utils.py`, then replace the local
+`_coerce_int`/`_clamp_int` and `_attach_tab_update` copies with imports and
+keep execute results and rendered interfaces byte-identical. No core change;
+extension-only. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/config.py` — `app_config_from` resolution helper (issue #104)
+
+**Status:** open — filed by the fix loop on issue #104. Gate owns `apps/_lib/`.
+
+Need one generic primitive for the "injected config wins, then per-agent app
+config, then empty dict" resolution that dozens of handlers reimplement
+verbatim:
+
+```python
+# apps/_lib/config.py
+def app_config_from(
+    params: dict,
+    handler=None,
+    app_id: str | None = None,
+) -> dict: ...
+```
+
+Precedence/fallback must stay identical to the existing local copies:
+
+```python
+cfg = params.get("_app_config")
+if isinstance(cfg, dict):
+    return cfg
+if handler is not None:
+    try:
+        loaded = handler.ctx.get_app_config(params.get("agent_id", ""), app_id)
+        if isinstance(loaded, dict):
+            return loaded
+    except Exception:
+        pass
+return {}
+```
+
+`app_id` is explicit at the call site (falling back to the handler's own app
+id), matching how the local copies pass `_APP_ID`. No core change; extension-only.
+
+**Duplicated in (39 local copies, `apps/*/handler.py`):** `api_diff`,
+`call_site_audit`, `change_brief`, `change_impact`, `claim_audit`, `code_gate`,
+`code_grep`, `code_outline`, `code_scan`, `commit_message`, `edit_plan`,
+`evidence_synth`, `field_extract`, `flaky_detector`, `generality_audit`,
+`git`, `html_to_text`, `patch_apply`, `patch_sketch`, `provenance_check`,
+`python_sandbox`, `query_reformer`, `regression_proof`, `relevance_score`,
+`repo_map`, `research_loop`, `search_pool`, `source_appraisal`, `source_compare`,
+`source_dedup`, `source_diversity`, `source_rank`, `test_coverage_map`,
+`test_scaffold`, `test_selector`, `text_diff`, `temporal_audit`,
+`toolchain_probe`, `answer`. Five cosmetic variants exist (local name
+`cfg`/`config`/`c`; typed vs untyped signature; `_APP_ID` vs a hardcoded app-id
+literal). The fix loop de-drifting `git` and `python_sandbox` to the canonical
+typed `_APP_ID` form (issue #104) leaves precedence/results byte-identical;
+the remaining cosmetic variants are behaviourally equivalent. Also note eight
+more apps inline the same `_app_config` dict guard in `generate_interface`
+(listed in `issues/104-...`).
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other, so this cannot be de-duplicated without a shared helper
+(VISION.md auditor lens #4: "missing shared helpers in `apps/_lib/` that N
+apps reimplement"). This is distinct from #089 (`coerce_int` + `attach_tab_update`)
+and #050 (`interface` helpers); its API is app-config resolution only.
+
+Gate acceptance: add `apps/_lib/config.py`, then replace all local
+`_app_config_from` copies (and the inline `_app_config` guards where practical)
+with imports that pass the app's own id. Behaviour must stay byte-identical:
+an injected dict `_app_config` wins, then `ctx.get_app_config(agent_id, app_id)`
+when it returns a dict, then `{}` on absence or any exception. No core change;
+extension-only. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/output.py` — `cap_lines` list-in/list-out line cap (issue #105)
+
+**Status:** open — filed by the fix loop on issue #105. Gate owns `apps/_lib/`.
+
+Need one small generic primitive for capping a list of interface lines with a
+trailing omission marker. The existing `truncate_text`/`truncate_lines` helpers
+in `apps/_lib/output.py` operate on *text*, return tuples, and emit a different
+marker, so they are not a substitute:
+
+```python
+# apps/_lib/output.py
+def cap_lines(lines: list[str], limit: int = 50) -> list[str]: ...
+```
+
+Exact required body (byte-identical to the four local copies):
+
+```python
+def cap_lines(lines: list[str], limit: int = 50) -> list[str]:
+    if len(lines) <= limit:
+        return lines
+    return lines[: limit - 1] + [f"  ... ({len(lines) - limit + 1} more lines omitted)"]
+```
+
+Note: the helper returns the caller's list unchanged when it already fits, and
+prepends exactly two spaces to the omission marker. Preserve both.
+
+**Duplicated in (4 byte-identical local copies, `apps/*/handler.py`):**
+`feed_reader` (`:326`), `html_to_text` (`:199`), `http_api` (`:302`),
+`patch_apply` (`:320`). All four also declare `_INTERFACE_LINES = 50` and call
+`join_lines(_cap_lines(...))` in their `generate_interface`. No behavioural
+drift was found between the copies, so no local de-drift was needed; the
+auditor's `source_notebook` reference is stale (that app is no longer present;
+`patch_apply` carries the fourth copy).
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other, so this cannot be de-duplicated without a shared helper
+(VISION.md auditor lens #4: "missing shared helpers in `apps/_lib/` that N
+apps reimplement"). Distinct from the text-oriented truncation helpers and from
+the #050 `interface.py` / #089 `exec_utils.py` requests.
+
+Gate acceptance: add `cap_lines` to `apps/_lib/output.py`, then replace the four
+local `_cap_lines` copies with imports, passing each app's existing
+`_INTERFACE_LINES` as `limit`. No rendered-output change — the truncated marker
+must stay byte-identical. No core change; extension-only. Verified locally
+against `tests/sim_observe.py` and `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/output.py` — `sanitize_text` shared text-sanitization core (issue #106)
+
+**Status:** open — filed by the fix loop on issue #106. Gate owns `apps/_lib/`.
+
+Five media-family apps carry the same control-char strip + newline-normalize
+core; `apps/_lib/output.py::truncate_text` already centralizes the *truncate*
+half but nothing covers the *sanitize* half. All five byte-identically define:
+
+```python
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+```
+
+Suggested API (keep `truncate_text` as the truncation primitive):
+
+```python
+# apps/_lib/output.py
+def sanitize_text(
+    value,
+    *,
+    max_chars: int | None = None,
+    marker: str | None = None,
+    single_line: bool = False,
+    collapse_blanks: bool = False,
+    strip: bool = True,
+) -> str: ...
+```
+
+Shared core, in this exact order (must not reorder — it is observable):
+
+1. `value is None` -> `""`.
+2. newline normalization: `single_line=False` -> `str(value).replace("\r\n", "\n").replace("\r", "\n")`; `single_line=True` -> `str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")`.
+3. drop NUL: `.replace("\x00", "")`.
+4. control chars: `_CONTROL_RE.sub(" ", text)`.
+5. `collapse_blanks=True` -> `re.sub(r"\n{3,}", "\n\n", text)`.
+6. optional cap via `truncate_text(text, max_chars=max_chars, marker=marker)[0]`; when `max_chars is None`, do not truncate at all (pdf_reader caps later at its call site).
+7. `strip=True` -> `.strip()`.
+
+`marker` matters: `truncate_text`'s default is `"\n... [truncated]"`, but
+`stage_digest`/`workflow`/`image_describe` explicitly pass `marker="..."`.
+Preserve whichever each call site uses; do not silently standardize it.
+
+**Duplicated in (5 copies, `apps/*/handler.py`):**
+
+- `stage_digest`: `_CONTROL_RE` at `:41`, `_clean_str` at `:52-58` (default `max_chars=200`). Core + `marker="..."` + `.strip()`.
+- `workflow`: `_CONTROL_RE` at `:28`, `_clean_str` at `:39-45` (default `_STEP_STR_CHARS = 200`). Byte-identical to stage_digest's — no local drift found, so no app-handler change was made this run.
+- `pdf_reader`: `_CONTROL_RE` at `:28`, `_BLANKS_RE` at `:29`, `_sanitize_text` at `:40-50`. Decodes `bytes`/`bytearray` as UTF-8 `errors="replace"`; `collapse_blanks=True`; no cap inside the helper (call site uses `truncate_text(..., max_chars=remaining)[0]` at `:149`); `.strip()`.
+- `image_describe`: `_CONTROL_RE` at `:34`, `_sanitize_text` at `:45-58`. `bytes`/`bytearray` -> `"<N bytes>"`; recursive `list`/`tuple` -> `", "`-joined parts; `single_line=True`; `max_chars=_EXIF_VALUE_CHARS` (120), `marker="..."`; `.strip()`.
+- `csv_table`: `_CONTROL_RE` at `:26`, `_clean_cell` at `:43-52`. `bytes`/`bytearray` -> `"<N bytes>"`; `max_chars=_CELL_MAX` (200) with `truncate_text`'s default marker, applied only when `len(text) > _CELL_MAX`; **no** trailing `.strip()` (pass `strip=False`).
+
+Bytes/list coercion, per-app caps and the missing `strip()` in `csv_table` are
+thin app-specific wrappers around the one core; keep them at the call sites or
+add explicit flags as above — do not fold them into the default behavior.
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other (COORDINATION.md:5), so five-way de-duplication needs a shared helper
+(VISION.md:34, auditor lens #4). Distinct from the #012/#015/#053 truncation and
+result-budget requests, the #105 `cap_lines` list helper, and the #089 coercion
+request. No `_lib`/core/README/BATCH-QUEUE/queue edit was made by the builder.
+
+Gate acceptance: add `sanitize_text` to `apps/_lib/output.py`, then drop each
+local `_CONTROL_RE`/`_BLANKS_RE` and sanitizer wrapper, calling the helper with
+the exact flags/caps recorded above. Rendered result/interface text must stay
+byte-identical for every app — observe one smoke per changed app (including a
+control-char / multi-newline input and the bytes and list EXIF paths). No core
+change; extension-only. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/output.py` — profile-aware result-budget compactor (issue #015)
+
+**Status:** open — filed by the fix loop for issue #015 (P1, leverage/bloat).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+`compact_for_past_action(result)` already exists and is already the single
+choke point for past-action persistence in both harnesses:
+`core/agent/runner.py` and `sim_agent_service/simulator.py` both call it
+immediately before `past_actions_svc.record_action(...)` on the execute path.
+The concrete bloat described in #015 (full structured app results serialized
+wholesale into past actions) is therefore already bounded — no wholesale
+`json.dumps(result)` remains on the normal execute path. What is still missing
+is the *inventive* part of the request: an explicit, reusable budget profile
+so a new app cannot accidentally opt out of the guardrail.
+
+Proposed API (extends rather than replaces the existing helper):
+```python
+# apps/_lib/output.py
+def compact_result(
+    result: dict, *,
+    profile: str = "preview",       # summary | preview | detail
+    max_str: int = 4000,
+    max_items: int = 50,
+    max_depth: int = 4,
+) -> dict: ...
+```
+Behaviour: truncate long strings with a counted marker; cap lists/dicts with
+`returned`/`total`/`truncated` metadata where safe; preserve essential
+observability keys (`success`, `error`, `path`, counts, summaries); apply
+bounded recursion to `max_depth` so unknown large fields are capped by default.
+Profiles should map to conservative defaults for persisted payloads
+(`summary`/`preview`) and a larger cap for live interface previews (`detail`).
+
+Why: VISION.md "every wasted token in `generate_interface()` is paid on EVERY
+turn. Bloat is the enemy." and auditor lens #4 (shared helpers N apps
+reimplement). A single documented profile knob keeps per-turn token cost
+predictable for future apps instead of relying on each author to remember caps.
+
+Relationship to other requests: this is **not** a duplicate of the #056
+`compact_result_for_tab_params` or #072 `request_aware_tab_params` requests —
+those shape the *tab-param* snapshot; this one shapes the *past-action* payload
+and adds the profile preset. #012's `truncate_text`/`truncate_lines` are the
+text primitives this helper should build on.
+
+Gate acceptance: add `compact_result` with the three profiles, have
+`compact_for_past_action` delegate to the `preview` profile (or keep it as a
+thin wrapper so existing call sites stay byte-identical), and document the
+convention so new apps import it. No runner/simulator behaviour change needed
+— both already call the single choke point. No core change; extension-only.
+
+## REQUEST: `apps/_lib/input.py` — shared inline-text-or-path source loader (issue #120)
+
+**Status:** open — filed by the fix loop for issue #120 (P1, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Five handlers reimplemented the same "read source text from an inline `text`
+param or from a `resolve_fs_path`-guarded file" loader: inline text →
+`truncate_text`; otherwise join `working_dir`, resolve with
+`resolve_fs_path(..., expect="file", must_exist=True)`, `open(rb)`, read
+`cap+1` bytes, sniff `b"\0" in data[:8192]`, decode with `errors="replace"`,
+truncate. The copies had already drifted in path resolution, NUL handling,
+byte caps and return arity. Issue #120's five apps were later folded by gate's
+SPEC merges: `lint_report`/`secret_scan` → `code_scan`, `test_report`/
+`traceback_explain` → `diagnose`; `commit_message` is still standalone. The
+drift is therefore live in three handlers today.
+
+Proposed API (one implementation, per-app policy stays at call sites):
+```python
+# apps/_lib/input.py
+def read_text_source(
+    params: dict,
+    cfg: dict,
+    *,
+    text_cap: int,
+    byte_cap: int | None = None,      # bytes read (cap+1); defaults to text_cap
+    label: str = "file",              # noun in the binary-file error message
+    no_input_error: str | None = None,
+    join_working_dir: bool = False,   # resolve relative paths under working_dir
+    trim_path: bool = True,           # strip surrounding whitespace from path
+    strip_nul: bool = False,          # drop NULs beyond the sniff window
+    error_with_path: bool = False,    # return (error, raw_path) vs a bare error
+) -> tuple[str, str, bool, object]:   # (text, source, truncated, error|None)
+    """Inline-text-or-guarded-file source loader. Never raises for bad input;
+    callers keep their own error policy and result shape."""
+```
+
+**Live call sites (local stand-ins added this run, byte-identical behaviour):**
+
+- `apps/commit_message/handler.py` — `_read_source(params, cfg, max_chars)`:
+  `text_cap=byte_cap=max_chars`, `label="diff file"`,
+  `no_input_error="no input: pass text or a path-guarded diff file (path)"`,
+  `join_working_dir=True`, `error_with_path=True`; returns the local 4-tuple
+  directly (errors are a `(exception, raw_path)` tuple).
+- `apps/code_scan/handler.py` — `_read_direct(params, cfg)` (folded lint_report
+  + secret_scan): `text_cap=MAX_TEXT`, `byte_cap=MAX_BYTES`, `label="file"`,
+  `join_working_dir=True`, `strip_nul=True`; re-raises any returned error and
+  returns the local 3-tuple `(text, source, truncated)`.
+- `apps/diagnose/handler.py` — `_read_text(p, cfg, n)` (folded test_report +
+  traceback_explain): `text_cap=n`, `byte_cap=n*2`, `label="log file"`,
+  `trim_path=False` (passes the raw path, no `working_dir` join); re-raises
+  errors and returns `(text, bool(truncated))`.
+
+Other handlers carrying the same read/sniff/decode/truncate core that gate may
+migrate in a later pass: `api_diff`, `call_site_audit`, `change_impact`,
+`code_gate`, `code_grep`, `code_outline`, `patch_sketch`, `repo_map`,
+`test_coverage_map`, `test_selector`.
+
+Gate acceptance: add `read_text_source` to `apps/_lib/input.py` (bodies identical
+to the three local stand-ins), then drop each handler's local `_read_text_source`
+and have the thin `_read_source`/`_read_direct`/`_read_text` wrappers import and
+call it with the exact flags above. Rendered results/interfaces and error
+strings must stay byte-identical for every app — observe one smoke per changed
+app with inline text, a path-guarded file, a binary (NUL) file and an oversized
+file. Distinct from #005/#012/#015/#053/#106 (path/output/truncation primitives)
+and #089 (numeric coercion). No core change; extension-only.
+
+Builder verification: 45-case old-vs-new comparison across the three loaders
+(inline/path/absolute/binary/NUL-late/non-UTF8/missing/padded/big-cap) → 0
+mismatches; `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
+
+## REQUEST: `apps/_lib/output.py` — `cap_field` + `norm_key` (issue #121)
+
+**Status:** open — filed by the fix loop for issue #121 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Issue #121 named eight verbatim `_cap(value, limit) -> str` copies (whitespace
+collapse + plain `[:limit]` slicing) and five `_norm`/`_norm_id` dedupe-key
+copies. Gate's SPEC merges have since folded those app dirs, so the live state
+is different from the audit snapshot:
+
+- `answer_draft`/`answer_review` → `answer`; `claim_extract`/`claim_verdict`/
+  `evidence_matrix`/`source_notebook` → `evidence_synth`; `query_planner` →
+  `research_loop`; `source_rank` is still standalone.
+- **No plain-slicing `_cap` remains.** Every live field cap now uses the
+  `_cap_ex` pattern (collapse + `truncate_text(..., marker="")` + truncation
+  flag): `answer:67`, `claim_audit:43`, `evidence_synth:41`, `research_loop:60`,
+  `code_gate:49`, `change_brief:78`, `temporal_audit:82`, `source_appraisal:87`,
+  `source_dedup:80`, `field_extract:111`, `generality_audit:130`,
+  `provenance_check:70`, `source_diversity:81`, `diagnose:119` — or calls
+  `truncate_text` directly (`source_rank:41`, `relevance_score:78`). With
+  `marker=""`, `truncate_text` appends `" (N more chars)"`, so the issue's
+  `[:limit]` body is **not** behavior-equivalent. Gate must not migrate these
+  callers to plain slicing; that flag-bearing variant is tracked separately by
+  #142 (`cap_field_ex`).
+- **Dedupe-key `_norm` copies are still live:** `answer:117` (`_norm_id`,
+  casefold), `evidence_synth:48` (`_norm`, now casefold after this run's local
+  de-drift; it used `.lower()`), `source_dedup:90` (`_norm_id`, casefold +
+  token split + cap — app-specific, keep local).
+
+Proposed API (exact bodies from the issue):
+```python
+# apps/_lib/output.py (or text.py)
+def cap_field(value, limit: int) -> str:
+    if value is None:
+        return ""
+    return " ".join(str(value).split())[:limit]
+
+def norm_key(value) -> str:
+    return " ".join(str(value or "").casefold().split())
+```
+
+**Local action this run:** no `apps/_lib/` edit. The one safe de-drift was
+`evidence_synth._norm` (`.lower()` → `.casefold()`), which brings it in line
+with `answer._norm_id` and the requested `norm_key` semantics; ASCII dedupe is
+unchanged. The `_cap`/`_cap_ex` copies must keep their current rendered output
+(including the `" (N more chars)"` suffix and `truncated` flags), so no local
+change was made there.
+
+Gate acceptance: add `cap_field`/`norm_key` with the bodies above, migrate only
+callers whose behavior matches them (notably the dedupe-key sites in `answer`
+and `evidence_synth`; `source_dedup._norm_id` stays app-specific), and coordinate
+with #142 for the flag-bearing `cap_field_ex` callers. Rendered text and dedupe
+results must stay byte-identical for ASCII inputs; observe one smoke per touched
+app. Distinct from #015/#050/#089/#105/#106/#120 requests and from #142's
+flag-returning cap helper.
+
+## REQUEST: `apps/_lib/params.py` — `as_dict` / `as_list` JSON-param coercion (issue #122)
+
+**Status:** open — filed by the fix loop for issue #122 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Issue #122 named four verbatim coercers (`_parse_obj`/`_parse_list`/`_as_list`)
+in `branch_gate`, `handoff_card`, `loop_control`, `plan_validate`. Gate's SPEC
+merges folded `branch_gate` + `loop_control` into `run_compose` (see
+`proposals/merge/run_compose.md`); `handoff_card` and `plan_validate` are still
+standalone. The audit snapshot is partially stale, but the duplicated primitive
+is live:
+
+- **Exact issue bodies (safe for gate to migrate as-is):** `handoff_card:60`
+  `_parse_obj`, `plan_validate:75` `_parse_obj`, `context_audit:66`,
+  `run_compose:41` `_parse_obj` + `:51` `_parse_list`, `run_control:38/48`,
+  `run_diagnose:36/48` (same behavior, shorter local names), `edit_plan:88`
+  `_parse_list`.
+- **Diverged callers that must keep their own semantics:** `code_gate:64` and
+  `code_scan:109` `_parse_obj` also accept a native `list` and return it;
+  `code_scan:102` `_parse_list` falls back to `_str_list(raw)` for a
+  non-JSON string; `edit_plan:73` `_parse_obj` returns `None` (not `{}`) for a
+  non-dict scalar; `plan_validate:87` `_as_list` accepts tuples when parsing a
+  JSON string.
+
+Proposed API (exact bodies from the issue):
+```python
+# apps/_lib/params.py
+def as_dict(raw):
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return dict(parsed) if isinstance(parsed, dict) else None
+    return {}
+
+def as_list(raw):
+    if isinstance(raw, list):
+        return list(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return list(parsed) if isinstance(parsed, list) else None
+    return []
+```
+
+**Local action this run:** no `apps/_lib/` edit and no behavior-changing local
+rewrite. The issue-era copies that survive (`handoff_card:60`, `plan_validate:75`
+and the two folded into `run_compose:41/51`) were audited together with the
+same primitive in `run_control`, `run_diagnose` and `code_gate`: the exact ones
+need no change, and the diverged ones cannot be normalized without changing
+their observable results. The primitive stays local until gate lands the helper.
+
+Gate acceptance: add `as_dict`/`as_list` to `apps/_lib/params.py`, migrate only
+the exact-behavior call sites, delete their local copies, and preserve each
+diverged caller's fallback policy (list-accepting `code_gate`/`code_scan`,
+`code_scan._str_list` fallback, `edit_plan`'s `None` fallback). No rendered
+output change; observe one smoke per touched app with dict, JSON-string and
+malformed-string params. Distinct from #089 (`coerce_int`/tab-snapshot), #111
+(command-input normalizers), #131 (str-list coercion) and #158 (JSON-line
+helper) requests.
+
+## REQUEST: `apps/_lib/state.py` — `state_from` / `field` / `capped_value` / `normalise_tab` / `find_tab` (issue #129)
+
+**Status:** open — filed by the fix loop for issue #129 (P1, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Issue #129 named five "tab-authoritative" compose apps that each carry the
+same read-side state bundle (dict-or-record field read, JSON-safe scalar cap
+with truncation flag, live-tab decode/normalize, tab lookup by label/app_id).
+Three of the named dirs are gone from the live tree — gate's SPEC merges folded
+`branch_gate`/`loop_control`/`scope_guard` into `run_compose`, `plan_validate`
+survives standalone with only `_capped_value`, and `handoff_card` + `stage_digest`
+survive. The primitive bundle is still duplicated live:
+
+- **`field` (verbatim, safe to migrate as-is):** `handoff_card:92`,
+  `stage_digest:94`, `api_diff:449`, `edit_plan:103`, `regression_proof:234`,
+  `launch_decision:734`, `run_compose:164`, `run_control:97`, `data_profile:141`,
+  `agent_chat:93`, `context_audit:78`. Diverged: `repo_map:521` uses
+  `isinstance(rec, dict) and name in rec` (no `.get` branch); `toolchain_probe`
+  uses a `_tab_field` variant with a `""` default.
+- **`capped_value` (verbatim, safe as-is):** `handoff_card:50` and
+  `plan_validate:66` are byte-identical. Diverged: `launch_decision:163` special-cases
+  NaN/inf and uses `_cap` instead of `truncate_text`; keep its policy local.
+- **`normalise_tab`:** `handoff_card:142`, `api_diff:460`, `regression_proof:245`,
+  `data_profile:152` (takes `max_chars`) are the JSON-string-only variant;
+  `edit_plan:114` and `toolchain_probe:421` also accept already-decoded dict
+  params; `regression_proof:245` uses `str(... or "")` instead of `_clean_str`.
+  **Local fix this run:** `handoff_card:142` now accepts dict params too
+  (previously `json.loads(dict)` raised `TypeError` and silently dropped tab
+  state) — de-drifting it to the `edit_plan`/`toolchain_probe` behavior.
+- **`find_tab`:** only a standalone copy in `handoff_card:160`; the same lookup
+  is done ad-hoc in the other compose apps.
+- **`state_from`:** `handoff_card:83` (dict-or-JSON param decode),
+  `regression_proof:308` and `repo_map:542` (own-tab-state resolvers — app-specific
+  defaults, keep local).
+
+Proposed API (exact bodies from the issue):
+```python
+# apps/_lib/state.py
+def state_from(raw) -> dict: ...
+def field(rec, name, default=None): ...
+def capped_value(value, max_chars) -> tuple: ...   # (value, was_truncated)
+def normalise_tab(rec) -> dict: ...                # accept dict OR JSON-string params
+def find_tab(tabs, tab_label, app_id="") -> dict | None: ...
+```
+
+**Local action this run:** no `apps/_lib/` edit. The one safe de-drift was
+`handoff_card._normalise_tab` accepting native dict params (matches `edit_plan`/
+`toolchain_probe` and the requested `normalise_tab` semantics); JSON-string
+params and all rendered output are unchanged. Diverged callers (`repo_map.field`,
+`launch_decision.capped_value`, `regression_proof`'s unclean tab labels,
+`data_profile.normalise_tab`'s `max_chars` and `*_state_from` resolvers) must
+keep their own semantics and are not migrated.
+
+Gate acceptance: add the five helpers with the verbatim `field`/`capped_value`
+bodies and a `normalise_tab` that accepts both dict and JSON-string params;
+migrate only the exact-behavior call sites listed above, preserve each diverged
+caller's policy, and observe one smoke per touched app (tab state and capped
+output must stay unchanged). The `_parse_obj`/`_parse_list` coercion and live
+open-tab read are explicitly out of scope (#122 and the accepted `_lib/tabs.py`
+request). Distinct from the #089, #111, #121, #122, #131, #142, #158 and #159
+requests.
+
+## REQUEST: `apps/_lib/path_guard.py` — public `is_within(path, root)` (issue #130)
+
+**Status:** open — filed by the fix loop for issue #130 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Three read-only code-scanning apps carry a byte-identical containment check
+that already exists in gate's `apps/_lib/path_guard.py` only as the underscore
+private `_is_within`, which apps cannot import:
+
+```python
+def _within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except Exception:
+        return False
+```
+
+- **Live copies (verbatim, safe for gate to migrate as-is):**
+  `apps/call_site_audit/handler.py:93`, `apps/code_grep/handler.py:89`,
+  `apps/code_outline/handler.py:64`.
+- **Gate's private original:** `apps/_lib/path_guard.py:67` `_is_within`
+  (same body).
+
+Proposed API:
+```python
+# apps/_lib/path_guard.py
+def is_within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except Exception:
+        return False
+# keep _is_within as an alias/back-compat wrapper for existing in-lib callers.
+```
+
+**Local action this run:** no `apps/_lib/` edit and no local rewrite — the
+three copies are byte-identical to the lib original, so there is no drift to
+de-drift; the app-local `_within` implementations remain the local fix until
+gate exposes the public helper. No behavior change.
+
+Gate acceptance: expose `is_within` (alias `_is_within` for existing callers),
+then migrate the three apps to import it and delete their local `_within`
+copies. Output must stay byte-identical; observe one path-guard/caps smoke per
+app. Distinct from #005 (`format_size`/`normalize_path`) and #098 (network
+destination validation).
+
+## REQUEST: `apps/_lib/params.py` — `str_list` delimiter-splitting coercion (issue #131)
+
+**Status:** open — filed by the fix loop on issue #131 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Five live handlers reimplement "coerce a param into a case-preserving, deduped
+list of stripped strings" — split a list/tuple/set or a comma/newline string,
+strip, drop empties/duplicates, preserve case. This is distinct from #089
+(numeric/bool coercion), #122 (JSON-string → list via `json.loads`) and #158
+(JSON-line helper). The issue's third named app (`scope_guard`) no longer
+exists — gate folded it into `run_compose` — so the live copies are:
+
+```python
+# apps/_lib/params.py
+def str_list(value, *, clean=None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        raw = list(value)
+    elif isinstance(value, str):
+        raw = value.replace("\n", ",").split(",")
+    elif isinstance(value, dict):
+        raw = list(value.keys())
+    else:
+        raw = [value]
+    out: list[str] = []
+    for item in raw:
+        s = str(item).strip()
+        if clean is not None:
+            s = clean(s)
+        if s and s not in out:
+            out.append(s)
+    return out
+```
+
+**Live call sites (local stand-ins, behavior-preserving):**
+
+- `apps/call_site_audit/handler.py:50` — canonical base form (no dict-key branch;
+  `_name_set` passes `list(value.keys())` explicitly before calling).
+- `apps/change_impact/handler.py:78` — canonical base form.
+- `apps/code_scan/handler.py:94` — canonical base form (previous string branch
+  pre-stripped pieces; the loop's `.strip()` made that redundant — removed).
+- `apps/code_gate/handler.py:54` — canonical base form (previous string branch
+  pre-filtered empties; the loop's `if s` made that redundant — removed).
+- `apps/test_scaffold/handler.py:46` — same core **plus** an
+  `elif isinstance(value, dict): raw = list(value.keys())` branch (issue #131's
+  documented dict-key handling) — the shared helper must keep supporting it.
+
+The `clean=` hook preserves the per-app sanitization policy the issue mentions
+(pass the app's `_clean_str`/equivalent when migrating `scope_guard`-derived
+callers); default `None` keeps the canonical stripping behavior.
+
+**Local action this run:** no `apps/_lib/` edit. The five local copies were
+de-drifted to one behavior-identical implementation (four byte-identical base
+copies + `test_scaffold`'s documented dict-key variant); no rendered result or
+interface changes. No core / README / BATCH-QUEUE / queue edit.
+
+Gate acceptance: add `str_list` to `apps/_lib/params.py` with the body above,
+then replace the five local copies with imports (passing `clean=` only where a
+call site actually sanitizes) and keep results byte-identical. Observe one
+smoke per touched app with list, comma/newline string, dict-key and scalar
+params. No core change; extension-only. Distinct from #089, #111, #122, #158
+and #121 requests. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/hints.py` — `command_hint(*commands, max_chars)` (issue #132)
+
+Four apps originally built the same "ready-to-paste next-step command" string:
+JSON-encode app params, join commands with `" | "`, cap the raw string with
+`truncate_text(marker="")`. The issue snapshot is stale — `lint_report`,
+`diff_review` and `scope_guard` were folded into `code_gate`/`run_compose` and
+no longer exist. Auditing the live tree, three survivors still carry the
+builder: `call_site_audit:146`, `code_scan:148` and `code_gate:218`.
+
+Two shapes recur: a single `read_from_file {"filePath": ...}` command
+(`call_site_audit`), and a two-command
+`read_from_file ... | code_grep ...` chain (`code_scan`, `code_gate`). Capping
+had drifted: `call_site_audit` truncated the raw hint directly while
+`code_scan`/`code_gate` routed through `_capstr` (which whitespace-normalizes
+before truncating). JSON-encoded commands with default separators have no
+redundant whitespace, so the drift was invisible but invited divergence in the
+affordances an agent pastes back into the harness (VISION.md:34).
+
+### Proposed API
+```python
+# apps/_lib/hints.py
+from apps._lib.output import truncate_text
+import json
+
+def command_hint(*commands, max_chars):
+    """Each command is (app_id, params_dict) -> 'app_id {json}' strings,
+    joined with ' | ', capped via truncate_text(marker='')."""
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
+    )
+    capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
+    return capped
+```
+
+### Live call sites (local stand-ins, behavior-preserving)
+- `apps/call_site_audit/handler.py` — `_focus_hint` now calls the local
+  `_command_hint(("read_from_file", {"filePath": abs_path, "max_chars": 2000}))`.
+- `apps/code_scan/handler.py` — `_focus` emits `read_from_file` + `code_grep`
+  (`query`, `file_glob`) via the local helper, cap `max(300, max_chars)`.
+- `apps/code_gate/handler.py` — `_focus_hint` emits the same two-command chain
+  (`context_lines: 2` kept), single command when `file` is empty, via the
+  local helper.
+
+All three now carry an identical local `_command_hint` stand-in matching the
+proposed helper body; the `_capstr` whitespace-normalization drift was removed
+(canonical raw-string cap). A 56-case old-vs-new equivalence check (varied
+paths, needles, cap widths, empty path/top) found 0 mismatches, so every
+rendered `focus_hint` is byte-identical.
+
+**Local action this run:** no `apps/_lib/` edit (gate-owned) and no core /
+README / BATCH-QUEUE / queue edit. Gate acceptance: add `command_hint` to
+`apps/_lib/hints.py` with the body above, then replace the three local
+`_command_hint` copies with imports and keep focus hints byte-identical.
+Observe one smoke per touched app. Distinct from #105 (interface line caps),
+#106 (text sanitization), #122 (param coercion) and #131 requests.
+
+## REQUEST: `apps/_lib/fs.py` — `has_glob_magic` + `split_glob_anchor` (issue #141)
+
+Four live code-scanning apps split a user glob (e.g. `src/**/*.py`) into a
+non-glob anchor dir — where the guarded `resolve_fs_path`/`os.walk` starts —
+plus a relative glob for `fnmatch`/`glob.glob`. The issue snapshot is stale:
+`dep_guard` no longer exists (folded by a gate SPEC merge), and the same trio
+is live in two more handlers. The true live set is four:
+
+- `apps/change_impact/handler.py:32,120-144` (`_MAGIC`, `_has_magic`, `_glob_anchor`; call at :274)
+- `apps/test_coverage_map/handler.py:31,106-130` (same trio; call at :174)
+- `apps/code_gate/handler.py:36,119-143` (formerly inline `any(ch in part for ch in MAGIC)`; call at :154)
+- `apps/code_scan/handler.py:36,275-299` (formerly a compressed one-line variant; call at :310)
+
+The helper pair directly decides file-discovery scope and jail behaviour,
+so three hand-maintained shapes are a real drift hazard (VISION.md:34).
+
+### Proposed API
+```python
+# apps/_lib/fs.py
+_GLOB_MAGIC = ("*", "?", "[")
+
+def has_glob_magic(s: str) -> bool:
+    return any(ch in s for ch in _GLOB_MAGIC)
+
+def split_glob_anchor(pattern: str) -> tuple[str, str]:
+    """Split a glob pattern into a non-glob anchor dir and a relative glob."""
+    is_abs = pattern.startswith("/")
+    parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
+    magic_at = len(parts)
+    for i, part in enumerate(parts):
+        if has_glob_magic(part):
+            magic_at = i
+            break
+    anchor_parts = parts[:magic_at]
+    rel = "/".join(parts[magic_at:])
+    anchor = "/".join(anchor_parts)
+    if is_abs:
+        anchor = "/" + anchor
+    if not anchor:
+        anchor = "."
+    return anchor, rel
+```
+
+### Local action this run
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. Before the change, AST extraction of the four helper bodies showed three
+different shapes (typed `_has_magic` helper, inline `MAGIC` scan, compressed
+one-liner) but **identical observable results** across a 28-pattern probe
+(`**`, `?`, `[...]`, backslashes, absolute paths, doubled slashes, empty and
+whitespace-padded patterns). All four live handlers were then given an
+identical local `_MAGIC` / `_has_magic` / `_glob_anchor` trio (AST-verified
+byte-identical across the four, each with a `#141` stand-in comment); a
+before/after run of the 28-pattern probe produced a byte-identical report, so
+no discovery/jail result, error or rendered interface changed.
+
+Gate acceptance: add `has_glob_magic` and `split_glob_anchor` to
+`apps/_lib/fs.py` with the bodies above, then replace the four local trios
+with imports (call sites keep their existing `app_config`, `must_exist` and
+issue/error policy) and keep results byte-identical. Observe one smoke per
+touched app with a representative glob. Distinct from #005 (`format_size` /
+`normalize_path`), #098 (network destination guard), #120 (source loader),
+#130 (`is_within` containment) and #131 (`str_list`) requests — none covers
+glob-boundary splitting.
+
+## REQUEST: `apps/_lib/output.py` — `cap_field_ex(value, max_chars)` (issue #142)
+
+Fourteen live handlers carry some form of "collapse whitespace, cap with
+`truncate_text(marker="")`, return `(text, truncated_flag)`". The five apps
+named in #142 are partly stale: `evidence_passage` and `metric_reconcile` no
+longer exist as dirs (gate SPEC merges). The three survivors and the `search_pool`
+variant are the live core of this request:
+
+- `apps/source_diversity/handler.py:81`
+- `apps/field_extract/handler.py:111`
+- `apps/provenance_check/handler.py:70`
+- `apps/search_pool/handler.py:68` (was `_cap_with_flag`, now the canonical `_cap_ex`)
+
+A wider family of behaviourally-equivalent `(v, n)`-shaped copies remains for
+gate to sweep: `answer:67`, `change_brief:78`, `claim_audit:43`, `diagnose:119`,
+`evidence_synth:41`, `generality_audit:130`, `query_reformer:67`,
+`source_appraisal:87`, `source_dedup:80`, `temporal_audit:82`. Note two of these
+(`query_reformer`, `source_dedup`) lack the `None` guard and therefore render
+`str(None)` → `"None"`; do **not** blindly replace them without checking their
+call sites. `source_appraisal` uses an equivalent regex whitespace collapse.
+
+### Proposed API
+```python
+# apps/_lib/output.py
+def cap_field_ex(value, max_chars: int) -> tuple[str, bool]:
+    """Return (capped single-line text, was_truncated)."""
+    if value is None:
+        return "", False
+    text = " ".join(str(value).split())
+    out, tr, _total = truncate_text(text, max_chars=max_chars, marker="")
+    return out, tr
+```
+
+### Local action this run
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. The three surviving named apps already carried the exact proposed body;
+each received only an in-code `#142` stand-in note. `search_pool` was the real
+drift: its flag used `len(text) < len(raw.strip())`, which reports `False` for a
+char-truncated field and `True` for whitespace-only collapse — the opposite of
+the shared helper's `truncate_text` flag. It now uses the canonical `_cap_ex`
+body (flag = `tr` from `truncate_text`), `_cap` delegates to it, and all four
+flag call sites in `_normalize_row` were updated.
+
+A 52-case old-vs-new matrix (values × caps: `None`, whitespace, tabs/newlines,
+long runs, brackets, non-ASCII, numeric; caps 5/10/20/50) showed **0 output-text
+changes and 0 flag changes** for the canonical apps; only `search_pool`'s flag
+changed, in 23 cases, always from the wrong legacy value to the canonical one.
+After the change all four helpers are AST-verified byte-identical and all 52
+cases agree across apps. `search_pool`'s `truncated` output field now truthfully
+reflects char truncation of its capped title/snippet/date/query fields.
+
+Gate acceptance: add `cap_field_ex` to `apps/_lib/output.py` with the body
+above, replace the four local `_cap_ex` copies with imports, and sweep the wider
+family only after checking each call site's `None`/whitespace semantics (rendered
+text and flags for the canonical callers stay byte-identical). Observe one smoke
+per touched app. Distinct from #121 (`cap_field` plain `[:limit]` slicing with no
+flag, and `norm_key`), #105 (`cap_lines`), #106 (`sanitize_text`) and #158
+requests.
+
+## REQUEST: `apps/_lib/url.py` — `canonical_url` (issue #151)
+
+**Status:** open — filed by the fix loop on issue #151 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Five handlers reimplement "canonicalize an http(s) URL into a dedupe key". The
+issue's named app dirs are partly stale after gate's SPEC merges:
+`answer_seed`/`answer_draft` folded into `answer`, `source_notebook` into
+`evidence_synth`, and `research_loop` is now a fifth live copy. Live state:
+
+- `apps/source_rank/handler.py:69` `_normalize_url` — strict family; fixed
+  `_TRACKING_PARAMS` (13 keys); no cap.
+- `apps/search_pool/handler.py:85` `_canonical_url` — byte-identical to
+  `source_rank`'s (apart from docstring); same fixed set; no cap.
+- `apps/research_loop/handler.py:210` `_canonical_url(value, strip)` — strict;
+  caller-supplied strip set (`set(_TRACKING) | tracking_params`); capped at
+  `_URL_CAP = 400`.
+- `apps/evidence_synth/handler.py:169` `_canonical_url(value, strip=None)` —
+  strict; strip defaults to `_TRACKING` (10 keys); capped at 500. Its filter
+  order and cap were hand-inlined; this run made it a thin wrapper over the
+  same `_canonical_url_core` body as `research_loop` (AST-identical ignoring
+  docstrings) so the two cannot drift while this helper awaits gate.
+- `apps/answer/handler.py:125` `_canon_url(raw)` — divergent "loose" variant:
+  adds implicit `http://` when `://` is absent, strips `www.`, lowercases keys
+  **and values**, sorts query pairs, drops bare `utm` + `_TRACKING_KEYS`
+  (11 keys), does not normalize default ports, no cap, and falls back to a
+  lowercased/whitespace-collapsed raw value on parse failure.
+
+Strict-family core (one body in two files today): lowercase scheme/host, drop
+fragment, drop `utm_*` plus the caller's tracking keys, drop default ports,
+strip trailing slash, preserve query order, optional output cap. The loose
+`answer` variant produces different keys by design — parameterize it, do not
+silently normalize it.
+
+Proposed API (one implementation; per-app policy stays at call sites; extends
+the issue's `drop_www`/`sort_params`/`keep_query` knobs with the extra flags the
+live variants need):
+
+```python
+# apps/_lib/url.py
+_TRACKING_PARAMS = frozenset({
+    "ref", "ref_src", "fbclid", "gclid", "gbraid", "wbraid", "mc_cid",
+    "mc_eid", "igshid", "mkt_tok", "vero_id", "oly_enc_id", "spm", "scm",
+    "aff_id", "affiliate_id", "dclid", "msclkid", "source",
+})
+
+def canonical_url(
+    value,
+    *,
+    tracking_params=None,       # set of keys to drop (None -> _TRACKING_PARAMS)
+    drop_www=False,             # answer=True
+    sort_params=False,          # answer=True
+    lowercase_values=False,     # answer=True
+    implicit_scheme=False,      # answer=True: prepend http:// when '://' absent
+    normalize_port=True,        # strict=True; answer=False
+    keep_query=True,            # False -> drop query entirely
+    max_chars=None,             # research_loop=400, evidence_synth=500, else None
+    fallback=None,              # answer: lowercase + collapse whitespace on parse failure
+) -> str: ...
+```
+
+`utm_*` keys are always dropped (bare `utm` only for the loose variant). The
+central tracking set must be the union of the live per-app sets so no caller
+loses a key it currently filters; callers may still pass an explicit set.
+
+Gate acceptance: add `canonical_url` to `apps/_lib/url.py`, migrate the five
+call sites with the exact flags above (keeping each app's own strip-set source),
+delete the local canonicalizers, and render byte-identical dedupe keys for every
+app. Observe one smoke per touched app with a representative URL plus
+`www.`/`utm_`/fragment/trailing-slash variants. No core change; extension-only.
+Distinct from #098 (network destination safety) and #121 (`cap_field`/`norm_key`
+text dedupe helpers) — neither covers URL canonicalization.
+
+### Local action this run (issue #151)
+
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. `research_loop` and `evidence_synth` now share one byte-identical local
+`_canonical_url_core` (AST-identical ignoring docstrings) with per-app strip
+set + cap kept at the thin wrappers; `source_rank`/`search_pool` were already
+byte-identical and `answer`'s loose variant was left untouched — each got a
+`#151` stand-in note. A 19-case old-vs-new probe across all five helpers (plus
+`evidence_synth`'s default-strip path) produced **0 output changes**;
+`python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
+
+## REQUEST: `apps/_lib/output.py` — `json_line` (issue #158)
+
+**Status:** open — filed by the fix loop on issue #158 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #158 named six byte-identical copies in `data_profile`, `effect_audit`,
+`parallel_planner`, `recipe_capture`, `recipe_match`, `step_orderer`. Gate's SPEC
+merges folded five of those dirs, so the live carrier set is six *different*
+handlers, already drifted into three shapes:
+
+- **Canonical (3, byte-identical):** `apps/data_profile/handler.py:74`,
+  `apps/plan_validate/handler.py:99`, `apps/context_audit/handler.py:57` —
+  `json.dumps(obj, ensure_ascii=False, separators=(",", ":"))`, fall back to
+  `str(obj)` on `TypeError`/`ValueError`, then `truncate_text(marker="...")`.
+- **`default=str` + same marker (1):** `apps/run_compose/handler.py:61` —
+  `default=str` serializes dates/etc instead of hitting the `str(obj)` fallback;
+  `cap` parameter name; same `marker="..."`.
+- **Plain slice, no marker (2):** `apps/plan_rehearsal/handler.py:86`
+  (`default=str`, `text[:max_chars]`) and `apps/launch_decision/handler.py:92`
+  (no `default`, `_cap(text, max_chars)[0]`). These emit no
+  `... (N more chars)` suffix on truncation.
+
+A 6-case probe confirms the drift is observable: with a small cap the canonical
+four render `... (N more chars)` while the two plain-slice apps do not; with a
+`datetime.date` value the `default=str` two render JSON while the other four
+render the Python repr. Outputs must be preserved per app — do not normalize.
+
+Proposed API (extends the issue's `json_line(obj, max_chars)` with the flags the
+live variants need; `truncate_text` stays the truncation primitive):
+
+```python
+# apps/_lib/output.py
+def json_line(
+    obj,
+    max_chars: int,
+    *,
+    default=None,        # None -> str(obj) fallback; str -> json.dumps(default=str)
+    plain_slice=False,   # True -> text[:max_chars] (no marker); False -> truncate_text(marker="...")
+) -> str: ...
+```
+
+Gate acceptance: add `json_line` to `apps/_lib/output.py`, migrate the six call
+sites with the exact flags above (delete local copies), and keep every rendered
+line byte-identical. Observe one smoke per touched app. No core change;
+extension-only. Distinct from #132 (`command_hint` joins multiple pasted
+commands with `" | "` and caps the joined string) and #012/#015 (text
+truncation/budget primitives).
+
+### Local action this run (issue #158)
+
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. The six live handlers got only in-code `#158` stand-in docstrings; no body
+was changed, so each app keeps its current marker/fallback policy. A 6-case
+probe across all six helpers produced **0 output changes**;
+`python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
+
+## REQUEST: `apps/_lib/state.py` — `parse_cap` / `agent_key` / `row_get` (issue #159)
+
+**Status:** open — filed by the fix loop on issue #159 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #159 named six byte-identical `_parse_cap` copies plus `_agent_key`,
+`_empty_state`, `_result_base` and `_row_get` across ~15 *tab-authoritative*
+answer/claim apps. Gate's SPEC merges folded most of the named dirs
+(`answer_outline`, `answer_seed`, `claim_drift`, `question_intake`,
+`claim_cluster`, `metric_reconcile` are gone). A live-tree AST audit found three
+pure, genuinely-shared helpers still duplicated, and two app-specific factories
+that are NOT safe to unify:
+
+**Pure helpers (byte-identical body achievable — candidates for `state.py`):**
+
+- `agent_key` — **12 carriers, already byte-identical**
+  (`return str(agent_id or "")`): `answer`, `change_brief`, `field_extract`,
+  `provenance_check`, `query_reformer`, `relevance_score`, `search_pool`,
+  `source_appraisal`, `source_compare`, `source_dedup`, `source_diversity`,
+  `temporal_audit`.
+- `parse_cap(value, default, lo, hi) -> (value, ok)` — **5 carriers**:
+  `answer:78`, `generality_audit:143`, `query_reformer:77`, `source_dedup:95`,
+  `temporal_audit:95`. Before this run they were in three shapes (docstring +
+  ternary in `answer`; docstring + `if n < lo or n > hi` in the two audits;
+  no docstring + if-statement in the two others) — all semantically identical.
+- `row_get(row, key, default=None)` — **7 carriers**: `answer:800`,
+  `claim_audit:101`, `evidence_synth:104`, `query_reformer:445`,
+  `research_loop:144`, `source_appraisal:525`, `source_dedup:604`. Two shapes
+  (typed `key: str` vs bare `key`), semantically identical.
+
+**Not shippable as shared helpers (keep app-local):** `_empty_state()` (12
+copies) and `_result_base(...)` (3 copies) build each app's own state/result
+dict — their keys and signatures differ by app, so hoisting them would change
+rendered output. Gate should leave these local.
+
+Proposed API (pure, no bounded store — deliberately distinct from #115):
+
+```python
+# apps/_lib/state.py
+def parse_cap(value, default: int, lo: int, hi: int) -> tuple[int, bool]:
+    """Return (value, ok). None/'' = default; bad/out-of-range = (default, False)."""
+    ...
+
+def agent_key(agent_id) -> str:
+    return str(agent_id or "")
+
+def row_get(row, key, default=None):
+    try:
+        return row[key]
+    except (TypeError, KeyError, IndexError):
+        try:
+            return row.get(key, default)
+        except AttributeError:
+            return default
+```
+
+Gate acceptance: add the three pure helpers to `apps/_lib/state.py`, migrate the
+call sites above to import them and delete the local stand-ins. Every output
+must stay byte-identical; observe one smoke per touched app (caps, key stamping
+and row reads render identically). No core change; extension-only. Distinct from
+#129 (`state_from`/`field`/`capped_value`/`normalise_tab`/`find_tab` — compose
+apps), #089 (`coerce_int`-style clamps with no `ok` flag), #111/#121/#122/#131
+(param coercion), #142/#158 (text/field caps). `state.py` is shared with #129;
+keep both APIs in the same module.
+
+### Local action this run (issue #159)
+
+`apps/_lib/` is gate-owned, so no `_lib/` edit and no core / README /
+BATCH-QUEUE / queues edit. The 12 live carriers of `parse_cap` and `row_get`
+were de-drifted to one byte-identical local stand-in each, tagged with a `#159`
+comment for mechanical replacement when gate lands the helper; `agent_key` was
+already canonical and left untouched. A probe across a 15-case cap matrix, a
+7-case key matrix and an 11-case dict/`sqlite.Row`/list/None matrix reported
+**0 behavior changes** vs the pre-edit baseline, and each family now has exactly
+one body md5. `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures.
+
+## REQUEST: `apps/_lib/ast_utils.py` — `signature(node, max_chars)` (issue #160)
+
+**Status:** open — filed by the fix loop on issue #160 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #160 named three byte-identical `_signature` copies in `change_impact`,
+`error_path_audit` and `test_coverage_map`. `error_path_audit` is gone (gate SPEC
+merge), so the live canonical carrier set is two, still byte-identical:
+
+- `apps/change_impact/handler.py:196`
+- `apps/test_coverage_map/handler.py:230`
+
+Both render `ast.arguments` into a capped `(a, b=1, *args, c, **kw)` string and
+call `truncate_text(sig, max_chars=max_chars, marker="...")`.
+
+A near-variant lives at `apps/code_outline/handler.py:92`: it includes type
+annotations and defaults via `_unparse`, takes no `max_chars` parameter and caps
+at module-level `_MAX_SIGNATURE_CHARS`. It renders a different string, so it
+must stay local to preserve exact output (the issue's "optionally migrate" is
+declined). The unrelated `_signature` definitions in `claim_audit` (token
+signature), `data_join` (row key) and `diff_review` (regex def-line) are
+different transforms and are explicitly out of scope.
+
+Proposed API (pure):
+
+```python
+# apps/_lib/ast_utils.py
+def signature(node, max_chars: int) -> str:
+    """Capped (a, b=1, *args, c=2, **kw) string from an ast.FunctionDef node."""
+    ...
+```
+
+Gate acceptance: add `signature` to an `apps/_lib/` AST helper module, migrate
+the two carriers to import it and delete the local stand-ins, keeping output
+byte-identical. Observe one smoke per touched app (a sample function signature
+renders identically). No core change; extension-only. Distinct from #141
+(glob magic/anchor), #121 (generic `_cap`/`_norm` text helpers) and #158
+(`json_line` compact-then-cap).
+
+### Local action this run (issue #160)
+
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queues
+edit. The two live carriers already had byte-identical bodies, so each got only
+a `#160` stand-in comment for mechanical replacement when gate lands the
+helper; no body was changed. A before/after probe over six function shapes
+(posonly, kwonly, `*args`/`**kwargs`, empty, long) × six caps plus a `None`
+node reported **0 behavior changes**; touched files pass `py_compile`.
+`python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures.
+
+## REQUEST: `apps/_lib/params.py` — `split_list` non-dedup / set-returning coercion (issue #166)
+
+**Status:** open — filed by the fix loop on issue #166 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Seven apps were named, but three (`dead_symbol_scan`, `dep_guard`,
+`error_path_audit`) no longer exist on the live tree — gate folded them into
+other apps. The **four** live copies are below. They already split into two
+byte-identical families, so the request must preserve both return types —
+this is deliberately **not** served by #131's `str_list`, which always
+dedupes and always returns a `list`:
+
+- `apps/api_diff/handler.py:67` — list, duplicates preserved.
+- `apps/test_coverage_map/handler.py:73` — list, duplicates preserved.
+- `apps/code_grep/handler.py:63` — set.
+- `apps/code_outline/handler.py:38` — set.
+
+```python
+# apps/_lib/params.py
+def split_list(value, *, dedupe: bool = False, as_set: bool = False,
+               clean=None) -> list[str] | set[str]:
+    if value is None:
+        raw: list = []
+    elif isinstance(value, str):
+        raw = value.replace("\n", ",").split(",")
+    elif isinstance(value, (list, tuple, set)):
+        raw = list(value)
+    else:
+        raw = [value]
+    out: list[str] = []
+    for item in raw:
+        s = str(item).strip()
+        if clean is not None:
+            s = clean(s)
+        if not s:
+            continue
+        if dedupe and s in out:
+            continue
+        out.append(s)
+    return set(out) if as_set else out
+```
+
+Defaults (`dedupe=False`, `as_set=False`) reproduce the current four call
+sites exactly; `clean=` is the hook for per-app sanitization policies and
+mirrors the #131 request. With `dedupe=True` it also subsumes #131's
+`str_list`, so gate may choose to expose one helper and keep `str_list` as a
+thin alias.
+
+**Local action this run:** no `apps/_lib/` edit. All four handlers now carry
+an identical local `_split_names_core(value) -> list[str]` with the canonical
+split/strip/drop-empty body; each `_split_names` is a thin wrapper preserving
+its call site's return type (bare core for the two list callers,
+`set(core)` for the two set callers). Each carries a `#166` stand-in note for
+mechanical replacement when gate lands the helper. No rendered result or
+interface change: a 21-input probe × 4 handlers (84 cases: `None`, empty/
+whitespace, comma/newline strings, duplicate scalars, list/tuple/set, ints,
+bool, dict) reported **0 mismatches** against the original bodies, including
+return types. Touched files pass `py_compile`.
+
+Gate acceptance: add `split_list` to `apps/_lib/params.py`, then replace the
+four local cores/wrappers with imports (`as_set=True` for `code_grep` and
+`code_outline`, defaults elsewhere) and keep results byte-identical. Observe
+one smoke per touched app that list/set `exclude_dirs`/pattern params behave
+identically. No core change; extension-only. Distinct from #005 (`fs.py`
+path helpers), #098 (network destination validation), #121 (field-cap/dedupe
+key), #131 (`str_list` deduped list), #151 (URL canonicalization) and #158
+(JSON-line). Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/fs.py` — `display_path` relative-path rendering (issue #167)
+
+**Status:** open — filed by the fix loop on issue #167 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Six apps were named, but four (`complexity_audit`, `dead_symbol_scan`,
+`dup_code_scan`, `dep_guard`) no longer exist on the live tree. The **two**
+live copies already drifted:
+
+- `apps/repo_map/handler.py:139` — `ValueError` guard + basename fallback when
+  `relpath` starts with `..`; POSIX separator normalization.
+- `apps/test_selector/handler.py:114` — no fallback (leaked `../../...` into
+  the interface), backslash-to-POSIX normalization only.
+
+```python
+# apps/_lib/fs.py
+def display_path(path: str, base: str) -> str:
+    """Render `path` relative to `base` for human-facing output.
+
+    POSIX separators; fall back to the basename when the path is outside
+    `base` (relpath starts with '..') or relpath raises ValueError.
+    """
+    try:
+        rel = os.path.relpath(path, base)
+    except ValueError:
+        return os.path.basename(path)
+    return rel.replace("\\", "/") if not rel.startswith("..") else os.path.basename(path)
+```
+
+**Local action this run:** no `apps/_lib/` edit. Both handlers now carry an
+identical local `_display_path_core` with the body above plus a thin
+`_display_path` wrapper and `#167` stand-in notes. `repo_map`'s output is
+unchanged; `test_selector` adopts the documented basename fallback (the one
+intentional behavior change, flagged in the issue) so outside-base paths no
+longer leak `../../...`. A probe over 5 paths (in-base nested/relative plus
+`/etc/passwd` and `/tmp/other.py`) reported 0 mismatches: `repo_map` byte-
+identical, `test_selector` identical in-base and basename-limited outside.
+Both touched files pass `py_compile`.
+
+Gate acceptance: add `display_path` to `apps/_lib/fs.py`, replace both local
+cores/wrappers with imports, and keep the documented behavior. Observe one
+smoke per touched app (`repo_map` map/outline, `test_selector` map/scan) and
+confirm rendered paths look the same. No core change; extension-only.
+Distinct from #005 (`fs.py::normalize_path` returns an **absolute** path),
+#130 (path **containment** via `commonpath`), #151 (URL canonicalization) and
+#166 (delimiter-splitting param coercion). Verified locally against
+`tests/sim_observe.py` and `tests/test_apps_file_search.py`.

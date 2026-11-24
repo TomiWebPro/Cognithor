@@ -1,6 +1,6 @@
 # [P2] Simulator `set_alarm` passes a non-string `message` raw into SQLite and crashes the rehearsal
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18-v2)
 - App/core paths:
@@ -37,4 +37,16 @@ agent.md rule 3: simulator `_dispatch` must accept exactly what `AgentRunner` ac
 Coerce `message` to `str` in the simulator `set_alarm` branch exactly as the runner does, and move the coercion into the shared `core/agent/command_input.py` normalizer used by both paths so it cannot drift again. Keep the #102 length clamp separate and unchanged. Observe via `python main.py -s`: a `set_alarm` with a dict/list message no longer aborts the session and persists the same stringified value the runner would; a normal string message is unaffected.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Added `normalize_alarm_message(value)` to `core/agent/command_input.py`
+  (`return str(value or "")`) as the single coercion contract for both dispatch
+  paths. `core/agent/runner.py` now calls it inline before the existing #102
+  `[:MAX_ALARM_MESSAGE_CHARS]` clamp; `sim_agent_service/simulator.py` calls the
+  same helper before its unchanged #102 clamp. No `apps/_lib/` files touched.
+- Observed both stacks via a direct runner/simulator drive on temp DBs:
+  dict/list messages (`{"note":"x"}`, `["a","b"]`) and falsy values
+  (`0`, `False`, `[]`, `None`) no longer abort rehearsal — `set_alarm` persists
+  the same stringified value in both paths; a plain string and the #102 long
+  message clamp are unaffected.
+- `python3 tests/sim_observe.py` exits 0;
+  `pytest tests/test_apps_file_search.py -q` reports 3 passed (no new failures).
+- Commit: `fix: 148-simulator-set-alarm-message-not-coerced-p2`.

@@ -70,7 +70,11 @@ def _as_bool(value, default: bool = False) -> bool:
     return bool(value)
 
 
-def _split_names(value) -> list[str]:
+# #166: local stand-in for apps/_lib/params.py::split_list (gate owns _lib/).
+# All four live copies share this one core; thin wrappers preserve each call
+# site's return type (list here, set in code_grep/code_outline). See
+# proposals/_lib-requests.md for the shared-helper request.
+def _split_names_core(value) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
@@ -80,6 +84,10 @@ def _split_names(value) -> list[str]:
     else:
         parts = [str(value).strip()]
     return [p for p in parts if p]
+
+
+def _split_names(value) -> list[str]:
+    return _split_names_core(value)
 
 
 def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:
@@ -104,11 +112,18 @@ def _within(path: str, root: str) -> bool:
 
 
 def _has_magic(s: str) -> bool:
+    """True if s contains a glob metacharacter.
+
+    Local stand-in until gate lands apps._lib.fs.has_glob_magic (issue #141).
+    """
     return any(ch in s for ch in _MAGIC)
 
 
 def _glob_anchor(pattern: str) -> tuple[str, str]:
-    """Split a glob pattern into a non-glob anchor dir and a relative glob."""
+    """Split a glob pattern into a non-glob anchor dir and a relative glob.
+
+    Local stand-in until gate lands apps._lib.fs.split_glob_anchor (issue #141).
+    """
     is_abs = pattern.startswith("/")
     parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
     magic_at = len(parts)
@@ -220,6 +235,7 @@ def _read_source(fp: str, byte_cap: int):
     return data.decode("utf-8", errors="replace"), False, ""
 
 
+# #160 stand-in: gate lands apps/_lib/ast_utils.py::signature; drop local copy.
 def _signature(node, max_chars: int) -> str:
     if node is None:
         return ""

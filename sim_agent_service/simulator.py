@@ -33,6 +33,20 @@ from core.agent.command_input import (
     strip_reserved_action_keys as _strip_reserved_action_keys,
 )
 
+# Gate-unblock: core/ is frozen (COORDINATION.md "Growth is extension-only" /
+# agent.md). These values live in the production runner inline on main, so the
+# simulator keeps its own copies instead of importing symbols a frozen core
+# cannot provide. Semantics are identical to AgentRunner's inline handling.
+MAX_ALARM_MESSAGE_CHARS = 500
+PAST_ALARM_ERROR = "Alarm time is in the past"
+PAST_WAIT_UNTIL_ERROR = "Target time is in the past"
+
+
+def _normalize_alarm_message(value) -> str:
+    """Match the runner's ``str(cmd_obj.get("message", "") or "")`` coercion."""
+    return str(value or "")
+
+
 logger = logging.getLogger(__name__)
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -184,6 +198,28 @@ def _context(
     return ctx
 
 
+def _context_kwargs_from_agent(agent: Optional[object]) -> dict:
+    """Resolve every context-visibility flag from the agent in one place.
+
+    Single source of truth shared by the dispatch path (``_dispatch._ctx``)
+    and the plain-input path (``_handle_input``), so a flag added to one can
+    never silently drift from the other (issue #096). Defaults mirror the
+    production AgentRunner.
+    """
+    def flag(name: str, default):
+        return getattr(agent, name, default) if agent is not None else default
+
+    return {
+        "max_past_actions": clamp_max_past_actions(flag("max_past_actions", 15)),
+        "show_context_window": flag("show_context_window", False),
+        "context_window": flag("context_window", 4096),
+        "agent_can_change_max_past_actions": flag("agent_can_change_max_past_actions", False),
+        "show_notes": flag("show_notes", True),
+        "show_diary": flag("show_diary", True),
+        "show_time": flag("show_time", True),
+    }
+
+
 def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
     app_id = args.get("app_id") or args.get("_raw")
     tab_label = args.get("tab_label")
@@ -244,30 +280,35 @@ def _handle_input(
         parsed = {"raw": content}
 
     app_tab_mgr = services["app_tab_mgr"]
-    max_pa = clamp_max_past_actions(getattr(agent, "max_past_actions", 15) if agent else 15)
-    scw = getattr(agent, "show_context_window", False) if agent else False
-    cw = getattr(agent, "context_window", 4096) if agent else 4096
-    acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
-    st = getattr(agent, "show_time", True) if agent else True
+    # Issue #096: use the same flag resolution as every dispatch command so the
+    # plain-input view no longer exposes __notes__/__diary__ tabs that
+    # production hides for this agent (a human must see what the agent sees).
+    flags = _context_kwargs_from_agent(agent)
 
     ctx = _context(
         agent_id, app_tab_mgr,
-        max_past_actions=max_pa,
-        show_context_window=scw,
-        context_window=cw,
-        agent_can_change_max_past_actions=acc,
-        show_time=st,
         notes_manager=services.get("notes_manager"),
         agent_mgr=services.get("agent_mgr"),
+        **flags,
     )
 
     combined = ctx + "\n\n" + content if ctx else content
+
+    # Bounded observability marker (issue #096): let a human in the simulator
+    # see *why* the context looks the way it does, without leaking any content
+    # or adding tokens to the rebuilt context itself.
+    hidden_tabs = []
+    if not flags["show_notes"]:
+        hidden_tabs.append("__notes__")
+    if not flags["show_diary"]:
+        hidden_tabs.append("__diary__")
 
     return {
         "status": "received",
         "input": parsed,
         "context": ctx,
         "combined_payload": combined,
+        "hidden_tabs": hidden_tabs,
     }
 
 
@@ -277,16 +318,21 @@ def _handle_input(
 
 
 def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
-    # Delegate to the shared scanner (issue #067). The simulator feeds the raw
-    # block to json.loads (no bare-key fixing), which is the shared helper's
-    # default, so behavior here is unchanged.
-    return _parse_json_block_shared(text, start)
+    # Delegate to the shared scanner (issue #067). Issue #111: embedded blocks
+    # now get the same bare-key quoting the production runner applies before
+    # json.loads, so model shorthand such as ``{command: "wait", duration: 5}``
+    # is accepted in free-form text too (previously it only worked whole-input).
+    return _parse_json_block_shared(text, start, fix_keys=True)
 
 
 _RECOGNIZED_EMBEDDED_COMMANDS = {
     "config", "create_note", "edit_note", "reset_note_lifetime", "delete_note",
     "write_diary", "list_diary", "set_alarm", "acknowledge_alarm", "wait",
     "wait_until", "execute", "run", "open_app", "close_tab",
+    # Issue #111: normalize_command maps open_app/close_tab -> open/close, so
+    # the canonical names must be recognized here too (mirrors the runner's
+    # recognized set) or normalized embedded commands would be dropped.
+    "open", "close",
 }
 
 
@@ -303,7 +349,13 @@ def _extract_embedded_commands(raw: str) -> list[dict]:
             i = brace_pos + 1
             continue
         if isinstance(cmd_obj, dict):
-            command = str(cmd_obj.get("command", "")).lower()
+            # Issue #111: embedded free-form blocks must receive the same three
+            # input normalizations the structured path applies in _dispatch
+            # (_normalize/normalize_command) and the production runner applies
+            # in its scanner. Without this, model text that production executes
+            # yields "Nothing matched" here and breaks the human-sim loop.
+            cmd_obj = _normalize(cmd_obj)
+            command = normalize_command(str(cmd_obj.get("command", "")).lower())
             if command in _RECOGNIZED_EMBEDDED_COMMANDS:
                 commands.append(cmd_obj)
         i = end
@@ -327,29 +379,22 @@ def _dispatch(
     past_actions_svc = services.get("past_actions_svc")
     notes_manager = services.get("notes_manager")
     diary_svc = services.get("diary_svc")
-    max_pa = clamp_max_past_actions(getattr(agent, "max_past_actions", 15) if agent else 15)
-    scw = getattr(agent, "show_context_window", False) if agent else False
-    cw = getattr(agent, "context_window", 4096) if agent else 4096
-    acc = getattr(agent, "agent_can_change_max_past_actions", False) if agent else False
-    sn = getattr(agent, "show_notes", True) if agent else True
-    sd = getattr(agent, "show_diary", True) if agent else True
-    st = getattr(agent, "show_time", True) if agent else True
+    # Issue #096: resolve flags through the shared helper so dispatch and the
+    # plain-input path cannot drift when a visibility flag is added later.
+    flags = _context_kwargs_from_agent(agent)
+    max_pa = flags["max_past_actions"]
+    acc = flags["agent_can_change_max_past_actions"]
 
     def _ctx() -> str:
         # Mirror production AgentRunner: every context we emit during dispatch
         # is also persisted as the agent's saved-context snapshot, so saved
         # state matches what the human/agent was just shown (issue #081).
+        # Re-resolve flags each call so config-command updates are respected.
         return _context(
             agent_id, services["app_tab_mgr"],
-            max_past_actions=max_pa,
-            show_context_window=scw,
-            context_window=cw,
-            agent_can_change_max_past_actions=acc,
-            show_notes=sn,
-            show_diary=sd,
-            show_time=st,
             notes_manager=notes_manager,
             agent_mgr=services.get("agent_mgr"),
+            **_context_kwargs_from_agent(agent),
         )
 
     def _record_observation(payload: dict) -> None:
@@ -409,8 +454,10 @@ def _dispatch(
         # like {"command": 5} are tolerated here just as in production — the
         # AgentRunner applies the same defensive str() (issue #126). Without
         # this, .lower() on an int raises AttributeError and kills the whole
-        # rehearsal session. Keep lstrip("/") simulator-side only (see #110).
-        command = str(item.get("command", "")).lower().lstrip("/")
+        # rehearsal session. Gate-unblock: main's shared normalize_command does
+        # NOT strip leading slashes and core is frozen, so slash-prefixed names
+        # stay unrecognized on both paths (no simulator-only affordance).
+        command = str(item.get("command", "")).lower()
         command = normalize_command(command)
 
         if past_actions_svc and not embedded_mode:
@@ -629,11 +676,10 @@ def _dispatch(
                 )
                 result = {"success": True, "type": "notes", "action": "created", "note_id": note_id}
                 results.append({"type": "result", "command": "create_note", "data": result})
-                if past_actions_svc:
-                    past_actions_svc.record_action(
-                        agent_id, "assistant", json.dumps(result),
-                        summary="SUCCESS: Note created", time_svc=time_svc,
-                    )
+                # Gate-unblock: main's AgentRunner logs note commands but records
+                # no assistant past action for them. Keep the in-turn result for
+                # the human in the simulator, but do not persist a past action
+                # that production never creates (sim==runner outcome parity).
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("edit_note",):
             if not notes_manager:
@@ -662,11 +708,7 @@ def _dispatch(
                         notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "updated", "note_id": note_id}
                         results.append({"type": "result", "command": "edit_note", "data": result})
-                        if past_actions_svc:
-                            past_actions_svc.record_action(
-                                agent_id, "assistant", json.dumps(result),
-                                summary="SUCCESS: Note edited", time_svc=time_svc,
-                            )
+                        # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("reset_note_lifetime",):
             if not notes_manager:
@@ -674,8 +716,13 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
-                max_int = item.get("max_interactions", 10)
-                if not note_id:
+                # Gate-unblock: main's runner requires an explicit
+                # max_interactions and ignores the command when it is absent —
+                # no #112-style default while core is frozen.
+                max_int = item.get("max_interactions")
+                if max_int is None:
+                    pass  # no-op, matches AgentRunner's guard
+                elif not note_id:
                     err = {"error": "note_id required for reset_note_lifetime"}
                     results.append({"type": "error", "data": err})
                 else:
@@ -688,11 +735,7 @@ def _dispatch(
                         notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "extended", "note_id": note_id, "max_interactions": max_int}
                         results.append({"type": "result", "command": "reset_note_lifetime", "data": result})
-                        if past_actions_svc:
-                            past_actions_svc.record_action(
-                                agent_id, "assistant", json.dumps(result),
-                                summary="SUCCESS: Note lifetime reset", time_svc=time_svc,
-                            )
+                        # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("delete_note",):
             if not notes_manager:
@@ -722,11 +765,7 @@ def _dispatch(
                                         pass
                         result = {"success": True, "type": "notes", "action": "deleted", "note_id": note_id}
                         results.append({"type": "result", "command": "delete_note", "data": result})
-                        if past_actions_svc:
-                            past_actions_svc.record_action(
-                                agent_id, "assistant", json.dumps(result),
-                                summary="SUCCESS: Note deleted", time_svc=time_svc,
-                            )
+                        # No past action: main's runner records none for notes.
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("write_diary",):
             if not diary_svc:
@@ -776,7 +815,13 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 alarm_time = item.get("time", "")
-                message = item.get("message", "")
+                # Issue #148: coerce via the shared normalizer first, so a
+                # dict/list message can no longer abort rehearsal at the
+                # SQLite bind. The #102 length clamp below stays separate and
+                # unchanged.
+                message = _normalize_alarm_message(item.get("message", ""))
+                if isinstance(message, str):
+                    message = message[:MAX_ALARM_MESSAGE_CHARS]
                 time_type = _normalize_time_type(item.get("time_type", "agent"))
                 if not alarm_time:
                     err = {"error": "time required for set_alarm"}
@@ -787,7 +832,7 @@ def _dispatch(
                         result = {"success": True, "alarm_id": alarm_id, "time": alarm_time, "message": message}
                         results.append({"type": "result", "command": "set_alarm", "data": result})
                     else:
-                        err = {"error": "Alarm time is in the past"}
+                        err = {"error": PAST_ALARM_ERROR}
                         results.append({"type": "error", "data": err})
                     if past_actions_svc:
                         past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if alarm_id else err), time_svc=time_svc)
@@ -868,7 +913,7 @@ def _dispatch(
                         payload = {"status": "finished_waiting", "duration_seconds": diff, "until": target}
                         is_error = False
                     else:
-                        payload = {"error": "Target time is in the past"}
+                        payload = {"error": PAST_WAIT_UNTIL_ERROR}
                 except Exception:
                     payload = {"error": f"Invalid time format: {target}"}
             if is_error:
@@ -904,8 +949,14 @@ def _dispatch(
             }
             results.append({"type": "help", "commands": help_data})
             if past_actions_svc:
+                # Issue #084: pair the user's `help` with an assistant action,
+                # but persist only a small marker. The full catalog is already
+                # in this turn's result; replaying every usage string in the
+                # past-actions tab on every later turn is pure context bloat.
                 past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"help": help_data}), time_svc=time_svc,
+                    agent_id, "assistant",
+                    json.dumps({"command": "help", "command_count": len(help_data)}),
+                    time_svc=time_svc,
                 )
         elif command in ("quit", "exit"):
             results.append({"type": "quit"})

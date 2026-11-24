@@ -4,7 +4,7 @@ MANIFEST = {
     "description": "Search the local filesystem for files and directories whose "
                    "name matches a pattern (glob like '*.py' or plain substring). "
                    "Returns matching paths with size and type metadata.",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "system",
     "icon": "🔍",
     "parameters": [
@@ -42,7 +42,8 @@ MANIFEST = {
         {
             "name": "matches",
             "type": "list",
-            "description": "Matching entries with path, name, type, and size",
+            "description": "Matching entries with path, name, type, and size "
+                           "(tab state stores a capped preview with counts)",
             "required": True,
         },
         {

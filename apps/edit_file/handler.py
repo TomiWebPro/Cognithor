@@ -19,6 +19,23 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
+def _tab_params_for_result(params: dict, result: dict) -> dict:
+    """Keep the target path alongside a compact result (issue #072).
+
+    ``oldString``/``newString`` are deliberately not persisted — they are the
+    bulky part of the request and would bloat every rebuilt interface. Internal
+    ``_`` keys (including the self-referential ``_update_tabs``) are dropped.
+    A shared primitive in ``apps/_lib/`` is requested in
+    ``proposals/_lib-requests.md``; builders may not edit ``_lib``.
+    """
+    stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    tab_params = {"result": stored}
+    file_path = params.get("filePath")
+    if file_path not in (None, ""):
+        tab_params["filePath"] = file_path
+    return tab_params
+
+
 def execute_edit_file(
     file_path: str,
     old_string: str,
@@ -129,22 +146,47 @@ def execute_edit_file(
     }
 
 
+def _error_detail_lines(result: dict) -> list[str]:
+    """Extra key/value lines for a failed edit (issue #071).
+
+    Local stand-in for a pending generic ``apps._lib.interface`` primitive
+    (compact key/value + error-detail lines). See ``proposals/_lib-requests.md``.
+    """
+    detail: list[str] = []
+    if result.get("path"):
+        detail.append(f"  File: {result['path']}")
+    if result.get("size") is not None:
+        size_line = f"  Size: {result['size']} bytes"
+        if result.get("max_bytes"):
+            size_line += f" (limit {result['max_bytes']} bytes)"
+        detail.append(size_line)
+    if "matches" in result:
+        detail.append(f"  Matches: {result['matches']}")
+    return detail
+
+
 def generate_edit_file_interface(
     params: dict,
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    label = f" ({tab_label})" if tab_label else ""
-    lines = [
-        f"[edit_file]{label}",
-        "  Status: Open",
-        "",
-    ]
+    """Render the tab via the shared interface helper primitives (issue #071)."""
+    from apps._lib.interface import (
+        app_header,
+        error_line,
+        join_lines,
+        not_executed,
+        status_open,
+    )
 
     if result is None:
         result = params.get("result") or params.get("last_result")
 
-    file_path = params.get("filePath", "")
+    lines = [app_header("edit_file", tab_label), status_open(), ""]
+
+    # Prefer the explicit request field; fall back to the result path so tabs
+    # persisted before issue #072 still render a target.
+    file_path = params.get("filePath") or (result or {}).get("path", "")
     if file_path:
         lines.append(f"  Target file: {file_path}")
 
@@ -152,20 +194,16 @@ def generate_edit_file_interface(
         lines.append(f"  File: {result.get('path', file_path)}")
         lines.append(f"  Replacements: {result.get('replacements', 0)}")
     elif result:
-        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
-        if "path" in result and result.get("path"):
-            lines.append(f"  File: {result['path']}")
-        if result.get("size") is not None:
-            size_line = f"  Size: {result['size']} bytes"
-            if result.get("max_bytes"):
-                size_line += f" (limit {result['max_bytes']} bytes)"
-            lines.append(size_line)
-        if "matches" in result:
-            lines.append(f"  Matches: {result['matches']}")
+        lines.append(error_line(result))
+        lines.extend(_error_detail_lines(result))
     else:
-        lines.append("  Not executed yet. Run execute with filePath, oldString, and newString to edit.")
+        lines.append(
+            not_executed(
+                "Not executed yet. Run execute with filePath, oldString, and newString to edit."
+            )
+        )
 
-    return "\n".join(lines)
+    return join_lines(lines)
 
 
 class EditFileHandler(AppHandler):
@@ -190,7 +228,7 @@ class EditFileHandler(AppHandler):
                 {
                     "app_id": "edit_file",
                     "tab_label": tab_label,
-                    "params": {"result": result},
+                    "params": _tab_params_for_result(params, result),
                 }
             ]
         return result

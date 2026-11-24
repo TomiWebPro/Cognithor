@@ -97,6 +97,11 @@ def _as_list(raw):
 
 
 def _json_line(obj, max_chars: int) -> str:
+    """Canonical compact-JSON-then-cap body (issue #158 stand-in).
+
+    Byte-identical to data_profile and context_audit until gate lands
+    apps._lib.output.json_line. Keep this body unchanged.
+    """
     try:
         text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError):

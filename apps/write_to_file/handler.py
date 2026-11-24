@@ -19,6 +19,23 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
+def _tab_params_for_result(params: dict, result: dict) -> dict:
+    """Keep the request context alongside a compact result (issue #072).
+
+    Only the target path is carried over from the request — never the file
+    body, which can be up to 1 MiB and would bloat every rebuilt interface.
+    Internal ``_`` keys (including the self-referential ``_update_tabs``) are
+    dropped from the persisted copy. A shared primitive in ``apps/_lib/`` is
+    requested in ``proposals/_lib-requests.md``; builders may not edit ``_lib``.
+    """
+    stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    tab_params = {"result": stored}
+    file_path = params.get("filePath")
+    if file_path not in (None, ""):
+        tab_params["filePath"] = file_path
+    return tab_params
+
+
 def execute_write_file(file_path: str, content: str, app_config: Optional[dict] = None) -> dict:
     cfg = app_config if isinstance(app_config, dict) else {}
     max_file_bytes = _coerce_limit(
@@ -80,7 +97,9 @@ def generate_write_file_interface(
     if result is None:
         result = params.get("result") or params.get("last_result")
 
-    file_path = params.get("filePath", "")
+    # Prefer the explicit request field; fall back to the result path so tabs
+    # persisted before issue #072 still render a target (issue #072).
+    file_path = params.get("filePath") or (result or {}).get("path", "")
     request_lines = [f"  Target file: {file_path}"] if file_path else []
 
     def success_lines(res: dict):
@@ -117,7 +136,7 @@ class WriteFileHandler(AppHandler):
                 {
                     "app_id": "write_to_file",
                     "tab_label": tab_label,
-                    "params": {"result": result},
+                    "params": _tab_params_for_result(params, result),
                 }
             ]
         return result

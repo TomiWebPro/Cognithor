@@ -6,6 +6,52 @@ from typing import Optional
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
+# The execute result is (a) persisted into tab params via _update_tabs and
+# (b) serialized wholesale into past actions by the runner/simulator. Since the
+# context is rebuilt every turn, keep the payload that leaves the app bounded:
+# a deterministic sample plus the real totals/truncation flags. Diffing uses
+# the same bounded view on both sides so repeated watches stay stable.
+_MAX_RESULT_ENTRIES = 200
+_MAX_RESULT_CHANGES = 50
+
+# Collection itself must be bounded too: scanning a huge recursive tree before
+# diffing can stall a simulator turn. Per-agent config may only tighten this
+# hard cap, never raise it, and traversal stops at the budget with a flag.
+_MAX_SCAN_ENTRIES = 2000
+
+
+def _scan_limit(app_config: Optional[dict]) -> int:
+    try:
+        configured = int((app_config or {}).get("max_scan_entries", _MAX_SCAN_ENTRIES))
+    except (TypeError, ValueError):
+        configured = _MAX_SCAN_ENTRIES
+    return min(max(configured, 1), _MAX_SCAN_ENTRIES)
+
+
+def _bounded_snapshot(snapshot: dict) -> tuple[dict, int, bool]:
+    """Return (sorted bounded sample, real entry count, truncated flag)."""
+    keys = sorted(snapshot)
+    total = len(keys)
+    if total > _MAX_RESULT_ENTRIES:
+        return {k: snapshot[k] for k in keys[:_MAX_RESULT_ENTRIES]}, total, True
+    return {k: snapshot[k] for k in keys}, total, False
+
+
+def _bounded_changes(changes: dict) -> tuple[dict, dict, bool]:
+    """Return (bounded name lists, real per-kind counts, truncated flag)."""
+    bounded: dict[str, list[str]] = {}
+    counts: dict[str, int] = {}
+    truncated = False
+    for kind in ("added", "removed", "modified"):
+        items = list(changes.get(kind, []))
+        counts[kind] = len(items)
+        if len(items) > _MAX_RESULT_CHANGES:
+            bounded[kind] = items[:_MAX_RESULT_CHANGES]
+            truncated = True
+        else:
+            bounded[kind] = items
+    return bounded, counts, truncated
+
 
 def _entry_info(full_path: str, is_dir: bool) -> dict:
     try:
@@ -27,9 +73,9 @@ def _build_snapshot(
     recursive: bool = False,
     include_hidden: bool = False,
     app_config: Optional[dict] = None,
-) -> tuple[dict | None, str | None, str]:
+) -> tuple[dict | None, str | None, str, bool]:
     if not path:
-        return None, "path is required", ""
+        return None, "path is required", "", False
 
     try:
         abs_path = resolve_fs_path(
@@ -40,30 +86,48 @@ def _build_snapshot(
         )
     except Exception as e:
         err = path_error_result(e, path)
-        return None, err.get("error", str(e)), err.get("path", "")
+        return None, err.get("error", str(e)), err.get("path", ""), False
 
+    limit = _scan_limit(app_config)
     snapshot: dict[str, dict] = {}
+    truncated = False
 
     if os.path.isfile(abs_path):
         snapshot["."] = _entry_info(abs_path, is_dir=False)
-        return snapshot, None, abs_path
+        return snapshot, None, abs_path, False
 
     if not os.path.isdir(abs_path):
-        return None, f"Not a file or directory: {abs_path}", abs_path
+        return None, f"Not a file or directory: {abs_path}", abs_path, False
 
     if recursive:
         for dirpath, dirnames, filenames in os.walk(abs_path, followlinks=False):
+            if len(snapshot) >= limit:
+                truncated = True
+                dirnames[:] = []
+                break
             if not include_hidden:
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
                 filenames = [f for f in filenames if not f.startswith(".")]
+            # Stable iteration order makes repeated bounded watches comparable.
+            dirnames.sort()
             rel_dir = os.path.relpath(dirpath, abs_path)
             if rel_dir != ".":
                 snapshot[rel_dir] = _entry_info(dirpath, is_dir=True)
             for name in sorted(filenames):
+                if len(snapshot) >= limit:
+                    truncated = True
+                    dirnames[:] = []
+                    break
                 fp = os.path.join(dirpath, name)
                 rel = os.path.relpath(fp, abs_path)
                 snapshot[rel] = _entry_info(fp, is_dir=False)
-            for name in sorted(dirnames):
+            if truncated:
+                break
+            for name in dirnames:
+                if len(snapshot) >= limit:
+                    truncated = True
+                    dirnames[:] = []
+                    break
                 dp = os.path.join(dirpath, name)
                 rel = os.path.relpath(dp, abs_path)
                 snapshot[rel] = _entry_info(dp, is_dir=True)
@@ -71,6 +135,9 @@ def _build_snapshot(
         try:
             with os.scandir(abs_path) as it:
                 for entry in it:
+                    if len(snapshot) >= limit:
+                        truncated = True
+                        break
                     if not include_hidden and entry.name.startswith("."):
                         continue
                     try:
@@ -79,9 +146,10 @@ def _build_snapshot(
                         is_dir = False
                     snapshot[entry.name] = _entry_info(entry.path, is_dir=is_dir)
         except OSError as e:
-            return None, str(e), abs_path
+            return None, str(e), abs_path, False
 
-    return snapshot, None, abs_path
+    # Traversal stops at the budget, so no stats are spent on entries past it.
+    return snapshot, None, abs_path, truncated
 
 
 def _diff_snapshots(previous: dict, current: dict) -> dict:
@@ -105,7 +173,7 @@ def execute_file_watch(
     previous_snapshot: Optional[dict] = None,
     app_config: Optional[dict] = None,
 ) -> dict:
-    snapshot, error, abs_path = _build_snapshot(
+    snapshot, error, abs_path, scan_truncated = _build_snapshot(
         path,
         recursive=recursive,
         include_hidden=include_hidden,
@@ -114,8 +182,15 @@ def execute_file_watch(
     if error:
         return {"success": False, "error": error, "path": abs_path}
 
+    # Bound what is returned/persisted: cap the snapshot sample and the change
+    # lists, keeping real totals and explicit truncation flags for observability.
+    stored_snapshot, entry_count, snapshot_truncated = _bounded_snapshot(snapshot)
+
     if isinstance(previous_snapshot, dict):
-        changes = _diff_snapshots(previous_snapshot, snapshot)
+        previous_sample = _bounded_snapshot(previous_snapshot)[0]
+        # Diff against the full current snapshot so entries beyond the stored
+        # sample are still reported as changes; only persistence is bounded.
+        changes = _diff_snapshots(previous_sample, snapshot)
         has_changes = bool(changes["added"] or changes["removed"] or changes["modified"])
         compared = True
     else:
@@ -123,14 +198,22 @@ def execute_file_watch(
         has_changes = False
         compared = False
 
+    bounded_changes, change_counts, changes_truncated = _bounded_changes(changes)
+
     return {
         "success": True,
         "path": abs_path,
         "recursive": bool(recursive),
         "include_hidden": bool(include_hidden),
-        "snapshot": snapshot,
-        "entry_count": len(snapshot),
-        "changes": changes,
+        "snapshot": stored_snapshot,
+        "entry_count": entry_count,
+        "stored_entry_count": len(stored_snapshot),
+        "snapshot_truncated": snapshot_truncated or scan_truncated,
+        "scan_truncated": scan_truncated,
+        "scan_limit": _scan_limit(app_config),
+        "changes": bounded_changes,
+        "change_counts": change_counts,
+        "changes_truncated": changes_truncated,
         "has_changes": has_changes,
         "compared": compared,
     }
@@ -158,20 +241,28 @@ def generate_file_watch_interface(
     if result and result.get("success"):
         lines.append(f"  Path: {result.get('path', path)}")
         lines.append(f"  Recursive: {result.get('recursive', False)}  Hidden: {result.get('include_hidden', False)}")
-        lines.append(f"  Entries: {result.get('entry_count', 0)}")
+        entries_line = f"  Entries: {result.get('entry_count', 0)}"
+        if result.get("snapshot_truncated"):
+            entries_line += f" (showing {result.get('stored_entry_count', 0)}, truncated)"
+        lines.append(entries_line)
+        if result.get("scan_truncated"):
+            lines.append(f"  Scan: truncated at {result.get('scan_limit', _MAX_SCAN_ENTRIES)} entries — narrow path or recursive scope")
         if result.get("compared"):
             changes = result.get("changes", {})
+            counts = result.get("change_counts", {})
             added = changes.get("added", [])
             removed = changes.get("removed", [])
             modified = changes.get("modified", [])
             if result.get("has_changes"):
                 lines.append("  Changes: detected")
-                if added:
-                    lines.append(f"    + added ({len(added)}): {', '.join(added[:10])}" + (" ..." if len(added) > 10 else ""))
-                if removed:
-                    lines.append(f"    - removed ({len(removed)}): {', '.join(removed[:10])}" + (" ..." if len(removed) > 10 else ""))
-                if modified:
-                    lines.append(f"    * modified ({len(modified)}): {', '.join(modified[:10])}" + (" ..." if len(modified) > 10 else ""))
+                for mark, kind, items in (("+ added", "added", added), ("- removed", "removed", removed), ("* modified", "modified", modified)):
+                    if not items:
+                        continue
+                    total = counts.get(kind, len(items))
+                    suffix = " ..." if len(items) > 10 or total > len(items) else ""
+                    lines.append(f"    {mark} ({len(items)} of {total}): {', '.join(items[:10])}{suffix}")
+                if result.get("changes_truncated"):
+                    lines.append(f"    (change lists capped at {_MAX_RESULT_CHANGES} each)")
             else:
                 lines.append("  Changes: none")
         else:
@@ -181,7 +272,7 @@ def generate_file_watch_interface(
         snap = result.get("snapshot", {})
         for i, (name, info) in enumerate(sorted(snap.items())):
             if i >= 20:
-                lines.append(f"    ... and {len(snap) - 20} more")
+                lines.append(f"    ... and {len(snap) - 20} more shown")
                 break
             t = "d" if info.get("type") == "dir" else "f"
             lines.append(f"    [{t}] {name}  size={info.get('size', 0)} mtime={info.get('mtime', 0)}")

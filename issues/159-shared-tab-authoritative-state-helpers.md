@@ -1,6 +1,6 @@
 # [P2] parse_cap / agent_key / empty_state / result_base scaffolding copied across ~15 tab-authoritative apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -39,4 +39,43 @@ VISION.md:34 "missing shared helpers in `apps/_lib/` that N apps reimplement" an
 Gate adds a shared `apps/_lib/state.py` with pure helpers — `parse_cap(value, default, lo, hi) -> (value, ok)`, `agent_key(agent_id)`, `empty_state(...)`, `result_base(...)`, `row_get(row, key, default)` — deliberately **not** a bounded store, then migrates the apps in small batches (one batch per builder run is fine). Preserve exact behavior; observe one smoke per migrated app that caps, state stamping, and results render identically.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (commit subject: `fix: 159-shared-tab-authoritative-state-helpers`).
+`apps/_lib/state.py` is gate-owned, so no `_lib/` edit — this is the builder's
+local stand-in + filed helper request. The issue's named dirs are mostly stale
+after gate's SPEC merges (`answer_outline`, `answer_seed`, `claim_drift`,
+`question_intake`, `claim_cluster`, `metric_reconcile` are gone).
+
+Live-tree AST audit found three pure, genuinely-shared helpers; a behavioral
+probe showed all carriers already semantically identical, but the *code shapes*
+had drifted:
+
+- `parse_cap` — 5 live carriers (`answer`, `generality_audit`, `query_reformer`,
+  `source_dedup`, `temporal_audit`) in 3 shapes (docstring+ternary, docstring+if,
+  no-docstring+if). De-driftted to one byte-identical canonical body (issue's
+  snippet: docstring + `if n < lo or n > hi`).
+- `row_get` — 7 live carriers (`answer`, `claim_audit`, `evidence_synth`,
+  `query_reformer`, `research_loop`, `source_appraisal`, `source_dedup`) in 2
+  shapes (typed `key: str` vs bare `key`). De-driftted to one byte-identical
+  typed body.
+- `agent_key` — 12 carriers, already byte-identical; left untouched.
+
+Each normalized function carries a `#159` stand-in comment so gate can
+mechanically replace it with a `apps/_lib/state.py` import. `_empty_state()`
+(12 copies) and `_result_base()` (3 copies) were deliberately NOT touched:
+their keys/signatures differ per app, so hoisting them would change rendered
+output — noted for gate in the request.
+
+**Shared-helper request filed:** appended
+`## REQUEST: apps/_lib/state.py — parse_cap / agent_key / row_get (issue #159)`
+to `proposals/_lib-requests.md`, with the proposed pure API, all exact live call
+sites, the not-shippable factories caveat and gate acceptance (byte-identical
+output, one smoke per app). `state.py` is shared with #129; distinct from
+#089/#111/#121/#122/#131/#142/#158.
+
+**Verification:** a before/after probe (15-case cap matrix, 7-case key matrix,
+11-case dict/`sqlite.Row`/list/None matrix across all carriers) reported **0
+behavior changes**, and each family now has exactly one body md5; touched files
+pass `py_compile`. `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION
+COMPLETE`, full output read); `python3 -m pytest tests/test_apps_file_search.py -q`
+→ 3 passed, no new failures. No core / `_lib` / README.md / BATCH-QUEUE.md /
+queues edit.

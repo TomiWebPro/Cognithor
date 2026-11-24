@@ -136,12 +136,19 @@ def _path_matches(rel: str, includes: list[str], excludes: list[str]) -> bool:
     return True
 
 
-def _display_path(path: str, base: str) -> str:
+# #167: local stand-in for apps/_lib/fs.py::display_path (gate owns _lib/).
+# Both live copies share this core; see proposals/_lib-requests.md for the
+# shared-helper request. POSIX separators, basename fallback outside `base`.
+def _display_path_core(path: str, base: str) -> str:
     try:
         rel = os.path.relpath(path, base)
     except ValueError:
         return os.path.basename(path)
-    return rel.replace(os.sep, "/") if not rel.startswith("..") else os.path.basename(path)
+    return rel.replace("\\", "/") if not rel.startswith("..") else os.path.basename(path)
+
+
+def _display_path(path: str, base: str) -> str:
+    return _display_path_core(path, base)
 
 
 # --------------------------------------------------------------------------- #

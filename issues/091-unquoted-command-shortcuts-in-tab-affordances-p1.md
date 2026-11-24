@@ -1,6 +1,6 @@
 # [P1] Tab affordances render invalid unquoted command shortcuts (`{close_tab:...}`, `{open_app:...}`)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -37,3 +37,25 @@ Normalize rendered affordances to valid, parseable JSON shortcuts (app-shaped wh
 2. In `core/app/list_apps.py:27,28,41`, replace unquoted hints with valid forms (e.g. `Use {"open_app":"..."}` / batch `[{"open_app":"..."}, {"close_tab":"..."}]` and per-app `{"open_app":"<id>"}`) consistent with runner/simulator shortcut normalization.
 3. Update `apps/app_requirement_explaination.md:124` (and any other doc examples found by grep) to match the corrected syntax.
 4. Do not change command parsing semantics; only fix displayed strings. Verify by observing in `python main.py -s` that copied close/open shortcuts execute successfully and no unquoted-key affordances remain in rebuilt context.
+
+## Builder notes
+Fixed in commit `e5539bc` (`fix: 091-unquoted-command-shortcuts-in-tab-affordances-p1`).
+Rendered all displayed command shortcuts as valid, copyable JSON with quoted keys;
+no command-parsing semantics changed.
+
+- `core/app/app_manager.py` — ephemeral-tab close tag now `{"close_tab":"<id>"}`
+  (was `{close_tab:"<id>"}`), so a human copying the affordance emits JSON the
+  brace/`json.loads` parser executes.
+- `core/app/list_apps.py` — `[Available Apps]` header hint, batch example and
+  per-app open affordance now `{"open_app":"<id>"}` /
+  `[{"open_app":"<id>"},{"close_tab":"<id>"}]` (previously unquoted keys).
+- `core/core_explanation.md:197` and `apps/app_requirement_explaination.md:124`
+  — doc examples updated to the corrected quoted syntax.
+
+Verified: `python3 tests/sim_observe.py` EXIT=0 with `OBSERVE SESSION COMPLETE`;
+post-fix context shows quoted affordances and **0** unquoted `{open_app:`/`{close_tab:`
+forms (baseline had them on every ephemeral tab header + every catalog row).
+`python3 -m pytest tests/test_apps_file_search.py -q` → `3 passed`, byte-identical
+to baseline (no new failures). Hard rules respected: no `apps/_lib/`, README.md,
+BATCH-QUEUE.md or `queues/` edits; no dept-owned app dirs touched; committed
+locally on `build/test`, nothing pushed.

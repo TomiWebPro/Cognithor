@@ -1,6 +1,6 @@
 # [P2] Delimiter-splitting string-list param coercion (`_str_list`) duplicated across three apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -34,4 +34,22 @@ sanitization). Observe one smoke per touched app that list params behave
 identically.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (2026-11-24) — de-drifting delimiter-splitting coercion, no
+`apps/_lib/`/core edits (gate owns `_lib/`).
+- The issue's third app (`scope_guard`) no longer exists — gate folded it into
+  `run_compose`. Audited all five live `_str_list` copies instead:
+  `call_site_audit:50`, `change_impact:78`, `code_scan:94`, `code_gate:54`,
+  `test_scaffold:46`.
+- De-drifted `code_scan` (removed a redundant pre-strip of split pieces) and
+  `code_gate` (removed a redundant empty pre-filter) to the canonical
+  base form used by `call_site_audit`/`change_impact`. `test_scaffold` keeps
+  its documented dict-key handling. All five now carry a stand-in note;
+  every call site's observable behavior is unchanged (12-case old-vs-new
+  equivalence check across list/tuple/set, comma/newline strings, scalars
+  and dicts → 0 mismatches).
+- Filed the shared-helper request in `proposals/_lib-requests.md`:
+  `apps/_lib/params.py::str_list(value, *, clean=None)` with the canonical
+  body and a `clean=` hook for the per-app sanitization policy.
+- Verify: `python3 tests/sim_observe.py` exited 0;
+  `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+  failures. Commit: `fix: shared-str-list-param-coercion`.

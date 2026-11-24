@@ -1,6 +1,6 @@
 # [P1] Simulator `input` path drops `show_notes`/`show_diary` flags, showing tabs production hides
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-17 by cognithor-audit (run #096)
 - App/core paths:
@@ -54,4 +54,17 @@ One session, simulator-only (no core change):
 4. Observe via `python main.py -s` (or `tests/sim_observe.py`): with an agent whose `show_notes=false`, submit a plain input and confirm no `__notes__` tab appears; repeat for `show_diary=false`; confirm a default agent still shows both.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Simulator-only fix — no core, no `apps/`, no `apps/_lib/`, no dept-owned app dirs touched.
+
+What changed in `sim_agent_service/simulator.py`:
+- Added module-level `_context_kwargs_from_agent(agent)`: the single place that resolves every context-visibility flag (`max_past_actions`, `show_context_window`, `context_window`, `agent_can_change_max_past_actions`, `show_notes`, `show_diary`, `show_time`) from the agent, with defaults mirroring production `AgentRunner` and `clamp_max_past_actions` on the count.
+- `_handle_input()` (the plain-text / `{"input": ...}` path) now builds its context through that shared helper, so it honours `show_notes`/`show_diary` exactly like dispatch and production. Previously it gathered only `scw/cw/acc/st` and let `_context()` default notes/diary to True, showing tabs a configured agent never receives.
+- `_dispatch._ctx()` also uses the shared helper and re-resolves the flags on each call, so config-command updates still apply and adding a future flag cannot drift between the two context paths.
+- Added a bounded `hidden_tabs` marker to the `input` result payload (`__notes__`/`__diary__` when hidden) so a human in the simulator sees why the context differs — no content leaked, no extra tokens in the rebuilt context.
+
+Verification (observe, don't assert):
+- Targeted simulator observation across four agents: default -> `hidden_tabs=[]`, `[Notes]`/`[Diary]` both present; `show_notes=false` -> `hidden_tabs=['__notes__']`, `[Notes]` absent; `show_diary=false` -> `hidden_tabs=['__diary__']`, `[Diary]` absent; both false -> both absent and both markers present. Matches production visibility.
+- `python3 tests/sim_observe.py` -> exit 0, full session read, ends `OBSERVE SESSION COMPLETE — read the above as the agent would.` No new errors.
+- `python3 -m pytest tests/test_apps_file_search.py -q` -> 1 failed, 2 passed. The sole failure is the known baseline `test_open_execute_and_matches` (open-interface expectation); no new failures vs baseline.
+
+Commit: `fix: 096-simulator-input-ignores-note-diary-visibility` — hash `df07f89` (code fix); status flip recorded in the follow-up `fix: 096 flip status and builder notes` commit.

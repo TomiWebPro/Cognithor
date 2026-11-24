@@ -1,6 +1,6 @@
 # [P1] `file_watch` snapshot collection has no entry/time cap (unbounded scan can stall turns)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -36,4 +36,9 @@ App-shaped, one-session fix in `apps/file_watch/handler.py`:
 4. Keep diff semantics correct for the collected (bounded) snapshot and avoid changing command schema except additive optional params if needed.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Bounded the filesystem scan itself in `apps/file_watch/handler.py` (no core or `apps/_lib/` edits; issue #023 separately bounded the returned/persisted payload).
+  - `_MAX_SCAN_ENTRIES = 2000` hard cap with `_scan_limit(app_config)` — per-agent `max_scan_entries` may only tighten it, never raise it. `_build_snapshot` now returns a `scan_truncated` flag and stops traversal at the budget in both flat (`os.scandir`) and recursive (`os.walk`) modes, pruning descent and skipping all `os.stat` work past the cap. Entry order is stable (sorted filenames/dirs) so repeated bounded watches are predictable. Diff semantics are unchanged for the collected set.
+  - Result carries `scan_truncated` + `scan_limit` (`snapshot_truncated` is now true when either the scan or the stored sample is truncated); interface shows `Scan: truncated at N entries — narrow path or recursive scope`. `manifest.py` bumped to 1.0.2 and documents the cap.
+- Verified by observation, not assertion: a 2300-file flat watch returned exactly 2000 entries with `scan_truncated=True`; config `max_scan_entries=25` returned 25, config `99999` clamped to the 2000 hard cap; recursive mode capped at 50 returned a stable sorted sample; a 3-file dir showed no truncation flags.
+- `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`, no handler exceptions); `python3 -m pytest tests/test_apps_file_search.py -q` showed 3 passed (no new failures vs the 1-known-failure baseline).
+- Scope: only `apps/file_watch/{handler,manifest}.py` and this issue file. No README.md, BATCH-QUEUE.md, or queues/ edits. Commit: `c59dff6` — `fix: 046-file-watch-unbounded-scan-no-cap-p1`.

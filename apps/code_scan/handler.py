@@ -8,7 +8,7 @@ end, one path-guarded source loader, one AST parser, one fixed severity scale
 stdlib only; no execution, no writes, no network.
 """
 from __future__ import annotations
-import ast, fnmatch, glob, json, math, os, re, sys
+import ast, fnmatch, glob, json, math, os, re, sys, time
 from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
@@ -33,7 +33,11 @@ DEF_MAX_FILES = 60; HARD_MAX_FILES = 300
 DEF_MAX_CHARS = 240; HARD_MAX_CHARS = 1000
 MAX_TEXT = 40_000; MAX_SRC = 12_000; MAX_BYTES = 512 * 1024; MAX_LINES = 2000
 EXCLUDE = {".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".tox", "dist", "build"}
-MAGIC = ("*", "?", "[")
+# Issue #162: backstop deadline (seconds) for filesystem path collection. The
+# primary guard is the max_files early-stop; this only catches trees with huge
+# directory counts but few matches. Generous enough not to affect normal scans.
+SCAN_DEADLINE_S = 5.0
+_MAGIC = ("*", "?", "[")
 STDLIB = set(sys.stdlib_module_names) | {"sys", "os", "re", "json", "ast", "math", "typing"}
 EMPTY_HINT = ('Not executed yet. Run execute with {"mode":"sast","sources_json":"[{\\"name\\":\\"x.py\\",\\"code\\":\\"eval(x)\\"}]"} or {"mode":"lint","text":"a.py:1:1: F401 unused import"}.')
 
@@ -92,8 +96,9 @@ def _cap(v, max_chars):
     return out, bool(tr)
 def _capstr(v, max_chars=200): return _cap(v, max_chars)[0]
 def _str_list(v):
+    # Local stand-in until gate lands apps._lib.params.str_list (issue #131).
     if v is None: return []
-    raw = list(v) if isinstance(v, (list, tuple, set)) else ([p.strip() for p in v.replace("\n", ",").split(",")] if isinstance(v, str) else [str(v)])
+    raw = list(v) if isinstance(v, (list, tuple, set)) else (v.replace("\n", ",").split(",") if isinstance(v, str) else [v])
     out = []
     for s in raw:
         s = str(s).strip()
@@ -144,12 +149,26 @@ def _finding(**kv):
     f = {"severity": "medium", "rule": "", "file": "", "line": 0, "symbol": "", "message": "", "reason": ""}
     f.update(kv)
     return f
+def _command_hint(*commands, max_chars):
+    # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
+    # Each command is (app_id, params_dict); JSON-dump with ensure_ascii=False,
+    # join with " | ", cap the raw string via truncate_text(marker="").
+    hint = " | ".join(
+        app_id + " " + json.dumps(params, ensure_ascii=False)
+        for app_id, params in commands
+    )
+    capped, _, _ = truncate_text(hint, max_chars=max_chars, marker="")
+    return capped
+
+
 def _focus(row, max_chars):
     file = row.get("file", "")
     needle = row.get("rule") or (row.get("message", "").split() or [""])[0]
-    hint = ("read_from_file " + json.dumps({"filePath": file}, ensure_ascii=False)
-            + " | code_grep " + json.dumps({"query": needle, "file_glob": os.path.basename(file)}, ensure_ascii=False))
-    return _capstr(hint, max(300, max_chars))
+    return _command_hint(
+        ("read_from_file", {"filePath": file}),
+        ("code_grep", {"query": needle, "file_glob": os.path.basename(file)}),
+        max_chars=max(300, max_chars),
+    )
 def _impact(row, max_chars):
     target = row.get("symbol") or _capstr(row.get("message", ""), 40)
     return _capstr(json.dumps({"target": target, "path": row.get("file", "")}, ensure_ascii=False), max(200, max_chars))
@@ -185,42 +204,132 @@ def _cleared(mode):
 # --------------------------------------------------------------------------- #
 # path-guarded input
 # --------------------------------------------------------------------------- #
-def _read_direct(params, cfg):
+def _read_text_source(
+    params: dict,
+    cfg: dict,
+    *,
+    text_cap: int,
+    byte_cap: int | None = None,
+    label: str = "file",
+    no_input_error: str | None = None,
+    join_working_dir: bool = False,
+    trim_path: bool = True,
+    strip_nul: bool = False,
+    error_with_path: bool = False,
+):
+    """Inline-text-or-guarded-file source loader (issue #120).
+
+    Local stand-in for the shared helper requested in
+    ``proposals/_lib-requests.md``; builders may not edit ``apps/_lib/``.
+    Returns ``(text, source, truncated, error)`` and never raises for a bad
+    input, so each caller keeps its own error policy and result shape:
+
+    * ``text_cap`` — ``truncate_text`` cap for inline text and decoded bytes.
+    * ``byte_cap`` — bytes read (cap+1) before truncation; defaults to ``text_cap``.
+    * ``label`` — noun used in the binary-file error message.
+    * ``no_input_error`` — exact error text when neither text nor path is given.
+    * ``join_working_dir`` — resolve relative paths under ``working_dir`` when true.
+    * ``trim_path`` — strip surrounding whitespace from the path before resolving.
+    * ``strip_nul`` — drop NUL bytes beyond the sniff window after decoding.
+    * ``error_with_path`` — return ``(error, raw_path)`` instead of a bare error.
+    """
+    if byte_cap is None:
+        byte_cap = text_cap
     text = params.get("text")
     if isinstance(text, str) and text.strip():
-        capped, tr, _ = truncate_text(text, max_chars=MAX_TEXT)
-        return capped, "text", tr
-    raw = str(params.get("path") or "").strip()
-    if not raw: raise ValueError("no input: pass text or a path-guarded path")
+        capped, trunc, _ = truncate_text(text, max_chars=text_cap)
+        return capped, "text", trunc, None
+    raw = str(params.get("path") or "").strip() if trim_path else params.get("path", "")
+    if not raw or not str(raw).strip():
+        return "", "", False, ValueError(
+            no_input_error or f"no input: pass text or a path-guarded {label}"
+        )
     wd = str(params.get("working_dir") or cfg.get("working_dir", ".") or ".").strip() or "."
-    cand = raw if os.path.isabs(raw) else os.path.join(wd, raw)
-    resolved = resolve_fs_path(cand, app_config=cfg, expect="file", must_exist=True)
-    with open(resolved, "rb") as fh: data = fh.read(MAX_BYTES + 1)
-    ftr = len(data) > MAX_BYTES
-    if b"\0" in data[:8192]: raise ValueError("file appears to be binary (NUL byte found)")
-    content = data[:MAX_BYTES].decode("utf-8", errors="replace").replace("\0", "")
-    capped, ttr, _ = truncate_text(content, max_chars=MAX_TEXT)
-    return capped, "path", (ftr or ttr)
-def _glob_anchor(pattern):
+    candidate = raw if os.path.isabs(raw) else (os.path.join(wd, raw) if join_working_dir else raw)
+    try:
+        resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        with open(resolved, "rb") as fh:
+            data = fh.read(byte_cap + 1)
+        file_trunc = len(data) > byte_cap
+        if b"\0" in data[:8192]:
+            raise ValueError(f"{label} appears to be binary (NUL byte found)")
+        content = data[:byte_cap].decode("utf-8", errors="replace")
+        if strip_nul:
+            content = content.replace("\0", "")
+        capped, text_trunc, _ = truncate_text(content, max_chars=text_cap)
+        return capped, "path", (file_trunc or text_trunc), None
+    except Exception as e:
+        return "", "path", False, (e, raw) if error_with_path else e
+
+
+def _read_direct(params, cfg):
+    text, source, tr, error = _read_text_source(
+        params,
+        cfg,
+        text_cap=MAX_TEXT,
+        byte_cap=MAX_BYTES,
+        label="file",
+        no_input_error="no input: pass text or a path-guarded path",
+        join_working_dir=True,
+        strip_nul=True,
+    )
+    if error is not None:
+        raise error
+    return text, source, tr
+def _has_magic(s: str) -> bool:
+    """True if s contains a glob metacharacter.
+
+    Local stand-in until gate lands apps._lib.fs.has_glob_magic (issue #141).
+    """
+    return any(ch in s for ch in _MAGIC)
+
+
+def _glob_anchor(pattern: str) -> tuple[str, str]:
+    """Split a glob pattern into a non-glob anchor dir and a relative glob.
+
+    Local stand-in until gate lands apps._lib.fs.split_glob_anchor (issue #141).
+    """
     is_abs = pattern.startswith("/")
-    parts = [p for p in pattern.replace("\\", "/").split("/") if p]
-    magic = len(parts)
+    parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
+    magic_at = len(parts)
     for i, part in enumerate(parts):
-        if any(ch in part for ch in MAGIC): magic = i; break
-    return (("/" if is_abs else "") + "/".join(parts[:magic]) or "."), "/".join(parts[magic:])
-def _collect_paths(patterns, cfg, base, issues):
+        if _has_magic(part):
+            magic_at = i
+            break
+    anchor_parts = parts[:magic_at]
+    rel = "/".join(parts[magic_at:])
+    anchor = "/".join(anchor_parts)
+    if is_abs:
+        anchor = "/" + anchor
+    if not anchor:
+        anchor = "."
+    return anchor, rel
+def _collect_paths(patterns, cfg, base, issues, limit=None, deadline=None):
+    """Collect candidate .py paths, stopping at ``limit`` or ``deadline``.
+
+    Issue #162: the consolidated scanner (complexity_audit / dup_code_scan /
+    dead_symbol_scan) used to walk the entire tree and only then apply the
+    max_files cap in _load_units. The budget is now enforced inside both the
+    glob and os.walk branches so a broad root returns promptly instead of
+    stalling the human-driven simulator turn.
+    """
     files, seen = [], set()
     def add(fp):
         fp = os.path.normpath(fp)
         if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
+    def stop():
+        return ((limit is not None and len(files) >= limit)
+                or (deadline is not None and time.monotonic() >= deadline))
     for pat in patterns:
+        if stop(): break
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
-        if any(ch in cand for ch in MAGIC):
+        if _has_magic(cand):
             anchor, rel = _glob_anchor(cand)
             try: root = resolve_fs_path(anchor, app_config=cfg, default=base, must_exist=True, expect="dir")
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)}); continue
             try:
                 for fp in sorted(glob.glob(os.path.join(root, rel), recursive=True), key=str.lower):
+                    if stop(): break
                     if os.path.isfile(fp): add(fp)
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)})
         else:
@@ -228,8 +337,10 @@ def _collect_paths(patterns, cfg, base, issues):
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)}); continue
             if os.path.isdir(resolved):
                 for dp, dns, fns in os.walk(resolved, topdown=True, followlinks=False):
+                    if stop(): break
                     dns[:] = sorted(d for d in dns if d not in EXCLUDE)
                     for n in sorted(fns, key=str.lower):
+                        if stop(): break
                         if n.endswith(".py"): add(os.path.join(dp, n))
             elif os.path.isfile(resolved): add(resolved)
             else: issues.append({"path": pat, "reason": "path not found"})
@@ -250,7 +361,10 @@ def _load_units(params, cfg, max_files):
     pats = _str_list(params.get("paths"))
     if not tr_files and pats:
         wd = str(params.get("working_dir") or cfg.get("working_dir", ".") or ".").strip() or "."
-        for fp in _collect_paths(pats, cfg, wd, issues)[:max_files - len(units)]:
+        budget = max_files - len(units)
+        deadline = time.monotonic() + SCAN_DEADLINE_S
+        collected = _collect_paths(pats, cfg, wd, issues, limit=budget, deadline=deadline)
+        for fp in collected[:budget]:
             label = os.path.relpath(fp, wd)
             try:
                 if os.path.getsize(fp) > MAX_BYTES: skipped.append({"path": label, "reason": "oversized"}); continue
@@ -259,6 +373,11 @@ def _load_units(params, cfg, max_files):
                 code = data[:MAX_BYTES].decode("utf-8", errors="replace")
             except OSError as e: skipped.append({"path": label, "reason": f"unreadable: {type(e).__name__}"}); continue
             if label not in seen: seen.add(label); units.append((label, code))
+        # A full collection budget or an expired deadline means more candidate
+        # paths existed than were parsed -- surface that in the result's
+        # `truncated` flag (src_tr -> truncated via _finish), never silently.
+        if len(collected) >= budget or time.monotonic() >= deadline:
+            tr_files = True
         skipped.extend(issues[:16])
     if not units:
         raise ValueError(issues[0]["reason"] if issues else "no input: pass sources_json or path(s)")

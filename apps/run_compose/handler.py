@@ -59,6 +59,10 @@ def _parse_list(raw):
         return list(parsed) if isinstance(parsed, list) else None
     return []
 def _json_line(obj, cap: int) -> str:
+    """Variant: default=str + truncate_text(marker='...') (issue #158 stand-in).
+
+    Local until gate lands apps._lib.output.json_line; keep output byte-identical.
+    """
     try:
         text = json.dumps(obj, ensure_ascii=False, separators=(',', ':'), default=str)
     except (TypeError, ValueError):

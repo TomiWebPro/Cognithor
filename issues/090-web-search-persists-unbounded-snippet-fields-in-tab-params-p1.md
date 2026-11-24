@@ -1,6 +1,6 @@
 # [P1] web_search persists unbounded result snippets in tab params (per-turn state bloat)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -32,4 +32,8 @@ App-local, one-session fix in `apps/web_search/handler.py` (no core changes):
 4. Verify via `python main.py -s` / web_search execute that a normal query still renders readable results and that stored tab params remain compact.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+App-local fix in `apps/web_search/handler.py` only — no core/`_lib`/README/BATCH-QUEUE/queue edits; net app dir was not being actively built (net builder pending, not running). Added parse-time field budgets (`_MAX_TITLE_CHARS=200`, `_MAX_URL_CHARS=500`, `_MAX_SNIPPET_CHARS=240` — the snippet cap matches the existing interface render cap) plus `_cap_text` / `_compact_result_fields`. `execute_web_search` now caps `title`/`url`/`snippet` once, so both the returned `result` and the `_update_tabs.params.result` snapshot persisted into tab state are bounded (the snapshot is derived from `result`). Trimmed entries carry `fields_truncated: [...]` and the result carries top-level `fields_truncated: True`; the interface shows a short "(result fields truncated for bounded tab state)" line. `result_count`, `truncated`, and `source` semantics are unchanged, so ≤10 results × capped fields gives a hard bound on stored payloads regardless of upstream markup.
+
+Verified: `python3 tests/sim_observe.py` exits 0 (`OBSERVE SESSION COMPLETE`, key `###` lines read); `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new failures (baseline was 3 passed). Direct observation through `WebSearchHandler.execute` with a 900-char title / 1200-char URL / 2000-char snippet: stored payload 1235 chars, fields capped at 200/500/240, `fields_truncated` flagged.
+
+Commit: `fix: 090-web-search-persists-unbounded-snippet-fields-in-tab-params-p1` — hash `b34c56f7a6dbcb70caac9ec5b0be41a2928f84de` (code fix); status flip recorded in the follow-up closeout commit.

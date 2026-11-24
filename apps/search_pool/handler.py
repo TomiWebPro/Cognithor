@@ -65,26 +65,29 @@ def _as_bool(value, default: bool = True) -> bool:
     return default if value is None else bool(value)
 
 
-def _cap(value, limit: int) -> str:
-    """Whitespace-collapse then cap via the shared output helper (no I/O)."""
-    if value is None:
-        return ""
-    text = " ".join(str(value).split())
-    out, _tr, _total = truncate_text(text, max_chars=limit, marker="")
-    return out
+def _cap_ex(value, max_chars: int):
+    """Return (capped single-line text, was_truncated).
 
-
-def _cap_with_flag(value, limit: int):
+    Local stand-in until gate lands apps._lib.output.cap_field_ex (issue #142).
+    """
     if value is None:
         return "", False
     text = " ".join(str(value).split())
-    raw = str(value)
-    out, _tr, _total = truncate_text(text, max_chars=limit, marker="")
-    return out, len(text) < len(raw.strip())
+    out, tr, _total = truncate_text(text, max_chars=max_chars, marker="")
+    return out, tr
+
+
+def _cap(value, limit: int) -> str:
+    """Whitespace-collapse then cap via the shared output helper (no I/O)."""
+    return _cap_ex(value, limit)[0]
 
 
 def _canonical_url(value) -> str:
-    """Lowercase scheme/host, drop fragment + utm_*/tracking params + trailing slash."""
+    """Lowercase scheme/host, drop fragment + utm_*/tracking params + trailing slash.
+
+    Byte-identical to source_rank._normalize_url; local stand-in until gate
+    lands apps._lib.url.canonical_url (issue #151). Keep this body unchanged.
+    """
     try:
         parts = urllib.parse.urlsplit(str(value or "").strip())
         scheme = parts.scheme.lower()
@@ -115,10 +118,10 @@ def _canonical_url(value) -> str:
 
 def _normalize_row(item: dict, query: str, canonical: str, max_url_chars: int, max_chars: int):
     """Return (row, char_capped) for one valid result row."""
-    title, t_cap = _cap_with_flag(item.get("title"), max_url_chars)
-    snippet, s_cap = _cap_with_flag(item.get("snippet"), max_url_chars)
-    date, d_cap = _cap_with_flag(item.get("date"), _DATE_CHARS)
-    label, q_cap = _cap_with_flag(query, max_chars)
+    title, t_cap = _cap_ex(item.get("title"), max_url_chars)
+    snippet, s_cap = _cap_ex(item.get("snippet"), max_url_chars)
+    date, d_cap = _cap_ex(item.get("date"), _DATE_CHARS)
+    label, q_cap = _cap_ex(query, max_chars)
     row = {"url": canonical, "query": label or "(no query)"}
     if title:
         row["title"] = title

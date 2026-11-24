@@ -1,6 +1,6 @@
 # [P1] Composed tab-state apps each reimplement `_field`/`_capped_value`/`_normalise_tab`/`_find_tab`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -59,4 +59,40 @@ migrates the five apps to import them (behavior identical). Observe one smoke
 per touched app that tab state and capped output are unchanged.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Shared-helper issue (build/test): `apps/_lib/` is gate-owned (COORDINATION.md
+line 19), so no `_lib/` edit. Audited the live tree with AST extraction; the
+snapshot is partly stale — `branch_gate`/`loop_control`/`scope_guard` were folded
+into `run_compose`, `plan_validate` keeps only `_capped_value`, and
+`handoff_card` + `stage_digest` survive. The five-helper bundle is still
+duplicated across ~13 live apps.
+
+- **Verbatim, safe for gate to migrate as-is:** `field` in `handoff_card:92`,
+  `stage_digest:94`, `api_diff:449`, `edit_plan:103`, `regression_proof:234`,
+  `launch_decision:734`, `run_compose:164`, `run_control:97`, `data_profile:141`,
+  `agent_chat:93`, `context_audit:78`; `capped_value` in `handoff_card:50` and
+  `plan_validate:66` (byte-identical).
+- **Diverged — keep local:** `repo_map._field` (`.get`-less `name in rec`),
+  `launch_decision._capped_value` (NaN/inf special case + `_cap`),
+  `regression_proof._normalise_tab` (`str(... or "")` labels),
+  `data_profile._normalise_tab` (`max_chars` param), `toolchain_probe`'s
+  `_tab_field` variant, and the `*_state_from` own-tab resolvers.
+- **One real drift fixed locally:** `apps/handoff_card/handler.py::_normalise_tab`
+  now accepts already-decoded dict params (as `edit_plan:114` and
+  `toolchain_probe:421` do). Previously `json.loads(dict)` raised `TypeError`
+  and silently returned `params = {}`, dropping tab state from a context record.
+  JSON-string params and rendered output are unchanged.
+
+Filed `REQUEST: apps/_lib/state.py — state_from / field / capped_value /
+normalise_tab / find_tab (issue #129)` in `proposals/_lib-requests.md` with the
+verbatim bodies, the exact vs diverged call sites, and gate-acceptance notes.
+Out of scope: `_parse_obj`/`_parse_list` (#122) and the live-tab read
+(accepted `_lib/tabs.py` request). Distinct from #089/#111/#121/#122/#131/#142/
+#158/#159.
+
+Verified: `python3 tests/sim_observe.py` exits 0 (`OBSERVE SESSION COMPLETE`,
+including the `handoff_card` smoke); `python3 -m pytest
+tests/test_apps_file_search.py -q` → 3 passed, no new failures. No `apps/_lib/`,
+core, README, BATCH-QUEUE or queue edits.
+
+Commit: `fix: 129-shared-compose-tab-state-helpers`

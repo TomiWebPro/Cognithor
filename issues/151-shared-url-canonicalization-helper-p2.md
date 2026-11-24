@@ -1,6 +1,6 @@
 # [P2] URL canonicalization / dedupe-key logic duplicated across five apps (two copies byte-identical, variants already drifting)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18-v2)
 - App/core paths:
@@ -35,4 +35,41 @@ VISION.md leverage lens: "missing shared helpers in `apps/_lib/` that N apps rei
 Because `apps/_lib/` is gate-owned, a builder should first record the request in `proposals/_lib-requests.md`, then (after gate lands it) add `apps/_lib/url.py::canonical_url(value, *, drop_www=False, sort_params=False, keep_query=True) -> str` with a single centralized tracking-param set, and migrate all five apps to it **preserving each app's current output** (parameterize the divergent behaviors rather than changing semantics). Observe via `python main.py -s` that each app's existing dedupe smoke still produces its prior keys and that `utm`/fragment/trailing-slash variants still collapse as before.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test` (commit `fix: 151-shared-url-canonicalization-helper-p2`).
+`apps/_lib/` is gate-owned, so
+the fix is local + a filed helper request — no behaviour change was made to any
+dedupe key.
+
+**Audit of the live tree (the issue's app names are partly stale after gate's
+SPEC merges):** `answer_seed`/`answer_draft` folded into `answer`,
+`source_notebook` into `evidence_synth`, and a fifth live copy lives in
+`research_loop`. Live set is five handlers:
+
+- `source_rank::_normalize_url` and `search_pool::_canonical_url` — already
+  byte-for-byte identical (strict family, fixed 13-key `_TRACKING_PARAMS`, no
+  cap). Added `#151` stand-in notes to both; bodies unchanged.
+- `research_loop::_canonical_url(value, strip)` and
+  `evidence_synth::_canonical_url(value, strip=None)` — same strict core with
+  different filter-expression order and hand-inlined cap (400 vs 500). Both now
+  delegate to an identical local `_canonical_url_core(value, strip, max_chars)`
+  (AST-identical ignoring docstrings); the thin wrappers keep each app's strip
+  set and cap, so results are unchanged.
+- `answer::_canon_url` — divergent "loose" variant (implicit `http://`, `www.`
+  strip, lowercased + sorted pairs, no port normalization, no cap, fallback to
+  lowercased/collapsed raw). Left byte-identical with a `#151` stand-in note;
+  the helper request parameterizes this behaviour rather than normalizing it.
+
+**Shared-helper request filed:** appended
+`## REQUEST: apps/_lib/url.py — canonical_url (issue #151)` to
+`proposals/_lib-requests.md`, with the proposed `canonical_url(...)` API
+(`tracking_params`, `drop_www`, `sort_params`, `lowercase_values`,
+`implicit_scheme`, `normalize_port`, `keep_query`, `max_chars`, `fallback`), the
+central tracking set (union of the live sets), the exact flags per call site and
+gate acceptance criteria.
+
+**Verification:** 19-case old-vs-new probe across all five canonicalizers plus
+`evidence_synth`'s default-strip path → 0 output changes;
+`python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`);
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed. No new
+failures. No `apps/_lib/`, core, README.md, BATCH-QUEUE.md or queues/ edit.

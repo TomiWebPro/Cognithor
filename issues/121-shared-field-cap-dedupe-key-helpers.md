@@ -1,6 +1,6 @@
 # [P2] `_cap`/`_norm` field-cap and dedupe-key helpers copied across eight apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17b)
 - App/core paths:
@@ -48,4 +48,40 @@ capped fields and dedupe behavior are unchanged. Gate is sole editor of
 `apps/_lib/`.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Shared-helper issue (build/test): `apps/_lib/output.py` is gate-owned, so no
+`_lib/` edit. The eight named app dirs no longer exist as such — gate's SPEC
+merges folded `answer_draft`/`answer_review` → `answer`,
+`claim_extract`/`claim_verdict`/`evidence_matrix`/`source_notebook` →
+`evidence_synth`, and `query_planner` → `research_loop`; `source_rank` survived.
+Audited the live equivalents with AST extraction:
+
+- **No plain-slicing `_cap` remains.** The issue's `[:limit]` body is obsolete:
+  every live field cap uses the `_cap_ex` pattern (collapse + `truncate_text(
+  ..., marker="")` + truncation flag) in `answer`, `claim_audit`,
+  `evidence_synth`, `research_loop`, `code_gate`, `change_brief`,
+  `temporal_audit`, `source_appraisal`, `source_dedup`, `field_extract`,
+  `generality_audit`, `provenance_check`, `source_diversity`, `diagnose`, or
+  calls `truncate_text` directly (`source_rank`, `relevance_score`). With an
+  empty marker `truncate_text` appends `" (N more chars)"`, so converting these
+  to the issue's plain-slicing body would change rendered output — no local
+  change made. This flag-bearing variant belongs to #142 (`cap_field_ex`).
+- **Dedupe `_norm` copies are live.** `answer._norm_id` already casefolds;
+  `evidence_synth._norm` used `.lower()`, a real drift from the requested
+  `norm_key` semantics. Local fix applied at `apps/evidence_synth/handler.py:48`:
+  `.lower()` → `.casefold()`, with a comment tying it to #121. ASCII dedupe
+  keys are unchanged; non-ASCII keys now agree with `answer._norm_id`.
+  `source_dedup._norm_id` adds token-split + cap (app-specific), left alone.
+
+Filed `REQUEST: apps/_lib/output.py — cap_field + norm_key (issue #121)` in
+`proposals/_lib-requests.md` with the exact proposed bodies, the live call sites,
+the obsolete-snapshot caveat and gate-acceptance notes (do not migrate flag-
+bearing `_cap_ex` callers to plain slicing; coordinate with #142). Distinct from
+the #015/#050/#089/#105/#106/#120 requests.
+
+Verified: `python3 tests/sim_observe.py` exits 0 (`OBSERVE SESSION COMPLETE`,
+including the `evidence_synth` smoke); `python3 -m pytest
+tests/test_apps_file_search.py -q` → 3 passed, no new failures. No
+`apps/_lib/`, core, README, BATCH-QUEUE or queue edits.
+
+Commit: `fix: 121-shared-field-cap-dedupe-key-helpers`

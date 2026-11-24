@@ -9,7 +9,15 @@ from core.app.app_manager import AppHandler
 
 _MAX_CONTENT_CHARS = 4000
 _HARD_MAX_CONTENT_CHARS = 16000
+# Issue #051: the execute result may carry the full windowed preview, but the
+# copy persisted into tab params (re-rendered every turn) is capped to a short
+# excerpt. Metadata (char/line counts, size) always stays accurate.
+_MAX_PERSISTED_PREVIEW_CHARS = 1000
 _TRUNC_MARKER = "\n... [truncated]"
+# Issue #086: read in bounded character chunks instead of materializing the
+# whole decoded file. Text mode preserves decoding + universal-newline
+# semantics, so char/line counts and offsets stay exact.
+_READ_CHUNK_CHARS = 8192
 
 
 def _coerce_non_negative_int(value, default: int = 0) -> int:
@@ -18,6 +26,24 @@ def _coerce_non_negative_int(value, default: int = 0) -> int:
     except (TypeError, ValueError):
         return default
     return iv if iv >= 0 else default
+
+
+def _tab_params_for_result(params: dict, stored: dict) -> dict:
+    """Keep the request context alongside the compact result (issue #072).
+
+    Only small paging inputs are carried over; the (already capped) preview
+    lives in ``stored["content"]`` and is not duplicated here. A shared
+    primitive in ``apps/_lib/`` is requested in ``proposals/_lib-requests.md``;
+    builders may not edit ``_lib``.
+    """
+    tab_params = {"result": stored}
+    file_path = params.get("filePath")
+    if file_path not in (None, ""):
+        tab_params["filePath"] = file_path
+    for key in ("offset", "max_chars"):
+        if key in params and params[key] not in (None, ""):
+            tab_params[key] = params[key]
+    return tab_params
 
 
 def execute_read_file(
@@ -41,20 +67,33 @@ def execute_read_file(
             req_max = _MAX_CONTENT_CHARS
         req_max = min(req_max, _HARD_MAX_CONTENT_CHARS)
 
-        # Read full text for total line/char metadata (bounded by file size on disk; result stays capped).
+        # Issue #086: stream the file in bounded chunks so a small windowed read
+        # never allocates the full decoded string. Totals are counted
+        # incrementally (still exact) while only the requested window is kept;
+        # peak memory stays O(window + one chunk) regardless of file size.
+        window_parts: list[str] = []
+        total_chars = 0
+        line_count = 0
+        last_char = ""
+        window_end = offset + req_max
         with open(resolved, "r", encoding="utf-8", errors="replace") as f:
-            full = f.read()
-
-        total_chars = len(full)
-        line_count = full.count("\n") + (1 if full and not full.endswith("\n") else 0)
-
-        if offset >= total_chars and total_chars > 0:
-            window = ""
-            window_truncated = False
-        else:
-            end = min(offset + req_max, total_chars)
-            window = full[offset:end]
-            window_truncated = end < total_chars
+            while True:
+                chunk = f.read(_READ_CHUNK_CHARS)
+                if not chunk:
+                    break
+                chunk_start = total_chars
+                total_chars += len(chunk)
+                line_count += chunk.count("\n")
+                last_char = chunk[-1]
+                if chunk_start < window_end:
+                    take_start = max(offset, chunk_start)
+                    take_end = min(window_end, chunk_start + len(chunk))
+                    if take_start < take_end:
+                        window_parts.append(chunk[take_start - chunk_start:take_end - chunk_start])
+        if last_char and last_char != "\n":
+            line_count += 1
+        window = "".join(window_parts)
+        window_truncated = (offset + len(window)) < total_chars
 
         content = window
         if window_truncated:
@@ -105,7 +144,9 @@ def generate_read_file_interface(
     if result is None:
         result = params.get("result") or params.get("last_result")
 
-    file_path = params.get("filePath", "")
+    # Prefer the explicit request field; fall back to the result path so tabs
+    # persisted before issue #072 still render a target.
+    file_path = params.get("filePath") or (result or {}).get("path", "")
     req = f"  Requested file: {file_path}" if file_path else ""
     extra = []
     off = params.get("offset")
@@ -134,6 +175,11 @@ def generate_read_file_interface(
         if res.get("truncated") or res.get("content_truncated"):
             meta += " (truncated)"
         out.append(meta)
+        if res.get("content_preview_persist_truncated"):
+            out.append(
+                f"  (preview capped to {_MAX_PERSISTED_PREVIEW_CHARS} chars for storage; "
+                "re-run execute to refresh a longer window)"
+            )
         if res.get("truncated") or res.get("content_truncated"):
             next_off = offset + returned_chars
             if next_off < total_chars:
@@ -171,11 +217,17 @@ class ReadFileHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            # Persist only a compact excerpt of the preview; the full window is
+            # still returned by execute() and shown in this turn's result.
+            preview = stored.get("content")
+            if isinstance(preview, str) and len(preview) > _MAX_PERSISTED_PREVIEW_CHARS:
+                stored["content"] = preview[:_MAX_PERSISTED_PREVIEW_CHARS]
+                stored["content_preview_persist_truncated"] = True
             result["_update_tabs"] = [
                 {
                     "app_id": "read_from_file",
                     "tab_label": tab_label,
-                    "params": {"result": stored},
+                    "params": _tab_params_for_result(params, stored),
                 }
             ]
         return result

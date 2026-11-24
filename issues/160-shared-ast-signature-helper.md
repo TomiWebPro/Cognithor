@@ -1,6 +1,6 @@
 # [P2] AST function-signature renderer duplicated in three code-scanning apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -43,4 +43,33 @@ VISION.md:34 "missing shared helpers in `apps/_lib/` that N apps reimplement." T
 Gate adds `signature(node, max_chars)` (e.g. in an `apps/_lib/` AST helper module) and migrates `change_impact`, `error_path_audit`, and `test_coverage_map` to import it, deleting the local copies; optionally migrate the `code_outline` near-variant with its own cap. Preserve exact output. Observe one smoke per app that a sample function signature renders identically before/after.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (commit subject: `fix: 160-shared-ast-signature-helper`).
+`apps/_lib/` is gate-owned, so no `_lib/` edit — this is the builder's local
+stand-in + filed helper request.
+
+Live-tree audit: the issue named three carriers, but `error_path_audit` is gone
+(gate SPEC merge). The canonical `_signature(node, max_chars)` survives,
+byte-identical, in exactly two apps: `change_impact:196` and
+`test_coverage_map:230` — both render an `ast.FunctionDef` into a capped
+`(a, b=1, *args, c, **kw)` string via `truncate_text(..., marker="...")`.
+There was no body drift to de-drift, so each got a `#160` stand-in comment only
+(no body change), for mechanical replacement when gate lands the helper.
+
+Deliberately NOT touched: `code_outline:92`'s near-variant (includes annotations
+and defaults via `_unparse`, caps at module-level `_MAX_SIGNATURE_CHARS`, no
+`max_chars` param — a different rendered string, so folding it would change
+output; the issue's "optionally migrate" is declined) and the unrelated
+`_signature` transforms in `claim_audit`, `data_join` and `diff_review`.
+
+**Shared-helper request filed:** appended
+`## REQUEST: apps/_lib/ast_utils.py — signature(node, max_chars) (issue #160)`
+to `proposals/_lib-requests.md`, with the proposed pure API, the two exact live
+call sites, the code_outline caveat and gate acceptance (byte-identical output,
+one smoke per app). Distinct from #141/#121/#158.
+
+**Verification:** a before/after probe over six function shapes (posonly,
+kwonly, `*args`/`**kwargs`, empty, long) × six caps plus a `None` node reported
+**0 behavior changes**; both touched files pass `py_compile`.
+`python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`, full output
+read); `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures. No core / `_lib` / README.md / BATCH-QUEUE.md / queues edit.

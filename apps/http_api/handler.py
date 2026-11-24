@@ -81,6 +81,41 @@ def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
     )
 
 
+def _resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None]:
+    """Resolve once; all-or-nothing public-address check.
+
+    App-local copy of the network policy pending the shared apps/_lib/net.py
+    helper (issue #098) — kept byte-identical to fetch_url's canonical version
+    so the three net apps cannot silently drift. Returns (addresses, None) on
+    success or ([], error) when any resolved address is non-public/unparseable
+    or resolution fails.
+    """
+    try:
+        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return [], f"Could not resolve host: {hostname}"
+    except Exception:
+        return [], f"Could not resolve host: {hostname}"
+
+    addrs: list[str] = []
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        addrs.append(sockaddr[0])
+    if not addrs:
+        return [], f"Could not resolve host: {hostname}"
+
+    for addr in addrs:
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return [], f"Blocked destination host/IP (unparseable resolved address): {hostname}"
+        if _is_blocked_ip(ip):
+            return [], f"Blocked destination host/IP (not public): {hostname}"
+    return addrs, None
+
+
 def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) -> str | None:
     allowed_hosts = allowed_hosts or set()
     try:
@@ -106,23 +141,11 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) ->
     except ValueError:
         pass
 
-    try:
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
-    except Exception:
-        return f"Could not resolve host: {hostname}"
-
-    addrs = [info[4][0] for info in infos if info and info[4]]
-    if not addrs:
-        return f"Could not resolve host: {hostname}"
-    for addr in addrs:
-        try:
-            ip = ipaddress.ip_address(addr)
-        except ValueError:
-            return f"Blocked destination host/IP (unparseable resolved address): {hostname}"
-        if _is_blocked_ip(ip):
-            return f"Blocked destination host/IP (not public): {hostname}"
-    return None
+    # DNS resolution: all resolved addresses must be public. Delegated to the
+    # canonical helper so this app cannot drift from fetch_url/feed_reader.
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    _, error = _resolve_public_ips(hostname, port)
+    return error
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):

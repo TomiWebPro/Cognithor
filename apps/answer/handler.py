@@ -75,6 +75,7 @@ def _cap(value, max_chars: int) -> str:
     return _cap_ex(value, max_chars)[0]
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::parse_cap; drop local copy.
 def _parse_cap(value, default: int, lo: int, hi: int):
     """Return (value, ok). None/'' = default; bad/out-of-range = (default, False)."""
     if value is None or value == "":
@@ -83,7 +84,9 @@ def _parse_cap(value, default: int, lo: int, hi: int):
         n = int(value)
     except (TypeError, ValueError):
         return default, False
-    return (n, True) if lo <= n <= hi else (default, False)
+    if n < lo or n > hi:
+        return default, False
+    return n, True
 
 
 def _parse_bool(value, default: bool):
@@ -123,7 +126,12 @@ def _looks_url(value: str) -> bool:
 
 
 def _canon_url(raw: str) -> str:
-    """Lowercased scheme/host/path, no www./fragment/tracking params."""
+    """Lowercased scheme/host/path, no www./fragment/tracking params.
+
+    Divergent 'loose' variant (implicit http://, www. strip, lowercased+sorted
+    pairs, no port normalization) — kept byte-identical; local stand-in until
+    gate lands apps._lib.url.canonical_url (issue #151).
+    """
     try:
         candidate = raw if "://" in raw else "http://" + raw
         parsed = urllib.parse.urlparse(candidate)
@@ -792,6 +800,7 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
     return {}
 
 
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
 def _row_get(row, key: str, default=None):
     try:
         return row[key]

@@ -68,7 +68,10 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
 
 
 def _cap_ex(value, max_chars: int):
-    """Return (capped single-line text, was_truncated)."""
+    """Return (capped single-line text, was_truncated).
+
+    Local stand-in until gate lands apps._lib.output.cap_field_ex (issue #142).
+    """
     if value is None:
         return "", False
     text = " ".join(str(value).split())

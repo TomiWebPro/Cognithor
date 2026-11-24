@@ -141,7 +141,8 @@ def _empty_state():
     }
 
 
-def _row_get(row, key, default=None):
+# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
+def _row_get(row, key: str, default=None):
     try:
         return row[key]
     except (TypeError, KeyError, IndexError):
@@ -207,7 +208,13 @@ def _tokens(text):
                      if len(t) > 1 and t not in _STOPWORDS)
 
 
-def _canonical_url(value, strip):
+def _canonical_url_core(value, strip, max_chars: int) -> str:
+    """Strict canonical-URL core (issue #151 stand-in).
+
+    Byte-identical to evidence_synth's local core until gate lands
+    apps._lib.url.canonical_url (issue #151). Per-app policy (strip set + cap)
+    stays at the call sites.
+    """
     try:
         parts = urlsplit(str(value or "").strip())
         if parts.scheme.lower() not in ("http", "https"):
@@ -223,9 +230,13 @@ def _canonical_url(value, strip):
             netloc = f"{host}:{port}"
         norm = f"{parts.scheme.lower()}://{netloc}{(parts.path or '').rstrip('/')}"
         query = urlencode(pairs)
-        return (norm + ("?" + query if query else ""))[:_URL_CAP]
+        return (norm + ("?" + query if query else ""))[:max_chars]
     except (ValueError, TypeError):
         return ""
+
+
+def _canonical_url(value, strip):
+    return _canonical_url_core(value, strip, _URL_CAP)
 
 
 # --------------------------------------------------------------------------- #
