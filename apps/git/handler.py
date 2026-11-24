@@ -18,13 +18,37 @@ _RESULT_MAX_CHARS = 8000
 _INTERFACE_MAX_LINES = 50
 _INTERFACE_MAX_CHARS = 4000
 
-# Never prompt, never page, never touch the index opportunistically.
+# Issue #175: never inherit the parent environment. It carries provider API
+# keys, the JWT secret and DB key material — none of which a "read-only" git
+# command needs. Mirror python_sandbox's minimal env instead of os.environ.copy().
 _GIT_ENV = {
+    "PATH": "/usr/bin:/bin",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    # Never prompt, never page, never touch the index opportunistically.
     "GIT_TERMINAL_PROMPT": "0",
     "GIT_OPTIONAL_LOCKS": "0",
     "GIT_PAGER": "cat",
-    "LC_ALL": "C",
-    "LANG": "C",
+}
+
+# Issue #175: command-line config has the highest precedence, so pin the keys
+# that git could otherwise turn into command execution from a model-writable
+# .git/config. Refuse the repo outright for keys we cannot neutralize without
+# changing the meaning of a normal diff (see _EXEC_CONFIG_KEYS below).
+_GIT_SAFE_OVERRIDES = [
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=",
+    "credential.helper=",
+    "core.pager=cat",
+    "core.sshCommand=",
+    "core.askpass=",
+]
+_EXEC_CONFIG_KEYS = {
+    "diff.external",
+    "core.fsmonitor",
+    "core.sshcommand",
+    "core.askpass",
+    "credential.helper",
 }
 
 
@@ -83,17 +107,28 @@ def _fail(operation: str, error: str, working_dir=None) -> dict:
     }
 
 
+def _is_in_git_dir(path: str) -> bool:
+    """True when path itself lives inside a .git metadata directory (issue #175)."""
+    return ".git" in os.path.normpath(path).replace("\\", "/").split("/")
+
+
 def _resolve_repo_dir(raw_working_dir, app_config: dict) -> str:
     candidate = "" if raw_working_dir is None else str(raw_working_dir).strip()
     if not candidate:
         candidate = str(app_config.get("working_dir") or ".").strip() or "."
-    return resolve_fs_path(
+    repo = resolve_fs_path(
         candidate,
         app_config=app_config,
         default=".",
         must_exist=True,
         expect="dir",
     )
+    if _is_in_git_dir(repo):
+        raise PathAccessError(
+            f"Working dir '{candidate}' resolves inside a .git directory; "
+            "git metadata must not be used as a repository root"
+        )
+    return repo
 
 
 def _resolve_stage_paths(paths, repo: str, app_config: dict) -> list[str]:
@@ -114,18 +149,60 @@ def _resolve_stage_paths(paths, repo: str, app_config: dict) -> list[str]:
             inside = False
         if not inside:
             raise PathAccessError(f"Commit path '{item}' resolves outside working_dir '{repo}'")
+        if _is_in_git_dir(path):
+            raise PathAccessError(f"Commit path '{item}' resolves inside a .git directory")
         resolved.append(path)
     return resolved
 
 
+def _check_exec_config(repo: str, timeout_seconds: int) -> Optional[str]:
+    """Refuse repos whose config can make git execute a command (issue #175).
+
+    A model with write access inside the jail can edit .git/config. Reading the
+    effective config (includes resolved) with a minimal env executes nothing;
+    any execution-capable key with a value is a policy error rather than a
+    silent no-op, so the human reading the tab sees what was refused.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "--no-pager", "-C", repo, "config", "--list", "-z"],
+            shell=False,
+            env=_GIT_ENV,
+            capture_output=True,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired:
+        return "git config probe timed out; refusing to run git"
+    except Exception as e:
+        return f"git config probe failed: {e}"
+    if proc.returncode != 0:
+        return (proc.stderr or proc.stdout or "git config probe failed").decode(
+            "utf-8", "replace"
+        ).strip()
+    for entry in (proc.stdout or b"").split(b"\0"):
+        if not entry:
+            continue
+        key, _, value = entry.partition(b"\n")
+        name = key.decode("utf-8", "replace").strip().lower()
+        if name in _EXEC_CONFIG_KEYS and value.strip():
+            return (
+                f"Refusing git in '{repo}': repository config sets execution key "
+                f"'{name}'. A model-writable .git/config must not drive command execution."
+            )
+    return None
+
+
 def _run_git(repo: str, args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess:
-    env = os.environ.copy()
-    env.update(_GIT_ENV)
+    cmd = ["git", "--no-pager"]
+    for override in _GIT_SAFE_OVERRIDES:
+        cmd.extend(["-c", override])
+    cmd.extend(["-C", repo])
+    cmd.extend(args)
     return subprocess.run(
-        ["git", "--no-pager", "-C", repo] + args,
+        cmd,
         shell=False,
         cwd=repo,
-        env=env,
+        env=_GIT_ENV,
         capture_output=True,
         text=True,
         timeout=timeout_seconds,
@@ -153,6 +230,15 @@ def execute_git(
         return path_error_result(e, working_dir if working_dir is not None else ".")
 
     timeout_seconds = _coerce_int(timeout_seconds, 10, 1, _MAX_TIMEOUT_SECONDS)
+
+    # Issue #175: fail closed before any git subcommand runs. The -c overrides
+    # in _run_git neutralize config-driven hooks; this check makes the refusal
+    # observable for keys (notably diff.external) we cannot neutralize without
+    # silently changing what a normal diff returns.
+    exec_config_error = _check_exec_config(repo, timeout_seconds)
+    if exec_config_error:
+        return _fail(op, exec_config_error, repo)
+
     try:
         if op == "status":
             args = ["status", "--short", "--branch"]
