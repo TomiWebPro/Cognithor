@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -93,6 +94,77 @@ def _write_mode(params: dict, app_config: Optional[dict] = None) -> str:
     if not _as_bool(params.get("confirm_write", False)):
         return "needs-confirm"
     return "write"
+
+
+# Issue #186: `dbPath` confinement (resolve_fs_path) only guards the *main*
+# database file. SQLite statements that open/create a different file —
+# ATTACH, DETACH and VACUUM INTO — never pass through that guard. SQLite's
+# `mode=ro` URI protects only the main handle, so this must be enforced for
+# both modes. Deny at the statement level (before execution) and back it up
+# with a connection authorizer so no execution path can smuggle one through.
+_LEADING_VERB_RE = re.compile(r"^\s*([A-Za-z]+)")
+_FILE_SIDE_EFFECT_VERBS = {"ATTACH", "DETACH", "VACUUM"}
+_READONLY_VERBS = {"SELECT", "WITH", "VALUES", "PRAGMA", "EXPLAIN"}
+_DENIED_AUTHORIZER_ACTIONS = {
+    sqlite3.SQLITE_ATTACH,
+    sqlite3.SQLITE_DETACH,
+    getattr(sqlite3, "SQLITE_LOAD_EXTENSION", -1),
+}
+
+
+def _leading_verb(query: str) -> str:
+    """Return the first SQL verb, ignoring leading whitespace and comments."""
+    s = query.strip()
+    while True:
+        if s.startswith("--"):
+            newline = s.find("\n")
+            if newline < 0:
+                return ""
+            s = s[newline + 1:].strip()
+            continue
+        if s.startswith("/*"):
+            end = s.find("*/")
+            if end < 0:
+                return ""
+            s = s[end + 2:].strip()
+            continue
+        break
+    match = _LEADING_VERB_RE.match(s)
+    return match.group(1).upper() if match else ""
+
+
+def _statement_policy_error(query: str, mode: str) -> Optional[str]:
+    """Return a policy error string when a statement must be refused up front.
+
+    Called before `cur.execute`, so a refused statement never gets the chance
+    to create a file or mutate the database. Returns None when the statement
+    is allowed to proceed to SQLite.
+    """
+    verb = _leading_verb(query)
+    if verb in _FILE_SIDE_EFFECT_VERBS:
+        return (
+            f"Blocked: {verb} statements can create or replace database files "
+            "outside the allowed roots (dbPath confinement covers only the main DB)."
+        )
+    if mode != "write":
+        if verb not in _READONLY_VERBS:
+            return (
+                f"Read-only mode blocks {verb or 'this'} statement; writes require "
+                "allow_write=true and confirm_write=true."
+            )
+        if verb == "PRAGMA" and "=" in query:
+            return (
+                "Read-only mode blocks PRAGMA assignments; writes require "
+                "allow_write=true and confirm_write=true."
+            )
+    return None
+
+
+def _deny_file_side_effects(action, arg1, arg2, db_name, source) -> int:
+    """Connection authorizer: refuse ATTACH/DETACH/extension loads for both modes."""
+    if action in _DENIED_AUTHORIZER_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
 
 
 def _mode_label(params: dict, result: Optional[dict]) -> str:
@@ -189,6 +261,21 @@ def execute_sqlite_query(
         })
         return err
 
+    # Issue #186: refuse file-creating / non-read statements BEFORE SQLite
+    # runs them. resolve_fs_path confines only `dbPath`; ATTACH/DETACH/VACUUM
+    # INTO open a second, unguarded file and mode=ro does not stop them.
+    policy_error = _statement_policy_error(query, mode)
+    if policy_error:
+        return {
+            "success": False,
+            "error": policy_error,
+            "query_mode": mode_label,
+            "dbPath": db_abs,
+            "query": query,
+            "elapsed_ms": 0,
+            "past_action_summary": f"sqlite_query denied: {policy_error}",
+        }
+
     conn = None
     start = time.perf_counter()
     state = {"timed_out": False}
@@ -213,6 +300,12 @@ def execute_sqlite_query(
                 Path(db_abs).as_uri() + "?mode=ro", timeout=5.0, uri=True
             )
         conn.row_factory = sqlite3.Row
+        # Issue #186: defense in depth for both modes. Even if a statement
+        # slips past the classifier above, the connection refuses to open a
+        # second database file or load an extension.
+        conn.set_authorizer(_deny_file_side_effects)
+        if mode != "write":
+            conn.execute("PRAGMA query_only=ON")
         conn.set_progress_handler(_progress, _PROGRESS_OPS)
         cur = conn.cursor()
         cur.execute(query, tuple(query_params))
@@ -286,7 +379,12 @@ def execute_sqlite_query(
                 "past_action_summary": f"sqlite_query timed out after {int(timeout_seconds * 1000)}ms",
             }
         msg = str(e)
-        if mode != "write" and "readonly" in msg.lower():
+        if "not authorized" in msg.lower():
+            msg = (
+                "Blocked by SQL policy: this statement would open or modify a "
+                "database file outside the allowed roots: " + msg
+            )
+        elif mode != "write" and "readonly" in msg.lower():
             msg = (
                 "Read-only mode blocked this statement (writes require "
                 "allow_write=true and confirm_write=true): " + msg
