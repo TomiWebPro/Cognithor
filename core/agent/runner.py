@@ -167,6 +167,15 @@ class AgentRunner:
             response, wait_seconds, command_results, result_only = self._handle_commands_in_order(
                 response, agent, agent_id)
 
+            # Issue #170: `config max_past_actions` updates the agent mid-turn,
+            # but `max_pa` was captured before the LLM call. The simulator
+            # refreshes its local limit inside the config branch; recompute from
+            # the now-authoritative agent here so trim_actions keeps the same
+            # history in both dispatch paths (a stale small cap physically
+            # deletes rows the rehearsal preserves). This same value drives the
+            # end-of-turn rebuilt context, so saved context and kept rows agree.
+            max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+
             if self.past_actions_svc is not None:
                 # Issue #035: command handlers already record structured past
                 # actions during this turn (_do_execute/_do_open_app/_do_close_tab,
@@ -193,8 +202,7 @@ class AgentRunner:
             # only when nothing in the turn could have mutated the context.
             if (self.agent_mgr and
                     (self._last_commands_mutated or self.past_actions_svc is not None)):
-                final_max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
-                final_ctx = self._build_agent_context(agent_id, agent, final_max_pa)
+                final_ctx = self._build_agent_context(agent_id, agent, max_pa)
                 if alarm_notification:
                     final_ctx = (alarm_notification + "\n\n" + final_ctx
                                  if final_ctx else alarm_notification)
