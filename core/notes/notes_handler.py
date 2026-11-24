@@ -197,18 +197,18 @@ class NotesCommandHandler(AppHandler):
         tab_label: Optional[str] = None,
     ) -> str:
         label = f" ({tab_label})" if tab_label else ""
+        # Issue #140: this default-on persistent tab re-rendered a ~800-char
+        # static help paragraph on every context rebuild. Fold it into one
+        # compact command line (same style as #150's NoteTabHandler). The JSON
+        # strings are kept byte-identical to the previous forms so the shared
+        # simulator/runner brace parser sees the exact same command protocol.
         lines = [
             f"[Notes]{label}",
             "  Status: Open",
-            "",
-            "  Use notes to keep important context and plan your upcoming actions. Notes automatically run down from 10 interactions and are removed from context. For important notes you can reset note lifetime to a larger amount. You are suggested to not keep irrelevant notes and log long term accomplishments in diary.",
-            "",
-            "  Manage your notes with these commands:",
-            "",
-            '    {"command": "create_note", "title": "...", "content": "..."}',
-            '    {"command": "edit_note", "note_id": "...", "content": "..."}',
-            '    {"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}',
-            '    {"command": "delete_note", "note_id": "..."}',
+            '  Commands: create_note {"command": "create_note", "title": "...", "content": "..."} | '
+            'edit_note {"command": "edit_note", "note_id": "...", "content": "..."} | '
+            'reset_note_lifetime {"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>} | '
+            'delete_note {"command": "delete_note", "note_id": "..."}',
         ]
         return "\n".join(lines)
 
