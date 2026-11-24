@@ -1,6 +1,6 @@
 # [P1] Collapse repeated consecutive past actions to reduce per-turn context bloat (inventive)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -37,4 +37,24 @@ Add a conservative, app-shaped rendering compaction in `core/past_action/past_ac
 5. Verify by observing a scripted/simulator session that produces repeated identical actions and confirm the Past Actions tab becomes shorter while distinct actions still appear in order.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in commit `c2b5f2d` (`fix: 093-collapse-repeated-past-actions-in-context-p1`).
+Added presentation-only compaction of the persistent Past Actions tab; no storage,
+schema, or `max_count` behavior changed.
+
+- `core/past_action/past_actions.py` — `generate_tab_interface` now groups runs
+  of consecutive actions whose rendered role/app label + display signature are
+  identical into one line with a `(xN)` repeat count. Timestamps are ignored for
+  grouping; the most recent timestamp in the run is kept. `trim_actions` and
+  stored action rows are untouched; distinct actions still render in
+  chronological order and non-collapsed lines are byte-identical to before.
+- Added module-level `COLLAPSE_REPEATED_ACTIONS = True` (default on) so exact
+  per-line repetition can be restored for debugging.
+
+Verified: `python3 tests/sim_observe.py` EXIT=0, `OBSERVE SESSION COMPLETE`, 0
+tracebacks. Direct observation with synthetic records: 4 identical consecutive
+actions rendered as one `HARNESS [terminal]: ... (x4)` line with the latest
+timestamp; a distinct `YOU` line and a separate `exit 1 (x2)` run stayed in
+order. `python3 -m pytest tests/test_apps_file_search.py -q` → `3 passed`, no new
+failures vs baseline (only wall-clock timing differed). Hard rules respected:
+no `apps/_lib/`, README.md, BATCH-QUEUE.md or `queues/` edits; no dept-owned app
+dirs touched; committed locally on `build/test`, nothing pushed.
