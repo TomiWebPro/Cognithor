@@ -30,6 +30,8 @@ from core.agent.command_input import (
     MAX_ALARM_MESSAGE_CHARS,
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
+    PAST_ALARM_ERROR,
+    PAST_WAIT_UNTIL_ERROR,
     normalize_item as _normalize,
     past_actions_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
@@ -828,7 +830,7 @@ def _dispatch(
                         result = {"success": True, "alarm_id": alarm_id, "time": alarm_time, "message": message}
                         results.append({"type": "result", "command": "set_alarm", "data": result})
                     else:
-                        err = {"error": "Alarm time is in the past"}
+                        err = {"error": PAST_ALARM_ERROR}
                         results.append({"type": "error", "data": err})
                     if past_actions_svc:
                         past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if alarm_id else err), time_svc=time_svc)
@@ -909,7 +911,7 @@ def _dispatch(
                         payload = {"status": "finished_waiting", "duration_seconds": diff, "until": target}
                         is_error = False
                     else:
-                        payload = {"error": "Target time is in the past"}
+                        payload = {"error": PAST_WAIT_UNTIL_ERROR}
                 except Exception:
                     payload = {"error": f"Invalid time format: {target}"}
             if is_error:

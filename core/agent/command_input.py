@@ -187,6 +187,13 @@ MAX_PAST_ACTIONS_CAP = 200
 # model echo cannot bloat the alarm row on one path but not on the other.
 MAX_ALARM_MESSAGE_CHARS = 500
 
+# Shared error payloads for past-time commands. The production runner records
+# these verbatim into __past_actions__ and the simulator both returns them and
+# records them; defining them here keeps the wording/state from re-diverging
+# after the original drift was fixed (issue #128).
+PAST_ALARM_ERROR = "Alarm time is in the past"
+PAST_WAIT_UNTIL_ERROR = "Target time is in the past"
+
 # Default interaction budget applied when a note command omits
 # ``max_interactions``. Both the production runner and the simulator reference
 # this single value for ``reset_note_lifetime``, so a missing parameter cannot

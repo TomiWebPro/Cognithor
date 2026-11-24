@@ -10,6 +10,8 @@ from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     DEFAULT_MAX_INTERACTIONS,
     MAX_ALARM_MESSAGE_CHARS,
+    PAST_ALARM_ERROR,
+    PAST_WAIT_UNTIL_ERROR,
     clamp_max_past_actions,
     normalize_command,
     normalize_item,
@@ -572,7 +574,7 @@ class AgentRunner:
                         })
                     else:
                         logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
-                        self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
+                        self._record_command_outcome(agent_id, {"error": PAST_ALARM_ERROR})
                     consumed = True
             elif command == "acknowledge_alarm" and self.alarm_svc is not None:
                 alarm_id = cmd_obj.get("alarm_id")
@@ -643,7 +645,7 @@ class AgentRunner:
                             payload = {"status": "finished_waiting",
                                        "duration_seconds": diff, "until": target_str}
                         else:
-                            payload = {"error": "Target time is in the past"}
+                            payload = {"error": PAST_WAIT_UNTIL_ERROR}
                     except Exception:
                         logger.warning("Agent %s sent invalid wait_until time: %s", agent_id, target_str)
                         payload = {"error": f"Invalid time format: {target_str}"}
