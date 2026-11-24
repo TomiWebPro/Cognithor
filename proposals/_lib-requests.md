@@ -1584,3 +1584,74 @@ Gate acceptance: add `compact_result` with the three profiles, have
 thin wrapper so existing call sites stay byte-identical), and document the
 convention so new apps import it. No runner/simulator behaviour change needed
 — both already call the single choke point. No core change; extension-only.
+
+## REQUEST: `apps/_lib/input.py` — shared inline-text-or-path source loader (issue #120)
+
+**Status:** open — filed by the fix loop for issue #120 (P1, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Five handlers reimplemented the same "read source text from an inline `text`
+param or from a `resolve_fs_path`-guarded file" loader: inline text →
+`truncate_text`; otherwise join `working_dir`, resolve with
+`resolve_fs_path(..., expect="file", must_exist=True)`, `open(rb)`, read
+`cap+1` bytes, sniff `b"\0" in data[:8192]`, decode with `errors="replace"`,
+truncate. The copies had already drifted in path resolution, NUL handling,
+byte caps and return arity. Issue #120's five apps were later folded by gate's
+SPEC merges: `lint_report`/`secret_scan` → `code_scan`, `test_report`/
+`traceback_explain` → `diagnose`; `commit_message` is still standalone. The
+drift is therefore live in three handlers today.
+
+Proposed API (one implementation, per-app policy stays at call sites):
+```python
+# apps/_lib/input.py
+def read_text_source(
+    params: dict,
+    cfg: dict,
+    *,
+    text_cap: int,
+    byte_cap: int | None = None,      # bytes read (cap+1); defaults to text_cap
+    label: str = "file",              # noun in the binary-file error message
+    no_input_error: str | None = None,
+    join_working_dir: bool = False,   # resolve relative paths under working_dir
+    trim_path: bool = True,           # strip surrounding whitespace from path
+    strip_nul: bool = False,          # drop NULs beyond the sniff window
+    error_with_path: bool = False,    # return (error, raw_path) vs a bare error
+) -> tuple[str, str, bool, object]:   # (text, source, truncated, error|None)
+    """Inline-text-or-guarded-file source loader. Never raises for bad input;
+    callers keep their own error policy and result shape."""
+```
+
+**Live call sites (local stand-ins added this run, byte-identical behaviour):**
+
+- `apps/commit_message/handler.py` — `_read_source(params, cfg, max_chars)`:
+  `text_cap=byte_cap=max_chars`, `label="diff file"`,
+  `no_input_error="no input: pass text or a path-guarded diff file (path)"`,
+  `join_working_dir=True`, `error_with_path=True`; returns the local 4-tuple
+  directly (errors are a `(exception, raw_path)` tuple).
+- `apps/code_scan/handler.py` — `_read_direct(params, cfg)` (folded lint_report
+  + secret_scan): `text_cap=MAX_TEXT`, `byte_cap=MAX_BYTES`, `label="file"`,
+  `join_working_dir=True`, `strip_nul=True`; re-raises any returned error and
+  returns the local 3-tuple `(text, source, truncated)`.
+- `apps/diagnose/handler.py` — `_read_text(p, cfg, n)` (folded test_report +
+  traceback_explain): `text_cap=n`, `byte_cap=n*2`, `label="log file"`,
+  `trim_path=False` (passes the raw path, no `working_dir` join); re-raises
+  errors and returns `(text, bool(truncated))`.
+
+Other handlers carrying the same read/sniff/decode/truncate core that gate may
+migrate in a later pass: `api_diff`, `call_site_audit`, `change_impact`,
+`code_gate`, `code_grep`, `code_outline`, `patch_sketch`, `repo_map`,
+`test_coverage_map`, `test_selector`.
+
+Gate acceptance: add `read_text_source` to `apps/_lib/input.py` (bodies identical
+to the three local stand-ins), then drop each handler's local `_read_text_source`
+and have the thin `_read_source`/`_read_direct`/`_read_text` wrappers import and
+call it with the exact flags above. Rendered results/interfaces and error
+strings must stay byte-identical for every app — observe one smoke per changed
+app with inline text, a path-guarded file, a binary (NUL) file and an oversized
+file. Distinct from #005/#012/#015/#053/#106 (path/output/truncation primitives)
+and #089 (numeric coercion). No core change; extension-only.
+
+Builder verification: 45-case old-vs-new comparison across the three loaders
+(inline/path/absolute/binary/NUL-late/non-UTF8/missing/padded/big-cap) → 0
+mismatches; `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.

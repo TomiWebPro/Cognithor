@@ -185,22 +185,78 @@ def _cleared(mode):
 # --------------------------------------------------------------------------- #
 # path-guarded input
 # --------------------------------------------------------------------------- #
-def _read_direct(params, cfg):
+def _read_text_source(
+    params: dict,
+    cfg: dict,
+    *,
+    text_cap: int,
+    byte_cap: int | None = None,
+    label: str = "file",
+    no_input_error: str | None = None,
+    join_working_dir: bool = False,
+    trim_path: bool = True,
+    strip_nul: bool = False,
+    error_with_path: bool = False,
+):
+    """Inline-text-or-guarded-file source loader (issue #120).
+
+    Local stand-in for the shared helper requested in
+    ``proposals/_lib-requests.md``; builders may not edit ``apps/_lib/``.
+    Returns ``(text, source, truncated, error)`` and never raises for a bad
+    input, so each caller keeps its own error policy and result shape:
+
+    * ``text_cap`` — ``truncate_text`` cap for inline text and decoded bytes.
+    * ``byte_cap`` — bytes read (cap+1) before truncation; defaults to ``text_cap``.
+    * ``label`` — noun used in the binary-file error message.
+    * ``no_input_error`` — exact error text when neither text nor path is given.
+    * ``join_working_dir`` — resolve relative paths under ``working_dir`` when true.
+    * ``trim_path`` — strip surrounding whitespace from the path before resolving.
+    * ``strip_nul`` — drop NUL bytes beyond the sniff window after decoding.
+    * ``error_with_path`` — return ``(error, raw_path)`` instead of a bare error.
+    """
+    if byte_cap is None:
+        byte_cap = text_cap
     text = params.get("text")
     if isinstance(text, str) and text.strip():
-        capped, tr, _ = truncate_text(text, max_chars=MAX_TEXT)
-        return capped, "text", tr
-    raw = str(params.get("path") or "").strip()
-    if not raw: raise ValueError("no input: pass text or a path-guarded path")
+        capped, trunc, _ = truncate_text(text, max_chars=text_cap)
+        return capped, "text", trunc, None
+    raw = str(params.get("path") or "").strip() if trim_path else params.get("path", "")
+    if not raw or not str(raw).strip():
+        return "", "", False, ValueError(
+            no_input_error or f"no input: pass text or a path-guarded {label}"
+        )
     wd = str(params.get("working_dir") or cfg.get("working_dir", ".") or ".").strip() or "."
-    cand = raw if os.path.isabs(raw) else os.path.join(wd, raw)
-    resolved = resolve_fs_path(cand, app_config=cfg, expect="file", must_exist=True)
-    with open(resolved, "rb") as fh: data = fh.read(MAX_BYTES + 1)
-    ftr = len(data) > MAX_BYTES
-    if b"\0" in data[:8192]: raise ValueError("file appears to be binary (NUL byte found)")
-    content = data[:MAX_BYTES].decode("utf-8", errors="replace").replace("\0", "")
-    capped, ttr, _ = truncate_text(content, max_chars=MAX_TEXT)
-    return capped, "path", (ftr or ttr)
+    candidate = raw if os.path.isabs(raw) else (os.path.join(wd, raw) if join_working_dir else raw)
+    try:
+        resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        with open(resolved, "rb") as fh:
+            data = fh.read(byte_cap + 1)
+        file_trunc = len(data) > byte_cap
+        if b"\0" in data[:8192]:
+            raise ValueError(f"{label} appears to be binary (NUL byte found)")
+        content = data[:byte_cap].decode("utf-8", errors="replace")
+        if strip_nul:
+            content = content.replace("\0", "")
+        capped, text_trunc, _ = truncate_text(content, max_chars=text_cap)
+        return capped, "path", (file_trunc or text_trunc), None
+    except Exception as e:
+        return "", "path", False, (e, raw) if error_with_path else e
+
+
+def _read_direct(params, cfg):
+    text, source, tr, error = _read_text_source(
+        params,
+        cfg,
+        text_cap=MAX_TEXT,
+        byte_cap=MAX_BYTES,
+        label="file",
+        no_input_error="no input: pass text or a path-guarded path",
+        join_working_dir=True,
+        strip_nul=True,
+    )
+    if error is not None:
+        raise error
+    return text, source, tr
 def _glob_anchor(pattern):
     is_abs = pattern.startswith("/")
     parts = [p for p in pattern.replace("\\", "/").split("/") if p]

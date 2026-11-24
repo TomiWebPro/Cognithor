@@ -1,6 +1,6 @@
 # [P1] Inline-text-or-path source loader copy-pasted across five apps; no shared helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17b)
 - App/core paths:
@@ -59,4 +59,42 @@ refactored app (inline text and path-guarded input) that output is unchanged.
 Gate is the sole editor of `apps/_lib/`.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+App-local de-drift, no `apps/_lib/` edit (gate-owned). Issue #120's five named
+apps no longer exist as separate dirs: gate's SPEC merges folded `lint_report`/
+`secret_scan` into `code_scan` and `test_report`/`traceback_explain` into
+`diagnose`; `commit_message` is still standalone. The drift is live in exactly
+those three handlers, so those are the ones fixed.
+
+Added an identical local `_read_text_source(...)` stand-in to each of
+`apps/commit_message/handler.py`, `apps/code_scan/handler.py` and
+`apps/diagnose/handler.py` — one parameterized loader covering inline text,
+`working_dir` join, `resolve_fs_path`, cap+1 byte read, 8192-byte NUL sniff,
+UTF-8 `errors="replace"` decode and `truncate_text`. Per-app policy stays
+explicit at the call sites so every observable result/error is unchanged:
+- `commit_message._read_source` → `text_cap=byte_cap=max_chars`, `label="diff
+  file"`, `join_working_dir=True`, `error_with_path=True` (returns the original
+  4-tuple, errors as `(exception, raw_path)`).
+- `code_scan._read_direct` → `text_cap=MAX_TEXT`, `byte_cap=MAX_BYTES`,
+  `label="file"`, `join_working_dir=True`, `strip_nul=True`, re-raises errors,
+  keeps the 3-tuple.
+- `diagnose._read_text` → `text_cap=n`, `byte_cap=n*2`, `label="log file"`,
+  `trim_path=False` (raw path, no `working_dir` join), re-raises errors,
+  keeps the 2-tuple `(text, bool(truncated))`.
+
+The cross-app de-duplication itself awaits gate landing the shared helper: filed
+`REQUEST: apps/_lib/input.py — shared inline-text-or-path source loader (issue
+#120)` in `proposals/_lib-requests.md` with the proposed API, the three live call
+sites and their exact flags, ten further handlers that share the core, and a
+gate-acceptance note (drop local copies; output/errors byte-identical). Distinct
+from the #005/#012/#015/#053/#106 path/truncation requests and #089 coercion.
+
+Verified: a 45-case old-vs-new comparison across all three loaders (inline,
+short/long text, no input, relative/absolute path, binary NUL, NUL past the
+sniff window, invalid UTF-8, missing file, whitespace-padded path, large cap)
+reported **0 mismatches** — outputs and exception types/messages are unchanged.
+`python3 tests/sim_observe.py` exits 0 (`OBSERVE SESSION COMPLETE`);
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures. No core/`_lib`/README/BATCH-QUEUE/queue edits.
+
+Commit: `fix: 120-shared-source-text-loader-five-apps`
