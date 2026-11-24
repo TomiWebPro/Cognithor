@@ -1154,6 +1154,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
     import base64
     import io
     import time
+    import secrets
     import qrcode
     from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -1162,6 +1163,14 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
         "encryption_available": True,
     }, separators=(",", ":"))
     passkey_b64 = base64.urlsafe_b64encode(blob.encode()).decode()
+
+    # The passkey is a live login password (issue #188). Never put it in the
+    # served HTML and never serve it from an unguessable-path-free URL: gate
+    # the whole page (and the QR image, which encodes the same credential)
+    # behind a fresh, random, per-session token. Every other request is a 404.
+    qr_token = secrets.token_urlsafe(24)
+    page_path = f"/qr/{qr_token}"
+    qr_path = f"{page_path}/qr.png"
 
     qr_img = qrcode.make(passkey_b64)
     buf = io.BytesIO()
@@ -1198,10 +1207,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
   <div class="card" id="card">
     <h1>◈ Cognithor</h1>
     <p class="sub">Scan to connect your frontend</p>
-    <div class="qr"><img src="/qr.png" alt="QR Code" /></div>
-    <p class="label">Passkey (click to copy)</p>
-    <p class="passkey" id="passkey" onclick="copyPasskey()">{passkey_b64}</p>
-    <p id="toast" class="toast">✓ Copied!</p>
+    <div class="qr"><img src="{qr_path}" alt="QR Code" /></div>
     <p class="label">Server</p>
     <p class="info">http://{primary_host}:{port}</p>
     <p class="timer" id="timer">⏱ Auto-shutdown in {remaining} seconds</p>
@@ -1228,52 +1234,39 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
     setInterval(updateTimer, 1000);
     function heartbeat() {{
       if (!alive) return;
-      fetch('/').then(function(r) {{
+      fetch('{page_path}').then(function(r) {{
         if (!r.ok) shutdown();
       }}).catch(function() {{
         shutdown();
       }});
     }}
     setInterval(heartbeat, 2000);
-    function copyPasskey() {{
-      var el = document.getElementById('passkey');
-      if (!el) return;
-      var text = el.textContent;
-      if (navigator.clipboard) {{
-        navigator.clipboard.writeText(text).then(function() {{
-          var toast = document.getElementById('toast');
-          if (toast) {{ toast.classList.add('show'); setTimeout(function() {{ toast.classList.remove('show'); }}, 1500); }}
-        }});
-      }} else {{
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        var toast = document.getElementById('toast');
-        if (toast) {{ toast.classList.add('show'); setTimeout(function() {{ toast.classList.remove('show'); }}, 1500); }}
-      }}
-    }}
   </script>
 </body>
 </html>"""
 
     class QRHandler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path in ("/qr.png", "/onboarding/passkey.qr"):
+            path = self.path.split("?", 1)[0].rstrip("/") or "/"
+            if path == qr_path:
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
-                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(qr_bytes)
-            else:
+            elif path == page_path:
                 remaining = max(0, int(deadline - time.time()))
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(_make_html(remaining).encode())
+            else:
+                # No credential material on any unauthenticated path.
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
 
         def log_message(self, fmt, *args):
             pass
@@ -1285,8 +1278,8 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
     def _make_qr_panel(remaining: int) -> Panel:
         text = Text.assemble(
             ("\n", ""),
-            (f"    Open http://{primary_host}:{port} in your browser\n", ""),
-            ("" if not lan_ip else f"    Or http://localhost:{port}\n"),
+            (f"    Open http://{primary_host}:{port}{page_path} in your browser\n", ""),
+            ("" if not lan_ip else f"    Or http://localhost:{port}{page_path}\n"),
             ("\n", ""),
             ("    Scan the QR code from the webpage to connect your frontend\n", "dim"),
             ("\n", ""),
