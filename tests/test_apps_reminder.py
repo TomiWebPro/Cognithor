@@ -16,19 +16,15 @@ from app_check import check_manifest, dispatch, install_app, make_services, resu
 
 
 def _advance_agent_clock(services: dict, seconds: int) -> None:
-    """Jump the agent clock forward in its own time_config (simulated time)."""
-    svc = services["svc"]
-    real = datetime.datetime.now(datetime.timezone.utc)
-    agent = real + datetime.timedelta(seconds=seconds)
-    for key, value in (
-        ("real_epoch", real.isoformat()),
-        ("agent_epoch", agent.isoformat()),
-        ("ratio", "1.0"),
-    ):
-        svc.execute(
-            "INSERT OR REPLACE INTO time_config (key, value) VALUES (?, ?)",
-            (key, value),
-        )
+    """Jump the agent clock forward through TimeService (simulated time).
+
+    Going through the service keeps its in-memory config and the time_config
+    table (read by the reminder handler) in sync; no real sleep is involved.
+    """
+    time_svc = services["time_svc"]
+    cfg = time_svc.get_config()
+    shifted = datetime.datetime.fromisoformat(cfg.agent_epoch) + datetime.timedelta(seconds=seconds)
+    time_svc.set_config(agent_epoch=shifted.isoformat())
 
 
 def test_manifest_valid() -> None:
@@ -37,8 +33,7 @@ def test_manifest_valid() -> None:
 
 def test_open_set_advance_check_fires() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "reminder")
 
@@ -46,6 +41,8 @@ def test_open_set_advance_check_fires() -> None:
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "reminder",
+                "tab_label": "Standup",
+                "params": {"action": "list"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "reminder"
@@ -54,9 +51,11 @@ def test_open_set_advance_check_fires() -> None:
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "reminder",
+                "tab_label": "Standup",
                 "action": {"action": "set", "in": "1s", "message": "standup"},
             }), "execute")
             assert created["success"] is True
+            assert created["action"] == "set"
             assert created["alarm_id"]
             assert created["message"] == "standup"
             assert created["due_at"]
@@ -66,6 +65,7 @@ def test_open_set_advance_check_fires() -> None:
             checked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "reminder",
+                "tab_label": "Standup",
                 "action": {"action": "check"},
             }), "execute")
             assert checked["success"] is True
@@ -82,8 +82,7 @@ def test_open_set_advance_check_fires() -> None:
 
 def test_set_without_message_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "reminder")
             # clean error path: a reminder needs a non-empty message

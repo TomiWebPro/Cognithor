@@ -668,7 +668,14 @@ def _dispatch(
                 # payload values so identical JSON leaves identical state.
                 title = str(item.get("title", "") or "")
                 content = str(item.get("content", "") or "")
+                # Issue #137: mirror AgentRunner's int() coercion + fallback so
+                # a malformed value cannot be bound raw into the SQLite INTEGER
+                # column and detonate the next context rebuild.
                 max_int = item.get("max_interactions", 10)
+                try:
+                    max_int = int(max_int)
+                except (TypeError, ValueError):
+                    max_int = 10
                 note_id = notes_manager.create_note(agent_id, title=title, content=content, max_interactions=max_int)
                 services["app_tab_mgr"].open_app(
                     agent_id, "__note__",
@@ -724,6 +731,14 @@ def _dispatch(
                 # max_interactions and ignores the command when it is absent —
                 # no #112-style default while core is frozen.
                 max_int = item.get("max_interactions")
+                if max_int is not None:
+                    # Issue #137: same coercion as AgentRunner — an invalid
+                    # value becomes None and the command is consumed as a no-op
+                    # instead of reaching the SQLite bind or notes handler.
+                    try:
+                        max_int = int(max_int)
+                    except (TypeError, ValueError):
+                        max_int = None
                 if max_int is None:
                     pass  # no-op, matches AgentRunner's guard
                 elif not note_id:

@@ -364,10 +364,17 @@ class HandoffCardHandler(AppHandler):
 
         # Canonical state: explicit param first, else read it back from this
         # app's own open tab (tabs are the source of truth — no module global).
+        # Issue #119: `_live_tabs` falls back to a full read of every open tab
+        # (all columns) plus a JSON parse of each tab's params. Both the state
+        # recovery and live-capture paths need the same rows, so load them once
+        # and reuse instead of paying for two identical full-store scans.
+        tabs = None
         state = params.get("cards_state")
         if not isinstance(state, dict):
             state = {}
-            for tab in _live_tabs(ctx, agent_id):
+            if tabs is None:
+                tabs = _live_tabs(ctx, agent_id)
+            for tab in tabs:
                 if tab.get("app_id") == "handoff_card" and (
                     not tab_label or tab.get("tab_label") == tab_label
                 ):
@@ -381,8 +388,10 @@ class HandoffCardHandler(AppHandler):
         value = params.get("value")
         has_explicit = _parse_obj(value) is not None if value is not None else False
         if op == "capture" and not has_explicit and agent_id:
+            if tabs is None:
+                tabs = _live_tabs(ctx, agent_id)
             tab = _find_tab(
-                _live_tabs(ctx, agent_id),
+                tabs,
                 tab_label or params.get("tab_label"),
                 params.get("sourceApp", "") or "",
             )

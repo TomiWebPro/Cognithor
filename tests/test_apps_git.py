@@ -51,10 +51,12 @@ def test_open_execute_on_temp_repo() -> None:
             install_app(services, agent_id, "git")
 
             # open a tab (protocol loop step). The open interface only shows
-            # the pending request; the real result appears after execute.
+            # the pending request ("Not executed yet"); git output appears
+            # after execute. The label exercises the labeled-tab path too.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "git",
+                "tab_label": "Repo",
                 "params": {"working_dir": str(work)},
             }), "open")
             assert opened["status"] == "opened"
@@ -64,6 +66,7 @@ def test_open_execute_on_temp_repo() -> None:
             status = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "git",
+                "tab_label": "Repo",
                 "action": {"operation": "status", "working_dir": str(work)},
             }), "execute")
             assert status["success"] is True
