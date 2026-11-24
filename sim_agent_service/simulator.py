@@ -430,8 +430,9 @@ def _dispatch(
         # like {"command": 5} are tolerated here just as in production — the
         # AgentRunner applies the same defensive str() (issue #126). Without
         # this, .lower() on an int raises AttributeError and kills the whole
-        # rehearsal session. Keep lstrip("/") simulator-side only (see #110).
-        command = str(item.get("command", "")).lower().lstrip("/")
+        # rehearsal session. Leading-slash stripping now lives in the shared
+        # normalize_command helper alongside the runner (issue #110).
+        command = str(item.get("command", "")).lower()
         command = normalize_command(command)
 
         if past_actions_svc and not embedded_mode:

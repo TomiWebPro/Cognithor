@@ -12,6 +12,9 @@ This module is the single source of truth for those normalizations:
 2. shortcut-key objects: ``{"open_app": {"app_id": "x"}}`` ->
    ``{"command": "open", "app_id": "x"}``
 3. command aliases: ``open_app`` -> ``open``, ``close_tab`` -> ``close``
+4. leading slash: ``"/wait"`` -> ``"wait"`` (issue #110) — previously only the
+   simulator stripped it, so a human could drive slash-prefixed commands there
+   that production silently ignored.
 
 Both ``sim_agent_service.simulator._dispatch`` and
 ``core.agent.runner.AgentRunner._handle_commands_in_order`` import these so the
@@ -120,7 +123,16 @@ def normalize_item(item: dict) -> dict:
 
 
 def normalize_command(command: str) -> str:
-    """Apply the shared ``command`` field aliases."""
+    """Strip a leading ``/`` and apply the shared ``command`` field aliases.
+
+    Callers pass a lowercased ``command`` field. Both the simulator's
+    ``_dispatch`` and the production ``AgentRunner`` funnel through here, so a
+    model-supplied slash-prefixed command (``"/wait"``, ``"/execute"``, ...) is
+    recognized identically on both paths (issue #110). Keeping the slash strip
+    here — rather than simulator-local — makes the accepted command set
+    impossible to drift again.
+    """
+    command = command.lstrip("/")
     return COMMAND_ALIASES.get(command, command)
 
 
