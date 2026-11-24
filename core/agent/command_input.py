@@ -146,6 +146,20 @@ def is_positive_duration(value) -> Optional[float]:
     return number
 
 
+def normalize_alarm_time(value) -> str:
+    """Coerce a model-supplied alarm ``time`` to the string the time services parse.
+
+    ``AlarmService.set_alarm`` feeds the value straight to
+    ``datetime.fromisoformat``. The production runner str-coerced it while the
+    simulator forwarded the raw value, so an int/list/dict time raised
+    ``ValueError`` on one path and ``TypeError`` on the other — and the raw
+    ``TypeError`` escaped the rehearsal dispatch entirely, killing the session
+    (issue #172). Sharing the coercion makes the accepted input set identical;
+    callers still guard falsy values before using it.
+    """
+    return str(value)
+
+
 def normalize_time_type(value) -> str:
     """Normalize a ``time_type`` to the only two values the time services accept.
 

@@ -157,13 +157,12 @@ def test_absent_message_matches_explicit_empty_message() -> None:
 
 
 @pytest.mark.parametrize("time_value", [12345, [FUTURE], {"iso": FUTURE}])
-def test_truthy_nonstr_set_alarm_fails_without_partial_state(time_value) -> None:
-    """A non-string alarm time raises on both paths and creates no alarm row.
+def test_truthy_nonstr_set_alarm_records_error_without_alarm_row(time_value) -> None:
+    """A non-string alarm time becomes one error outcome on both paths (#172).
 
-    The runner str-coerces before ``fromisoformat`` while the simulator passes
-    the raw value through, so the exception classes differ — but neither path
-    leaves a partial alarm or past-action outcome behind. Only the effect is
-    compared here; the class divergence is reported separately.
+    Both paths now funnel through the shared ``normalize_alarm_time`` coercion
+    and guard the service call, so neither raises; each records one assistant
+    error outcome and writes no alarm row.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -172,14 +171,15 @@ def test_truthy_nonstr_set_alarm_fails_without_partial_state(time_value) -> None
             for path in ("sim", "run"):
                 aid = services["agent_mgr"].create_agent(
                     name=f"nonstr-alarm-{path}").agent_id
-                with pytest.raises(Exception):
-                    _drive(services, aid, path, {"command": "set_alarm", "time": time_value})
+                _drive(services, aid, path, {"command": "set_alarm", "time": time_value})
+                outcomes = _outcomes(services, aid)
                 observed[path] = (
                     [a["message"] for a in services["alarm_svc"].list_alarms(aid)],
-                    _outcomes(services, aid),
+                    len(outcomes),
+                    "error" in outcomes[0] if outcomes else False,
                 )
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == ([], [])
+            assert observed["run"] == ([], 1, True)
         finally:
             stop_services(services)
 

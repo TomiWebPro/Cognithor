@@ -2232,6 +2232,28 @@ def main() -> int:
             print(f"### #125 persisted {_tt_row['message']}: "
                   f"time_type={_tt_row['time_type']!r}")
 
+        # 5h3. issue #172: a non-string set_alarm `time` must be consumed as an
+        # observable error (never a TypeError that kills the rehearsal session),
+        # matching the runner's str coercion + bounded error path.
+        _i172_cases = [("i172-int", 12345), ("i172-list", [1, 2]),
+                       ("i172-dict", {"x": 1})]
+        _i172_before = len(services["alarm_svc"].list_alarms(agent_id))
+        for _i172_msg, _i172_time in _i172_cases:
+            try:
+                _i172_res = dispatch(services, agent_id, {
+                    "command": "set_alarm", "time": _i172_time,
+                    "message": _i172_msg,
+                })
+                print(f"### #172 set_alarm {_i172_msg}: raw={_i172_time!r} "
+                      f"types={[r.get('type') for r in _i172_res]} "
+                      f"error={[r.get('data') for r in _i172_res if r.get('data')]}")
+            except Exception as _i172_exc:
+                print(f"### #172 set_alarm {_i172_msg}: CRASH "
+                      f"{type(_i172_exc).__name__}: {_i172_exc}")
+        _i172_after = len(services["alarm_svc"].list_alarms(agent_id))
+        print(f"### #172 session alive, alarms before={_i172_before} "
+              f"after={_i172_after}")
+
         # 5i. notify: configure local webhook, send, flush, list + read context
         import json as _json
         services["agent_app_mgr"].set_app_config(agent_id, "notify", _json.dumps({

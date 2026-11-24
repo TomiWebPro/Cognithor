@@ -10,6 +10,7 @@ from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     clamp_max_past_actions,
     is_positive_duration,
+    normalize_alarm_time,
     normalize_command,
     normalize_item,
     normalize_time_type,
@@ -548,23 +549,31 @@ class AgentRunner:
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 else:
-                    alarm_time = str(alarm_time)
+                    alarm_time = normalize_alarm_time(alarm_time)
                     # Match simulator: message is optional (defaults to "").
                     # Clamp so a long model echo cannot bloat the alarm row.
                     message = str(cmd_obj.get("message", "") or "")[:500]
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
-                    result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
-                    if result:
-                        logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
-                        outcome = {
-                            "success": True, "alarm_id": result,
-                            "time": alarm_time, "message": message,
-                        }
-                        self._record_command_outcome(agent_id, outcome)
-                        visible_results.append({"command": "set_alarm", "data": outcome})
+                    try:
+                        result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
+                    except (TypeError, ValueError):
+                        # Issue #172: a non-string or unparseable time is an
+                        # observable error, never a raised exception that kills
+                        # the turn (mirrors wait_until's bounded error path).
+                        logger.warning("Agent %s sent invalid set_alarm time: %s", agent_id, alarm_time)
+                        self._record_command_outcome(agent_id, {"error": f"Invalid time format: {alarm_time}"})
                     else:
-                        logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
-                        self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
+                        if result:
+                            logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
+                            outcome = {
+                                "success": True, "alarm_id": result,
+                                "time": alarm_time, "message": message,
+                            }
+                            self._record_command_outcome(agent_id, outcome)
+                            visible_results.append({"command": "set_alarm", "data": outcome})
+                        else:
+                            logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
+                            self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
                     consumed = True
             elif command == "acknowledge_alarm" and self.alarm_svc is not None:
                 alarm_id = cmd_obj.get("alarm_id")

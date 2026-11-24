@@ -5,11 +5,11 @@ all *parseable* ISO strings. This file closes the remaining edge: a model-
 supplied time that ``datetime.fromisoformat`` cannot parse. Observing both
 paths here protects the human-simulation loop in two ways:
 
-* ``set_alarm`` has no parse guard (core/time/alarm_service.py:52) so the
-  ValueError escapes on BOTH paths; the parity assertion pins that they behave
-  the same and that no partial alarm row is written.
-* ``wait_until`` does guard the parse (runner.py:599 / simulator.py:917) and
-  must record the same error outcome with no alarm side effect.
+* ``set_alarm`` used to let the parse error escape on BOTH paths; issue #172
+  made both paths surface an observable error outcome instead, so rehearsal
+  stays alive and no partial alarm row is written.
+* ``wait_until`` already guards the parse (runner.py:599 / simulator.py:917)
+  and must record the same error outcome with no alarm side effect.
 
 Only state we set is compared — alarm rows, crash-vs-no-crash and the presence
 of an error key in structured outcomes — never the wording of a message.
@@ -91,8 +91,8 @@ def _assistant_outcomes(services: dict, agent_id: str) -> list:
 
 
 @pytest.mark.parametrize("bad_time", ["not-a-time", "2020-13-99"])
-def test_unparseable_alarm_time_same_crash_and_no_state(bad_time) -> None:
-    """Both paths reject an unparseable set_alarm time with no alarm written."""
+def test_unparseable_alarm_time_same_error_and_no_state(bad_time) -> None:
+    """Both paths surface one error outcome for a bad time, no alarm written."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -102,9 +102,12 @@ def test_unparseable_alarm_time_same_crash_and_no_state(bad_time) -> None:
                 crashed = _drive(services, aid, path, {
                     "command": "set_alarm", "time": bad_time, "message": "m",
                 })
-                observed[path] = (crashed, _alarm_count(services, aid))
+                outcomes = _assistant_outcomes(services, aid)
+                observed[path] = (crashed, len(outcomes),
+                                  "error" in outcomes[-1] if outcomes else False,
+                                  _alarm_count(services, aid))
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == (True, 0)
+            assert observed["run"] == (False, 1, True, 0)
         finally:
             stop_services(services)
 

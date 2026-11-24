@@ -1,21 +1,15 @@
-"""Parity: a non-string ``set_alarm`` time leaves the same state on both paths.
+"""Parity: a non-string ``set_alarm`` time is an observable error on both paths.
 
 ``test_core_time_alarm_parse_edges_smoke.py`` covers *unparseable strings*
 (``"not-a-time"`` and friends). The remaining input class is a model-supplied
-``time`` that is not a string at all (int, float, list, dict, bool). Both paths
-funnel it into ``datetime.fromisoformat`` with no guard, so both abort the
-command — but through different coercions:
+``time`` that is not a string at all (int, float, list, dict, bool). Issue #172
+moved the str coercion into the shared ``core.agent.command_input`` module and
+guarded the service call on both paths, so neither a raw ``TypeError`` nor an
+unhandled ``ValueError`` escapes dispatch any more.
 
-* simulator forwards the raw value -> ``TypeError: argument must be str``
-  (sim_agent_service/simulator.py:887, core/time/alarm_service.py:99)
-* the runner str-coerces first -> ``ValueError: Invalid isoformat string``
-  (core/agent/runner.py:500)
-
-The exception wording differs, but the *domain state* is identical: no alarm
-row is written and no assistant outcome is recorded. This smoke pins that
-state parity (agent.md testing rule #1: observe state, never assert wording).
-The crash-vs-observable-error behavior itself is reported as a product bug;
-this file deliberately does not fix it.
+This smoke observes that both paths stay alive, write no alarm row and record
+one assistant error outcome for the same input (agent.md testing rule #1:
+observe state, never assert wording).
 """
 
 from __future__ import annotations
@@ -58,8 +52,8 @@ def _runner(services: dict) -> AgentRunner:
     )
 
 
-def _drive(services: dict, agent_id: str, path: str, payload: dict) -> tuple[bool, int, int]:
-    """Return (crashed, alarm_row_count, assistant_outcome_count)."""
+def _drive(services: dict, agent_id: str, path: str, payload: dict) -> tuple[bool, int, int, bool]:
+    """Return (crashed, alarm_row_count, assistant_outcome_count, has_error)."""
     crashed = False
     try:
         if path == "sim":
@@ -71,15 +65,21 @@ def _drive(services: dict, agent_id: str, path: str, payload: dict) -> tuple[boo
     except Exception:
         crashed = True
     outcomes = 0
+    has_error = False
     for row in services["past_actions_svc"].get_recent_actions(agent_id, 50):
-        if row.role == "assistant":
-            outcomes += 1
-    return crashed, len(services["alarm_svc"].list_alarms(agent_id)), outcomes
+        if row.role != "assistant":
+            continue
+        outcomes += 1
+        try:
+            has_error = has_error or "error" in json.loads(row.content)
+        except (ValueError, TypeError):
+            pass
+    return crashed, len(services["alarm_svc"].list_alarms(agent_id)), outcomes, has_error
 
 
 @pytest.mark.parametrize("bad_time", [12345, 123.45, [1, 2], {"x": 1}, True])
 def test_nonstring_alarm_time_same_state_on_both_paths(bad_time) -> None:
-    """A non-string time aborts both paths with no alarm/outcome side effect."""
+    """A non-string time becomes one observable error, no alarm, no crash."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -91,7 +91,7 @@ def test_nonstring_alarm_time_same_state_on_both_paths(bad_time) -> None:
                     "command": "set_alarm", "time": bad_time, "message": "m",
                 })
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == (True, 0, 0)
+            assert observed["run"] == (False, 0, 1, True)
         finally:
             stop_services(services)
 
