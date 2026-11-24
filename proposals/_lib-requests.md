@@ -1711,3 +1711,69 @@ with #142 for the flag-bearing `cap_field_ex` callers. Rendered text and dedupe
 results must stay byte-identical for ASCII inputs; observe one smoke per touched
 app. Distinct from #015/#050/#089/#105/#106/#120 requests and from #142's
 flag-returning cap helper.
+
+## REQUEST: `apps/_lib/params.py` — `as_dict` / `as_list` JSON-param coercion (issue #122)
+
+**Status:** open — filed by the fix loop for issue #122 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Issue #122 named four verbatim coercers (`_parse_obj`/`_parse_list`/`_as_list`)
+in `branch_gate`, `handoff_card`, `loop_control`, `plan_validate`. Gate's SPEC
+merges folded `branch_gate` + `loop_control` into `run_compose` (see
+`proposals/merge/run_compose.md`); `handoff_card` and `plan_validate` are still
+standalone. The audit snapshot is partially stale, but the duplicated primitive
+is live:
+
+- **Exact issue bodies (safe for gate to migrate as-is):** `handoff_card:60`
+  `_parse_obj`, `plan_validate:75` `_parse_obj`, `context_audit:66`,
+  `run_compose:41` `_parse_obj` + `:51` `_parse_list`, `run_control:38/48`,
+  `run_diagnose:36/48` (same behavior, shorter local names), `edit_plan:88`
+  `_parse_list`.
+- **Diverged callers that must keep their own semantics:** `code_gate:64` and
+  `code_scan:109` `_parse_obj` also accept a native `list` and return it;
+  `code_scan:102` `_parse_list` falls back to `_str_list(raw)` for a
+  non-JSON string; `edit_plan:73` `_parse_obj` returns `None` (not `{}`) for a
+  non-dict scalar; `plan_validate:87` `_as_list` accepts tuples when parsing a
+  JSON string.
+
+Proposed API (exact bodies from the issue):
+```python
+# apps/_lib/params.py
+def as_dict(raw):
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return dict(parsed) if isinstance(parsed, dict) else None
+    return {}
+
+def as_list(raw):
+    if isinstance(raw, list):
+        return list(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return list(parsed) if isinstance(parsed, list) else None
+    return []
+```
+
+**Local action this run:** no `apps/_lib/` edit and no behavior-changing local
+rewrite. The issue-era copies that survive (`handoff_card:60`, `plan_validate:75`
+and the two folded into `run_compose:41/51`) were audited together with the
+same primitive in `run_control`, `run_diagnose` and `code_gate`: the exact ones
+need no change, and the diverged ones cannot be normalized without changing
+their observable results. The primitive stays local until gate lands the helper.
+
+Gate acceptance: add `as_dict`/`as_list` to `apps/_lib/params.py`, migrate only
+the exact-behavior call sites, delete their local copies, and preserve each
+diverged caller's fallback policy (list-accepting `code_gate`/`code_scan`,
+`code_scan._str_list` fallback, `edit_plan`'s `None` fallback). No rendered
+output change; observe one smoke per touched app with dict, JSON-string and
+malformed-string params. Distinct from #089 (`coerce_int`/tab-snapshot), #111
+(command-input normalizers), #131 (str-list coercion) and #158 (JSON-line
+helper) requests.
