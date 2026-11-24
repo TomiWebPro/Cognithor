@@ -1,6 +1,6 @@
 # [P1] `get_action_summary()` is a documented extension point that neither dispatch path ever calls
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -64,4 +64,25 @@ identical across runner and simulator so the past-actions tab stays a reliable
 observability surface.
 
 ## Builder notes
+Wired the documented extension point into both dispatch paths instead of
+leaving it dead: `core/agent/runner.py` and `sim_agent_service/simulator.py`
+now call `handler.get_action_summary(action, result)` after `execute()` and
+fall back to `result["past_action_summary"]` when the hook returns None or
+raises (a faulty override cannot abort the agent's turn / observe loop). The
+two paths use identical logic, so `__past_actions__` stays a reliable,
+runner/simulator-consistent observability surface. Default `AppHandler` hook
+is kept (it reads the magic key), so apps without an override are unchanged.
+Clarified `apps/app_requirement_explaination.md:133-139` to state that both
+dispatch paths call the hook. No app dirs, `apps/_lib/`, `api_service/`,
+`endpoint/`, README, BATCH-QUEUE or queues touched.
+
+Observed (not asserted): a probe app whose override returns
+`OVERRIDE::hook` while its result key is `KEY::magic` records
+`OVERRIDE::hook` in both the simulator and runner past-actions; a handler
+whose default hook reads the key records `KEY::magic`. Verified
+`python3 tests/sim_observe.py` exit 0 and
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+→ 21 passed, no new failures.
+
+Commit: fix: #169 honor get_action_summary() hook in runner and simulator
 

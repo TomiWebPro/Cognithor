@@ -799,7 +799,20 @@ class AgentRunner:
             return result
         self.app_tab_mgr.process_tab_operations(result, agent_id)
         if self.past_actions_svc is not None:
-            summary = result.get("past_action_summary")
+            # Issue #169: honor the app's documented get_action_summary() hook in
+            # this dispatch path too (the simulator mirrors this exactly). The
+            # default hook returns the magic result key, so legacy apps are
+            # unchanged; a buggy override must not abort the agent's turn.
+            try:
+                summary = handler.get_action_summary(action, result)
+            except Exception:
+                logger.exception(
+                    "get_action_summary() failed for app '%s' (agent %s)",
+                    app_id, agent_id,
+                )
+                summary = None
+            if summary is None:
+                summary = result.get("past_action_summary")
             try:
                 from apps._lib.output import compact_for_past_action
                 pa_content = json.dumps(compact_for_past_action(result))

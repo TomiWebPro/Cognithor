@@ -134,6 +134,9 @@ the return value.
 
 Override to provide a short summary string for the past-actions log.
 If not overridden, the default reads `result.get("past_action_summary")`.
+Both dispatch paths (production `AgentRunner` and the simulator) call this
+hook after `execute()`, so the value you return is what the human sees in
+`__past_actions__`; keep it consistent with the result you return.
 
 ### Side Effects — Opening / Updating Other Tabs
 
