@@ -940,6 +940,14 @@ def _dispatch(
             if duration <= 0:
                 err = {"error": "duration must be a positive number"}
                 results.append({"type": "error", "data": err})
+                # Issue #187: match AgentRunner's _record_command_outcome —
+                # a rejected wait is still an observable assistant past action,
+                # so a human rehearsing the turn sees the same future world.
+                # The successful-wait row below stays unchanged.
+                if past_actions_svc:
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                    )
             else:
                 result = {"status": "finished_waiting", "duration_seconds": duration}
                 results.append({"type": "result", "command": "wait", "data": result})

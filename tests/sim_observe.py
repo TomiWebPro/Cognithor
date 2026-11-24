@@ -4644,6 +4644,26 @@ def main() -> int:
             f"data_join dj2 join: rows={_dj_other.get('row_count')} error={_dj_other.get('error')}",
         ]), 6)
 
+        # #187: a rejected `wait` must leave the same assistant past action in
+        # the simulator that AgentRunner's _record_command_outcome leaves in
+        # production. Drive both the invalid and the valid branch and READ the
+        # rebuilt __past_actions__ tab (observe, don't assert).
+        _i187_agent = services["agent_mgr"].create_agent(name="i187-invalid-wait").agent_id
+        _i187_bad = dispatch(services, _i187_agent, {"command": "wait", "duration": 0})
+        _i187_tab = (services["past_actions_svc"].generate_tab_interface(
+            _i187_agent, 5) or "")
+        _i187_matches = [ln.strip() for ln in _i187_tab.splitlines()
+                         if "duration must be a positive" in ln]
+        _i187_ok = dispatch(services, _i187_agent, {"command": "wait", "duration": 0.01})
+        _i187_ok_tab = (services["past_actions_svc"].generate_tab_interface(
+            _i187_agent, 5) or "")
+        print(f"### #187 invalid wait: result_types={[r.get('type') for r in _i187_bad]} "
+              f"past_action_matches={_i187_matches}")
+        show("#187 __past_actions__ after invalid wait", _i187_tab, 8)
+        print(f"### #187 positive wait: result_types={[r.get('type') for r in _i187_ok]} "
+              f"finished_waiting_row="
+              f"{any('finished_waiting' in ln for ln in _i187_ok_tab.splitlines())}")
+
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0
     finally:
