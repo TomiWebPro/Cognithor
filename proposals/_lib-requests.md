@@ -1655,3 +1655,59 @@ Builder verification: 45-case old-vs-new comparison across the three loaders
 (inline/path/absolute/binary/NUL-late/non-UTF8/missing/padded/big-cap) → 0
 mismatches; `python3 tests/sim_observe.py` exit 0;
 `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
+
+## REQUEST: `apps/_lib/output.py` — `cap_field` + `norm_key` (issue #121)
+
+**Status:** open — filed by the fix loop for issue #121 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Issue #121 named eight verbatim `_cap(value, limit) -> str` copies (whitespace
+collapse + plain `[:limit]` slicing) and five `_norm`/`_norm_id` dedupe-key
+copies. Gate's SPEC merges have since folded those app dirs, so the live state
+is different from the audit snapshot:
+
+- `answer_draft`/`answer_review` → `answer`; `claim_extract`/`claim_verdict`/
+  `evidence_matrix`/`source_notebook` → `evidence_synth`; `query_planner` →
+  `research_loop`; `source_rank` is still standalone.
+- **No plain-slicing `_cap` remains.** Every live field cap now uses the
+  `_cap_ex` pattern (collapse + `truncate_text(..., marker="")` + truncation
+  flag): `answer:67`, `claim_audit:43`, `evidence_synth:41`, `research_loop:60`,
+  `code_gate:49`, `change_brief:78`, `temporal_audit:82`, `source_appraisal:87`,
+  `source_dedup:80`, `field_extract:111`, `generality_audit:130`,
+  `provenance_check:70`, `source_diversity:81`, `diagnose:119` — or calls
+  `truncate_text` directly (`source_rank:41`, `relevance_score:78`). With
+  `marker=""`, `truncate_text` appends `" (N more chars)"`, so the issue's
+  `[:limit]` body is **not** behavior-equivalent. Gate must not migrate these
+  callers to plain slicing; that flag-bearing variant is tracked separately by
+  #142 (`cap_field_ex`).
+- **Dedupe-key `_norm` copies are still live:** `answer:117` (`_norm_id`,
+  casefold), `evidence_synth:48` (`_norm`, now casefold after this run's local
+  de-drift; it used `.lower()`), `source_dedup:90` (`_norm_id`, casefold +
+  token split + cap — app-specific, keep local).
+
+Proposed API (exact bodies from the issue):
+```python
+# apps/_lib/output.py (or text.py)
+def cap_field(value, limit: int) -> str:
+    if value is None:
+        return ""
+    return " ".join(str(value).split())[:limit]
+
+def norm_key(value) -> str:
+    return " ".join(str(value or "").casefold().split())
+```
+
+**Local action this run:** no `apps/_lib/` edit. The one safe de-drift was
+`evidence_synth._norm` (`.lower()` → `.casefold()`), which brings it in line
+with `answer._norm_id` and the requested `norm_key` semantics; ASCII dedupe is
+unchanged. The `_cap`/`_cap_ex` copies must keep their current rendered output
+(including the `" (N more chars)"` suffix and `truncated` flags), so no local
+change was made there.
+
+Gate acceptance: add `cap_field`/`norm_key` with the bodies above, migrate only
+callers whose behavior matches them (notably the dedupe-key sites in `answer`
+and `evidence_synth`; `source_dedup._norm_id` stays app-specific), and coordinate
+with #142 for the flag-bearing `cap_field_ex` callers. Rendered text and dedupe
+results must stay byte-identical for ASCII inputs; observe one smoke per touched
+app. Distinct from #015/#050/#089/#105/#106/#120 requests and from #142's
+flag-returning cap helper.

@@ -46,7 +46,9 @@ def _cap_ex(v, n):
 def _cap(v, n):
     return _cap_ex(v, n)[0]
 def _norm(v):
-    return " ".join(str(v or "").lower().split())
+    # Field/dedupe-key normalization: casefold (not lower) so dedupe keys agree
+    # with `answer._norm_id` and the requested `_lib` `norm_key` helper (issue #121).
+    return " ".join(str(v or "").casefold().split())
 def _int(v, d, lo, hi):
     try:
         n = int(v)
