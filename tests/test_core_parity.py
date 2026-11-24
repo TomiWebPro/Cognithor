@@ -368,3 +368,51 @@ def test_create_note_falsy_values_same_state() -> None:
             assert observed["run"] == [("", "")]
         finally:
             stop_services(services)
+
+
+def test_edit_note_title_only_noop_same_state() -> None:
+    """Fixed #127: a missing content leaves title AND body untouched on both paths.
+
+    Observed state only: the stored note row. A title-only edit is the inverse
+    of the #118 coercion cases — both paths must decline it identically.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-edit-title-{path}")
+                note_id = services["notes_manager"].create_note(
+                    aid, title="Original", content="body",
+                )
+                drive(services, aid, {
+                    "command": "edit_note", "note_id": note_id, "title": "New",
+                })
+                note = services["notes_manager"].get_note(note_id, aid)
+                observed[path] = (note["title"], note["content"])
+            assert observed["sim"] == observed["run"] == ("Original", "body")
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #118: simulator forwards raw non-string edit_note content where runner str-coerces", strict=False)
+def test_edit_note_nonstr_content_same_state() -> None:
+    """#118 reaches edit_note too: non-string content must coerce identically."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-edit-cast-{path}")
+                note_id = services["notes_manager"].create_note(
+                    aid, title="T", content="before",
+                )
+                drive(services, aid, {
+                    "command": "edit_note", "note_id": note_id,
+                    "content": ["a", "b"],
+                })
+                observed[path] = services["notes_manager"].get_note(
+                    note_id, aid)["content"]
+            assert observed["sim"] == observed["run"] == "['a', 'b']"
+        finally:
+            stop_services(services)
