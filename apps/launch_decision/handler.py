@@ -90,6 +90,10 @@ def _clean_str(value, max_chars: int = 200) -> str:
 
 
 def _json_line(obj, max_chars: int) -> str:
+    """Variant: plain slice via _cap (no marker) (issue #158 stand-in).
+
+    Local until gate lands apps._lib.output.json_line; keep output byte-identical.
+    """
     try:
         text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError):

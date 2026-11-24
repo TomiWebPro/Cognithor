@@ -2214,3 +2214,60 @@ byte-identical and `answer`'s loose variant was left untouched — each got a
 `evidence_synth`'s default-strip path) produced **0 output changes**;
 `python3 tests/sim_observe.py` exit 0;
 `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
+
+## REQUEST: `apps/_lib/output.py` — `json_line` (issue #158)
+
+**Status:** open — filed by the fix loop on issue #158 (P2, leverage). Gate owns
+`apps/_lib/`; builders must not edit it.
+
+Issue #158 named six byte-identical copies in `data_profile`, `effect_audit`,
+`parallel_planner`, `recipe_capture`, `recipe_match`, `step_orderer`. Gate's SPEC
+merges folded five of those dirs, so the live carrier set is six *different*
+handlers, already drifted into three shapes:
+
+- **Canonical (3, byte-identical):** `apps/data_profile/handler.py:74`,
+  `apps/plan_validate/handler.py:99`, `apps/context_audit/handler.py:57` —
+  `json.dumps(obj, ensure_ascii=False, separators=(",", ":"))`, fall back to
+  `str(obj)` on `TypeError`/`ValueError`, then `truncate_text(marker="...")`.
+- **`default=str` + same marker (1):** `apps/run_compose/handler.py:61` —
+  `default=str` serializes dates/etc instead of hitting the `str(obj)` fallback;
+  `cap` parameter name; same `marker="..."`.
+- **Plain slice, no marker (2):** `apps/plan_rehearsal/handler.py:86`
+  (`default=str`, `text[:max_chars]`) and `apps/launch_decision/handler.py:92`
+  (no `default`, `_cap(text, max_chars)[0]`). These emit no
+  `... (N more chars)` suffix on truncation.
+
+A 6-case probe confirms the drift is observable: with a small cap the canonical
+four render `... (N more chars)` while the two plain-slice apps do not; with a
+`datetime.date` value the `default=str` two render JSON while the other four
+render the Python repr. Outputs must be preserved per app — do not normalize.
+
+Proposed API (extends the issue's `json_line(obj, max_chars)` with the flags the
+live variants need; `truncate_text` stays the truncation primitive):
+
+```python
+# apps/_lib/output.py
+def json_line(
+    obj,
+    max_chars: int,
+    *,
+    default=None,        # None -> str(obj) fallback; str -> json.dumps(default=str)
+    plain_slice=False,   # True -> text[:max_chars] (no marker); False -> truncate_text(marker="...")
+) -> str: ...
+```
+
+Gate acceptance: add `json_line` to `apps/_lib/output.py`, migrate the six call
+sites with the exact flags above (delete local copies), and keep every rendered
+line byte-identical. Observe one smoke per touched app. No core change;
+extension-only. Distinct from #132 (`command_hint` joins multiple pasted
+commands with `" | "` and caps the joined string) and #012/#015 (text
+truncation/budget primitives).
+
+### Local action this run (issue #158)
+
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. The six live handlers got only in-code `#158` stand-in docstrings; no body
+was changed, so each app keeps its current marker/fallback policy. A 6-case
+probe across all six helpers produced **0 output changes**;
+`python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed.
