@@ -1,6 +1,6 @@
 # [P1] Extract shared app param coercion and tab snapshot/update helpers in `apps/_lib/`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -35,4 +35,38 @@ Extension-only, one-session refactor (inventive optimization; no core changes):
 4. Document the helper briefly (docstring) so new apps adopt it instead of reimplementing coercion/snapshot boilerplate.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Implemented locally in the two representative handlers whose snapshot shape
+is a plain `{"result": stored}` — no `apps/_lib/` edit (gate-owned):
+
+- `apps/file_search/handler.py` — added local `_coerce_int` (fallback-to-default
+  policy, `min_value` explicit at the call site) and `_attach_tab_update`
+  (label resolution + `_`-key stripping + `_update_tabs` construction).
+  `execute_file_search` now coerces `max_results`/`max_scanned_entries` through
+  the helper, and `FileSearchHandler.execute` attaches the compact tab snapshot
+  through `_attach_tab_update` — byte-identical return/interface semantics.
+- `apps/fetch_url/handler.py` — added the same local `_attach_tab_update` with a
+  `condition` hook; `FetchUrlHandler.execute` now persists the bounded result
+  only on success via that helper, preserving the issue #056 body-capping
+  behaviour exactly.
+
+The cross-app de-duplication itself awaits the shared helper: filed
+`REQUEST: apps/_lib/exec_utils.py — coerce_int + attach_tab_update (issue #089)`
+in `proposals/_lib-requests.md`, with the proposed API, the ~50 coercion copies
+and 9 snapshot call sites listed, and a gate-acceptance note (replace local
+copies with imports; results/interfaces byte-identical). It complements the
+existing `compact_result_for_tab_params` (#056) and
+`request_aware_tab_params` (#072) requests rather than duplicating them.
+
+Built on `build/test` after `git fetch origin && git merge origin/main`
+(no-op — already up to date; no conflict). Pre-existing test-smoke
+changes in `tests/test_core_app_tabs.py` / `tests/test_core_time_context.py`
+were picked up by a concurrent commit (HEAD `173a5d1`) during this run; this
+fix did not stage or alter them — merge with origin/main was a no-op, no
+conflict.
+
+Verified: `python3 tests/sim_observe.py` exits 0 (`OBSERVE SESSION COMPLETE`);
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures. No core/`_lib`/README/BATCH-QUEUE/queue edits.
+
+Commit: `fix: 089-shared-app-param-coercion-and-tab-snapshot-helper-p1`

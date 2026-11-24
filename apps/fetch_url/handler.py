@@ -34,6 +34,33 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return n
 
 
+def _attach_tab_update(
+    result: dict,
+    params: dict,
+    app_id: str,
+    *,
+    state: dict | None = None,
+    condition=None,
+) -> dict:
+    """Attach a sanitized ``_update_tabs`` payload for a labeled tab (issue #089).
+
+    Local stand-in for the shared helper requested in
+    ``proposals/_lib-requests.md``; builders may not edit ``apps/_lib/``.
+    ``condition`` lets callers persist only on success, as fetch_url does.
+    """
+    tab_label = params.get("_tab_label") or params.get("tab_label")
+    if not tab_label:
+        return result
+    if condition is not None and not condition(result):
+        return result
+    stored = state if state is not None else result
+    stored = {k: v for k, v in stored.items() if not k.startswith("_")}
+    result["_update_tabs"] = [
+        {"app_id": app_id, "tab_label": tab_label, "params": {"result": stored}}
+    ]
+    return result
+
+
 def _decode_body(data: bytes, content_type: str) -> str:
     charset = "utf-8"
     if "charset=" in (content_type or "").lower():
@@ -464,9 +491,8 @@ class FetchUrlHandler(AppHandler):
             max_bytes=params.get("max_bytes", _DEFAULT_MAX_BYTES),
             allowed_hosts=allowed_hosts,
         )
-        tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label and result.get("success"):
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+        def _persisted_state(res: dict) -> dict:
+            stored = {k: v for k, v in res.items() if not k.startswith("_")}
             # Issue #056: keep the full bounded preview in the immediate
             # execute return (current-turn observation), but persist only a
             # short excerpt in tab params — those are re-rendered on EVERY
@@ -481,14 +507,15 @@ class FetchUrlHandler(AppHandler):
                         max_chars=_PERSIST_BODY_CHARS,
                         marker="\n... [persisted preview truncated]",
                     )
-            result["_update_tabs"] = [
-                {
-                    "app_id": "fetch_url",
-                    "tab_label": tab_label,
-                    "params": {"result": stored},
-                }
-            ]
-        return result
+            return stored
+
+        return _attach_tab_update(
+            result,
+            params,
+            "fetch_url",
+            state=_persisted_state(result),
+            condition=lambda res: bool(res.get("success")),
+        )
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         if result.get("success"):

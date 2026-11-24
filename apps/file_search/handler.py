@@ -13,6 +13,50 @@ from core.app.app_manager import AppHandler
 _PERSIST_MATCH_CAP = 20
 
 
+def _coerce_int(value, default: int, *, min_value: int | None = None) -> int:
+    """Coerce a numeric param, falling back to ``default`` if invalid/too small.
+
+    Local stand-in for the shared coercion primitive requested in
+    ``proposals/_lib-requests.md`` (issue #089) — builders may not edit
+    ``apps/_lib/``. Per-app bounds/defaults stay explicit at the call sites.
+    """
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    if min_value is not None and n < min_value:
+        return default
+    return n
+
+
+def _attach_tab_update(
+    result: dict,
+    params: dict,
+    app_id: str,
+    *,
+    state: dict | None = None,
+    condition=None,
+) -> dict:
+    """Attach a sanitized ``_update_tabs`` payload for a labeled tab (issue #089).
+
+    Centralizes the label resolution and the stripping of internal ``_`` keys
+    that every app hand-rolls. Local stand-in until gate lands the shared
+    helper in ``apps/_lib/``; behaviour is identical to the previous inline
+    block.
+    """
+    tab_label = params.get("_tab_label") or params.get("tab_label")
+    if not tab_label:
+        return result
+    if condition is not None and not condition(result):
+        return result
+    stored = state if state is not None else result
+    stored = {k: v for k, v in stored.items() if not k.startswith("_")}
+    result["_update_tabs"] = [
+        {"app_id": app_id, "tab_label": tab_label, "params": {"result": stored}}
+    ]
+    return result
+
+
 def _compact_result_for_tab_params(result: dict) -> dict:
     """Return a persistence-safe copy of a search result (issue #065).
 
@@ -54,18 +98,8 @@ def execute_file_search(
     if not query:
         return {"success": False, "error": "query is required"}
 
-    try:
-        max_results = int(max_results)
-    except (TypeError, ValueError):
-        max_results = 50
-    if max_results < 1:
-        max_results = 50
-    try:
-        max_scanned_entries = int(max_scanned_entries)
-    except (TypeError, ValueError):
-        max_scanned_entries = 20000
-    if max_scanned_entries < 1:
-        max_scanned_entries = 20000
+    max_results = _coerce_int(max_results, 50, min_value=1)
+    max_scanned_entries = _coerce_int(max_scanned_entries, 20000, min_value=1)
 
     try:
         root = resolve_fs_path(
@@ -243,17 +277,12 @@ class FileSearchHandler(AppHandler):
             max_scanned_entries=params.get("max_scanned_entries", 20000),
             app_config=params.get("_app_config"),
         )
-        tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label:
-            stored = _compact_result_for_tab_params(result)
-            result["_update_tabs"] = [
-                {
-                    "app_id": "file_search",
-                    "tab_label": tab_label,
-                    "params": {"result": stored},
-                }
-            ]
-        return result
+        return _attach_tab_update(
+            result,
+            params,
+            "file_search",
+            state=_compact_result_for_tab_params(result),
+        )
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         if result.get("success"):

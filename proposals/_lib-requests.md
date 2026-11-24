@@ -1290,3 +1290,62 @@ applies to every app that updates a tab with `{"result": ...}`.
 Gate acceptance: add the helper, then replace the four local
 `_tab_params_for_result` functions with imports and keep rendered interfaces
 and execute results byte-identical. No core change; extension-only.
+
+## REQUEST: `apps/_lib/exec_utils.py` — `coerce_int` + `attach_tab_update` (issue #089)
+
+**Status:** open — filed by the fix loop on issue #089. Gate owns `apps/_lib/`.
+
+Two generic primitives are reimplemented across dozens of handlers: safe
+numeric-param coercion/clamping and the `_update_tabs` snapshot plumbing.
+Builders may not edit `apps/_lib/`, so representative handlers currently carry
+local stand-ins that must be replaced once this helper lands:
+
+```python
+# apps/_lib/exec_utils.py
+def coerce_int(
+    value, default: int, *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+    clamp: bool = False,
+) -> int: ...
+def attach_tab_update(
+    result: dict, params: dict, app_id: str, *,
+    state: dict | None = None,
+    condition=None,
+) -> dict: ...
+```
+
+- `coerce_int` converts with `int()`, returns `default` on `TypeError`/
+  `ValueError`, and applies the bounds at the call site. With `clamp=False`
+  an out-of-range value falls back to `default` (the `file_search` semantics);
+  with `clamp=True` it is clamped into `[min_value, max_value]` (the
+  `list_directory`/`web_search` semantics). Keep defaults/bounds explicit at
+  every call site — centralize only the conversion and the failure policy.
+- `attach_tab_update` resolves the label from `_tab_label`/`tab_label`,
+  optionally gates on `condition(result)`, strips internal `_` keys from the
+  state, and attaches `{"app_id", "tab_label", "params": {"result": stored}}`
+  to `result["_update_tabs"]`. It must not mutate the caller's `state` dict and
+  must leave `result` untouched when there is no label or the condition fails.
+
+**Duplicated in (examples):** `coerce_int`-style helpers in
+`apps/fetch_url/handler.py`, `apps/file_search/handler.py`,
+`apps/read_from_file/handler.py`, `apps/list_directory/handler.py`,
+`apps/web_search/handler.py`, `apps/sqlite_query/handler.py` (and ~45 more
+`_coerce_int`/`_clamp_int` copies under `apps/`). `_update_tabs` snapshot
+plumbing in `apps/file_search/handler.py`, `apps/write_to_file/handler.py`,
+`apps/list_directory/handler.py`, `apps/edit_file/handler.py`,
+`apps/file_watch/handler.py`, `apps/web_search/handler.py`,
+`apps/fetch_url/handler.py`, `apps/sqlite_query/handler.py`,
+`apps/terminal/handler.py`. Apps may import only `apps._lib.*`, never each
+other, so this cannot be de-duplicated without a shared helper.
+
+This complements (does not replace) the existing
+`compact_result_for_tab_params` (#056) and `request_aware_tab_params` (#072)
+requests — `attach_tab_update` owns label resolution + `_update_tabs`
+construction, while those helpers own the shape of the persisted `result`.
+
+Gate acceptance: add `apps/_lib/exec_utils.py`, then replace the local
+`_coerce_int`/`_clamp_int` and `_attach_tab_update` copies with imports and
+keep execute results and rendered interfaces byte-identical. No core change;
+extension-only. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
