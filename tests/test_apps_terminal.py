@@ -1,9 +1,9 @@
-"""terminal: manifest validity + one real execute through the simulator path.
+"""terminal: manifest validity + one real allowlisted command via the simulator path.
 
-One smoke per app (agent.md Testing rules): open a tab, run an allowlisted echo
-command, and confirm the result flows back through _dispatch. The open
-interface only shows the pending request; stdout is asserted on the execute
-result.
+One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
+execute an allowlisted echo, and confirm a non-allowlisted binary is rejected
+cleanly — all through _dispatch exactly as a human drives
+`python -m cli_service.server -s`.
 """
 
 from __future__ import annotations
@@ -13,52 +13,40 @@ from pathlib import Path
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-COMMAND = "echo hello"
-
 
 def test_manifest_valid() -> None:
     assert check_manifest("terminal") == []
 
 
-def test_open_execute_allowlisted_echo() -> None:
+def test_echo_execute_and_allowlist_denial() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "terminal")
 
             opened = result_of(dispatch(services, agent_id, {
-                "command": "open",
-                "app_id": "terminal",
-                "tab_label": "Shell",
-                "params": {"command": COMMAND},
+                "command": "open", "app_id": "terminal", "params": {},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "terminal"
 
+            # real allowlisted execute through the simulator path
             executed = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "terminal",
-                "tab_label": "Shell",
-                "action": {"command": COMMAND},
+                "command": "execute", "app_id": "terminal",
+                "action": {"command": "echo hello", "timeout": 5000},
             }), "execute")
             assert executed["success"] is True
             assert executed["exit_code"] == 0
             assert "hello" in executed["stdout"]
-        finally:
-            stop_services(services)
 
-
-def test_non_allowlisted_binary_fails_cleanly() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
-        try:
-            install_app(services, agent_id, "terminal")
-            executed = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "terminal",
-                "action": {"command": "python --version"},
+            # clean error path: only allowlisted binaries may run
+            denied = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": "terminal",
+                "action": {"command": "rm -rf /tmp"},
             }), "execute")
-            assert executed["success"] is False
-            assert "not allowed" in executed["error"]
+            assert denied["success"] is False
+            assert denied["exit_code"] == -1
+            assert "not allowed" in denied["error"]
         finally:
             stop_services(services)
