@@ -1,6 +1,6 @@
 # [P2] Relative display-path canonicalizer `_display_path` duplicated across six apps (already drifting)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -52,4 +52,10 @@ since only gate edits `_lib/`. Observe one smoke per touched app via
 `tests/sim_observe.py` and confirm rendered paths look the same.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test` (2026-11-24), commit `fix: 167-display-path-helper-duplicated-six-apps`. `apps/_lib/` is gate-owned, so the fix is local de-drift plus a filed helper request — no shared helper was added.
+
+- **Live-tree audit:** four of the six named apps are gone (`complexity_audit`, `dead_symbol_scan`, `dup_code_scan`, `dep_guard` — folded into others by gate). Only two live copies remain: `repo_map:139` (ValueError guard + `..` basename fallback) and `test_selector:114` (no fallback, leaked `../../...`).
+- **Local de-drift:** both handlers now carry an identical `_display_path_core(path, base)` — POSIX separators, basename fallback for outside-base paths or `ValueError` — behind a thin `_display_path` wrapper, with `#167` stand-in notes for mechanical replacement once gate lands the helper. `repo_map` output is byte-identical; `test_selector` adopts the documented basename fallback (the one intentional behavior change the issue calls for). All call sites are positional, so the param rename is inert.
+- **Shared-helper request filed:** appended `## REQUEST: apps/_lib/fs.py — display_path (issue #167)` to `proposals/_lib-requests.md` with the canonical body/docstring and acceptance criteria; distinct from #005 (`normalize_path` is absolute), #130 (containment), #151 (URLs) and #166 (param coercion).
+- **Verification:** 5-path probe — `repo_map` 0 mismatches vs original; `test_selector` identical in-base and basename-limited for `/etc/passwd` + `/tmp/other.py`; touched files pass `py_compile`. `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`); `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, unchanged from baseline. No `apps/_lib/`, core, README.md, BATCH-QUEUE.md or queues/ edit.

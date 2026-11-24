@@ -2469,3 +2469,51 @@ path helpers), #098 (network destination validation), #121 (field-cap/dedupe
 key), #131 (`str_list` deduped list), #151 (URL canonicalization) and #158
 (JSON-line). Verified locally against `tests/sim_observe.py` and
 `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/fs.py` — `display_path` relative-path rendering (issue #167)
+
+**Status:** open — filed by the fix loop on issue #167 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Six apps were named, but four (`complexity_audit`, `dead_symbol_scan`,
+`dup_code_scan`, `dep_guard`) no longer exist on the live tree. The **two**
+live copies already drifted:
+
+- `apps/repo_map/handler.py:139` — `ValueError` guard + basename fallback when
+  `relpath` starts with `..`; POSIX separator normalization.
+- `apps/test_selector/handler.py:114` — no fallback (leaked `../../...` into
+  the interface), backslash-to-POSIX normalization only.
+
+```python
+# apps/_lib/fs.py
+def display_path(path: str, base: str) -> str:
+    """Render `path` relative to `base` for human-facing output.
+
+    POSIX separators; fall back to the basename when the path is outside
+    `base` (relpath starts with '..') or relpath raises ValueError.
+    """
+    try:
+        rel = os.path.relpath(path, base)
+    except ValueError:
+        return os.path.basename(path)
+    return rel.replace("\\", "/") if not rel.startswith("..") else os.path.basename(path)
+```
+
+**Local action this run:** no `apps/_lib/` edit. Both handlers now carry an
+identical local `_display_path_core` with the body above plus a thin
+`_display_path` wrapper and `#167` stand-in notes. `repo_map`'s output is
+unchanged; `test_selector` adopts the documented basename fallback (the one
+intentional behavior change, flagged in the issue) so outside-base paths no
+longer leak `../../...`. A probe over 5 paths (in-base nested/relative plus
+`/etc/passwd` and `/tmp/other.py`) reported 0 mismatches: `repo_map` byte-
+identical, `test_selector` identical in-base and basename-limited outside.
+Both touched files pass `py_compile`.
+
+Gate acceptance: add `display_path` to `apps/_lib/fs.py`, replace both local
+cores/wrappers with imports, and keep the documented behavior. Observe one
+smoke per touched app (`repo_map` map/outline, `test_selector` map/scan) and
+confirm rendered paths look the same. No core change; extension-only.
+Distinct from #005 (`fs.py::normalize_path` returns an **absolute** path),
+#130 (path **containment** via `commonpath`), #151 (URL canonicalization) and
+#166 (delimiter-splitting param coercion). Verified locally against
+`tests/sim_observe.py` and `tests/test_apps_file_search.py`.

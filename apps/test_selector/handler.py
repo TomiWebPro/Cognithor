@@ -111,8 +111,20 @@ def _within(path: str, root: str) -> bool:
         return False
 
 
-def _display_path(fp: str, base: str) -> str:
-    return os.path.relpath(fp, base).replace("\\", "/")
+# #167: local stand-in for apps/_lib/fs.py::display_path (gate owns _lib/).
+# Both live copies share this core; see proposals/_lib-requests.md for the
+# shared-helper request. POSIX separators, basename fallback outside `base`
+# (adopted here — the previous form leaked `../../...` into the interface).
+def _display_path_core(path: str, base: str) -> str:
+    try:
+        rel = os.path.relpath(path, base)
+    except ValueError:
+        return os.path.basename(path)
+    return rel.replace("\\", "/") if not rel.startswith("..") else os.path.basename(path)
+
+
+def _display_path(path: str, base: str) -> str:
+    return _display_path_core(path, base)
 
 
 def _read_source(fp: str, byte_cap: int):
