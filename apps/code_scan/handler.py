@@ -33,7 +33,7 @@ DEF_MAX_FILES = 60; HARD_MAX_FILES = 300
 DEF_MAX_CHARS = 240; HARD_MAX_CHARS = 1000
 MAX_TEXT = 40_000; MAX_SRC = 12_000; MAX_BYTES = 512 * 1024; MAX_LINES = 2000
 EXCLUDE = {".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".tox", "dist", "build"}
-MAGIC = ("*", "?", "[")
+_MAGIC = ("*", "?", "[")
 STDLIB = set(sys.stdlib_module_names) | {"sys", "os", "re", "json", "ast", "math", "typing"}
 EMPTY_HINT = ('Not executed yet. Run execute with {"mode":"sast","sources_json":"[{\\"name\\":\\"x.py\\",\\"code\\":\\"eval(x)\\"}]"} or {"mode":"lint","text":"a.py:1:1: F401 unused import"}.')
 
@@ -272,13 +272,34 @@ def _read_direct(params, cfg):
     if error is not None:
         raise error
     return text, source, tr
-def _glob_anchor(pattern):
+def _has_magic(s: str) -> bool:
+    """True if s contains a glob metacharacter.
+
+    Local stand-in until gate lands apps._lib.fs.has_glob_magic (issue #141).
+    """
+    return any(ch in s for ch in _MAGIC)
+
+
+def _glob_anchor(pattern: str) -> tuple[str, str]:
+    """Split a glob pattern into a non-glob anchor dir and a relative glob.
+
+    Local stand-in until gate lands apps._lib.fs.split_glob_anchor (issue #141).
+    """
     is_abs = pattern.startswith("/")
-    parts = [p for p in pattern.replace("\\", "/").split("/") if p]
-    magic = len(parts)
+    parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
+    magic_at = len(parts)
     for i, part in enumerate(parts):
-        if any(ch in part for ch in MAGIC): magic = i; break
-    return (("/" if is_abs else "") + "/".join(parts[:magic]) or "."), "/".join(parts[magic:])
+        if _has_magic(part):
+            magic_at = i
+            break
+    anchor_parts = parts[:magic_at]
+    rel = "/".join(parts[magic_at:])
+    anchor = "/".join(anchor_parts)
+    if is_abs:
+        anchor = "/" + anchor
+    if not anchor:
+        anchor = "."
+    return anchor, rel
 def _collect_paths(patterns, cfg, base, issues):
     files, seen = [], set()
     def add(fp):
@@ -286,7 +307,7 @@ def _collect_paths(patterns, cfg, base, issues):
         if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
     for pat in patterns:
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
-        if any(ch in cand for ch in MAGIC):
+        if _has_magic(cand):
             anchor, rel = _glob_anchor(cand)
             try: root = resolve_fs_path(anchor, app_config=cfg, default=base, must_exist=True, expect="dir")
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)}); continue

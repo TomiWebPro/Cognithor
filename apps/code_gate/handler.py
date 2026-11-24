@@ -33,7 +33,7 @@ DEF_MAX_TESTS = 80; HARD_MAX_TESTS = 200
 MAX_TEXT = 40_000; MAX_BYTES = 512 * 1024; MAX_LINES = 5000
 MAX_SRC = 8000; MAX_OUT = 4000; MAX_OUT_PATHS = 12; SNIP = 40; MAX_LINES_ING = 400
 EXCLUDE = {".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".tox", "dist", "build"}
-MAGIC = ("*", "?", "[")
+_MAGIC = ("*", "?", "[")
 PLACEHOLDER = ("TODO: expected", "TODO: arrange")
 SUFFIXES = ("_none_empty", "_boundary", "_happy", "_raises")
 EMPTY_HINT = ('Not executed yet. Run execute with {"mode":"asserts","text":"def test_x():' '\\n    pass"} or {"mode":"diff","text":"<unified diff>"} or ' '{"mode":"triage","findings_json":"[{...}]"}.')
@@ -116,15 +116,34 @@ def _read_direct(params, cfg):
     content = data[:MAX_BYTES].decode("utf-8", errors="replace").replace("\0", "")
     capped, ttr, _ = truncate_text(content, max_chars=MAX_TEXT)
     return capped, "path", (ftr or ttr)
-def _glob_anchor(pattern):
+def _has_magic(s: str) -> bool:
+    """True if s contains a glob metacharacter.
+
+    Local stand-in until gate lands apps._lib.fs.has_glob_magic (issue #141).
+    """
+    return any(ch in s for ch in _MAGIC)
+
+
+def _glob_anchor(pattern: str) -> tuple[str, str]:
+    """Split a glob pattern into a non-glob anchor dir and a relative glob.
+
+    Local stand-in until gate lands apps._lib.fs.split_glob_anchor (issue #141).
+    """
     is_abs = pattern.startswith("/")
-    parts = [p for p in pattern.replace("\\", "/").split("/") if p]
-    magic = len(parts)
+    parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
+    magic_at = len(parts)
     for i, part in enumerate(parts):
-        if any(ch in part for ch in MAGIC): magic = i; break
-    rel = "/".join(parts[magic:]); anchor = "/".join(parts[:magic])
-    if is_abs: anchor = "/" + anchor
-    return (anchor or "."), rel
+        if _has_magic(part):
+            magic_at = i
+            break
+    anchor_parts = parts[:magic_at]
+    rel = "/".join(parts[magic_at:])
+    anchor = "/".join(anchor_parts)
+    if is_abs:
+        anchor = "/" + anchor
+    if not anchor:
+        anchor = "."
+    return anchor, rel
 def _collect_py(patterns, cfg, base):
     files, seen, issues = [], set(), []
     def add(fp):
@@ -132,7 +151,7 @@ def _collect_py(patterns, cfg, base):
         if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
     for pat in patterns:
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
-        if any(ch in cand for ch in MAGIC):
+        if _has_magic(cand):
             anchor, rel = _glob_anchor(cand)
             try: root = resolve_fs_path(anchor, app_config=cfg, default=base, must_exist=True, expect="dir")
             except Exception as e: issues.append({"file": pat, "reason": _capstr(str(e), 200)}); continue

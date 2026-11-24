@@ -2006,3 +2006,67 @@ README / BATCH-QUEUE / queue edit. Gate acceptance: add `command_hint` to
 `_command_hint` copies with imports and keep focus hints byte-identical.
 Observe one smoke per touched app. Distinct from #105 (interface line caps),
 #106 (text sanitization), #122 (param coercion) and #131 requests.
+
+## REQUEST: `apps/_lib/fs.py` — `has_glob_magic` + `split_glob_anchor` (issue #141)
+
+Four live code-scanning apps split a user glob (e.g. `src/**/*.py`) into a
+non-glob anchor dir — where the guarded `resolve_fs_path`/`os.walk` starts —
+plus a relative glob for `fnmatch`/`glob.glob`. The issue snapshot is stale:
+`dep_guard` no longer exists (folded by a gate SPEC merge), and the same trio
+is live in two more handlers. The true live set is four:
+
+- `apps/change_impact/handler.py:32,120-144` (`_MAGIC`, `_has_magic`, `_glob_anchor`; call at :274)
+- `apps/test_coverage_map/handler.py:31,106-130` (same trio; call at :174)
+- `apps/code_gate/handler.py:36,119-143` (formerly inline `any(ch in part for ch in MAGIC)`; call at :154)
+- `apps/code_scan/handler.py:36,275-299` (formerly a compressed one-line variant; call at :310)
+
+The helper pair directly decides file-discovery scope and jail behaviour,
+so three hand-maintained shapes are a real drift hazard (VISION.md:34).
+
+### Proposed API
+```python
+# apps/_lib/fs.py
+_GLOB_MAGIC = ("*", "?", "[")
+
+def has_glob_magic(s: str) -> bool:
+    return any(ch in s for ch in _GLOB_MAGIC)
+
+def split_glob_anchor(pattern: str) -> tuple[str, str]:
+    """Split a glob pattern into a non-glob anchor dir and a relative glob."""
+    is_abs = pattern.startswith("/")
+    parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
+    magic_at = len(parts)
+    for i, part in enumerate(parts):
+        if has_glob_magic(part):
+            magic_at = i
+            break
+    anchor_parts = parts[:magic_at]
+    rel = "/".join(parts[magic_at:])
+    anchor = "/".join(anchor_parts)
+    if is_abs:
+        anchor = "/" + anchor
+    if not anchor:
+        anchor = "."
+    return anchor, rel
+```
+
+### Local action this run
+No `apps/_lib/` edit (gate-owned) and no core / README / BATCH-QUEUE / queue
+edit. Before the change, AST extraction of the four helper bodies showed three
+different shapes (typed `_has_magic` helper, inline `MAGIC` scan, compressed
+one-liner) but **identical observable results** across a 28-pattern probe
+(`**`, `?`, `[...]`, backslashes, absolute paths, doubled slashes, empty and
+whitespace-padded patterns). All four live handlers were then given an
+identical local `_MAGIC` / `_has_magic` / `_glob_anchor` trio (AST-verified
+byte-identical across the four, each with a `#141` stand-in comment); a
+before/after run of the 28-pattern probe produced a byte-identical report, so
+no discovery/jail result, error or rendered interface changed.
+
+Gate acceptance: add `has_glob_magic` and `split_glob_anchor` to
+`apps/_lib/fs.py` with the bodies above, then replace the four local trios
+with imports (call sites keep their existing `app_config`, `must_exist` and
+issue/error policy) and keep results byte-identical. Observe one smoke per
+touched app with a representative glob. Distinct from #005 (`format_size` /
+`normalize_path`), #098 (network destination guard), #120 (source loader),
+#130 (`is_within` containment) and #131 (`str_list`) requests — none covers
+glob-boundary splitting.

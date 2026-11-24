@@ -104,11 +104,18 @@ def _within(path: str, root: str) -> bool:
 
 
 def _has_magic(s: str) -> bool:
+    """True if s contains a glob metacharacter.
+
+    Local stand-in until gate lands apps._lib.fs.has_glob_magic (issue #141).
+    """
     return any(ch in s for ch in _MAGIC)
 
 
 def _glob_anchor(pattern: str) -> tuple[str, str]:
-    """Split a glob pattern into a non-glob anchor dir and a relative glob."""
+    """Split a glob pattern into a non-glob anchor dir and a relative glob.
+
+    Local stand-in until gate lands apps._lib.fs.split_glob_anchor (issue #141).
+    """
     is_abs = pattern.startswith("/")
     parts = [p for p in pattern.replace("\\", "/").split("/") if p != ""]
     magic_at = len(parts)
