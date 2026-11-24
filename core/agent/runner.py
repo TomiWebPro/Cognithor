@@ -153,16 +153,13 @@ class AgentRunner:
             if self.agent_mgr:
                 self.agent_mgr.save_agent_context(agent_id, ctx)
 
-            agent_info = json.dumps({
-                "type": "session",
-                "agent": {
-                    "name": agent.name,
-                    "agent_id": agent.agent_id,
-                    "context_window": agent.context_window,
-                    "max_past_actions": max_pa,
-                    "agent_can_change_max_past_actions": agent.agent_can_change_max_past_actions,
-                },
-            }, indent=2)
+            # Issue #103: context_window / max_past_actions /
+            # agent_can_change_max_past_actions are already rendered every turn
+            # by the persistent __context_window__ and __past_actions__ tabs, so
+            # re-serializing them here as an indented JSON banner paid for the
+            # same tokens twice. Keep only the identity unique to this banner
+            # and emit it as one compact line.
+            agent_info = f"agent={agent.name} id={agent.agent_id}"
 
             context_text = agent_info + ("\n\n" + ctx if ctx else "")
 
