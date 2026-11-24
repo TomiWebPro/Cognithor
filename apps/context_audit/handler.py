@@ -95,26 +95,12 @@ def _live_records(ctx, agent_id: str, max_tabs: int) -> list[dict]:
     """Read-only allowlisted live-tab read through the injected context."""
     if not agent_id or ctx is None:
         return []
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    svc = getattr(mgr, "_svc", None)
-    query = getattr(svc, "query", None)
-    rows = None
-    if callable(query):
-        try:
-            rows = query(
-                "SELECT id, app_id, tab_label, params, interface_text FROM agent_open_apps "
-                "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                (agent_id, max_tabs),
-            )
-        except Exception:
-            rows = None
-    if rows is None:
-        finder = getattr(mgr, "list_open_apps", None)
-        if callable(finder):
-            try:
-                rows = finder(agent_id) or []
-            except Exception:
-                rows = []
+    # Issue #163: read own tab state through the controlled context accessor
+    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
+    except Exception:
+        rows = []
     out = []
     for rec in rows[:max_tabs]:
         raw_params = _field(rec, "params")

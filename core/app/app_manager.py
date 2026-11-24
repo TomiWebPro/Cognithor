@@ -112,8 +112,14 @@ def generate_tab_id() -> str:
 
 class AppHandlerContext:
     """Lightweight context passed to every app handler for controlled service access."""
-    def __init__(self, agent_app_mgr: Optional[AgentAppManager] = None):
+    def __init__(self, agent_app_mgr: Optional[AgentAppManager] = None,
+                 app_tab_mgr: Optional["AppTabManager"] = None):
         self._agent_app_mgr = agent_app_mgr
+        # Issue #163: the authoritative read path for an app's own tab state.
+        # Handlers must never reach into ``_agent_app_mgr._svc`` with hardcoded
+        # SQL against the frozen ``agent_open_apps`` table; they call this
+        # accessor instead.
+        self._app_tab_mgr = app_tab_mgr
 
     def get_app_config(self, agent_id: str, app_id: str) -> Optional[dict]:
         if self._agent_app_mgr is None:
@@ -125,6 +131,35 @@ class AppHandlerContext:
             return json.loads(record.config)
         except (json.JSONDecodeError, TypeError):
             return None
+
+    def list_open_tabs(self, agent_id: str,
+                       max_tabs: Optional[int] = None) -> list[dict]:
+        """Read-only, agent-scoped view of the agent's open tabs (issue #163).
+
+        Delegates to the canonical ``AppTabManager.list_open_apps`` so apps get
+        their own tab state without embedding frozen-core SQL or touching a
+        private ``_svc`` handle. Returns plain dicts with the same field names
+        as ``AgentOpenAppRecord``; callers already accept dict-or-record rows.
+        """
+        if not agent_id or self._app_tab_mgr is None:
+            return []
+        records = self._app_tab_mgr.list_open_apps(agent_id)
+        if max_tabs is not None:
+            records = records[:max_tabs]
+        return [
+            {
+                "id": rec.id or "",
+                "agent_id": rec.agent_id or "",
+                "app_id": rec.app_id or "",
+                "tab_label": rec.tab_label or "",
+                "params": rec.params or "",
+                "interface_text": rec.interface_text or "",
+                "is_persistent": bool(rec.is_persistent),
+                "opened_at": rec.opened_at or "",
+                "updated_at": rec.updated_at or "",
+            }
+            for rec in records
+        ]
 
 
 class AppHandler:
@@ -223,7 +258,9 @@ class AppTabManager:
                         break
 
                 if handler_class is not None:
-                    ctx = AppHandlerContext(agent_app_mgr=self._agent_app_mgr)
+                    ctx = AppHandlerContext(
+                        agent_app_mgr=self._agent_app_mgr, app_tab_mgr=self
+                    )
                     try:
                         handler_instance = handler_class(context=ctx)
                     except TypeError:
