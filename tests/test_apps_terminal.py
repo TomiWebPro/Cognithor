@@ -19,16 +19,17 @@ def test_manifest_valid() -> None:
 
 def test_open_execute_echo() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "terminal")
 
             # open a tab (protocol loop step). The open interface only shows
-            # the pending request; output appears after execute.
+            # the pending request ("Not executed yet"); output appears after
+            # execute. The label exercises the labeled-tab path too.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "terminal",
+                "tab_label": "Shell",
                 "params": {"command": "echo hello"},
             }), "open")
             assert opened["status"] == "opened"
@@ -38,6 +39,7 @@ def test_open_execute_echo() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "terminal",
+                "tab_label": "Shell",
                 "action": {"command": "echo hello", "timeout": 5000},
             }), "execute")
             assert executed["success"] is True
@@ -49,10 +51,10 @@ def test_open_execute_echo() -> None:
 
 def test_disallowed_command_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "terminal")
+            # clean error path: only allowlisted binaries may run
             result = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "terminal",
@@ -60,6 +62,6 @@ def test_disallowed_command_fails_cleanly() -> None:
             }), "execute")
             assert result["success"] is False
             assert result["exit_code"] == -1
-            assert "error" in result
+            assert "rm" in result["error"]
         finally:
             stop_services(services)
