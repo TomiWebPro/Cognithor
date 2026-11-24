@@ -1,6 +1,6 @@
 # [P2] `max_interactions` is int-coerced by the runner but passed raw by the simulator (note commands)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -35,4 +35,17 @@ agent.md Testing rules #3: "The simulator is the contract. `_dispatch` must alwa
 In the simulator, apply the same `int()` coercion with fallback as the runner for both `create_note` and `reset_note_lifetime` (skip/match runner semantics on invalid values), so malformed `max_interactions` is consumed identically on both paths. Observe one smoke in `python main.py -s`: malformed values no longer crash dispatch or the following context rebuild.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed in `sim_agent_service/simulator.py` (no core edits, `apps/_lib/` untouched):
+- `create_note`: `max_interactions` now goes through `int()` with a fallback to
+  10 on `TypeError`/`ValueError`, exactly matching `AgentRunner`.
+- `reset_note_lifetime`: same `int()` coercion with invalid values mapped to
+  `None`, which hits the existing no-op guard instead of reaching the SQLite
+  bind / notes handler — matching the runner's skip-on-invalid behavior.
+
+Observed (simulator, observe-only): `create_note` with `"bogus"`, `["x"]`,
+`{"x":1}`, `"7"` and `null` all returned clean created results; a following
+context rebuild succeeded (no `ValueError`), and `reset_note_lifetime` no-op'd
+for malformed values while `"8"` still extended the note. `python3
+tests/sim_observe.py` exited 0 and `python3 -m pytest tests/test_apps_file_search.py
+-q` reported 3 passed. Committed on `build/test` as `fix: 137-max-interactions-coercion-drift`.
