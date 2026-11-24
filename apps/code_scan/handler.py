@@ -327,9 +327,18 @@ def _collect_paths(patterns, cfg, base, issues, limit=None, deadline=None):
     stalling the human-driven simulator turn.
     """
     files, seen = [], set()
-    def add(fp):
+    def add(fp, pat=None):
         fp = os.path.normpath(fp)
-        if os.path.isfile(fp) and fp not in seen: seen.add(fp); files.append(fp)
+        if not os.path.isfile(fp):
+            return
+        # Issue #177: re-validate every discovered file against the jail; the
+        # non-glob anchor check alone lets `..` in a glob result escape it.
+        try:
+            resolve_fs_path(fp, app_config=cfg, default=base, must_exist=True, expect="file")
+        except Exception as e:
+            issues.append({"path": pat or fp, "reason": _capstr(f"Path outside allowed roots: {e}", 200)})
+            return
+        if fp not in seen: seen.add(fp); files.append(fp)
     def stop():
         return ((limit is not None and len(files) >= limit)
                 or (deadline is not None and time.monotonic() >= deadline))
@@ -340,10 +349,13 @@ def _collect_paths(patterns, cfg, base, issues, limit=None, deadline=None):
             anchor, rel = _glob_anchor(cand)
             try: root = resolve_fs_path(anchor, app_config=cfg, default=base, must_exist=True, expect="dir")
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)}); continue
+            if ".." in [p for p in rel.replace("\\", "/").split("/") if p]:
+                issues.append({"path": pat, "reason": "glob pattern contains a parent-directory ('..') segment"})
+                continue
             try:
                 for fp in sorted(glob.glob(os.path.join(root, rel), recursive=True), key=str.lower):
                     if stop(): break
-                    if os.path.isfile(fp): add(fp)
+                    if os.path.isfile(fp): add(fp, pat)
             except Exception as e: issues.append({"path": pat, "reason": _capstr(str(e), 160)})
         else:
             try: resolved = resolve_fs_path(cand, app_config=cfg, default=base, must_exist=False)
