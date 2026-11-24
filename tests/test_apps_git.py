@@ -1,10 +1,9 @@
 """git: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, execute a real git operation against a temp repo, and confirm results
-flow back through _dispatch exactly as a human would drive `python -m
-cli_service.server -s`. The repo is initialized locally (offline) with the
-same user.email/user.name fixture used by tests/sim_observe.py.
+tab, run real git operations against a temp repo, and confirm results flow back
+through _dispatch. The repo is initialized offline with the same
+user.email/user.name fixture used by tests/sim_observe.py.
 """
 
 from __future__ import annotations
@@ -50,9 +49,7 @@ def test_open_execute_on_temp_repo() -> None:
         try:
             install_app(services, agent_id, "git")
 
-            # open a tab (protocol loop step). The open interface only shows
-            # the pending request ("Not executed yet"); git output appears
-            # after execute. The label exercises the labeled-tab path too.
+            # open returns the tab handle; git output appears only after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "git",
@@ -62,7 +59,7 @@ def test_open_execute_on_temp_repo() -> None:
             assert opened["status"] == "opened"
             assert opened["app_id"] == "git"
 
-            # real execute through the simulator path
+            # real read-only execute through the simulator path
             status = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "git",
@@ -74,6 +71,28 @@ def test_open_execute_on_temp_repo() -> None:
             assert status["operation"] == "status"
             assert status["working_dir"] == str(work)
             assert isinstance(status["stdout"], str)
+
+            # real state-changing execute (confirm gate) with the repo fixture
+            (work / "tracked.txt").write_text("v2\n")
+            committed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "git",
+                "tab_label": "Repo",
+                "action": {
+                    "operation": "commit",
+                    "working_dir": str(work),
+                    "message": "smoke commit",
+                    "confirm": True,
+                },
+            }), "execute")
+            assert committed["success"] is True
+            assert committed["exit_code"] == 0
+            assert committed["operation"] == "commit"
+
+            # protocol loop "see": the rebuilt context surfaces the git tab
+            ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                       if r.get("type") == "context")
+            assert "git" in ctx
         finally:
             stop_services(services)
 
@@ -88,8 +107,7 @@ def test_commit_without_confirm_fails_cleanly() -> None:
         services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "git")
-            # clean error path: a commit is a state change and needs confirm=true
-            result = result_of(dispatch(services, agent_id, {
+            executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "git",
                 "action": {
@@ -98,7 +116,7 @@ def test_commit_without_confirm_fails_cleanly() -> None:
                     "message": "should not happen",
                 },
             }), "execute")
-            assert result["success"] is False
-            assert "confirm" in result["error"]
+            assert executed["success"] is False
+            assert "confirm" in executed["error"]
         finally:
             stop_services(services)
