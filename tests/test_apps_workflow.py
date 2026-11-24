@@ -1,74 +1,85 @@
 """workflow: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, fan out a tiny custom two-app pipeline, and confirm the result flows back
-through _dispatch exactly as a human would drive `python main.py -s`. The
-stage apps are installed so the fan-out tabs actually open.
+tab, run the built-in recipe, and confirm the staged fan-out actually opens
+tabs through _dispatch exactly as a human would drive `python main.py -s`.
 """
 
 from __future__ import annotations
 
-import json
+import tempfile
+from pathlib import Path
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
+
+_STAGE_APPS = ["file_search", "read_from_file", "edit_file", "terminal"]
 
 
 def test_manifest_valid() -> None:
     assert check_manifest("workflow") == []
 
 
-def test_open_execute_and_fans_out_tabs(tmp_path) -> None:
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "sample.py").write_text("def foo():\n    return 42\n")
+def test_open_and_execute() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        work = tmp / "work"
+        work.mkdir()
+        src = work / "sample.py"
+        src.write_text("x = 1\n")
 
-    steps = json.dumps([
-        {"app_id": "file_search", "tab_label": "1 · Search", "params": {"query": "foo", "path": str(work)}},
-        {"app_id": "read_from_file", "tab_label": "2 · Read", "params": {"filePath": str(work / "sample.py")}},
-    ])
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "workflow")
+            # the recipe fans out _open_tabs, which requires each stage to be
+            # installed+enabled for this agent (open_app enforces policy).
+            for app_id in _STAGE_APPS:
+                install_app(services, agent_id, app_id)
 
-    services, agent_id = make_services(tmp_path)
-    try:
-        install_app(services, agent_id, "workflow")
-        # stage apps must be installed/enabled: open_app enforces the same
-        # per-agent policy on app-emitted _open_tabs (issue #034).
-        install_app(services, agent_id, "file_search")
-        install_app(services, agent_id, "read_from_file")
+            opened = result_of(dispatch(services, agent_id, {
+                "command": "open",
+                "app_id": "workflow",
+                "params": {"query": "x"},
+            }), "open")
+            assert opened["status"] == "opened"
+            assert opened["app_id"] == "workflow"
 
-        # open a tab (protocol loop step) — observe status/app_id only
-        opened = result_of(dispatch(services, agent_id, {
-            "command": "open",
-            "app_id": "workflow",
-            "params": {"recipe": "custom"},
-        }), "open")
-        assert opened["status"] == "opened"
-        assert opened["app_id"] == "workflow"
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "workflow",
+                "action": {
+                    "recipe": "search_read_edit_test",
+                    "query": "x",
+                    "searchPath": str(work),
+                    "filePath": str(src),
+                    "testCommand": "true",
+                },
+            }), "execute")
+            assert executed["success"] is True
+            assert executed["recipe"] == "search_read_edit_test"
+            assert executed["step_count"] == 4
+            assert [s["app_id"] for s in executed["steps"]] == _STAGE_APPS
+            assert executed["opened_tabs"] == 4
 
-        # real execute through the simulator path
-        executed = result_of(dispatch(services, agent_id, {
-            "command": "execute",
-            "app_id": "workflow",
-            "action": {"recipe": "custom", "stepsJson": steps},
-        }), "execute")
-        assert executed["success"] is True
-        assert executed["recipe"] == "custom"
-        assert executed["step_count"] == 2
-        assert executed["opened_tabs"] == 2
-        assert [s["app_id"] for s in executed["steps"]] == ["file_search", "read_from_file"]
-    finally:
-        stop_services(services)
+            # observe the fan-out: the staged tabs really exist for the human.
+            tabs = result_of(dispatch(services, agent_id, {"command": "tabs"}), "tabs")
+            tab_apps = {t["app_id"] for t in tabs}
+            assert set(_STAGE_APPS).issubset(tab_apps)
+        finally:
+            stop_services(services)
 
 
-def test_bad_steps_json_fails_cleanly(tmp_path) -> None:
-    services, agent_id = make_services(tmp_path)
-    try:
-        install_app(services, agent_id, "workflow")
-        executed = result_of(dispatch(services, agent_id, {
-            "command": "execute",
-            "app_id": "workflow",
-            "action": {"recipe": "custom", "stepsJson": ""},
-        }), "execute")
-        assert executed["success"] is False
-        assert "stepsJson" in executed["error"]
-    finally:
-        stop_services(services)
+def test_custom_without_steps_fails_cleanly() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "workflow")
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "workflow",
+                "action": {"recipe": "custom"},
+            }), "execute")
+            assert executed["success"] is False
+            assert "stepsJson" in executed["error"]
+        finally:
+            stop_services(services)
