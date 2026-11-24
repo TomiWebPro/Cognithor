@@ -5,12 +5,15 @@ driven through ``_dispatch`` and through ``AgentRunner._handle_commands_in_order
 must leave the same observable state. These smokes drive BOTH paths against
 clean agents and compare state (never wording).
 
-Drifts are already filed by the auditor and owned by the fix department
-(#148 message coercion/clamp, #155 missing-time past action, #110 leading
+Most drifts are filed by the auditor and owned by the fix department
+(#148 non-string message coercion, #155 missing-time past action, #110 leading
 slash, #118 note/diary coercion, #137 max_interactions coercion, #112
 reset_note_lifetime default). Their assertions still encode the intended
 contract and are marked xfail with the issue number: the file passes today,
 and a fix flips each case to XPASS so the marker can be removed.
+
+The set_alarm message-length clamp (issue #102) is fixed in both paths; that
+case is a real regression guard comparing stored-state lengths, not wording.
 """
 
 from __future__ import annotations
@@ -66,6 +69,22 @@ def _assistant_actions(services: dict, agent_id: str) -> list[str]:
     return [r.content for r in rows if r.role == "assistant"]
 
 
+def _assistant_alarm_message_lengths(services: dict, agent_id: str) -> list[int]:
+    """Lengths of the clamped message echoed in structured command outcomes."""
+    lengths = []
+    for r in services["past_actions_svc"].get_recent_actions(agent_id, 50):
+        if r.role != "assistant":
+            continue
+        try:
+            payload = json.loads(r.content)
+        except (ValueError, TypeError):
+            continue
+        message = payload.get("message")
+        if isinstance(message, str):
+            lengths.append(len(message))
+    return lengths
+
+
 def _diary_contents(services: dict, agent_id: str) -> list[str]:
     return [e.content for e in services["diary_svc"].list_entries(agent_id)]
 
@@ -96,8 +115,13 @@ def test_set_alarm_normal_message_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #148: simulator does not clamp set_alarm message (500-char runner clamp)", strict=False)
-def test_set_alarm_message_clamp_same_state() -> None:
+@pytest.mark.parametrize("raw_len, stored_len", [(499, 499), (500, 500), (501, 500)])
+def test_set_alarm_message_clamp_same_state(raw_len, stored_len) -> None:
+    """Fixed drift #102: both paths clamp a long alarm message identically.
+
+    Observe stored state only — the alarm row and the length echoed in the
+    structured outcome — never the wording of a result.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -105,11 +129,14 @@ def test_set_alarm_message_clamp_same_state() -> None:
             for path, drive in (("sim", _sim), ("run", _run)):
                 aid = _fresh_agent(services, f"parity-clamp-{path}")
                 drive(services, aid, {
-                    "command": "set_alarm", "time": FUTURE, "message": "x" * 600,
+                    "command": "set_alarm", "time": FUTURE, "message": "x" * raw_len,
                 })
-                observed[path] = _alarm_messages(services, aid)
+                observed[path] = (
+                    [len(m) for m in _alarm_messages(services, aid)],
+                    _assistant_alarm_message_lengths(services, aid),
+                )
             assert observed["sim"] == observed["run"]
-            assert all(len(m) == 500 for m in observed["run"])
+            assert observed["run"] == ([stored_len], [stored_len])
         finally:
             stop_services(services)
 
