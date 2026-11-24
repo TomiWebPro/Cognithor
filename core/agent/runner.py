@@ -439,12 +439,23 @@ class AgentRunner:
                     # Issue #144: owner-scoped like edit_note above.
                     if self.notes_manager.get_note(note_id, agent_id) is not None:
                         self.notes_manager.delete_note(note_id, agent_id=agent_id)
-                        tab = self._find_note_tab(agent_id, note_id)
-                        if tab:
-                            try:
-                                self.app_tab_mgr.close_tab(tab.id, agent_id=agent_id)
-                            except ValueError:
-                                pass
+                        # Issue #138: the simulator closes every open __note__
+                        # tab bound to this note id. Mirror that here so the
+                        # runner never leaves orphan tabs rendering a deleted
+                        # note (agent.md testing rule #3: simulator is the
+                        # contract). Snapshot the list since close_tab mutates
+                        # the open-tab set.
+                        for rec in list(self.app_tab_mgr.list_open_apps(agent_id)):
+                            if rec.app_id == "__note__":
+                                try:
+                                    params = _json.loads(rec.params) if rec.params else {}
+                                except (ValueError, TypeError):
+                                    continue
+                                if params.get("note_id") == note_id:
+                                    try:
+                                        self.app_tab_mgr.close_tab(rec.id, agent_id=agent_id)
+                                    except ValueError:
+                                        pass
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
                     consumed = True
             elif command == "write_diary" and self.diary_svc is not None:
