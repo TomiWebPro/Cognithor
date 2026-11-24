@@ -1354,3 +1354,70 @@ Gate acceptance: add `apps/_lib/exec_utils.py`, then replace the local
 keep execute results and rendered interfaces byte-identical. No core change;
 extension-only. Verified locally against `tests/sim_observe.py` and
 `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/config.py` — `app_config_from` resolution helper (issue #104)
+
+**Status:** open — filed by the fix loop on issue #104. Gate owns `apps/_lib/`.
+
+Need one generic primitive for the "injected config wins, then per-agent app
+config, then empty dict" resolution that dozens of handlers reimplement
+verbatim:
+
+```python
+# apps/_lib/config.py
+def app_config_from(
+    params: dict,
+    handler=None,
+    app_id: str | None = None,
+) -> dict: ...
+```
+
+Precedence/fallback must stay identical to the existing local copies:
+
+```python
+cfg = params.get("_app_config")
+if isinstance(cfg, dict):
+    return cfg
+if handler is not None:
+    try:
+        loaded = handler.ctx.get_app_config(params.get("agent_id", ""), app_id)
+        if isinstance(loaded, dict):
+            return loaded
+    except Exception:
+        pass
+return {}
+```
+
+`app_id` is explicit at the call site (falling back to the handler's own app
+id), matching how the local copies pass `_APP_ID`. No core change; extension-only.
+
+**Duplicated in (39 local copies, `apps/*/handler.py`):** `api_diff`,
+`call_site_audit`, `change_brief`, `change_impact`, `claim_audit`, `code_gate`,
+`code_grep`, `code_outline`, `code_scan`, `commit_message`, `edit_plan`,
+`evidence_synth`, `field_extract`, `flaky_detector`, `generality_audit`,
+`git`, `html_to_text`, `patch_apply`, `patch_sketch`, `provenance_check`,
+`python_sandbox`, `query_reformer`, `regression_proof`, `relevance_score`,
+`repo_map`, `research_loop`, `search_pool`, `source_appraisal`, `source_compare`,
+`source_dedup`, `source_diversity`, `source_rank`, `test_coverage_map`,
+`test_scaffold`, `test_selector`, `text_diff`, `temporal_audit`,
+`toolchain_probe`, `answer`. Five cosmetic variants exist (local name
+`cfg`/`config`/`c`; typed vs untyped signature; `_APP_ID` vs a hardcoded app-id
+literal). The fix loop de-drifting `git` and `python_sandbox` to the canonical
+typed `_APP_ID` form (issue #104) leaves precedence/results byte-identical;
+the remaining cosmetic variants are behaviourally equivalent. Also note eight
+more apps inline the same `_app_config` dict guard in `generate_interface`
+(listed in `issues/104-...`).
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other, so this cannot be de-duplicated without a shared helper
+(VISION.md auditor lens #4: "missing shared helpers in `apps/_lib/` that N
+apps reimplement"). This is distinct from #089 (`coerce_int` + `attach_tab_update`)
+and #050 (`interface` helpers); its API is app-config resolution only.
+
+Gate acceptance: add `apps/_lib/config.py`, then replace all local
+`_app_config_from` copies (and the inline `_app_config` guards where practical)
+with imports that pass the app's own id. Behaviour must stay byte-identical:
+an injected dict `_app_config` wins, then `ctx.get_app_config(agent_id, app_id)`
+when it returns a dict, then `{}` on absence or any exception. No core change;
+extension-only. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
