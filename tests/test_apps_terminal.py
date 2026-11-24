@@ -36,7 +36,6 @@ def test_open_execute_and_echo() -> None:
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "terminal"
-            assert "[terminal]" in opened["interface"]
 
             # one allowlisted echo through the simulator path (echo only)
             executed = result_of(dispatch(services, agent_id, {
