@@ -3,7 +3,8 @@ from .encrypt import encrypt_databases
 from .key_manager import (
     SERVICE_NAME,
     KEY_NAME,
-    FALLBACK_KEY,
+    DEFAULT_KEY_ENV_VAR,
+    NoEncryptionKeyError,
     get_key,
     set_key,
     delete_key,
@@ -16,7 +17,8 @@ from .service import DegradedError, SecureDbService
 __all__ = [
     "SERVICE_NAME",
     "KEY_NAME",
-    "FALLBACK_KEY",
+    "DEFAULT_KEY_ENV_VAR",
+    "NoEncryptionKeyError",
     "get_key",
     "set_key",
     "delete_key",

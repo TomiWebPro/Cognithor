@@ -9,7 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from secure_db_service.key_manager import (
     SERVICE_NAME,
     KEY_NAME,
-    FALLBACK_KEY,
+    DEFAULT_KEY_ENV_VAR,
+    NoEncryptionKeyError,
     _keyring_available,
     get_key,
     set_key,
@@ -38,7 +39,8 @@ def test(name, ok):
 print("1. Constants")
 test("SERVICE_NAME is Cognithor", SERVICE_NAME == "Cognithor")
 test("KEY_NAME is db_key", KEY_NAME == "db_key")
-test("FALLBACK_KEY is set", FALLBACK_KEY == "debug_key_please_change_me")
+test("DEFAULT_KEY_ENV_VAR is COGNITHOR_DB_KEY", DEFAULT_KEY_ENV_VAR == "COGNITHOR_DB_KEY")
+test("NoEncryptionKeyError is a RuntimeError", issubclass(NoEncryptionKeyError, RuntimeError))
 
 # --- _keyring_available ---
 print("\n2. _keyring_available")
@@ -55,18 +57,22 @@ key = resolve_key(use_encryption=False)
 test("resolve_key(False) returns None", key is None)
 
 key = resolve_key(use_encryption=True, service_name=svc_rk, key_name=key_rk)
-test("resolve_key(True) returns fallback key (no key stored)", key == FALLBACK_KEY)
+test("resolve_key(True) fails closed (no key stored)", key is None)
 
 key = resolve_key(use_encryption=True, env_var="COGNITHOR_DB_KEY", service_name=svc_rk, key_name=key_rk)
-test("resolve_key with unset env var returns fallback", key == FALLBACK_KEY)
+test("resolve_key with unset env var fails closed", key is None)
 
 os.environ["COGNITHOR_DB_KEY"] = "env_key_value"
 key = resolve_key(use_encryption=True, env_var="COGNITHOR_DB_KEY", service_name=svc_rk, key_name=key_rk)
 test("resolve_key with env var returns env value", key == "env_key_value")
+# Headless support: callers pass env_var=None (api_service does) yet the
+# operator secret must still be picked up.
+key = resolve_key(use_encryption=True, env_var=None, service_name=svc_rk, key_name=key_rk)
+test("resolve_key without env_var uses COGNITHOR_DB_KEY", key == "env_key_value")
 del os.environ["COGNITHOR_DB_KEY"]
 
 key = resolve_key(use_encryption=True, env_var="", service_name=svc_rk, key_name=key_rk)
-test("resolve_key with empty env_var name returns fallback", key == FALLBACK_KEY)
+test("resolve_key with empty env_var name fails closed", key is None)
 
 # --- get_key / set_key / has_key ---
 print("\n4. get_key / set_key / has_key")
@@ -105,7 +111,7 @@ if available:
     og = km.get_key
     km.get_key = lambda *a, **kw: None
     val2 = resolve_key(use_encryption=True, service_name=svc_rk2, key_name=key_rk)
-    test("resolve_key falls back when get_key returns None", val2 == FALLBACK_KEY)
+    test("resolve_key fails closed when get_key returns None", val2 is None)
     km.get_key = og
 
 else:
@@ -133,7 +139,8 @@ if available:
     test("get_or_create_key generates fresh key for new service", len(new_key) == 16)
 
 else:
-    test("get_or_create_key returns fallback behavior", get_or_create_key() == FALLBACK_KEY)
+    test("get_or_create_key returns None without keyring or env secret",
+         get_or_create_key() is None)
 
 # --- delete_key ---
 print("\n6. delete_key")
@@ -156,11 +163,13 @@ if available:
     test("get_key returns None after delete",
          get_key(service_name=svc_dk, key_name=key_dk) is None)
 else:
-    test("delete_key returns False (no keyring)", delete_key() is False)
+    # With no key stored, delete_key is a successful no-op even without a keyring.
+    test("delete_key returns True when no key is stored", delete_key() is True)
 
 # --- Edge cases ---
 print("\n7. Edge cases")
-test("FALLBACK_KEY is non-empty", len(FALLBACK_KEY) > 0)
+test("no published fallback key is importable",
+     not hasattr(__import__("secure_db_service.key_manager", fromlist=["FALLBACK_KEY"]), "FALLBACK_KEY"))
 
 existing = get_key(service_name="NonExistentService", key_name="nonexistent_key")
 test("get_key with unknown service returns None", existing is None)

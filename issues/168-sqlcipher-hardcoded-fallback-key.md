@@ -1,6 +1,6 @@
 # [P1] Hardcoded SQLCipher fallback key encrypts databases with a published secret
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -69,4 +69,31 @@ but no real key is available. Update the tests that currently assert
 fallback. Keep the no-encryption path unchanged.
 
 ## Builder notes
+Fixed on `build/test` (newest-first fix loop). Removed the source-committed
+`FALLBACK_KEY = "debug_key_please_change_me"` entirely — it is no longer defined,
+exported, or used anywhere. `get_or_create_key()` now returns `None` (not a known
+string) when neither `COGNITHOR_DB_KEY` nor a keyring key is available;
+`resolve_key()` checks the caller-supplied `env_var` first, then the new
+`DEFAULT_KEY_ENV_VAR = "COGNITHOR_DB_KEY"` (so headless installs work even though
+api_service/log_service/endpoint pass `key_env_var=None`), then the keyring, and
+finally fails closed with `None`. `SecureDbService.connect()` now raises the new
+`NoEncryptionKeyError` with an actionable message when encryption is requested
+but no real key exists, instead of applying a published key via `PRAGMA key`.
+`_get_encryption_key()`/`toggle_encryption()` were adjusted to the None-means-no-key
+contract. No-encryption path, result shapes, caps and timeout behavior unchanged.
+No `core/`, `api_service/`, `endpoint/`, `apps/_lib/`, dept-owned app dir, README,
+BATCH-QUEUE or queue file touched.
+
+Verification: `python3 tests/sim_observe.py` exit 0 (READ full output);
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+21 passed, no new failures; `PYTHONPATH=. python3 tests/test_key_manager.py` 18/18
+and `PYTHONPATH=. python3 tests/test_secure_db.py` 38/38. Observe-only probe with a
+simulated cipher: no key -> `NoEncryptionKeyError` ("Set COGNITHOR_DB_KEY or store
+a key in the system keyring"); `COGNITHOR_DB_KEY` set -> connection succeeds.
+Updated the two tests that asserted the old hardcoded fallback. Also corrected a
+pre-existing wrong expectation in `test_key_manager.py` (`delete_key()` is a
+successful no-op when no key is stored, even without a keyring); `delete_key()`
+itself was not changed.
+
+Commit: `fix: #168 remove published SQLCipher fallback key, fail closed` (local only, not pushed).
 

@@ -197,7 +197,7 @@ import os
 _rk_svc = "CognithorTest_svc_" + str(os.getpid())
 _rk_key = "test_rk"
 key = resolve_key(use_encryption=True, env_var=None, service_name=_rk_svc, key_name=_rk_key)
-test("resolve_key(True, no env) returns fallback key", key == "debug_key_please_change_me")
+test("resolve_key(True, no env) fails closed", key is None)
 
 # --- Test 15: Encryption ---
 print("\n15. Encryption")
