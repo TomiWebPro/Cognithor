@@ -1,6 +1,6 @@
 # [P2] `wait_until` with empty-string `time` yields different errors in simulator vs runner (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -39,4 +39,10 @@ through `tests/sim_observe.py` and the runner path with a human observer and
 confirm both emit the identical error payload and past-action row.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Changed `core/agent/runner.py` `wait_until` guard from `if target_str is None:`
+to `if not target_str:` so a falsy-but-present `time` (e.g. `""`) takes the
+same "time required for wait_until" branch as the simulator's `if not target`.
+Both paths now emit the identical error payload and past-action row via
+`_record_command_outcome`. Verified: `python3 tests/sim_observe.py` exit 0;
+`pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+21 passed (no new failures). Commit: `fix: 165-wait-until-empty-time-error-drift`.

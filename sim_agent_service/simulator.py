@@ -802,8 +802,12 @@ def _dispatch(
                     result = diary_svc.append_diary(agent_id, str(content), time_svc=time_svc)
                     results.append({"type": "result", "command": "write_diary", "data": result})
                     if past_actions_svc:
+                        # Issue #164: match AgentRunner's diary provenance so
+                        # both paths render the same [__diary__] role label in
+                        # the rebuilt __past_actions__ tab.
                         past_actions_svc.record_action(
-                            agent_id, "assistant", json.dumps(result), time_svc=time_svc,
+                            agent_id, "assistant", json.dumps(result),
+                            app_id="__diary__", time_svc=time_svc,
                         )
                     results.append({"type": "context", "content": _ctx()})
         elif command in ("list_diary",):
@@ -831,8 +835,10 @@ def _dispatch(
                 result = {"entries": data}
                 results.append({"type": "result", "command": "list_diary", "data": result})
                 if past_actions_svc:
+                    # Issue #164: same [__diary__] role label as AgentRunner.
                     past_actions_svc.record_action(
-                        agent_id, "assistant", json.dumps(result), time_svc=time_svc,
+                        agent_id, "assistant", json.dumps(result),
+                        app_id="__diary__", time_svc=time_svc,
                     )
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("set_alarm",):

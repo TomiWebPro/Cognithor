@@ -579,7 +579,12 @@ class AgentRunner:
                     consumed = True
             elif command == "wait_until":
                 target_str = cmd_obj.get("time")
-                if target_str is None:
+                # Issue #165: match the simulator's falsy guard (`if not target`)
+                # so an empty-string/otherwise-falsy `time` takes the same
+                # "time required" branch in both paths. Previously only `None`
+                # matched here, so `""` fell through to fromisoformat and
+                # surfaced a divergent `Invalid time format:` error.
+                if not target_str:
                     self._record_command_outcome(agent_id, {"error": "time required for wait_until"})
                 else:
                     target_str = str(target_str)

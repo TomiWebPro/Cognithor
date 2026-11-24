@@ -923,14 +923,32 @@ class AppTabManager:
                 return "\n".join(secs)
 
             # The CW tab's own rendered text is part of the assembled context, so
-            # the figure it displays should include itself. Estimate from the other
-            # tabs first, then adjust once with the CW section present (issue #017:
-            # at most one extra recalculation per build, no extra refresh passes).
-            # Rendering the candidate via the handler avoids intermediate DB writes.
-            used_tokens = _count_tokens(context_without_cw)
-            with_cw = _render_cw_section(used_tokens)
-            if with_cw:
-                used_tokens = _count_tokens(with_cw)
+            # the figure it displays should include itself (issue #017).
+            #
+            # Issue #157: the old code encoded the whole assembled body twice per
+            # turn — once without the CW tab, then again with it. With the
+            # no-tiktoken fallback (the deployed config) the count is a pure
+            # function of total character length, so converge on the CW section's
+            # own tiny footprint instead of re-tokenizing ~24k chars: rendering
+            # the section through its handler is cheap and writes nothing, and
+            # the fixed point is exact because the final refresh uses the same
+            # count. With a real tiktoken encoder, keep the two-pass accounting —
+            # token counts are not additive, so a length-based shortcut there
+            # could break #017's "displayed == actual" guarantee.
+            if _TIKTOKEN_ENCODING is None:
+                used_tokens = 0
+                for _ in range(4):
+                    candidate = _render_cw_section(used_tokens)
+                    nxt = len(candidate) // 4 if candidate else len(context_without_cw) // 4
+                    if nxt == used_tokens:
+                        break
+                    used_tokens = nxt
+                with_cw = _render_cw_section(used_tokens)
+            else:
+                used_tokens = _count_tokens(context_without_cw)
+                with_cw = _render_cw_section(used_tokens)
+                if with_cw:
+                    used_tokens = _count_tokens(with_cw)
 
             # Persist the finalized count and refresh the stored interface exactly
             # once so the displayed, stored and returned values agree.
