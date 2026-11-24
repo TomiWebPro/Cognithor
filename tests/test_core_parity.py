@@ -5,15 +5,20 @@ driven through ``_dispatch`` and through ``AgentRunner._handle_commands_in_order
 must leave the same observable state. These smokes drive BOTH paths against
 clean agents and compare state (never wording).
 
-Most drifts are filed by the auditor and owned by the fix department
-(#148 non-string message coercion, #155 missing-time past action, #110 leading
-slash, #118 note/diary coercion, #137 max_interactions coercion, #112
-reset_note_lifetime default). Their assertions still encode the intended
-contract and are marked xfail with the issue number: the file passes today,
-and a fix flips each case to XPASS so the marker can be removed.
+Fixed drifts are real regression guards, not xfails: the set_alarm message
+clamp (#102), leading-slash command names (#110) and the reset_note_lifetime
+default (#112) all run unmarked, so a future regression fails the suite.
+A stale xfail (strict=False) would XPASS today yet still pass after a
+regression, protecting nothing.
 
-The set_alarm message-length clamp (issue #102) is fixed in both paths; that
-case is a real regression guard comparing stored-state lengths, not wording.
+Drifts still filed by the auditor and owned by the fix department (#148
+non-string message coercion, #155 missing-time past action, #118 note/diary
+coercion, #137 max_interactions coercion) keep their assertions but are marked
+xfail with the issue number: the file passes today, and a fix flips each case
+to XPASS so the marker can be removed in turn.
+
+All comparisons are on state we set (stored alarm/diary/note rows, outcome
+payloads), never on the wording of a message.
 """
 
 from __future__ import annotations
@@ -212,8 +217,8 @@ def test_set_alarm_missing_time_records_same_past_action() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #110: simulator strips a leading '/' from command names, runner does not", strict=False)
 def test_leading_slash_command_executes_in_both_paths() -> None:
+    """Fixed #110: a slash-prefixed command is normalized on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -226,6 +231,31 @@ def test_leading_slash_command_executes_in_both_paths() -> None:
                     len(_assistant_actions(services, aid)),
                 )
             assert observed["sim"] == observed["run"] == (True, 1)
+        finally:
+            stop_services(services)
+
+
+def test_leading_slash_command_persists_same_alarm_state() -> None:
+    """Fixed #110: slash normalization must reach persisted state, not just wait.
+
+    A human typing '/set_alarm' into the simulator and the production runner
+    must end with the same alarm row. Compare only the values we supplied.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-slash-alarm-{path}")
+                drive(services, aid, {
+                    "command": "/set_alarm", "time": FUTURE,
+                    "message": "slash-marker", "time_type": "agent",
+                })
+                observed[path] = [
+                    (a["message"], a["time_type"])
+                    for a in services["alarm_svc"].list_alarms(aid)
+                ]
+            assert observed["sim"] == observed["run"] == [("slash-marker", "agent")]
         finally:
             stop_services(services)
 
@@ -299,9 +329,8 @@ def test_create_note_max_interactions_coerced_same_state(raw, expected) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #112: simulator defaults a missing reset_note_lifetime max_interactions to 10; runner ignores the command", strict=False)
 def test_reset_note_lifetime_missing_max_interactions_same_state() -> None:
-    """Missing numeric params must coerce to the same default on both paths."""
+    """Fixed #112: a missing numeric param defaults identically on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
