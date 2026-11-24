@@ -46,7 +46,9 @@ def _attach_tab_update(
 
     Local stand-in for the shared helper requested in
     ``proposals/_lib-requests.md``; builders may not edit ``apps/_lib/``.
-    ``condition`` lets callers persist only on success, as fetch_url does.
+    ``condition`` is optional — callers may use it to persist only on a
+    selected outcome. Fetch_url intentionally passes none (issue #061): a
+    labeled tab must reflect the latest attempt even when it failed.
     """
     tab_label = params.get("_tab_label") or params.get("tab_label")
     if not tab_label:
@@ -509,12 +511,20 @@ class FetchUrlHandler(AppHandler):
                     )
             return stored
 
+        # Issue #061: persist the tab state on EVERY outcome, not just
+        # success-shaped ones. Blocked-destination / DNS / transport errors,
+        # invalid URLs and unsupported methods all return success=False;
+        # previously no _update_tabs was emitted for them, so an open labeled
+        # tab kept its stale (or "Not executed yet") params.result and hid the
+        # real failure from the context that is rebuilt every turn. The shared
+        # interface already renders an "Error: ..." line from a stored failed
+        # result, so persisting it makes the failure immediately observable in
+        # the simulator. The immediate execute return is unchanged.
         return _attach_tab_update(
             result,
             params,
             "fetch_url",
             state=_persisted_state(result),
-            condition=lambda res: bool(res.get("success")),
         )
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
