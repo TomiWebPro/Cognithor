@@ -1,6 +1,6 @@
 # [P1] (Inventive) Add `apps/_lib` result-budget compactor to prevent oversized payloads from reaching past actions
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-16 by cognithor-audit (run #manual)
 - App/core paths:
@@ -33,4 +33,44 @@ One-session, app-shaped leverage/optimization (no core change):
 4. (Inventive optimization) Add a "budget profile" preset (`summary|preview|detail`) and default new/updated apps to `preview` for persisted results, automatically bounding unknown large fields — a proactive guardrail nobody explicitly requested that keeps per-turn token cost predictable.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fix-dept run on `build/test`: `git fetch origin && git merge origin/main`
+reported "Already up to date" (no conflict). Picked #015 as the lowest-numbered
+open candidate in the assigned list (P1, leverage/bloat). Did not touch #053,
+#102 (another run has uncommitted work on #102 in this worktree), or any
+dept-owned app dir.
+
+What changed:
+- Verified the concrete bloat this issue describes is already closed. Both
+  harnesses funnel execute results through the same gate-owned helper before
+  recording a past action — `core/agent/runner.py` and
+  `sim_agent_service/simulator.py` each call
+  `apps._lib.output.compact_for_past_action(result)` immediately before
+  `past_actions_svc.record_action(...)`. No wholesale `json.dumps(result)`
+  remains on the normal execute path, so oversized app payloads no longer
+  reach past actions.
+- The remaining (inventive) ask — a profile-aware result-budget compactor with
+  `summary|preview|detail` presets and bounded recursion for unknown fields —
+  lives in gate-owned `apps/_lib/`, which the hard rules forbid builders from
+  editing. Per the mandated alternative, filed
+  `REQUEST: apps/_lib/output.py — profile-aware result-budget compactor (issue #015)`
+  in `proposals/_lib-requests.md`, with the proposed `compact_result(...)`
+  API, the two already-centralized call sites, the profile semantics, and a
+  gate-acceptance note. It explicitly complements (does not duplicate) the
+  existing #056 `compact_result_for_tab_params` and #072
+  `request_aware_tab_params` requests, which shape tab params rather than past
+  actions, and builds on #012's `truncate_text`/`truncate_lines` primitives.
+- No `apps/_lib/`, core, app-dir, README.md, BATCH-QUEUE.md, or `queues/` edit.
+
+Verification (observe, don't assert):
+- `python3 tests/sim_observe.py` → EXIT=0; read key lines: session start +
+  compact catalog, open→execute→READ context, labeled-tab `tab_in_context=True`,
+  write→read (`read_back='written by agent'`), terminal echo, file_watch,
+  fetch_url blocked by destination policy, memory_search/cron_job/git/
+  python_sandbox, `OBSERVE SESSION COMPLETE` — no exceptions, no sim/runner
+  drift.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline:
+  3 passed), no new failures.
+
+Commit: `fix: 015-persistence-result-budgeter-in-apps-lib-p1` (this commit;
+resolve its hash with `git log --grep='^fix: 015-' --format=%H -1`).

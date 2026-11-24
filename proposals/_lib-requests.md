@@ -1467,3 +1467,53 @@ local `_cap_lines` copies with imports, passing each app's existing
 `_INTERFACE_LINES` as `limit`. No rendered-output change — the truncated marker
 must stay byte-identical. No core change; extension-only. Verified locally
 against `tests/sim_observe.py` and `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/output.py` — profile-aware result-budget compactor (issue #015)
+
+**Status:** open — filed by the fix loop for issue #015 (P1, leverage/bloat).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+`compact_for_past_action(result)` already exists and is already the single
+choke point for past-action persistence in both harnesses:
+`core/agent/runner.py` and `sim_agent_service/simulator.py` both call it
+immediately before `past_actions_svc.record_action(...)` on the execute path.
+The concrete bloat described in #015 (full structured app results serialized
+wholesale into past actions) is therefore already bounded — no wholesale
+`json.dumps(result)` remains on the normal execute path. What is still missing
+is the *inventive* part of the request: an explicit, reusable budget profile
+so a new app cannot accidentally opt out of the guardrail.
+
+Proposed API (extends rather than replaces the existing helper):
+```python
+# apps/_lib/output.py
+def compact_result(
+    result: dict, *,
+    profile: str = "preview",       # summary | preview | detail
+    max_str: int = 4000,
+    max_items: int = 50,
+    max_depth: int = 4,
+) -> dict: ...
+```
+Behaviour: truncate long strings with a counted marker; cap lists/dicts with
+`returned`/`total`/`truncated` metadata where safe; preserve essential
+observability keys (`success`, `error`, `path`, counts, summaries); apply
+bounded recursion to `max_depth` so unknown large fields are capped by default.
+Profiles should map to conservative defaults for persisted payloads
+(`summary`/`preview`) and a larger cap for live interface previews (`detail`).
+
+Why: VISION.md "every wasted token in `generate_interface()` is paid on EVERY
+turn. Bloat is the enemy." and auditor lens #4 (shared helpers N apps
+reimplement). A single documented profile knob keeps per-turn token cost
+predictable for future apps instead of relying on each author to remember caps.
+
+Relationship to other requests: this is **not** a duplicate of the #056
+`compact_result_for_tab_params` or #072 `request_aware_tab_params` requests —
+those shape the *tab-param* snapshot; this one shapes the *past-action* payload
+and adds the profile preset. #012's `truncate_text`/`truncate_lines` are the
+text primitives this helper should build on.
+
+Gate acceptance: add `compact_result` with the three profiles, have
+`compact_for_past_action` delegate to the `preview` profile (or keep it as a
+thin wrapper so existing call sites stay byte-identical), and document the
+convention so new apps import it. No runner/simulator behaviour change needed
+— both already call the single choke point. No core change; extension-only.
