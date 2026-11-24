@@ -24,6 +24,26 @@ _MAX_ARGS = 32
 _MAX_ARG_CHARS = 512
 
 
+def _date_reads_file_operand(argv: list[str]) -> bool:
+    """True if a `date` invocation names a file operand.
+
+    GNU `date` accepts `-f FILE` / `--file[=FILE]` ("read dates from FILE"),
+    which echoes every non-date line of an arbitrary host file to stderr.
+    `date` needs no file operand for legitimate use, so any option carrying
+    `-f` (including short-option clusters and long-option abbreviations) is a
+    filesystem-jail escape attempt and must be refused before execution.
+    """
+    for arg in argv[1:]:
+        if arg.startswith("--"):
+            # Covers --file, --file=PATH and unique abbreviations (--fi, --fil).
+            if arg[2:].split("=", 1)[0].startswith("f"):
+                return True
+        elif arg.startswith("-") and arg != "-" and "f" in arg[1:]:
+            # Covers -f, -fPATH and clusters such as -uf.
+            return True
+    return False
+
+
 def _validate_and_tokenize_command(command: str) -> tuple[Optional[list[str]], Optional[str]]:
     if not command or not command.strip():
         return None, "Command is empty."
@@ -48,6 +68,11 @@ def _validate_and_tokenize_command(command: str) -> tuple[Optional[list[str]], O
     if first not in ALLOWED_BINARIES:
         return None, (
             f"Command '{first}' is not allowed. Allowed binaries: {', '.join(sorted(ALLOWED_BINARIES))}."
+        )
+    if first == "date" and _date_reads_file_operand(argv):
+        return None, (
+            "Command 'date' with a file operand (-f/--file) is not allowed: it can read "
+            "arbitrary host files outside the filesystem jail."
         )
     return argv, None
 
