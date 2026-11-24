@@ -57,12 +57,23 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _as_bool(value, default: bool = True) -> bool:
+def _as_bool(value, default: bool = False) -> bool:
+    """Canonical local stand-in for apps._lib.params.as_bool (issue #181).
+
+    Gate owns ``apps/_lib/``; delete this copy when the shared helper lands.
+    """
+    if value is None:
+        return default
     if isinstance(value, bool):
         return value
+    if isinstance(value, (int, float)):
+        return bool(value)
     if isinstance(value, str):
-        return value.strip().lower() not in ("0", "false", "no", "off")
-    return default if value is None else bool(value)
+        s = value.strip().lower()
+        if not s:
+            return default
+        return s in ("1", "true", "yes", "y", "on")
+    return bool(value)
 
 
 def _cap_ex(value, max_chars: int):

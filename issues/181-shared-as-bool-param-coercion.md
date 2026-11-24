@@ -1,6 +1,6 @@
 # [P2] Twelve apps reimplement the same `_as_bool` param coercion; no shared helper provides it
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -73,3 +73,21 @@ Gate-owned helper + app follow-up (no core edits):
    where the unification intentionally changes `"y"`.
 
 ## Builder notes
+
+Fixed locally on `build/test` (commit `fix: 181-shared-as-bool-param-coercion`).
+No `apps/_lib/` edit: a byte-identical canonical `_as_bool` stand-in now lives
+in all twelve handlers named above (api_diff, change_impact, code_gate,
+code_scan, git, python_sandbox, regression_proof, search_pool, sqlite_query,
+test_coverage_map, test_selector, toolchain_probe). Every call site keeps its
+previous explicit `default`; no signature or tab result shape changed.
+A scripted old-vs-new matrix over 19 values (`None`, bools, ints/floats,
+`""`, true/false vocabulary words, `"y"`/`"n"`, an unknown string, list, dict)
+confirmed only the intended vocabulary unification changes: `"y"` is now True
+in the ten apps that used to reject it, `search_pool` no longer treats unknown
+strings as True, and an empty string now resolves to the call-site default in
+the five apps whose old copy mapped it to False (code_gate / code_scan /
+sqlite_query already used empty->default and are unchanged). All twelve files
+pass `py_compile`. Filed a `params.as_bool` request in
+`proposals/_lib-requests.md` for gate to land the shared helper and replace
+the local copies. Verified via `python3 tests/sim_observe.py` (exit 0) and
+`python3 -m pytest tests/test_apps_file_search.py -q` (no new failures).

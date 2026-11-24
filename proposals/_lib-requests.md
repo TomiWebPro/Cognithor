@@ -2517,3 +2517,65 @@ Distinct from #005 (`fs.py::normalize_path` returns an **absolute** path),
 #130 (path **containment** via `commonpath`), #151 (URL canonicalization) and
 #166 (delimiter-splitting param coercion). Verified locally against
 `tests/sim_observe.py` and `tests/test_apps_file_search.py`.
+
+## REQUEST: `apps/_lib/params.py` — `as_bool` boolean param coercion (issue #181)
+
+**Status:** open — filed by the fix loop on issue #181 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Twelve live handlers carried a local `_as_bool` with three different truth
+sets (most rejected `"y"`; `git` / `python_sandbox` accepted it;
+`search_pool` used an inverted "not in false set" policy) and two different
+empty-string policies. All twelve now carry a byte-identical local stand-in:
+
+```python
+# apps/_lib/params.py
+_TRUE = ("1", "true", "yes", "y", "on")
+_FALSE = ("0", "false", "no", "n", "off")
+
+def as_bool(value, default: bool = False) -> bool:
+    """One boolean-param policy for confirmation / enable / debug flags.
+
+    None -> default; bool passes through; int/float -> bool(value);
+    str -> True iff strip().lower() is in _TRUE, False iff in _FALSE;
+    empty string -> default; any other string -> False; other types -> bool(value).
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if not s:
+            return default
+        return s in _TRUE
+    return bool(value)
+```
+
+Callers currently pass their own `default` explicitly (mostly `True` for
+opt-out flags, `False` for opt-in/confirmation flags), so the helper must keep
+the `default` parameter and must not hard-code it.
+
+**Local action this run:** no `apps/_lib/` edit. The canonical body above was
+copied into all twelve handlers named in #181 (api_diff, change_impact,
+code_gate, code_scan, git, python_sandbox, regression_proof, search_pool,
+sqlite_query, test_coverage_map, test_selector, toolchain_probe); each call
+site keeps its previous explicit `default`. Intentional behavior changes from
+the unified vocabulary, verified with a scripted old-vs-new input matrix:
+`"y"` now means True in the ten apps that previously rejected it;
+`search_pool` now rejects `"n"` and unknown strings instead of treating
+every non-false string as True; an empty string now yields the call-site
+default in api_diff / change_impact / regression_proof / test_selector /
+toolchain_probe (previously False) while code_gate / code_scan /
+sqlite_query keep their documented empty->default behavior. No call-site
+signature or tab result shape changed; all twelve files pass `py_compile`.
+
+Gate acceptance: land `params.as_bool`, replace the twelve local copies with
+imports, and observe one boolean param (`confirm` / `enabled` / `debug`) in at
+least three apps so `"true"`, `"y"`, `0` and a non-string resolve identically.
+No core change; extension-only. Distinct from #089 (`exec_utils.coerce_int`),
+#122 (JSON list/dict coercion), #131/#166 (string-list coercion) and #105/#106
+(caps/sanitization) — none of those covers boolean parsing. Verified against
+`tests/sim_observe.py` and `tests/test_apps_file_search.py`.

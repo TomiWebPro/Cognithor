@@ -58,12 +58,21 @@ def _clamp_timeout_seconds(value) -> float:
 
 
 def _as_bool(value, default: bool = False) -> bool:
-    if value is None or value == "":
+    """Canonical local stand-in for apps._lib.params.as_bool (issue #181).
+
+    Gate owns ``apps/_lib/``; delete this copy when the shared helper lands.
+    """
+    if value is None:
         return default
     if isinstance(value, bool):
         return value
+    if isinstance(value, (int, float)):
+        return bool(value)
     if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "y", "on")
+        s = value.strip().lower()
+        if not s:
+            return default
+        return s in ("1", "true", "yes", "y", "on")
     return bool(value)
 
 
