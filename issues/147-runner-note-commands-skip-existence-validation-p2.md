@@ -1,6 +1,6 @@
 # [P2] Runner note commands silently no-op on unknown/empty `note_id`; simulator emits explicit errors
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18-v2)
 - App/core paths:
@@ -36,4 +36,16 @@ agent.md rule 3: "the simulator is the contract" — `_dispatch` and `AgentRunne
 In the runner's three note-command branches, reject an empty-string `note_id` and call `notes_manager.get_note(note_id)` before mutating; on missing note emit an observable structured error through `_record_command_outcome` (e.g. `{"error":"Note '…' not found"}`) and leave the block unconsumed, matching simulator payloads. Keep success paths and result shapes unchanged. Observe via `python main.py -s` and a direct runner-path drive: `edit_note`/`reset_note_lifetime`/`delete_note` with an unknown id show the same error in both stacks, while a real note still round-trips.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+- Reworked the runner's `edit_note` / `reset_note_lifetime` / `delete_note`
+  branches in `core/agent/runner.py`: an absent/empty `note_id` now records
+  `{"error": "note_id required for <command>"}`, and an unknown/foreign id
+  (owner-scoped `get_note`) records `{"error": "Note '<id>' not found"}` via
+  `_record_command_outcome`. Error cases leave the JSON block unconsumed (no
+  false "wrote/extended/deleted" log); success paths and result shapes are
+  unchanged. Missing-`content` and non-int-cap no-ops keep their old behavior.
+- Observed both stacks with a direct runner/simulator drive (temp DBs): all
+  three commands now emit the same error payload on both paths for ids
+  `"nonexistent"` and `""`, while a real note still edits / extends / deletes
+  correctly. `python3 tests/sim_observe.py` exits 0; `pytest tests/test_apps_file_search.py -q`
+  reports 3 passed (no new failures).
+- Commit: `fix: 147-runner-note-commands-skip-existence-validation-p2`.

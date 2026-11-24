@@ -435,12 +435,24 @@ class AgentRunner:
                 note_id = cmd_obj.get("note_id")
                 content = cmd_obj.get("content")
                 title = cmd_obj.get("title")
-                if note_id is not None and content is not None:
+                # Issue #147: mirror the simulator's explicit validation.
+                # ``is not None`` used to let an empty or unknown id through,
+                # so the block was consumed and a false success logged while
+                # the underlying SQL was a no-op.
+                if not note_id:
+                    self._record_command_outcome(
+                        agent_id, {"error": "note_id required for edit_note"})
+                elif content is None:
+                    pass  # missing content is still a no-op (issue #127)
+                else:
                     note_id = str(note_id)
                     # Issue #144: only mutate notes owned by the acting agent;
-                    # foreign/unknown ids are ignored (simulator surfaces the
-                    # matching "not found" error on its path).
-                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                    # a foreign/unknown id now emits the simulator's error
+                    # instead of being silently swallowed (issue #147).
+                    if self.notes_manager.get_note(note_id, agent_id) is None:
+                        self._record_command_outcome(
+                            agent_id, {"error": f"Note '{note_id}' not found"})
+                    else:
                         self.notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
@@ -450,22 +462,32 @@ class AgentRunner:
                         self._record_note_outcome(
                             agent_id, "updated", note_id, "SUCCESS: Note edited")
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
-                    consumed = True
+                        consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
                 # Issue #112: default a missing cap from the shared definition
                 # so both dispatch paths reset to the same budget (the simulator
                 # used 10 here while the runner ignored the command entirely).
                 max_int = cmd_obj.get("max_interactions", DEFAULT_MAX_INTERACTIONS)
-                if note_id is not None and max_int is not None:
+                if max_int is not None:
                     try:
                         max_int = int(max_int)
                     except (TypeError, ValueError):
                         max_int = None
-                if note_id is not None and max_int is not None:
+                # Issue #147: explicit empty-id / missing-note errors, same
+                # payloads as the simulator, with the block left unconsumed.
+                if not note_id:
+                    self._record_command_outcome(
+                        agent_id, {"error": "note_id required for reset_note_lifetime"})
+                elif max_int is None:
+                    pass  # non-int cap keeps its prior no-op behavior
+                else:
                     note_id = str(note_id)
                     # Issue #144: owner-scoped like edit_note above.
-                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                    if self.notes_manager.get_note(note_id, agent_id) is None:
+                        self._record_command_outcome(
+                            agent_id, {"error": f"Note '{note_id}' not found"})
+                    else:
                         self.notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
@@ -476,13 +498,21 @@ class AgentRunner:
                             agent_id, "extended", note_id,
                             "SUCCESS: Note lifetime reset", max_interactions=max_int)
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
-                    consumed = True
+                        consumed = True
             elif command == "delete_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
-                if note_id is not None:
+                # Issue #147: mirror the simulator's explicit validation.
+                if not note_id:
+                    self._record_command_outcome(
+                        agent_id, {"error": "note_id required for delete_note"})
+                else:
                     note_id = str(note_id)
-                    # Issue #144: owner-scoped like edit_note above.
-                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                    # Issue #144: owner-scoped like edit_note above; a missing
+                    # note is now an observable error (issue #147).
+                    if self.notes_manager.get_note(note_id, agent_id) is None:
+                        self._record_command_outcome(
+                            agent_id, {"error": f"Note '{note_id}' not found"})
+                    else:
                         self.notes_manager.delete_note(note_id, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
@@ -495,7 +525,7 @@ class AgentRunner:
                         self._record_note_outcome(
                             agent_id, "deleted", note_id, "SUCCESS: Note deleted")
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
-                    consumed = True
+                        consumed = True
             elif command == "write_diary" and self.diary_svc is not None:
                 content = cmd_obj.get("content")
                 if content is not None:
