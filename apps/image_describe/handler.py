@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from typing import Optional
 
@@ -25,7 +26,9 @@ _DEFAULT_MAX_CHARS = 6000
 _HARD_MAX_CHARS = 20000
 _DEFAULT_TIMEOUT = 10
 _HARD_TIMEOUT = 60
-_HARD_PIXELS = 40_000_000
+# One grayscale+resize of the source must stay bounded. 40 MP could keep the
+# thumbnail worker busy for many seconds even with a per-step deadline (#154).
+_HARD_PIXELS = 16_000_000
 _EXIF_VALUE_CHARS = 120
 _RAMP = " .:-=+*#%@"
 _INTERFACE_LINES = 48
@@ -56,6 +59,49 @@ def _sanitize_text(value) -> str:
     text = _CONTROL_RE.sub(" ", text)
     text, _, _ = truncate_text(text, max_chars=_EXIF_VALUE_CHARS, marker="...")
     return text.strip()
+
+
+def _run_bounded(fn, timeout_seconds: float):
+    """Run ``fn`` in a daemon worker and wait at most ``timeout_seconds``.
+
+    Returns ``(value, False)`` on completion, or ``(None, True)`` if the worker
+    is still running when the budget expires. The worker is a daemon thread:
+    a pathological PIL resize is abandoned rather than allowed to block the
+    agent turn (or interpreter shutdown). Exceptions are re-raised on this
+    thread so callers keep their existing error handling (#154).
+    """
+    if timeout_seconds <= 0:
+        return None, True
+    state: dict = {}
+
+    def worker():
+        try:
+            state["value"] = fn()
+        except Exception as exc:
+            state["error"] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout_seconds)
+    if thread.is_alive():
+        return None, True
+    if "error" in state:
+        raise state["error"]
+    return state.get("value"), False
+
+
+def _image_timeout_result(abs_path: str, timeout_seconds: int, width: int, height: int) -> dict:
+    return {
+        "success": False,
+        "error": f"Image describe timed out after {timeout_seconds}s rendering the thumbnail",
+        "path": abs_path,
+        "width": width,
+        "height": height,
+        "timeout_exceeded": True,
+        "past_action_summary": (
+            f"Image describe timed out after {timeout_seconds}s on {os.path.basename(abs_path)}"
+        ),
+    }
 
 
 def _ascii_thumbnail(img, width: int, max_chars: int) -> tuple[str, int, int, bool]:
@@ -154,11 +200,23 @@ def execute_image_describe(
             thumbnail = ""
             thumb_w = 0
             thumb_h = 0
-            if include_thumbnail and time.monotonic() <= deadline:
-                thumbnail, thumb_w, thumb_h, t_trunc = _ascii_thumbnail(img, thumbnail_width, max_chars)
+            if include_thumbnail:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return _image_timeout_result(abs_path, timeout_seconds, width, height)
+                try:
+                    # grayscale/resize/getdata are a single unbounded call;
+                    # check the deadline *around* it, not just before it (#154).
+                    rendered, timed_out = _run_bounded(
+                        lambda: _ascii_thumbnail(img, thumbnail_width, max_chars),
+                        remaining,
+                    )
+                except Exception:
+                    rendered, timed_out = ("", 0, 0, True), False
+                if timed_out:
+                    return _image_timeout_result(abs_path, timeout_seconds, width, height)
+                thumbnail, thumb_w, thumb_h, t_trunc = rendered
                 truncated = truncated or t_trunc
-            elif include_thumbnail:
-                truncated = True
     except Exception as e:
         return {"success": False, "error": f"Could not describe image: {e}", "path": abs_path}
 
