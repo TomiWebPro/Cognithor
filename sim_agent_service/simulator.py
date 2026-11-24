@@ -852,6 +852,13 @@ def _dispatch(
                 if not alarm_time:
                     err = {"error": "time required for set_alarm"}
                     results.append({"type": "error", "data": err})
+                    # Issue #155: match AgentRunner's _record_command_outcome —
+                    # the rejected command is still an observable assistant past
+                    # action even though the raw JSON block stays unconsumed.
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                        )
                 else:
                     alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if alarm_id:
@@ -873,20 +880,25 @@ def _dispatch(
                     )
                 results.append({"type": "context", "content": _ctx()})
             else:
-                alarm_id = item.get("alarm_id", "")
+                alarm_id = item.get("alarm_id")
                 result = None
                 err = None
-                if not alarm_id:
+                if alarm_id is None:
                     err = {"error": "alarm_id required"}
                     results.append({"type": "error", "data": err})
-                # Issue #145: only the owning agent can acknowledge; a foreign
-                # id behaves exactly like an unknown id (same error shape).
-                elif alarm_svc.acknowledge_alarm(alarm_id, agent_id):
-                    result = {"success": True, "alarm_id": alarm_id, "status": "acknowledged"}
-                    results.append({"type": "result", "command": "acknowledge_alarm", "data": result})
                 else:
-                    err = {"error": f"Alarm '{alarm_id}' not found"}
-                    results.append({"type": "error", "data": err})
+                    # Issue #139: match AgentRunner — str-coerce every non-None
+                    # id before the SQLite bind. A raw list/dict used to raise
+                    # sqlite3.ProgrammingError and abort the human rehearsal.
+                    alarm_id = str(alarm_id)
+                    # Issue #145: only the owning agent can acknowledge; a foreign
+                    # id behaves exactly like an unknown id (same error shape).
+                    if alarm_svc.acknowledge_alarm(alarm_id, agent_id):
+                        result = {"success": True, "alarm_id": alarm_id, "status": "acknowledged"}
+                        results.append({"type": "result", "command": "acknowledge_alarm", "data": result})
+                    else:
+                        err = {"error": f"Alarm '{alarm_id}' not found"}
+                        results.append({"type": "error", "data": err})
                 if past_actions_svc:
                     payload = result if result is not None else err
                     if payload is None:

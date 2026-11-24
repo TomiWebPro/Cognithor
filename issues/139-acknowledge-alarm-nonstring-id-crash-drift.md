@@ -1,6 +1,6 @@
 # [P2] Non-string `acknowledge_alarm.alarm_id` crashes the simulator but is coerced by the runner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -33,4 +33,12 @@ agent.md Testing rules #3: simulator must accept exactly what the runner accepts
 In the simulator, coerce `alarm_id` to `str` (matching the runner) before calling `alarm_svc.acknowledge_alarm`, so malformed input yields the normal "Alarm '…' not found" error path instead of an uncaught exception. Observe one smoke in `python main.py -s`: `{"command":"acknowledge_alarm","alarm_id":[...]}` returns an error without crashing dispatch.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed simulator-side only (frozen core untouched): `acknowledge_alarm` now
+treats only a missing/`None` `alarm_id` as "alarm_id required" and
+`str()`-coerces every non-None id before the SQLite bind, exactly as
+`AgentRunner` does. A raw list/dict/int id now yields the normal
+"Alarm '…' not found" error instead of raising `sqlite3.ProgrammingError`
+and killing the rehearsal session. Observed via a scripted `_dispatch` smoke:
+`[1,2]`, `{"k":"v"}`, `12345` and `""` all return structured errors with no
+crash; `None` still returns "alarm_id required". Commit:
+`fix: 139-acknowledge-alarm-nonstring-id-crash-drift`.

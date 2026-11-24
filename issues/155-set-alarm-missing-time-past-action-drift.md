@@ -1,6 +1,6 @@
 # [P2] Simulator omits the past-action record for set_alarm with missing time; runner records one
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -23,4 +23,12 @@ VISION.md:32 "Drift: simulator vs production `AgentRunner` accepting different t
 Pick one canonical behavior and apply it to both paths. Prefer recording the structured error past action in the simulator's `if not alarm_time:` branch (so the outcome is observable), and have both paths emit a refreshed context consistently. Do not re-introduce the #042 omissions for the success/past-time branches. Observe the same missing-time command in `python main.py -s` and in a scripted runner call and compare the `__past_actions__` tails.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed simulator-side only (frozen core untouched): added
+`past_actions_svc.record_action(...)` to the `if not alarm_time:` branch of
+`set_alarm`, recording the structured `{"error": "time required for set_alarm"}`
+as an assistant past action — matching `AgentRunner._record_command_outcome`.
+The raw JSON command remains unconsumed on both paths; no other branch changed.
+Observed with a scripted `_dispatch`: `{"command":"set_alarm"}` followed by
+`context` now shows both `YOU: {"command": "set_alarm"}` and
+`HARNESS: {"error": "time required for set_alarm"}` in `__past_actions__`.
+Commit: `fix: 155-set-alarm-missing-time-past-action-drift`.
