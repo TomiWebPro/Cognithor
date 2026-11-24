@@ -7,10 +7,10 @@ clean agents and compare state (never wording).
 
 Drifts are already filed by the auditor and owned by the fix department
 (#148 message coercion/clamp, #155 missing-time past action, #110 leading
-slash, #118 note/diary coercion, #137 max_interactions coercion). Their
-assertions still encode the intended contract and are marked xfail with the
-issue number: the file passes today, and a fix flips each case to XPASS so the
-marker can be removed.
+slash, #118 note/diary coercion, #137 max_interactions coercion, #112
+reset_note_lifetime default). Their assertions still encode the intended
+contract and are marked xfail with the issue number: the file passes today,
+and a fix flips each case to XPASS so the marker can be removed.
 """
 
 from __future__ import annotations
@@ -230,6 +230,29 @@ def test_create_note_max_interactions_coerced_same_state(raw, expected) -> None:
                 observed[path] = [r["max_interactions"] for r in rows]
             assert observed["sim"] == observed["run"]
             assert observed["run"] == [expected]
+        finally:
+            stop_services(services)
+
+
+@pytest.mark.xfail(reason="known drift #112: simulator defaults a missing reset_note_lifetime max_interactions to 10; runner ignores the command", strict=False)
+def test_reset_note_lifetime_missing_max_interactions_same_state() -> None:
+    """Missing numeric params must coerce to the same default on both paths."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path, drive in (("sim", _sim), ("run", _run)):
+                aid = _fresh_agent(services, f"parity-resetlife-{path}")
+                note_id = services["notes_manager"].create_note(
+                    aid, title="T", content="C", max_interactions=3,
+                )
+                drive(services, aid, {
+                    "command": "reset_note_lifetime", "note_id": note_id,
+                })
+                rows = services["notes_manager"].list_notes(aid)
+                observed[path] = [r["max_interactions"] for r in rows]
+            assert observed["sim"] == observed["run"]
+            assert observed["run"] == [10]
         finally:
             stop_services(services)
 
