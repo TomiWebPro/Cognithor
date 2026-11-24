@@ -664,8 +664,10 @@ def _dispatch(
                 err = {"error": "Notes manager not available"}
                 results.append({"type": "error", "data": err})
             else:
-                title = item.get("title", "")
-                content = item.get("content", "")
+                # Issue #118: mirror AgentRunner's str coercion of note
+                # payload values so identical JSON leaves identical state.
+                title = str(item.get("title", "") or "")
+                content = str(item.get("content", "") or "")
                 max_int = item.get("max_interactions", 10)
                 note_id = notes_manager.create_note(agent_id, title=title, content=content, max_interactions=max_int)
                 services["app_tab_mgr"].open_app(
@@ -705,7 +707,9 @@ def _dispatch(
                         err = {"error": f"Note '{note_id}' not found"}
                         results.append({"type": "error", "data": err})
                     else:
-                        notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
+                        # Issue #118: runner str-coerces edit content (title is
+                        # deliberately left raw on both paths).
+                        notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
                         result = {"success": True, "type": "notes", "action": "updated", "note_id": note_id}
                         results.append({"type": "result", "command": "edit_note", "data": result})
                         # No past action: main's runner records none for notes.
@@ -772,14 +776,21 @@ def _dispatch(
                 err = {"error": "Diary service not available"}
                 results.append({"type": "error", "data": err})
             else:
-                content = item.get("content", "")
-                result = diary_svc.append_diary(agent_id, content, time_svc=time_svc)
-                results.append({"type": "result", "command": "write_diary", "data": result})
-                if past_actions_svc:
-                    past_actions_svc.record_action(
-                        agent_id, "assistant", json.dumps(result), time_svc=time_svc,
-                    )
-                results.append({"type": "context", "content": _ctx()})
+                # Issue #118: the runner str-coerces diary content and skips
+                # the write entirely when content is absent. Bind raw values
+                # here used to crash (list/dict) or store '1'/'0' (bool) and
+                # appended an empty entry on a missing value.
+                content = item.get("content")
+                if content is None:
+                    results.append({"type": "context", "content": _ctx()})
+                else:
+                    result = diary_svc.append_diary(agent_id, str(content), time_svc=time_svc)
+                    results.append({"type": "result", "command": "write_diary", "data": result})
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(result), time_svc=time_svc,
+                        )
+                    results.append({"type": "context", "content": _ctx()})
         elif command in ("list_diary",):
             if not diary_svc:
                 err = {"error": "Diary service not available"}

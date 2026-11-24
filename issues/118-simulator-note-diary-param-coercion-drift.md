@@ -1,6 +1,6 @@
 # [P2] Simulator passes raw note/diary payload values where the runner coerces to `str`
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-17 by cognithor-audit (run #audit-2026-11-17b)
 - App/core paths:
@@ -58,4 +58,28 @@ by #101/#111) and calling it from both. Observe one smoke in `python main.py -s`
 that non-string/empty note and diary payloads behave the same as the runner.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test`, commit `fix: 118-simulator-note-diary-param-coercion-drift`.
+
+Sim-side-only fix (no core edit) in `sim_agent_service/simulator.py`, mirroring
+`AgentRunner` exactly:
+
+- `create_note`: `title`/`content` now `str(item.get(k, "") or "")` before the
+  service call and tab-label creation.
+- `edit_note`: `content=str(content)` passed to `update_note`; `title` is
+  deliberately left raw on both paths (runner passes it raw too).
+- `write_diary`: `content = item.get("content")`; when absent the simulator now
+  skips the write (context-only refresh, no empty entry, no past action) as the
+  runner does; otherwise `str(content)` is stored.
+
+The suggested shared `core/agent/command_input.py` normalization was NOT added:
+a symmetric core change is not needed for this parity fix and would widen the
+diff. No `apps/_lib/` edit; no helper request (no shared app helper involved).
+
+Observe evidence: the previously-xfailed #118 parity smokes now XPASS —
+`test_core_parity.py` (4), `test_core_parity_note_diary_coercion_smoke.py` (7),
+`test_core_parity_note_title_coercion_smoke.py` (2),
+`test_core_parity_slash_note_diary_smoke.py` (2) = 14 XPASS; 0 failures. Remaining
+xfails are #137 (`max_interactions`), a separate issue left untouched.
+`python3 tests/sim_observe.py` exits 0; `python3 -m pytest
+tests/test_apps_file_search.py -q` 3 passed (same as baseline).

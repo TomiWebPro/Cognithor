@@ -5,6 +5,11 @@ from typing import TYPE_CHECKING, Optional
 
 from core.app.app_manager import AppHandler
 
+# Issue #114: the __time__ tab is persistent, so every pending-alarm line and
+# every message char is paid on EVERY context rebuild. Bound both.
+_PENDING_ALARM_CAP = 10
+_PENDING_MSG_CAP = 80
+
 if TYPE_CHECKING:
     from core.time.time_service import TimeService
     from core.time.alarm_service import AlarmService
@@ -62,13 +67,22 @@ class TimeHandler(AppHandler):
             ]
 
         if self._alarm_svc and agent_id:
-            pending = self._alarm_svc.get_pending_alarms(agent_id)
-            if pending:
+            total = self._alarm_svc.count_pending_alarms(agent_id)
+            if total:
                 lines.append("")
                 lines.append("  Pending Alarms:")
+                # Cap the rows fetched as well as the rows rendered (issue #114).
+                pending = self._alarm_svc.get_pending_alarms(
+                    agent_id, limit=_PENDING_ALARM_CAP
+                )
                 for a in pending:
                     msg = a.get("message", "") or "(no message)"
+                    if len(msg) > _PENDING_MSG_CAP:
+                        msg = msg[:_PENDING_MSG_CAP] + "…"
                     lines.append(f"    - {a['alarm_time']} | {msg} | id={a['id']}")
+                hidden = total - len(pending)
+                if hidden > 0:
+                    lines.append(f"    ... ({hidden} more pending alarms)")
 
         return "\n".join(lines)
 
