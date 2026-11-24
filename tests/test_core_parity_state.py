@@ -5,8 +5,10 @@ file closes the remaining core/simulator gaps where the SAME input leaves a
 different observable state (note tabs, created notes, open tabs, past-action
 provenance). Per agent.md we compare state only — never error wording.
 
-Each drift smoke is xfail with its issue number: the file passes today and a
-fix flips the case to XPASS so the marker can be removed.
+Still-open drifts are xfail with their issue number: the file passes today and
+a fix flips the case to XPASS so the marker can be removed. Drifts #111 and #117
+are already fixed, so their smokes are unmarked regression guards here — a
+stale xfail would XPASS and let a future regression slip through the suite.
 """
 
 from __future__ import annotations
@@ -97,7 +99,6 @@ def test_delete_note_closes_all_duplicate_tabs_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #111: simulator embedded extractor skips shared bare-key/shortcut normalization", strict=False)
 def test_embedded_shortcut_and_bare_key_commands_same_state() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -118,7 +119,6 @@ def test_embedded_shortcut_and_bare_key_commands_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #117: simulator embedded recognizer omits open/close aliases the runner accepts", strict=False)
 def test_embedded_open_alias_opens_tab_in_both_paths() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
