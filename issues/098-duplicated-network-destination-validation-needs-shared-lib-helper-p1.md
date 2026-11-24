@@ -1,6 +1,6 @@
 # [P1] Network destination-safety validation copy-pasted across 3 apps; no shared `apps/_lib` helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-17 by cognithor-audit (run #current)
 - App/core paths:
@@ -34,4 +34,30 @@ App-shaped, no core changes (per COORDINATION.md rule 2, `_lib/` is gate-owned �
 4. Smoke-test each touched app via `python main.py -s` / `tests/sim_observe.py` (allowed fetch, blocked localhost/private target, blocked redirect) so all three expose identical policy behavior.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+App-local de-drift, no `apps/_lib/` edit (gate-owned). The shared helper this
+issue asks for — `apps/_lib/net.py` — was already filed and gate-accepted in
+`proposals/_lib-requests.md`, so I did not duplicate that request; I extended
+it instead (added `resolve_public_ips(...)` to the proposed API and a #098
+cross-reference).
+
+Concrete local fix: the three net apps' destination policy had already begun
+to drift — `fetch_url` was hardened under #088 with a canonical
+`_resolve_public_ips` (resolve-once, all-addresses-public, explicit
+`socket.gaierror` handling), while `http_api` and `feed_reader` still carried
+two divergent inline `socket.getaddrinfo(..., proto=IPPROTO_TCP)` blocks.
+Replaced both inline blocks with a local `_resolve_public_ips` copied from
+`fetch_url`'s canonical version and made each `_validate_destination` delegate
+DNS to it. Verified by AST that the three helper bodies are now identical
+(scheme/literal-IP/allowlist/timeout/max-bytes/result shapes untouched). This
+is a pure consistency refactor — observable policy results are unchanged;
+#088's connection pinning stays app-specific to `fetch_url`.
+
+Full cross-app de-duplication still awaits gate landing `apps/_lib/net.py`;
+the acceptance note there says all three handlers migrate to imports with
+behaviour byte-identical. No core/`_lib`/README/BATCH-QUEUE/queue edits.
+
+Verified: `python3 tests/sim_observe.py` EXIT=0 (`OBSERVE SESSION COMPLETE`);
+`python3 -m pytest tests/test_apps_file_search.py -q` — no new failures.
+
+Commit: `fix: 098-duplicated-network-destination-validation-needs-shared-lib-helper-p1`

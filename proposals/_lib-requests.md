@@ -20,6 +20,10 @@ N apps reimplement"):
 - `_validate_destination(url, allowed_hosts)` — scheme check, literal-IP check,
   DNS resolution with all-addresses-must-be-public, allowlist matching.
 - `_normalize_allowed_hosts` / `_host_matches_allowlist` / `_is_blocked_ip`.
+- `_resolve_public_ips(hostname, port)` — resolve-once, all-addresses-public
+  check (issue #088 pinning helper); `fetch_url` already uses the canonical
+  version and `http_api`/`feed_reader` now carry byte-identical app-local copies
+  so the three cannot drift while this helper awaits gate (issue #098).
 - `_SafeRedirectHandler` — re-validate every redirect target.
 - capped/timeout fetch + body decode (`read(max_bytes + 1)`, charset from
   Content-Type, replacement decode).
@@ -32,6 +36,7 @@ is therefore structural until gate provides the helper.
 ```python
 # apps/_lib/net.py
 def normalize_allowed_hosts(value) -> set[str]: ...
+def resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None]: ...
 def validate_destination(url: str, allowed_hosts: set[str] | None = None) -> str | None: ...
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler): ...
 def fetch_capped(url, *, method="GET", headers=None, timeout_seconds=10,
