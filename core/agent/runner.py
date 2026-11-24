@@ -17,6 +17,7 @@ from core.agent.command_input import (
     strip_reserved_action_keys,
 )
 from core.past_action.past_actions import PastActionsService
+from core.time.alarm_service import collect_alarm_notification
 from endpoint import EndpointManager, Message
 from apps_service import AgentAppManager
 
@@ -110,34 +111,9 @@ class AgentRunner:
             # re-prepended on EVERY turn (fresh + previous, deduped), spamming the
             # rebuilt context with the same multi-line block. Keep them discoverable
             # with a single bounded reminder line instead, and leave acknowledgement
-            # / persistence semantics untouched.
-            fresh = []
-            previous_alarms = []
-            if self.alarm_svc is not None:
-                fresh = self.alarm_svc.check_alarms(agent_id)
-                fresh_ids = {a["id"] for a in fresh}
-                previous_alarms = [
-                    a for a in self.alarm_svc.get_triggered_alarms(agent_id)
-                    if a["id"] not in fresh_ids
-                ]
-
-            alarm_notification = ""
-            if fresh:
-                alarm_lines = ["[Alarm Ringing!]"]
-                for a in fresh:
-                    msg = a.get("message", "") or "(no message)"
-                    alarm_lines.append(f"  {msg} (id={a['id']})")
-                alarm_lines.append('  Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}')
-                alarm_lines.append("")
-                alarm_notification = "\n".join(alarm_lines)
-            elif previous_alarms:
-                ids = [a["id"] for a in previous_alarms]
-                shown = ", ".join(ids[:3])
-                more = f" (+{len(ids) - 3} more)" if len(ids) > 3 else ""
-                alarm_notification = (
-                    f"[Alarms awaiting acknowledgement: {shown}{more}] "
-                    '— acknowledge with {"command":"acknowledge_alarm","alarm_id":"..."}'
-                )
+            # / persistence semantics untouched. #116: the banner builder is shared
+            # with the simulator so the two context paths cannot drift.
+            alarm_notification = collect_alarm_notification(self.alarm_svc, agent_id)
 
             max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
             self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager)
