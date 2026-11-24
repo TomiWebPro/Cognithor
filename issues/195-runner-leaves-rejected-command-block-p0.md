@@ -1,6 +1,6 @@
 # [P0] Runner leaves recognized-but-rejected command JSON in its response and duplicates it as a free-form past action; simulator consumes it
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -78,4 +78,7 @@ command-interpreter refactor would prevent the next such seam but is not
 needed for this fix.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 195 consume rejected command blocks on runner path`). Added `AgentRunner._drop_command_block()` in `core/agent/runner.py` and routed every recognized-but-rejected branch through it: `config` (missing max_past_actions, out-of-range, not-allowed), `edit_note` / `reset_note_lifetime` / `delete_note` (missing required fields), `write_diary` (missing content), `set_alarm` (missing time), `acknowledge_alarm` (missing alarm_id) and `wait_until` (missing time). Each branch still records the same structured error outcome via `_record_command_outcome`; the helper mirrors the consumption gate's replacement so the raw JSON no longer survives in `response` and cannot be re-recorded as a free-form assistant past action. No error payloads or domain state changed.
+
+Verified: `tests/test_core_parity_rejected_command_block_smoke.py` flips 6 xfail → XPASS (1 passed, 6 xpassed); `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` 21 passed (no new failures); broader parity sweep 39 passed / 5 xfailed / 7 xpassed / 0 failed.
 
