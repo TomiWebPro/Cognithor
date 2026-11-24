@@ -28,9 +28,11 @@ class ListAppsHandler(AppHandler):
             return ""
         label = f" ({tab_label})" if tab_label else ""
         # Single concise header; keep the command forms parseable/observable.
+        # Affordances must be valid JSON (issue #091): both runner and simulator
+        # brace-parse these with json.loads, so unquoted keys cannot execute.
         lines = [
-            f"[Available Apps]{label} open: {{open_app:\"<id>\"}}; "
-            f"batch: [{{open_app:\"<id>\"}}, {{close_tab:\"<id>\"}}]"
+            f'[Available Apps]{label} open: {{"open_app":"<id>"}}; '
+            f'batch: [{{"open_app":"<id>"}}, {{"close_tab":"<id>"}}]'
         ]
         for ia in installed:
             app = self._app_registry.get_app(ia.app_id)
@@ -45,7 +47,7 @@ class ListAppsHandler(AppHandler):
                 detail += f": {desc}"
             # One line per app; the inline command stays observable to humans
             # and parseable by the brace parser, no repeated blank lines/template.
-            lines.append(f'  {{open_app:"{app.app_id}"}}{detail}')
+            lines.append(f'  {{"open_app":"{app.app_id}"}}{detail}')
 
         return "\n".join(lines)
 

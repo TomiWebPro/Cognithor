@@ -319,7 +319,10 @@ class AppTabManager:
             interface = "\n".join(lines)
 
         if tab_id and not is_persistent:
-            close_tag = f'{{close_tab:"{tab_id}"}}'
+            # Emit a copyable, valid-JSON shortcut (issue #091). Unquoted keys
+            # are not JSON, so an agent copying this affordance emits a command
+            # the simulator's brace/json parser cannot execute.
+            close_tag = f'{{"close_tab":"{tab_id}"}}'
             idx = interface.find('\n')
             if idx == -1:
                 interface = f"{interface} {close_tag}"

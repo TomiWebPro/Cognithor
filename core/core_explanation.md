@@ -194,7 +194,7 @@ Five system persistent tabs provide the agent's workspace context. Each can be t
 
 | App ID | Handler | Toggle Flag | Purpose |
 |--------|---------|-------------|---------|
-| `__list_apps__` | `ListAppsHandler` | always on | Lists available apps with `{open_app:"..."}` commands |
+| `__list_apps__` | `ListAppsHandler` | always on | Lists available apps with `{"open_app":"..."}` commands |
 | `__past_actions__` | `PastActionsHandler` | always on | Shows recent action history with summaries |
 | `__context_window__` | `ContextWindowHandler` | `show_context_window` | Shows token usage (`Tokens: N / M, Usage: X%`) |
 | `__notes__` | `NotesHandler` | `show_notes` | Temporal memory — overwritable note with interaction-based expiry |
