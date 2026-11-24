@@ -13,6 +13,7 @@ from core.agent.command_input import (
     PAST_ALARM_ERROR,
     PAST_WAIT_UNTIL_ERROR,
     clamp_max_past_actions,
+    normalize_alarm_message,
     normalize_command,
     normalize_item,
     normalize_time_type,
@@ -593,7 +594,7 @@ class AgentRunner:
                     # Match simulator: message is optional (defaults to "").
                     # Clamp with the shared cap (#102) so a long model echo
                     # cannot bloat the alarm row on only one path.
-                    message = str(cmd_obj.get("message", "") or "")[:MAX_ALARM_MESSAGE_CHARS]
+                    message = normalize_alarm_message(cmd_obj.get("message", ""))[:MAX_ALARM_MESSAGE_CHARS]
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:

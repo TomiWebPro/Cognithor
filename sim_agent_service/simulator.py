@@ -23,6 +23,7 @@ from cli_service.display import console, print_banner, print_error, print_warnin
 from core.agent.command_input import (
     DEFAULT_MAX_INTERACTIONS,
     clamp_max_past_actions,
+    normalize_alarm_message as _normalize_alarm_message,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
@@ -814,10 +815,11 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 alarm_time = item.get("time", "")
-                # Issue #102: clamp to the same stored cap the runner uses.
-                # Guard with isinstance so non-string values keep their
-                # existing behavior (tracked separately in #148).
-                message = item.get("message", "")
+                # Issue #148: coerce via the shared normalizer first, so a
+                # dict/list message can no longer abort rehearsal at the
+                # SQLite bind. The #102 length clamp below stays separate and
+                # unchanged.
+                message = _normalize_alarm_message(item.get("message", ""))
                 if isinstance(message, str):
                     message = message[:MAX_ALARM_MESSAGE_CHARS]
                 time_type = _normalize_time_type(item.get("time_type", "agent"))

@@ -187,6 +187,21 @@ MAX_PAST_ACTIONS_CAP = 200
 # model echo cannot bloat the alarm row on one path but not on the other.
 MAX_ALARM_MESSAGE_CHARS = 500
 
+
+def normalize_alarm_message(value) -> str:
+    """Coerce the optional ``set_alarm`` ``message`` to the string SQLite stores.
+
+    The production runner used ``str(value or "")`` inline while the simulator
+    passed the raw JSON value into ``AlarmService.set_alarm``; a dict/list
+    message reached ``sqlite3`` as an unsupported bind parameter and aborted the
+    whole rehearsal session (issue #148). Falsy non-strings (``0``, ``False``,
+    ``[]``) also diverged. Both dispatch paths now funnel through this single
+    definition so the accepted message input cannot drift again. The #102
+    length clamp stays in each caller, separate and unchanged.
+    """
+    return str(value or "")
+
+
 # Shared error payloads for past-time commands. The production runner records
 # these verbatim into __past_actions__ and the simulator both returns them and
 # records them; defining them here keeps the wording/state from re-diverging
