@@ -1,6 +1,6 @@
 # [P2] Sixteen newer apps still read their own tab state via private core `_svc` raw SQL on frozen `agent_open_apps` (follow-up to #143)
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -60,4 +60,33 @@ result shapes identical. Observe via `python main.py -s` that add→list→resta
 yields the same state with no private `_svc` access.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (commit subject: `fix: 163-own-tab-state-via-context-accessor`).
+
+Added the controlled read accessor the issue asks for:
+`AppHandlerContext(app_tab_mgr=...)` now exposes
+`list_open_tabs(agent_id, max_tabs=None)`, delegating to the canonical
+`AppTabManager.list_open_apps` and returning plain dicts with the same
+field names as `AgentOpenAppRecord` (dict-or-record consumers already handle
+both). `AppTabManager.scan_app_handlers` wires itself in when building each
+handler context, so every app gets the accessor in all three stacks. Per the
+run's hard rule, core was edited only in the same run as this Status flip.
+
+Live-tree audit: of the 16 apps named here, only `context_audit`, `edit_plan`
+and `regression_proof` still exist (the rest were removed by earlier gate SPEC
+merges). Those three were migrated off the private `_svc` / hardcoded
+`agent_open_apps` SQL: their own-tab readers now call `ctx.list_open_tabs(...)`
+as the single read path, with the dead `list_open_apps` public branch and the
+`_svc.query` fallback deleted. Result shapes are unchanged
+(`context_audit` still gets `interface_text` for its `chars` count). No
+`apps/_lib/` edit was made; `api_service/`, `endpoint/`, `README.md`,
+`BATCH-QUEUE.md`, `queues/` untouched. This is disjoint from open #143
+(different app set); #143's live carriers remain for that issue.
+
+Verification: `python3 -m py_compile` on all four changed files passed;
+a focused simulator smoke confirmed `list_open_tabs` returns the agent's own
+tab and that all three migrated helpers see it (`context_audit` 1 hit,
+`edit_plan` 1 hit, `regression_proof` 1 hit). `python3 tests/sim_observe.py`
+exit 0 with `OBSERVE SESSION COMPLETE` (full output read, 1424 lines — same
+shape as baseline). `python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` → 21 passed, no new failures (baseline was
+21 passed).

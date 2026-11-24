@@ -135,34 +135,13 @@ def _live_tabs(ctx, agent_id: str, max_tabs: int = 40) -> list[dict]:
     """Read this agent's open tabs through the injected context (read-only)."""
     if not agent_id:
         return []
-    finder = getattr(ctx, "list_open_tabs", None)
-    if callable(finder):
-        try:
-            rows = finder(agent_id, max_tabs=max_tabs)
-            if isinstance(rows, list):
-                return [_normalise_tab(r) for r in rows]
-        except Exception:
-            pass
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    records = None
-    lister = getattr(mgr, "list_open_apps", None)
-    if callable(lister):
-        try:
-            records = lister(agent_id)
-        except Exception:
-            records = None
-    if records is None:
-        query = getattr(getattr(mgr, "_svc", None), "query", None)
-        if callable(query):
-            try:
-                records = query(
-                    "SELECT app_id, tab_label, params FROM agent_open_apps "
-                    "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                    (agent_id, max_tabs),
-                )
-            except Exception:
-                records = None
-    return [_normalise_tab(r) for r in (records or [])]
+    # Issue #163: the controlled context accessor is the single read path;
+    # no private `_svc` / raw-SQL fallback into frozen-core tables.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
+    except Exception:
+        rows = []
+    return [_normalise_tab(r) for r in rows]
 
 
 def _prior_registry(params: dict, handler: Optional[AppHandler],
