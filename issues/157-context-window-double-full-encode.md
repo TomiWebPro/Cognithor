@@ -1,6 +1,6 @@
 # [P2] get_agent_context re-tokenizes the entire assembled context twice per turn for the CW count
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -31,4 +31,17 @@ VISION.md:24-25 "every wasted token in `generate_interface()` is paid on EVERY t
 Core change is unavoidable (the hot path is entirely in `AppTabManager`). In one session: render the CW section once with a placeholder count, assemble `with_cw`, call `_count_tokens(with_cw)` exactly once, then re-render/append the CW section with the final count; or count only the CW-section delta incrementally from a cached per-build encode. Preserve #017's guarantee that the displayed count includes the CW tab itself. Observe in `python main.py -s` that the reported token count still equals the actual full-context count (delta 0) and is stable across repeated builds.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+`core/app/app_manager.py` `get_agent_context()`: removed the throwaway first
+full-context `_count_tokens` encode. With the deployed no-tiktoken fallback
+(`_TIKTOKEN_ENCODING is None`), the count is a pure function of assembled
+character length, so the CW section is now rendered through its handler a few
+times to converge on the exact fixed-point count — the final
+`update_tab_params`/`refresh_interface` renders with that same count, so #017's
+"displayed == actual" guarantee stays exact with zero full-body re-encodes.
+With a real tiktoken encoder installed, the original two-pass accounting is
+kept, since token counts are not additive and a length shortcut could drift.
+Verified by observation: CW count stable across rebuilds and equals
+`_count_tokens(returned context)` (9 context tests passed);
+`python3 tests/sim_observe.py` exit 0;
+`pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+21 passed (no new failures). Commit: `fix: 157-context-window-double-full-encode`.
