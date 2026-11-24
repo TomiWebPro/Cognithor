@@ -1,6 +1,6 @@
 # [P2] `cron_job` is a parallel scheduler with clock/state outside the tab model
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -69,4 +69,37 @@ alongside core alarms and that its pending state is reflected in a tab a human
 actually reads.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test` (commit `fix: 133-cron-job-core-clock-and-alarm-mirror`).
+
+`apps/cron_job/handler.py` no longer reaches into `ctx._agent_app_mgr._svc`:
+- The hand-rolled `_agent_now()` mirror of `TimeService.now()` (raw
+  `time_config` SQL) is deleted; the clock comes from `ctx.agent_now()`, the
+  authoritative core accessor added for #123.
+- The private `app_cron_jobs` table, its DDL and every raw SQL statement are
+  deleted; job metadata lives in the agent+app-scoped `ctx.app_store(...)`
+  record store added in the #134 commit (same run).
+- On `create` and on each re-arm in `check`, the job's next fire time is
+  mirrored into a real core alarm via `ctx.set_alarm` with a `[cron:<id>]`
+  message tag; `cancel` removes it via `ctx.cancel_alarm`. The canonical
+  `__time__` tab therefore renders pending cron jobs next to ordinary alarms,
+  and the 1s `AlarmScheduler` can wake an idle agent for them — the two
+  notions of "scheduled time" can no longer silently disagree. `enabled: false`
+  jobs are kept in the store but get no mirror alarm.
+
+Result shapes are unchanged (`fired`, `fired_count`, `next_run_in_seconds`,
+`jobs`, `agent_time`, `_wait_seconds`, `_open_tabs`, `Fired:` tab). No
+`apps/_lib/` edit was made (the recurring-alarm helper request in
+`proposals/_lib-requests.md` still stands for gate); `api_service/`,
+`endpoint/`, `README.md`, `BATCH-QUEUE.md` and `queues/` untouched. Per the
+run's hard rule, the `core/` edit in this run was committed together with the
+#134 Status flip; this commit is app-only.
+
+Verification: `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION
+COMPLETE`, full output read): `cron_job ... created=True fired=1 next_in=1
+wait_hint=1` identical to baseline, and the `__time__` tab now additionally
+renders `- 2026-… | [cron:<id>] heartbeat: cron tick fired | id=…`, confirming
+the schedule is visible in the canonical tab. No other alarm/reminder/notify
+observation changed. `python3 -m pytest
+tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` →
+21 passed, no new failures.

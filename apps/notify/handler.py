@@ -1,10 +1,11 @@
 """Capped webhook outbox for delivering agent results out of the box.
 
 Extension-only: the only core import is AppHandler. Entries live in an
-app-owned table reached through the agent-scoped DB handle carried by the
-injected AppHandlerContext (duck-typed, no core internals). Delivery uses the
-stdlib with a hard timeout, a destination guard and response caps. A shared
-`apps/_lib/outbox` helper (and a shared network guard) is requested in
+agent+app-scoped record store exposed by ``AppHandlerContext.app_store`` and the
+clock comes from the authoritative ``ctx.agent_now()`` (issue #134) — no private
+``_svc`` handle and no hardcoded core table names. Delivery uses the stdlib
+with a hard timeout, a destination guard and response caps; a shared
+`apps/_lib/outbox` helper (and a shared network guard) is still requested in
 proposals/_lib-requests.md.
 """
 from __future__ import annotations
@@ -29,7 +30,6 @@ from apps._lib.interface import (
 from apps._lib.output import truncate_text
 from core.app.app_manager import AppHandler
 
-_EPOCH = "1970-01-01T00:00:00+00:00"
 _DEFAULT_TIMEOUT = 5
 _MAX_TIMEOUT = 30
 _DEFAULT_MAX_BODY = 2000
@@ -42,11 +42,6 @@ _MAX_INTERFACE_LINES = 50
 _MAX_TITLE = 120
 
 
-def _get_svc(ctx) -> object | None:
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    return getattr(mgr, "_svc", None) if mgr is not None else None
-
-
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
         n = int(value)
@@ -55,40 +50,8 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _agent_now(svc) -> datetime.datetime:
-    """Mirror TimeService.now() from time_config (no core import)."""
-    try:
-        cfg = {r["key"]: r["value"] for r in svc.query("SELECT key, value FROM time_config")}
-        real_epoch = datetime.datetime.fromisoformat(cfg.get("real_epoch", _EPOCH))
-        agent_epoch = datetime.datetime.fromisoformat(cfg.get("agent_epoch", _EPOCH))
-        ratio = float(cfg.get("ratio", "1.0"))
-        if ratio <= 0:
-            ratio = 1.0
-        elapsed = (datetime.datetime.now(datetime.timezone.utc) - real_epoch).total_seconds()
-        return agent_epoch + datetime.timedelta(seconds=elapsed * ratio)
-    except Exception:
-        return datetime.datetime.now(datetime.timezone.utc)
-
-
 def _fmt(dt: datetime.datetime) -> str:
     return dt.isoformat(timespec="seconds")
-
-
-def _ensure_table(svc) -> None:
-    svc.execute_script("""
-        CREATE TABLE IF NOT EXISTS app_notify_outbox (
-            id           TEXT PRIMARY KEY,
-            agent_id     TEXT NOT NULL,
-            title        TEXT DEFAULT '',
-            message      TEXT NOT NULL,
-            status       TEXT DEFAULT 'pending',
-            response     TEXT DEFAULT '',
-            created_at   TEXT NOT NULL,
-            delivered_at TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_app_notify_outbox_agent
-            ON app_notify_outbox(agent_id, status);
-    """)
 
 
 def _validate_url(url: str, allow_private: bool) -> tuple[str, str | None]:
@@ -139,93 +102,88 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _summary(row) -> dict:
+def _summary(row: dict) -> dict:
     return {
-        "id": str(row["id"]),
-        "title": str(row["title"] or ""),
-        "message": str(row["message"] or ""),
-        "status": str(row["status"] or "pending"),
-        "created_at": str(row["created_at"] or ""),
-        "delivered_at": str(row["delivered_at"] or "") if row["delivered_at"] else None,
+        "id": str(row.get("id") or ""),
+        "title": str(row.get("title") or ""),
+        "message": str(row.get("message") or ""),
+        "status": str(row.get("status") or "pending"),
+        "created_at": str(row.get("created_at") or ""),
+        "delivered_at": str(row["delivered_at"] or "") if row.get("delivered_at") else None,
     }
 
 
-def _outbox_rows(svc, agent_id: str, limit: int) -> list[dict]:
-    rows = svc.query(
-        "SELECT * FROM app_notify_outbox WHERE agent_id = ? "
-        "ORDER BY created_at DESC, id DESC LIMIT ?",
-        (agent_id, limit),
-    )
-    return [_summary(r) for r in rows]
+def _outbox_rows(store, agent_id: str, limit: int) -> list[dict]:
+    rows = store.all()
+    rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")),
+              reverse=True)
+    return [_summary(r) for r in rows[:limit]]
 
 
-def _outbox_count(svc, agent_id: str) -> int:
-    row = svc.query_one(
-        "SELECT COUNT(*) AS cnt FROM app_notify_outbox WHERE agent_id = ?", (agent_id,)
-    )
-    return int(row["cnt"] or 0) if row else 0
+def _outbox_count(store, agent_id: str) -> int:
+    return len(store.all())
 
 
-def _send(svc, agent_id: str, message, title, max_queue: int, max_body: int) -> dict:
+def _send(store, agent_id: str, message, title, max_queue: int, max_body: int,
+          now: datetime.datetime) -> dict:
     text = str(message or "").strip()
     if not text:
         return {"success": False, "error": "message is required for send", "action": "send"}
     text = text[:max_body]
     title = str(title or "").strip()[:_MAX_TITLE]
-    if _outbox_count(svc, agent_id) >= max_queue:
+    if _outbox_count(store, agent_id) >= max_queue:
         return {
             "success": False,
             "error": f"Outbox full ({max_queue}). Clear or flush it first.",
             "action": "send",
         }
     entry_id = uuid.uuid4().hex[:10]
-    svc.execute(
-        "INSERT INTO app_notify_outbox (id, agent_id, title, message, status, response, "
-        "created_at, delivered_at) VALUES (?, ?, ?, ?, 'pending', '', ?, NULL)",
-        (entry_id, agent_id, title, text, _fmt(_agent_now(svc))),
-    )
+    store.put(entry_id, {
+        "id": entry_id, "agent_id": agent_id, "title": title, "message": text,
+        "status": "pending", "response": "", "created_at": _fmt(now),
+        "delivered_at": None,
+    })
     return {
         "success": True,
         "action": "send",
         "agent_id": agent_id,
         "id": entry_id,
         "queued": True,
-        "outbox_count": _outbox_count(svc, agent_id),
+        "outbox_count": _outbox_count(store, agent_id),
         "past_action_summary": f"Queued notification {entry_id}: {text[:60]}",
     }
 
 
-def _list(svc, agent_id: str, limit: int, config: Optional[dict] = None) -> dict:
-    entries = _outbox_rows(svc, agent_id, limit)
+def _list(store, agent_id: str, limit: int, config: Optional[dict] = None) -> dict:
+    entries = _outbox_rows(store, agent_id, limit)
     return {
         "success": True,
         "action": "list",
         "agent_id": agent_id,
         "outbox": entries,
-        "outbox_count": _outbox_count(svc, agent_id),
+        "outbox_count": _outbox_count(store, agent_id),
         "webhook_configured": bool((config or {}).get("webhook_url")),
         "past_action_summary": f"Listed {len(entries)} outbox entry/entries",
     }
 
 
-def _flush(svc, agent_id: str, config: dict, max_body: int,
-           max_queue: int, max_flush: int, timeout: int, allow_private: bool) -> dict:
+def _flush(store, agent_id: str, config: dict, max_body: int,
+           max_queue: int, max_flush: int, timeout: int, allow_private: bool,
+           now: datetime.datetime) -> dict:
     url, err = _validate_url(config.get("webhook_url", ""), allow_private)
     if err:
         return {"success": False, "error": err, "action": "flush"}
-    rows = svc.query(
-        "SELECT * FROM app_notify_outbox WHERE agent_id = ? AND status = 'pending' "
-        "ORDER BY created_at ASC LIMIT ?",
-        (agent_id, max_flush),
-    )
+    rows = [r for r in store.all() if str(r.get("status") or "") == "pending"]
+    rows.sort(key=lambda r: str(r.get("created_at") or ""))
+    rows = rows[:max_flush]
     api_key = str(config.get("api_key", "") or "")
     delivered = 0
     failed = 0
     for row in rows:
         payload = json.dumps({
-            "id": str(row["id"]),
-            "title": str(row["title"] or ""),
-            "message": str(row["message"] or ""),
+            "id": str(row.get("id") or ""),
+            "title": str(row.get("title") or ""),
+            "message": str(row.get("message") or ""),
         }).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if api_key:
@@ -255,12 +213,11 @@ def _flush(svc, agent_id: str, config: dict, max_body: int,
             status = "error"
             response = f"{type(e).__name__}: {e}"[:max_body]
         response = response[:max_body]
-        svc.execute(
-            "UPDATE app_notify_outbox SET status = ?, response = ?, delivered_at = ? "
-            "WHERE id = ? AND agent_id = ?",
-            ("delivered" if ok else "failed", f"{status} {response}".strip(),
-             _fmt(_agent_now(svc)), str(row["id"]), agent_id),
-        )
+        updated = dict(row)
+        updated["status"] = "delivered" if ok else "failed"
+        updated["response"] = f"{status} {response}".strip()
+        updated["delivered_at"] = _fmt(now)
+        store.put(str(row.get("id") or ""), updated)
         if ok:
             delivered += 1
         else:
@@ -271,30 +228,29 @@ def _flush(svc, agent_id: str, config: dict, max_body: int,
         "agent_id": agent_id,
         "delivered": delivered,
         "failed": failed,
-        "outbox": _outbox_rows(svc, agent_id, min(max_queue, _MAX_INTERFACE_LINES)),
-        "outbox_count": _outbox_count(svc, agent_id),
+        "outbox": _outbox_rows(store, agent_id, min(max_queue, _MAX_INTERFACE_LINES)),
+        "outbox_count": _outbox_count(store, agent_id),
         "webhook_configured": True,
         "past_action_summary": f"Flushed outbox: {delivered} delivered, {failed} failed",
     }
 
 
-def _clear(svc, agent_id: str) -> dict:
-    cur = svc.execute(
-        "DELETE FROM app_notify_outbox WHERE agent_id = ? AND status = 'delivered'",
-        (agent_id,),
-    )
-    cleared = int(getattr(cur, "rowcount", 0) or 0)
+def _clear(store, agent_id: str) -> dict:
+    cleared = 0
+    for row in store.all():
+        if str(row.get("status") or "") == "delivered" and store.delete(str(row.get("id") or "")):
+            cleared += 1
     return {
         "success": True,
         "action": "clear",
         "agent_id": agent_id,
         "cleared": cleared,
-        "outbox_count": _outbox_count(svc, agent_id),
+        "outbox_count": _outbox_count(store, agent_id),
         "past_action_summary": f"Cleared {cleared} delivered outbox entry/entries",
     }
 
 
-def execute_notify(svc, agent_id: str, params: dict, config: dict) -> dict:
+def execute_notify(ctx, agent_id: str, params: dict, config: dict) -> dict:
     timeout = _clamp_int(config.get("timeout_seconds", _DEFAULT_TIMEOUT),
                          _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
     max_body = _clamp_int(config.get("max_body_chars", _DEFAULT_MAX_BODY),
@@ -308,21 +264,21 @@ def execute_notify(svc, agent_id: str, params: dict, config: dict) -> dict:
     if not agent_id:
         return {"success": False, "error": "agent_id is required"}
 
-    try:
-        _ensure_table(svc)
-    except Exception as e:
-        return {"success": False, "error": f"Could not initialise outbox: {e}"}
+    store = ctx.app_store(agent_id, "notify")
+    if store is None:
+        return {"success": False, "error": "Notify service unavailable (no handler context)"}
+    now = ctx.agent_now() or datetime.datetime.now(datetime.timezone.utc)
 
     action = str(params.get("action") or "send").lower()
     if action in ("send", "queue", "enqueue"):
-        return _send(svc, agent_id, params.get("message", ""), params.get("title", ""),
-                     max_queue, max_body)
+        return _send(store, agent_id, params.get("message", ""), params.get("title", ""),
+                     max_queue, max_body, now)
     if action in ("flush", "deliver", "send_pending"):
-        return _flush(svc, agent_id, config, max_body, max_queue,
-                      max_flush, timeout, allow_private)
+        return _flush(store, agent_id, config, max_body, max_queue,
+                      max_flush, timeout, allow_private, now)
     if action in ("clear", "prune"):
-        return _clear(svc, agent_id)
-    return _list(svc, agent_id, _MAX_INTERFACE_LINES // 3, config)
+        return _clear(store, agent_id)
+    return _list(store, agent_id, _MAX_INTERFACE_LINES // 3, config)
 
 
 def generate_notify_interface(
@@ -374,15 +330,14 @@ class NotifyHandler(AppHandler):
         return generate_notify_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        svc = _get_svc(self.ctx)
-        if svc is None:
+        if self.ctx is None:
             return {
                 "success": False,
-                "error": "Notify service unavailable (no agent-scoped DB handle in handler context)",
-                "past_action_summary": "Notify failed: no DB handle",
+                "error": "Notify service unavailable (no handler context)",
+                "past_action_summary": "Notify failed: no handler context",
             }
         config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
-        result = execute_notify(svc, params.get("agent_id", ""), params, config)
+        result = execute_notify(self.ctx, params.get("agent_id", ""), params, config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}

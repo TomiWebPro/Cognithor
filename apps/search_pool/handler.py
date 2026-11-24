@@ -236,33 +236,12 @@ def _tab_rows_from_web_search(ctx, agent_id: str, labels, max_url_chars: int, ma
     wanted = {str(x) for x in labels if str(x).strip()}
     if not wanted:
         return [], ""
-    records = None
+    # Issue #143: read own tab state through the controlled context accessor
+    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
     try:
-        finder = getattr(ctx, "list_open_tabs", None)
-        if callable(finder):
-            records = finder(agent_id)
+        records = ctx.list_open_tabs(agent_id) or []
     except Exception:
-        records = None
-    if records is None:
-        try:
-            mgr = getattr(ctx, "_agent_app_mgr", None)
-            finder = getattr(mgr, "list_open_apps", None)
-            if callable(finder):
-                records = finder(agent_id)
-        except Exception:
-            records = None
-    if records is None:
-        try:
-            mgr = getattr(ctx, "_agent_app_mgr", None)
-            query = getattr(getattr(mgr, "_svc", None), "query", None)
-            if callable(query):
-                records = query(
-                    "SELECT app_id, tab_label, params FROM agent_open_apps "
-                    "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                    (agent_id, 40),
-                )
-        except Exception:
-            records = None
+        records = []
 
     rows: list[dict] = []
     missing: list[str] = []
@@ -485,26 +464,13 @@ def _tab_pool_state(ctx, agent_id: str, tab_label: str) -> dict:
     """Read this app's own tab back through the injected context (read-only)."""
     if not agent_id:
         return {}
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    rows = None
-    finder = getattr(mgr, "list_open_apps", None)
-    if callable(finder):
-        try:
-            rows = finder(agent_id)
-        except Exception:
-            rows = None
-    if rows is None:
-        query = getattr(getattr(mgr, "_svc", None), "query", None)
-        if callable(query):
-            try:
-                rows = query(
-                    "SELECT app_id, tab_label, params FROM agent_open_apps "
-                    "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                    (agent_id, 40),
-                )
-            except Exception:
-                rows = None
-    for row in (rows or []):
+    # Issue #143: read own tab state through the controlled context accessor
+    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
+    except Exception:
+        rows = []
+    for row in rows:
         try:
             app_id = str(row.get("app_id") or "")
             label = str(row.get("tab_label") or "")

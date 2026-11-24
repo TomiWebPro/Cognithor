@@ -1,6 +1,6 @@
 # [P2] `notify` and `memory_search` reach into private core `_svc` and reimplement core services in raw SQL
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -63,4 +63,32 @@ tabs and that `notify` outbox state is reflected in a readable tab, with no
 private-handle access.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test` (commit `fix: 134-notify-memory-search-drop-private-svc`).
+
+`core/app/app_manager.py` gains two controlled accessors on `AppHandlerContext`:
+- `get_memory_tiers(agent_id, tier, limit)` delegates notes/diary/past_actions
+  reads to the authoritative `NotesManager` / `DiaryService` /
+  `PastActionsService` (core keeps table names, sort order and expiry rules).
+- `app_store(agent_id, app_id)` returns an `AppRecordStore` — a generic,
+  agent+app-scoped JSON record store — so app-owned state no longer requires a
+  private `_svc` handle or hardcoded SQL. `agent_now()` (already added for #123)
+  supplies the authoritative agent clock.
+
+`apps/memory_search/handler.py` now calls `ctx.get_memory_tiers` and deletes its
+`_get_svc` helper plus all three raw-SQL tier readers and the core table names.
+`apps/notify/handler.py` now calls `ctx.app_store(..., "notify")` and
+`ctx.agent_now()` and deletes `_get_svc`, `_agent_now`, `_ensure_table` and the
+`app_notify_outbox` SQL. Result shapes are byte-for-byte unchanged; both still
+echo their state into their tab via `_update_tabs`, so a human reading the tab
+sees the same outbox/search state the app operates on. No `apps/_lib/` edit was
+made (the `_lib` requests in `proposals/_lib-requests.md` still stand for gate);
+`api_service/`, `endpoint/`, `README.md`, `BATCH-QUEUE.md` and `queues/` untouched.
+Per the run's hard rule, `core/` was edited only in the same run as this Status flip.
+
+Verification: `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`,
+full output read): memory_search `matches=6 tiers=notes,diary,past_actions` and
+notify `delivered=2 failed=0 webhook_seen=2` identical to baseline apart from
+random ids/timestamps/temp paths. `python3 -m pytest
+tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` →
+21 passed, no new failures.

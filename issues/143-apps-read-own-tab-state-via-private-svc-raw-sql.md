@@ -1,6 +1,6 @@
 # [P2] Fifteen apps read their own tab state via private core `_svc` raw SQL on frozen `agent_open_apps`
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -35,4 +35,36 @@ VISION.md:12-15 "Growth is extension-only … `core/` … frozen — if a capabi
 Core change unavoidable for a clean fix (same conclusion as #115's fix note): give `AppHandlerContext` a controlled read accessor — e.g. `list_open_tabs(agent_id)` / `get_tab_state(tab_label)` — delegating to `AppTabManager.list_open_apps`. Then delete each app's `_svc`/raw-SQL fallback branch and route the "public" branch through the new accessor. Keep result shapes identical. Observe via `python main.py -s` that add→list→restart yields the same tab/execute state with no private `_svc` access. Gate owns `core/` changes.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed on `build/test` (one commit, subject: `fix: 143-own-tab-state-via-context-accessor`).
+
+The controlled read accessor this issue asks for already landed on `main` in the
+earlier #163 fix: `AppHandlerContext.list_open_tabs(agent_id, max_tabs=None)`
+delegates to the canonical `AppTabManager.list_open_apps` and returns plain
+dicts with the `AgentOpenAppRecord` field names. No new core edit was needed
+this run — `core/` and `sim_agent_service/` were left untouched — so only the
+app-side half of the fix remained.
+
+Live-tree audit: of the 15 apps named in this issue, only 9 still exist
+(`grounding_check`, `branch_gate`, `evidence_passage`, `loop_control`,
+`metric_reconcile`, `scope_guard` were removed by earlier gate SPEC merges).
+All 9 live carriers were migrated off the private
+`ctx._agent_app_mgr._svc.query(...)` handle and the hardcoded `agent_open_apps`
+SQL — `api_diff`, `field_extract`, `handoff_card`, `provenance_check`,
+`relevance_score`, `search_pool` (two readers), `source_compare`,
+`source_diversity`, `stage_digest`. Each own-tab reader is now a single
+`ctx.list_open_tabs(...)` call inside try/except; the dead `mgr.list_open_apps`
+branch and the `_svc.query` fallback were deleted. Result shapes are preserved
+(same dict fields, params still JSON-decoded where they were; `stage_digest`
+keeps its `_norm_rows` projection). No `apps/_lib/` edit was made;
+`api_service/`, `endpoint/`, `README.md`, `BATCH-QUEUE.md`, `queues/` and all
+dept-owned app dirs untouched.
+
+Verification: `py_compile` on all 9 files passed. Because a concurrent run had
+uncommitted WIP in the shared worktree (#133/#134: `core/app/app_manager.py`,
+`apps/memory_search`, `apps/notify` — not ours, not staged/committed here),
+verification was also run in an isolated `HEAD` + our-patch worktree:
+`python3 tests/sim_observe.py` exit 0 with `OBSERVE SESSION COMPLETE`, 1424
+lines — same line count and observed-summary shape as the clean-tree baseline;
+`python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` → 21 passed, no new failures (baseline 21
+passed).

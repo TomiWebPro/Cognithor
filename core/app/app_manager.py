@@ -110,6 +110,90 @@ def generate_tab_id() -> str:
     return ''.join(random.choices(chars, k=6))
 
 
+class AppRecordStore:
+    """Agent-scoped JSON record store for app-owned state (issues #133/#134).
+
+    Apps such as ``cron_job`` and ``notify`` keep their own small tables. Rather
+    than handing a handler the private ``ctx._agent_app_mgr._svc`` handle (and
+    letting it hardcode SQL against core DB internals), core owns this one
+    generic table and exposes only record-level operations. Every read/write is
+    scoped by ``agent_id`` *and* ``app_id``, so one app can never touch another's
+    state. Handlers stay extension-only: they import just ``AppHandler`` and
+    call ``ctx.app_store(agent_id, app_id)``.
+    """
+    def __init__(self, svc, agent_id: str, app_id: str):
+        self._svc = svc
+        self._agent_id = agent_id
+        self._app_id = app_id
+        self._init_db()
+
+    def _init_db(self) -> None:
+        self._svc.execute_script("""
+            CREATE TABLE IF NOT EXISTS agent_app_records (
+                agent_id   TEXT NOT NULL,
+                app_id     TEXT NOT NULL,
+                record_id  TEXT NOT NULL,
+                data       TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY (agent_id, app_id, record_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_app_records_scope
+                ON agent_app_records(agent_id, app_id, created_at);
+        """)
+
+    def _rows(self):
+        return self._svc.query(
+            "SELECT record_id, data FROM agent_app_records "
+            "WHERE agent_id = ? AND app_id = ? ORDER BY created_at, record_id",
+            (self._agent_id, self._app_id),
+        )
+
+    def all(self) -> list[dict]:
+        records = []
+        for row in self._rows():
+            try:
+                records.append(json.loads(row["data"]))
+            except (json.JSONDecodeError, TypeError):
+                continue
+        return records
+
+    def get(self, record_id: str) -> Optional[dict]:
+        row = self._svc.query_one(
+            "SELECT data FROM agent_app_records "
+            "WHERE agent_id = ? AND app_id = ? AND record_id = ?",
+            (self._agent_id, self._app_id, record_id),
+        )
+        if row is None:
+            return None
+        try:
+            return json.loads(row["data"])
+        except (json.JSONDecodeError, TypeError):
+            return None
+
+    def put(self, record_id: str, data: dict) -> None:
+        self._svc.execute(
+            "INSERT INTO agent_app_records (agent_id, app_id, record_id, data) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(agent_id, app_id, record_id) "
+            "DO UPDATE SET data = excluded.data",
+            (self._agent_id, self._app_id, str(record_id), json.dumps(data)),
+        )
+
+    def delete(self, record_id: str) -> bool:
+        cur = self._svc.execute(
+            "DELETE FROM agent_app_records "
+            "WHERE agent_id = ? AND app_id = ? AND record_id = ?",
+            (self._agent_id, self._app_id, record_id),
+        )
+        return int(getattr(cur, "rowcount", 0) or 0) > 0
+
+    def clear(self) -> int:
+        cur = self._svc.execute(
+            "DELETE FROM agent_app_records WHERE agent_id = ? AND app_id = ?",
+            (self._agent_id, self._app_id),
+        )
+        return int(getattr(cur, "rowcount", 0) or 0)
+
+
 class AppHandlerContext:
     """Lightweight context passed to every app handler for controlled service access."""
     def __init__(self, agent_app_mgr: Optional[AgentAppManager] = None,
@@ -159,6 +243,68 @@ class AppHandlerContext:
                 "updated_at": rec.updated_at or "",
             }
             for rec in records
+        ]
+
+    def app_store(self, agent_id: str, app_id: str) -> Optional[AppRecordStore]:
+        """Return the agent+app-scoped record store, or None if no DB handle.
+
+        Issues #133/#134: `cron_job` and `notify` use this instead of duck-typing
+        ``ctx._agent_app_mgr._svc`` and embedding SQL against core table names.
+        """
+        svc = getattr(self._agent_app_mgr, "_svc", None) if self._agent_app_mgr is not None else None
+        if not agent_id or svc is None:
+            return None
+        return AppRecordStore(svc, agent_id, app_id)
+
+    def get_memory_tiers(self, agent_id: str, tier: str,
+                         limit: Optional[int] = None) -> list[tuple[str, str, str]]:
+        """Read one built-in memory tier through the authoritative core services.
+
+        Issue #134: `memory_search` used to reimplement notes/diary/past_actions
+        reads as raw SQL against frozen core tables. This delegate keeps table
+        names, sort order and expiry rules in core. Returns rows of
+        ``(label, searchable_text, created_at)`` — the exact shape the app's
+        search loop already consumes.
+        """
+        svc = getattr(self._agent_app_mgr, "_svc", None) if self._agent_app_mgr is not None else None
+        if not agent_id or svc is None or tier not in ("notes", "diary", "past_actions"):
+            return []
+
+        if tier == "notes":
+            from core.notes.notes_handler import NotesManager
+            rows = list(NotesManager(svc).list_notes(agent_id))
+            rows.sort(key=lambda r: str(r["created_at"] or ""), reverse=True)
+            if limit is not None:
+                rows = rows[:limit]
+            return [
+                (str(r["title"] or "untitled"),
+                 f"{str(r['title'] or 'untitled')}\n{r['content'] or ''}",
+                 str(r["created_at"] or ""))
+                for r in rows
+            ]
+
+        if tier == "diary":
+            from core.diary.diary_service import DiaryService
+            entries = DiaryService(svc).list_entries(agent_id)
+            if limit is not None:
+                entries = entries[:limit]
+            return [
+                (str(e.date or ""), str(e.content or ""), str(e.created_at or ""))
+                for e in entries
+            ]
+
+        from core.past_action.past_actions import PastActionsService
+        records = PastActionsService(svc).get_recent_actions(agent_id, max_count=limit or 500)
+        # get_recent_actions returns oldest→newest inside the most-recent window;
+        # the app's legacy read was newest-first, so flip it back before capping.
+        records = list(reversed(records))
+        if limit is not None:
+            records = records[:limit]
+        return [
+            (f"{str(r.role or '').upper()}" + (f" [{r.app_id}]" if r.app_id else ""),
+             f"{r.summary or ''}\n{r.content or ''}",
+             str(r.created_at or ""))
+            for r in records
         ]
 
     # --- Authoritative alarm/clock accessors (issue #123) -----------------

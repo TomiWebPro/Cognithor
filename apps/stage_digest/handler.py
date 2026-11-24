@@ -1,10 +1,9 @@
 """Collect the agent's open tabs into one compact digest (the observe side of workflow).
 
 Extension-only: imports are limited to AppHandler + apps._lib.*. Live tabs are
-read through the injected context: prefer a future ctx.list_open_tabs helper,
-then mgr.list_open_apps, then the same read-only DB handle memory_search uses.
-A supported apps/_lib/tabs.py + AppHandlerContext.list_open_tabs helper is
-requested in proposals/_lib-requests.md; this app migrates to it unchanged.
+read through the injected context's authoritative, agent-scoped
+AppHandlerContext.list_open_tabs accessor (issue #143) — no private `_svc`
+handle or hardcoded SQL against the frozen `agent_open_apps` table.
 """
 from __future__ import annotations
 
@@ -91,83 +90,18 @@ def _norm_rows(raw) -> list[dict]:
     return rows
 
 
-def _field(rec, name: str, default=None):
-    if isinstance(rec, dict):
-        return rec.get(name, default)
-    try:  # sqlite3.Row and other mappings
-        if name in rec.keys():
-            return rec[name]
-    except Exception:
-        pass
-    return getattr(rec, name, default)
-
-
 def _live_rows(ctx, agent_id: str, max_tabs: int) -> Optional[list[dict]]:
     """Read open app tabs through the injected context, or None if unavailable."""
     if not agent_id:
         return None
 
-    # 1. Supported helper once gate lands the requested core change.
-    list_tabs = getattr(ctx, "list_open_tabs", None)
-    if callable(list_tabs):
-        try:
-            rows = list_tabs(agent_id, max_tabs=max_tabs)
-            if isinstance(rows, list):
-                return _norm_rows(rows)
-        except Exception:
-            pass
-
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    records = None
-    # 2. Route assumed by the proposal (if gate puts list_open_apps here).
-    finder = getattr(mgr, "list_open_apps", None)
-    if callable(finder):
-        try:
-            records = finder(agent_id)
-        except Exception:
-            records = None
-    # 3. Fall back to the same read-only DB handle memory_search uses.
-    if records is None:
-        svc = getattr(mgr, "_svc", None)
-        query = getattr(svc, "query", None)
-        if callable(query):
-            try:
-                records = query(
-                    "SELECT app_id, tab_label, params, interface_text FROM agent_open_apps "
-                    "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                    (agent_id, max(max_tabs, _HARD_MAX_TABS)),
-                )
-            except Exception:
-                records = None
-    if records is None:
-        return None
-
-    rows = []
-    for rec in records:
-        app_id = _clean_str(_field(rec, "app_id"), 64)
-        # persistent system/note tabs are infrastructure, not pipeline stages
-        if not app_id or app_id.startswith("__"):
-            continue
-        params = {}
-        raw_params = _field(rec, "params")
-        if raw_params:
-            try:
-                params = json.loads(raw_params) or {}
-            except (ValueError, TypeError):
-                params = {}
-        if not isinstance(params, dict):
-            params = {}
-        res = params.get("result") or params.get("last_result")
-        if not isinstance(res, dict):
-            res = None
-        rows.append({
-            "app_id": app_id,
-            "tab_label": _clean_str(_field(rec, "tab_label"), 80) or None,
-            "result": res,
-            "error": params.get("error"),
-            "interface_text": _clean_str(_field(rec, "interface_text"), 400),
-        })
-    return rows
+    # Issue #143: read own tab state through the controlled context accessor
+    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
+    except Exception:
+        rows = []
+    return _norm_rows(rows)
 
 
 def _status_summary(row: dict) -> tuple[str, str]:

@@ -1,9 +1,13 @@
 """Recurring jobs driven by the agent's own simulated clock.
 
-Extension-only: the only core import is AppHandler. Jobs live in a dedicated
-app-owned table reached through the agent-scoped DB handle carried by the
-injected AppHandlerContext (duck-typed, no import of core internals). A clean
-ctx.get_db()/recurring-alarm helper is requested in proposals/_lib-requests.md.
+Extension-only: the only core import is AppHandler. The clock comes from the
+authoritative ``ctx.agent_now()`` and each job's next fire time is mirrored as
+a real core alarm via ``ctx.set_alarm`` (tagged ``[cron:<id>]``), so pending
+schedules show up in the canonical ``__time__`` tab and the 1s AlarmScheduler
+can wake an idle agent. Job metadata lives in the agent+app-scoped record store
+from ``ctx.app_store``. No private ``_svc`` handle and no hardcoded core SQL
+remain in this app (issue #133). A shared recurring-alarm helper is still
+requested in proposals/_lib-requests.md.
 """
 from __future__ import annotations
 
@@ -21,7 +25,6 @@ from apps._lib.interface import (
 )
 from core.app.app_manager import AppHandler
 
-_EPOCH = "1970-01-01T00:00:00+00:00"
 _MAX_INTERVAL = 30 * 24 * 3600  # 30 days
 _DEFAULT_MAX_JOBS = 50
 _MAX_MAX_JOBS = 200
@@ -34,9 +37,7 @@ _MAX_NAME = 120
 _MAX_MESSAGE = 2000
 
 
-def _get_svc(ctx) -> object | None:
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    return getattr(mgr, "_svc", None) if mgr is not None else None
+_CRON_TAG = "[cron:"
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -45,40 +46,6 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
-
-
-def _ensure_table(svc) -> None:
-    svc.execute_script("""
-        CREATE TABLE IF NOT EXISTS app_cron_jobs (
-            id              TEXT PRIMARY KEY,
-            agent_id        TEXT NOT NULL,
-            name            TEXT NOT NULL,
-            message         TEXT DEFAULT '',
-            interval_seconds INTEGER NOT NULL,
-            next_run        TEXT NOT NULL,
-            last_run        TEXT,
-            run_count       INTEGER DEFAULT 0,
-            enabled         INTEGER DEFAULT 1,
-            created_at      TEXT DEFAULT (datetime('now'))
-        );
-        CREATE INDEX IF NOT EXISTS idx_app_cron_jobs_agent
-            ON app_cron_jobs(agent_id, next_run);
-    """)
-
-
-def _agent_now(svc) -> datetime.datetime:
-    """Mirror TimeService.now() from the time_config table (no core import)."""
-    try:
-        cfg = {r["key"]: r["value"] for r in svc.query("SELECT key, value FROM time_config")}
-        real_epoch = datetime.datetime.fromisoformat(cfg.get("real_epoch", _EPOCH))
-        agent_epoch = datetime.datetime.fromisoformat(cfg.get("agent_epoch", _EPOCH))
-        ratio = float(cfg.get("ratio", "1.0"))
-        if ratio <= 0:
-            ratio = 1.0
-        elapsed = (datetime.datetime.now(datetime.timezone.utc) - real_epoch).total_seconds()
-        return agent_epoch + datetime.timedelta(seconds=elapsed * ratio)
-    except Exception:
-        return datetime.datetime.now(datetime.timezone.utc)
 
 
 def _parse_interval(value) -> tuple[int | None, str | None]:
@@ -108,29 +75,52 @@ def _fmt(dt: datetime.datetime) -> str:
     return dt.isoformat(timespec="seconds")
 
 
-def _job_summary(row) -> dict:
+def _now(ctx) -> datetime.datetime:
+    """Authoritative agent clock via core; real UTC only as a last resort."""
+    return ctx.agent_now() or datetime.datetime.now(datetime.timezone.utc)
+
+
+def _mirror_alarm(ctx, agent_id: str, job: dict, next_run: datetime.datetime) -> Optional[str]:
+    """Mirror a job's next fire time into the canonical `__time__` tab.
+
+    The tagged core alarm is what the 1s AlarmScheduler sees, so a pending cron
+    job is visible to a human and can wake an idle agent — the two notions of
+    "scheduled time" can no longer silently disagree.
+    """
+    message = f"{_CRON_TAG}{job['id']}] {job['name']}: {job['message']}"
+    return ctx.set_alarm(agent_id, _fmt(next_run), message=message)
+
+
+def _drop_mirror_alarm(ctx, agent_id: str, job: dict) -> None:
+    alarm_id = job.get("alarm_id")
+    if alarm_id:
+        ctx.cancel_alarm(str(alarm_id), agent_id)
+
+
+def _job_summary(row: dict) -> dict:
     return {
-        "id": str(row["id"]),
-        "name": str(row["name"] or ""),
-        "message": str(row["message"] or ""),
-        "interval_seconds": int(row["interval_seconds"] or 0),
-        "next_run": str(row["next_run"] or ""),
-        "last_run": str(row["last_run"] or "") if row["last_run"] else None,
-        "run_count": int(row["run_count"] or 0),
-        "enabled": bool(row["enabled"]),
+        "id": str(row.get("id") or ""),
+        "name": str(row.get("name") or ""),
+        "message": str(row.get("message") or ""),
+        "interval_seconds": int(row.get("interval_seconds") or 0),
+        "next_run": str(row.get("next_run") or ""),
+        "last_run": str(row["last_run"] or "") if row.get("last_run") else None,
+        "run_count": int(row.get("run_count") or 0),
+        "enabled": bool(row.get("enabled")),
     }
 
 
-def _list_jobs(svc, agent_id: str, limit: int) -> list[dict]:
-    rows = svc.query(
-        "SELECT * FROM app_cron_jobs WHERE agent_id = ? "
-        "ORDER BY next_run ASC LIMIT ?",
-        (agent_id, limit),
-    )
-    return [_job_summary(r) for r in rows]
+def _sorted_jobs(store) -> list[dict]:
+    jobs = store.all()
+    jobs.sort(key=lambda r: str(r.get("next_run") or ""))
+    return jobs
 
 
-def _create_job(svc, agent_id: str, name: str, message: str, interval,
+def _list_jobs(store, agent_id: str, limit: int) -> list[dict]:
+    return [_job_summary(r) for r in _sorted_jobs(store)[:limit]]
+
+
+def _create_job(ctx, store, agent_id: str, name: str, message: str, interval,
                 enabled: bool, max_jobs: int) -> dict:
     seconds, err = _parse_interval(interval)
     if err:
@@ -138,27 +128,24 @@ def _create_job(svc, agent_id: str, name: str, message: str, interval,
     name = (name or "").strip()[:_MAX_NAME] or "job"
     message = (message or "")[:_MAX_MESSAGE]
 
-    count_row = svc.query_one(
-        "SELECT COUNT(*) AS cnt FROM app_cron_jobs WHERE agent_id = ?", (agent_id,)
-    )
-    if int(count_row["cnt"] or 0) >= max_jobs:
+    if len(store.all()) >= max_jobs:
         return {
             "success": False,
             "error": f"Job limit reached ({max_jobs}). Cancel a job first.",
             "action": "create",
         }
 
-    now = _agent_now(svc)
+    now = _now(ctx)
     next_run = now + datetime.timedelta(seconds=seconds)
     job_id = uuid.uuid4().hex[:8]
-    svc.execute(
-        """INSERT INTO app_cron_jobs
-           (id, agent_id, name, message, interval_seconds, next_run, last_run,
-            run_count, enabled, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)""",
-        (job_id, agent_id, name, message, seconds, _fmt(next_run),
-         int(bool(enabled)), now.isoformat()),
-    )
+    alarm_id = _mirror_alarm(ctx, agent_id, {"id": job_id, "name": name, "message": message},
+                             next_run) if enabled else None
+    store.put(job_id, {
+        "id": job_id, "name": name, "message": message,
+        "interval_seconds": seconds, "next_run": _fmt(next_run), "last_run": None,
+        "run_count": 0, "enabled": bool(enabled), "alarm_id": alarm_id,
+        "created_at": now.isoformat(),
+    })
     return {
         "success": True,
         "action": "create",
@@ -171,16 +158,15 @@ def _create_job(svc, agent_id: str, name: str, message: str, interval,
     }
 
 
-def _cancel_job(svc, agent_id: str, job_id: str) -> dict:
+def _cancel_job(ctx, store, agent_id: str, job_id: str) -> dict:
     job_id = (job_id or "").strip()
     if not job_id:
         return {"success": False, "error": "job_id is required for cancel", "action": "cancel"}
-    cur = svc.execute(
-        "DELETE FROM app_cron_jobs WHERE id = ? AND agent_id = ?", (job_id, agent_id)
-    )
-    deleted = int(getattr(cur, "rowcount", 0) or 0)
-    if not deleted:
+    job = store.get(job_id)
+    if job is None:
         return {"success": False, "error": f"Job '{job_id}' not found", "action": "cancel"}
+    _drop_mirror_alarm(ctx, agent_id, job)
+    store.delete(job_id)
     return {
         "success": True,
         "action": "cancel",
@@ -190,42 +176,36 @@ def _cancel_job(svc, agent_id: str, job_id: str) -> dict:
     }
 
 
-def _check_jobs(svc, agent_id: str, max_fires: int, max_wait: int) -> dict:
-    now = _agent_now(svc)
+def _check_jobs(ctx, store, agent_id: str, max_fires: int, max_wait: int) -> dict:
+    now = _now(ctx)
     now_s = _fmt(now)
-    due = svc.query(
-        "SELECT * FROM app_cron_jobs WHERE agent_id = ? AND enabled = 1 "
-        "AND next_run <= ? ORDER BY next_run ASC LIMIT ?",
-        (agent_id, now_s, max_fires),
-    )
+    jobs = _sorted_jobs(store)
+    due = [j for j in jobs if j.get("enabled") and str(j.get("next_run") or "") <= now_s][:max_fires]
     fired: list[dict] = []
-    for row in due:
-        interval = max(1, int(row["interval_seconds"] or 1))
-        old_next = datetime.datetime.fromisoformat(str(row["next_run"]))
+    for job in due:
+        interval = max(1, int(job.get("interval_seconds") or 1))
+        old_next = datetime.datetime.fromisoformat(str(job["next_run"]))
         if old_next.tzinfo is None:
             old_next = old_next.replace(tzinfo=datetime.timezone.utc)
         # Jump whole intervals so a long-idle job does not loop.
         steps = max(1, int(math.floor((now - old_next).total_seconds() / interval)) + 1)
         new_next = old_next + datetime.timedelta(seconds=steps * interval)
-        svc.execute(
-            "UPDATE app_cron_jobs SET next_run = ?, last_run = ?, "
-            "run_count = run_count + 1 WHERE id = ? AND agent_id = ?",
-            (_fmt(new_next), now_s, str(row["id"]), agent_id),
-        )
+        _drop_mirror_alarm(ctx, agent_id, job)
+        job["alarm_id"] = _mirror_alarm(ctx, agent_id, job, new_next)
+        job["next_run"] = _fmt(new_next)
+        job["last_run"] = now_s
+        job["run_count"] = int(job.get("run_count") or 0) + 1
+        store.put(str(job["id"]), job)
         fired.append({
-            "id": str(row["id"]),
-            "name": str(row["name"] or ""),
-            "message": str(row["message"] or ""),
+            "id": str(job["id"]),
+            "name": str(job.get("name") or ""),
+            "message": str(job.get("message") or ""),
             "fired_at": now_s,
             "next_run": _fmt(new_next),
-            "run_count": int(row["run_count"] or 0) + 1,
+            "run_count": job["run_count"],
         })
 
-    remaining = svc.query(
-        "SELECT next_run FROM app_cron_jobs WHERE agent_id = ? AND enabled = 1 "
-        "ORDER BY next_run ASC LIMIT 1",
-        (agent_id,),
-    )
+    remaining = [j for j in _sorted_jobs(store) if j.get("enabled")]
     wait_seconds = None
     if remaining:
         nxt = datetime.datetime.fromisoformat(str(remaining[0]["next_run"]))
@@ -241,7 +221,7 @@ def _check_jobs(svc, agent_id: str, max_fires: int, max_wait: int) -> dict:
         "fired": fired,
         "fired_count": len(fired),
         "next_run_in_seconds": wait_seconds,
-        "jobs": _list_jobs(svc, agent_id, _MAX_INTERFACE_LINES),
+        "jobs": _list_jobs(store, agent_id, _MAX_INTERFACE_LINES),
         "past_action_summary": (
             f"Cron check at {now_s}: fired {len(fired)} job(s)"
             + (f", next in {wait_seconds}s" if wait_seconds else "")
@@ -258,36 +238,34 @@ def _check_jobs(svc, agent_id: str, max_fires: int, max_wait: int) -> dict:
     return result
 
 
-def execute_cron_job(svc, agent_id: str, params: dict, app_config: dict) -> dict:
+def execute_cron_job(ctx, agent_id: str, params: dict, app_config: dict) -> dict:
     max_jobs = _clamp_int(app_config.get("max_jobs", _DEFAULT_MAX_JOBS), _DEFAULT_MAX_JOBS, 1, _MAX_MAX_JOBS)
     max_fires = _clamp_int(app_config.get("max_fires_per_check", _DEFAULT_MAX_FIRES), _DEFAULT_MAX_FIRES, 1, _MAX_MAX_FIRES)
     max_wait = _clamp_int(app_config.get("max_wait_seconds", _DEFAULT_MAX_WAIT), _DEFAULT_MAX_WAIT, 1, _MAX_MAX_WAIT)
 
     if not agent_id:
         return {"success": False, "error": "agent_id is required"}
-
-    try:
-        _ensure_table(svc)
-    except Exception as e:
-        return {"success": False, "error": f"Could not initialise job store: {e}"}
+    store = ctx.app_store(agent_id, "cron_job")
+    if store is None:
+        return {"success": False, "error": "Cron service unavailable (no handler context)"}
 
     action = str(params.get("action") or "list").lower()
     if action in ("create", "schedule"):
         return _create_job(
-            svc, agent_id, params.get("name", ""), params.get("message", ""),
+            ctx, store, agent_id, params.get("name", ""), params.get("message", ""),
             params.get("interval", "5m"), bool(params.get("enabled", True)), max_jobs,
         )
     if action in ("cancel", "delete", "remove"):
-        return _cancel_job(svc, agent_id, params.get("job_id", ""))
+        return _cancel_job(ctx, store, agent_id, params.get("job_id", ""))
     if action in ("check", "tick", "run"):
-        return _check_jobs(svc, agent_id, max_fires, max_wait)
+        return _check_jobs(ctx, store, agent_id, max_fires, max_wait)
 
-    jobs = _list_jobs(svc, agent_id, _MAX_INTERFACE_LINES)
+    jobs = _list_jobs(store, agent_id, _MAX_INTERFACE_LINES)
     return {
         "success": True,
         "action": "list",
         "agent_id": agent_id,
-        "agent_time": _fmt(_agent_now(svc)),
+        "agent_time": _fmt(_now(ctx)),
         "jobs": jobs,
         "job_count": len(jobs),
         "past_action_summary": f"Listed {len(jobs)} cron job(s)",
@@ -356,15 +334,14 @@ class CronJobHandler(AppHandler):
         return generate_cron_job_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        svc = _get_svc(self.ctx)
-        if svc is None:
+        if self.ctx is None:
             return {
                 "success": False,
-                "error": "Cron service unavailable (no agent-scoped DB handle in handler context)",
-                "past_action_summary": "Cron job failed: no DB handle",
+                "error": "Cron service unavailable (no handler context)",
+                "past_action_summary": "Cron job failed: no handler context",
             }
         app_config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
-        result = execute_cron_job(svc, params.get("agent_id", ""), params, app_config)
+        result = execute_cron_job(self.ctx, params.get("agent_id", ""), params, app_config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}

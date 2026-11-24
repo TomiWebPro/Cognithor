@@ -486,34 +486,13 @@ def _live_tabs(ctx, agent_id: str, max_tabs: int = 40) -> list[dict]:
     """Read the agent's open tabs through the injected context (read-only)."""
     if not agent_id:
         return []
-    list_tabs = getattr(ctx, "list_open_tabs", None)
-    if callable(list_tabs):
-        try:
-            rows = list_tabs(agent_id, max_tabs=max_tabs)
-            if isinstance(rows, list):
-                return [_normalise_tab(r) for r in rows]
-        except Exception:
-            pass
-    mgr = getattr(ctx, "_agent_app_mgr", None)
-    finder = getattr(mgr, "list_open_apps", None)
-    records = None
-    if callable(finder):
-        try:
-            records = finder(agent_id)
-        except Exception:
-            records = None
-    if records is None:
-        query = getattr(getattr(mgr, "_svc", None), "query", None)
-        if callable(query):
-            try:
-                records = query(
-                    "SELECT app_id, tab_label, params FROM agent_open_apps "
-                    "WHERE agent_id = ? ORDER BY opened_at LIMIT ?",
-                    (agent_id, max_tabs),
-                )
-            except Exception:
-                records = None
-    return [_normalise_tab(r) for r in (records or [])]
+    # Issue #143: read own tab state through the controlled context accessor
+    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
+    except Exception:
+        rows = []
+    return [_normalise_tab(r) for r in rows]
 
 
 def _baseline_from(params: dict, handler: Optional[AppHandler]) -> Optional[dict]:
