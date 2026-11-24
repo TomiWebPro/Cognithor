@@ -625,7 +625,20 @@ def _dispatch(
                     results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
                     _process_tab_operations(result, services, agent_id)
                     if past_actions_svc:
-                        summary = result.get("past_action_summary")
+                        # Issue #169: call the same get_action_summary() hook the
+                        # production runner calls, so the human-visible past
+                        # actions are identical in both dispatch paths. The
+                        # default returns the magic key; a buggy override is
+                        # isolated rather than crashing the observe loop.
+                        try:
+                            summary = handler.get_action_summary(action, result)
+                        except Exception:
+                            logger.exception(
+                                "get_action_summary() failed for app '%s'", app_id
+                            )
+                            summary = None
+                        if summary is None:
+                            summary = result.get("past_action_summary")
                         try:
                             from apps._lib.output import compact_for_past_action
                             pa_content = json.dumps(compact_for_past_action(result))
