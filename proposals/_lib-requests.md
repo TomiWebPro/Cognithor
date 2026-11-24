@@ -2400,3 +2400,72 @@ node reported **0 behavior changes**; touched files pass `py_compile`.
 `python3 tests/sim_observe.py` exit 0;
 `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
 failures.
+
+## REQUEST: `apps/_lib/params.py` — `split_list` non-dedup / set-returning coercion (issue #166)
+
+**Status:** open — filed by the fix loop on issue #166 (P2, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Seven apps were named, but three (`dead_symbol_scan`, `dep_guard`,
+`error_path_audit`) no longer exist on the live tree — gate folded them into
+other apps. The **four** live copies are below. They already split into two
+byte-identical families, so the request must preserve both return types —
+this is deliberately **not** served by #131's `str_list`, which always
+dedupes and always returns a `list`:
+
+- `apps/api_diff/handler.py:67` — list, duplicates preserved.
+- `apps/test_coverage_map/handler.py:73` — list, duplicates preserved.
+- `apps/code_grep/handler.py:63` — set.
+- `apps/code_outline/handler.py:38` — set.
+
+```python
+# apps/_lib/params.py
+def split_list(value, *, dedupe: bool = False, as_set: bool = False,
+               clean=None) -> list[str] | set[str]:
+    if value is None:
+        raw: list = []
+    elif isinstance(value, str):
+        raw = value.replace("\n", ",").split(",")
+    elif isinstance(value, (list, tuple, set)):
+        raw = list(value)
+    else:
+        raw = [value]
+    out: list[str] = []
+    for item in raw:
+        s = str(item).strip()
+        if clean is not None:
+            s = clean(s)
+        if not s:
+            continue
+        if dedupe and s in out:
+            continue
+        out.append(s)
+    return set(out) if as_set else out
+```
+
+Defaults (`dedupe=False`, `as_set=False`) reproduce the current four call
+sites exactly; `clean=` is the hook for per-app sanitization policies and
+mirrors the #131 request. With `dedupe=True` it also subsumes #131's
+`str_list`, so gate may choose to expose one helper and keep `str_list` as a
+thin alias.
+
+**Local action this run:** no `apps/_lib/` edit. All four handlers now carry
+an identical local `_split_names_core(value) -> list[str]` with the canonical
+split/strip/drop-empty body; each `_split_names` is a thin wrapper preserving
+its call site's return type (bare core for the two list callers,
+`set(core)` for the two set callers). Each carries a `#166` stand-in note for
+mechanical replacement when gate lands the helper. No rendered result or
+interface change: a 21-input probe × 4 handlers (84 cases: `None`, empty/
+whitespace, comma/newline strings, duplicate scalars, list/tuple/set, ints,
+bool, dict) reported **0 mismatches** against the original bodies, including
+return types. Touched files pass `py_compile`.
+
+Gate acceptance: add `split_list` to `apps/_lib/params.py`, then replace the
+four local cores/wrappers with imports (`as_set=True` for `code_grep` and
+`code_outline`, defaults elsewhere) and keep results byte-identical. Observe
+one smoke per touched app that list/set `exclude_dirs`/pattern params behave
+identically. No core change; extension-only. Distinct from #005 (`fs.py`
+path helpers), #098 (network destination validation), #121 (field-cap/dedupe
+key), #131 (`str_list` deduped list), #151 (URL canonicalization) and #158
+(JSON-line). Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.

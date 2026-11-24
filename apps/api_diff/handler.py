@@ -64,7 +64,11 @@ def _as_bool(value, default: bool = True) -> bool:
     return bool(value)
 
 
-def _split_names(value) -> list[str]:
+# #166: local stand-in for apps/_lib/params.py::split_list (gate owns _lib/).
+# All four live copies share this one core; thin wrappers preserve each call
+# site's return type (list here, set in code_grep/code_outline). See
+# proposals/_lib-requests.md for the shared-helper request.
+def _split_names_core(value) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
@@ -74,6 +78,10 @@ def _split_names(value) -> list[str]:
     else:
         parts = [str(value).strip()]
     return [p for p in parts if p]
+
+
+def _split_names(value) -> list[str]:
+    return _split_names_core(value)
 
 
 def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:

@@ -1,6 +1,6 @@
 # [P2] Non-dedup / set-returning `_split_names` coercion duplicated across seven apps (not served by #131's `str_list`)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-18 by cognithor-audit (run #audit-2026-11-18)
 - App/core paths:
@@ -66,4 +66,10 @@ Observe one smoke per touched app (via `tests/sim_observe.py`) that list/set
 params behave identically.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fixed on `build/test` (2026-11-24), commit `fix: 166-split-names-variant-not-served-by-str-list-helper`. `apps/_lib/` is gate-owned, so this is a local, behavior-preserving fix plus a filed helper request — no shared helper was added.
+
+- **Live-tree audit:** three of the seven named apps no longer exist (`dead_symbol_scan`, `dep_guard`, `error_path_audit` — folded into others by gate), leaving four live copies: `api_diff:67`, `test_coverage_map:73` (list, duplicates preserved) and `code_grep:63`, `code_outline:38` (set). Within each family the bodies were already byte-identical; the only divergence is the intentional list-vs-set return type.
+- **Local de-drift:** all four handlers now share an identical `_split_names_core(value) -> list[str]` (split comma/newline, `str().strip()`, drop empties, preserve duplicates/order). Each `_split_names` is a thin wrapper: the two list callers return the core directly, the two set callers return `set(core)`. `#166` stand-in notes mark each for mechanical replacement once gate lands the helper. No observable result or interface change.
+- **Shared-helper request filed:** appended `## REQUEST: apps/_lib/params.py — split_list (issue #166)` to `proposals/_lib-requests.md`, proposing `split_list(value, *, dedupe=False, as_set=False, clean=None)` — defaults reproduce all four current call sites, `dedupe=True` subsumes #131's `str_list`, `as_set=True` serves the two set callers, `clean=` preserves per-app sanitization. Acceptance criteria + distinctness from #005/#098/#121/#131/#151/#158 recorded there.
+- **Verification:** 21-input equivalence probe × 4 handlers = 84 cases, **0 mismatches** including return types (`None`, empty/whitespace, comma/newline strings, duplicates, list/tuple/set, int, bool, dict); touched files pass `py_compile`. `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`); `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, unchanged from baseline. No `apps/_lib/`, core, README.md, BATCH-QUEUE.md or queues/ edit.
