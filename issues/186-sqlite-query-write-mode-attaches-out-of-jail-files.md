@@ -1,6 +1,6 @@
 # [P1] sqlite_query write mode writes arbitrary files outside the FS jail via ATTACH / VACUUM INTO
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -79,4 +79,20 @@ changes):
    both read-only and write modes.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Fixed in `apps/sqlite_query/handler.py`: added an up-front statement policy
+(`_statement_policy_error` + `_leading_verb`, comment-aware) that refuses
+ATTACH / DETACH / VACUUM in **both** read-only and write modes before SQLite
+runs them, plus a read-only verb allow-list (SELECT/WITH/VALUES/PRAGMA/EXPLAIN,
+no PRAGMA assignments) so the no-result refusal is truthful. Defense in depth:
+every connection now installs `set_authorizer(_deny_file_side_effects)`
+(denies SQLITE_ATTACH / SQLITE_DETACH / SQLITE_LOAD_EXTENSION), and read-only
+connections also set `PRAGMA query_only=ON`. Authorizer denials are surfaced
+as an observable SQL-policy error.
+
+Observed: normal SELECT (2 rows) and in-DB INSERT (1 change) still work;
+`VACUUM INTO ?` and `ATTACH DATABASE ?` (including a `/* comment */`-prefixed
+variant) return `success=False` with `query_mode`/`elapsed_ms` intact and create
+**no** files outside the allowed root, in both modes. `python3 tests/sim_observe.py`
+exit 0; `pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+21 passed (no new failures). No core/ or `_lib/` edits.
+Commit: `fix: #186 block sqlite_query ATTACH/VACUUM file escapes in both modes`.
