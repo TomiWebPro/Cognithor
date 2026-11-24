@@ -1777,3 +1777,65 @@ output change; observe one smoke per touched app with dict, JSON-string and
 malformed-string params. Distinct from #089 (`coerce_int`/tab-snapshot), #111
 (command-input normalizers), #131 (str-list coercion) and #158 (JSON-line
 helper) requests.
+
+## REQUEST: `apps/_lib/state.py` — `state_from` / `field` / `capped_value` / `normalise_tab` / `find_tab` (issue #129)
+
+**Status:** open — filed by the fix loop for issue #129 (P1, leverage).
+Gate owns `apps/_lib/`; builders must not edit it.
+
+Issue #129 named five "tab-authoritative" compose apps that each carry the
+same read-side state bundle (dict-or-record field read, JSON-safe scalar cap
+with truncation flag, live-tab decode/normalize, tab lookup by label/app_id).
+Three of the named dirs are gone from the live tree — gate's SPEC merges folded
+`branch_gate`/`loop_control`/`scope_guard` into `run_compose`, `plan_validate`
+survives standalone with only `_capped_value`, and `handoff_card` + `stage_digest`
+survive. The primitive bundle is still duplicated live:
+
+- **`field` (verbatim, safe to migrate as-is):** `handoff_card:92`,
+  `stage_digest:94`, `api_diff:449`, `edit_plan:103`, `regression_proof:234`,
+  `launch_decision:734`, `run_compose:164`, `run_control:97`, `data_profile:141`,
+  `agent_chat:93`, `context_audit:78`. Diverged: `repo_map:521` uses
+  `isinstance(rec, dict) and name in rec` (no `.get` branch); `toolchain_probe`
+  uses a `_tab_field` variant with a `""` default.
+- **`capped_value` (verbatim, safe as-is):** `handoff_card:50` and
+  `plan_validate:66` are byte-identical. Diverged: `launch_decision:163` special-cases
+  NaN/inf and uses `_cap` instead of `truncate_text`; keep its policy local.
+- **`normalise_tab`:** `handoff_card:142`, `api_diff:460`, `regression_proof:245`,
+  `data_profile:152` (takes `max_chars`) are the JSON-string-only variant;
+  `edit_plan:114` and `toolchain_probe:421` also accept already-decoded dict
+  params; `regression_proof:245` uses `str(... or "")` instead of `_clean_str`.
+  **Local fix this run:** `handoff_card:142` now accepts dict params too
+  (previously `json.loads(dict)` raised `TypeError` and silently dropped tab
+  state) — de-drifting it to the `edit_plan`/`toolchain_probe` behavior.
+- **`find_tab`:** only a standalone copy in `handoff_card:160`; the same lookup
+  is done ad-hoc in the other compose apps.
+- **`state_from`:** `handoff_card:83` (dict-or-JSON param decode),
+  `regression_proof:308` and `repo_map:542` (own-tab-state resolvers — app-specific
+  defaults, keep local).
+
+Proposed API (exact bodies from the issue):
+```python
+# apps/_lib/state.py
+def state_from(raw) -> dict: ...
+def field(rec, name, default=None): ...
+def capped_value(value, max_chars) -> tuple: ...   # (value, was_truncated)
+def normalise_tab(rec) -> dict: ...                # accept dict OR JSON-string params
+def find_tab(tabs, tab_label, app_id="") -> dict | None: ...
+```
+
+**Local action this run:** no `apps/_lib/` edit. The one safe de-drift was
+`handoff_card._normalise_tab` accepting native dict params (matches `edit_plan`/
+`toolchain_probe` and the requested `normalise_tab` semantics); JSON-string
+params and all rendered output are unchanged. Diverged callers (`repo_map.field`,
+`launch_decision.capped_value`, `regression_proof`'s unclean tab labels,
+`data_profile.normalise_tab`'s `max_chars` and `*_state_from` resolvers) must
+keep their own semantics and are not migrated.
+
+Gate acceptance: add the five helpers with the verbatim `field`/`capped_value`
+bodies and a `normalise_tab` that accepts both dict and JSON-string params;
+migrate only the exact-behavior call sites listed above, preserve each diverged
+caller's policy, and observe one smoke per touched app (tab state and capped
+output must stay unchanged). The `_parse_obj`/`_parse_list` coercion and live
+open-tab read are explicitly out of scope (#122 and the accepted `_lib/tabs.py`
+request). Distinct from the #089, #111, #121, #122, #131, #142, #158 and #159
+requests.

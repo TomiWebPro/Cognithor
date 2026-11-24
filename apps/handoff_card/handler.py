@@ -143,7 +143,13 @@ def _normalise_tab(rec) -> dict:
     app_id = _clean_str(_field(rec, "app_id"), 64)
     params = {}
     raw_params = _field(rec, "params")
-    if raw_params:
+    if isinstance(raw_params, dict):
+        # A context/tab record can carry already-decoded params (the requested
+        # _lib/tabs helper and edit_plan/toolchain_probe do this). json.loads on
+        # a dict raises TypeError, which silently dropped all tab state here.
+        # De-drift to the shared normalise_tab semantics (issue #129).
+        params = raw_params
+    elif raw_params:
         try:
             params = json.loads(raw_params) or {}
         except (ValueError, TypeError):
