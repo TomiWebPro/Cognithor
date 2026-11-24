@@ -13,7 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from app_check import dispatch, install_app, make_services, stop_services
+from app_check import check_manifest, dispatch, install_app, make_services, stop_services
 
 APP = "list_directory"
 
@@ -33,6 +33,7 @@ def _work_dir(tmp: Path) -> Path:
 
 
 def test_open_execute_close_protocol_loop() -> None:
+    assert check_manifest(APP) == []
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         work = _work_dir(tmp)
@@ -139,6 +140,46 @@ def test_process_tab_operations_opens_and_updates_tabs() -> None:
             # Ephemeral tab text lives in the render cache, not the DB record.
             rendered = mgr.refresh_interface(new_tab["tab_id"], agent_id=agent_id)
             assert rendered and str(work) in rendered
+        finally:
+            stop_services(services)
+
+
+def test_app_emitted_tab_ops_target_labeled_tabs_only() -> None:
+    """App-emitted _open_tabs/_update_tabs must create and target tabs by label.
+
+    Both the runner and simulator funnel handler results through
+    AppTabManager.process_tab_operations; a labeled update must reach only its
+    own tab and leave a sibling tab of the same app untouched.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        work = _work_dir(tmp)
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, APP)
+            mgr = services["app_tab_mgr"]
+
+            mgr.process_tab_operations({
+                "_open_tabs": [
+                    {"app_id": APP, "tab_label": "Alpha", "params": {"path": str(work)}},
+                    {"app_id": APP, "tab_label": "Beta", "params": {"path": str(work)}},
+                ],
+            }, agent_id)
+            tabs = {
+                t.tab_label: t for t in mgr.list_open_apps(agent_id) if t.app_id == APP
+            }
+            assert set(tabs) == {"Alpha", "Beta"}
+
+            mgr.process_tab_operations({
+                "_update_tabs": [{
+                    "app_id": APP, "tab_label": "Beta",
+                    "params": {"path": str(work), "marker": "only-beta"},
+                }],
+            }, agent_id)
+            beta = json.loads(mgr.get_open_app(tabs["Beta"].id, agent_id=agent_id).params)
+            alpha = json.loads(mgr.get_open_app(tabs["Alpha"].id, agent_id=agent_id).params)
+            assert beta["marker"] == "only-beta"
+            assert "marker" not in alpha
         finally:
             stop_services(services)
 
