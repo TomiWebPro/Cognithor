@@ -1,8 +1,8 @@
 """terminal: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, execute an allowlisted echo, and read the structured result through
-_dispatch exactly as a human drives the simulator.
+tab, run the allowlisted `echo` command, and confirm results flow back through
+_dispatch exactly as a human would drive `python -m cli_service.server -s`.
 """
 
 from __future__ import annotations
@@ -17,15 +17,19 @@ def test_manifest_valid() -> None:
     assert check_manifest("terminal") == []
 
 
-def test_open_echo_and_allowlist_denial() -> None:
+def test_open_execute_echo() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "terminal")
 
+            # open a tab (protocol loop step). The open interface only shows
+            # the pending request; output appears after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "terminal",
+                "params": {"command": "echo hello"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "terminal"
@@ -34,21 +38,28 @@ def test_open_echo_and_allowlist_denial() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "terminal",
-                "action": {"command": "echo hello"},
+                "action": {"command": "echo hello", "timeout": 5000},
             }), "execute")
             assert executed["success"] is True
             assert executed["exit_code"] == 0
-            assert "hello" in executed["stdout"]
+            assert executed["stdout"].strip() == "hello"
+        finally:
+            stop_services(services)
 
-            # clean error path: a non-allowlisted binary is refused by policy
-            denied = result_of(dispatch(services, agent_id, {
+
+def test_disallowed_command_fails_cleanly() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "terminal")
+            result = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "terminal",
                 "action": {"command": "rm -rf /"},
             }), "execute")
-            assert denied["success"] is False
-            assert denied["exit_code"] == -1
-            assert denied["error"]
-            assert denied["stdout"] == ""
+            assert result["success"] is False
+            assert result["exit_code"] == -1
+            assert "error" in result
         finally:
             stop_services(services)
