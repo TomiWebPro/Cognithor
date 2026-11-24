@@ -1468,6 +1468,73 @@ local `_cap_lines` copies with imports, passing each app's existing
 must stay byte-identical. No core change; extension-only. Verified locally
 against `tests/sim_observe.py` and `tests/test_apps_file_search.py`.
 
+## REQUEST: `apps/_lib/output.py` — `sanitize_text` shared text-sanitization core (issue #106)
+
+**Status:** open — filed by the fix loop on issue #106. Gate owns `apps/_lib/`.
+
+Five media-family apps carry the same control-char strip + newline-normalize
+core; `apps/_lib/output.py::truncate_text` already centralizes the *truncate*
+half but nothing covers the *sanitize* half. All five byte-identically define:
+
+```python
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+```
+
+Suggested API (keep `truncate_text` as the truncation primitive):
+
+```python
+# apps/_lib/output.py
+def sanitize_text(
+    value,
+    *,
+    max_chars: int | None = None,
+    marker: str | None = None,
+    single_line: bool = False,
+    collapse_blanks: bool = False,
+    strip: bool = True,
+) -> str: ...
+```
+
+Shared core, in this exact order (must not reorder — it is observable):
+
+1. `value is None` -> `""`.
+2. newline normalization: `single_line=False` -> `str(value).replace("\r\n", "\n").replace("\r", "\n")`; `single_line=True` -> `str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")`.
+3. drop NUL: `.replace("\x00", "")`.
+4. control chars: `_CONTROL_RE.sub(" ", text)`.
+5. `collapse_blanks=True` -> `re.sub(r"\n{3,}", "\n\n", text)`.
+6. optional cap via `truncate_text(text, max_chars=max_chars, marker=marker)[0]`; when `max_chars is None`, do not truncate at all (pdf_reader caps later at its call site).
+7. `strip=True` -> `.strip()`.
+
+`marker` matters: `truncate_text`'s default is `"\n... [truncated]"`, but
+`stage_digest`/`workflow`/`image_describe` explicitly pass `marker="..."`.
+Preserve whichever each call site uses; do not silently standardize it.
+
+**Duplicated in (5 copies, `apps/*/handler.py`):**
+
+- `stage_digest`: `_CONTROL_RE` at `:41`, `_clean_str` at `:52-58` (default `max_chars=200`). Core + `marker="..."` + `.strip()`.
+- `workflow`: `_CONTROL_RE` at `:28`, `_clean_str` at `:39-45` (default `_STEP_STR_CHARS = 200`). Byte-identical to stage_digest's — no local drift found, so no app-handler change was made this run.
+- `pdf_reader`: `_CONTROL_RE` at `:28`, `_BLANKS_RE` at `:29`, `_sanitize_text` at `:40-50`. Decodes `bytes`/`bytearray` as UTF-8 `errors="replace"`; `collapse_blanks=True`; no cap inside the helper (call site uses `truncate_text(..., max_chars=remaining)[0]` at `:149`); `.strip()`.
+- `image_describe`: `_CONTROL_RE` at `:34`, `_sanitize_text` at `:45-58`. `bytes`/`bytearray` -> `"<N bytes>"`; recursive `list`/`tuple` -> `", "`-joined parts; `single_line=True`; `max_chars=_EXIF_VALUE_CHARS` (120), `marker="..."`; `.strip()`.
+- `csv_table`: `_CONTROL_RE` at `:26`, `_clean_cell` at `:43-52`. `bytes`/`bytearray` -> `"<N bytes>"`; `max_chars=_CELL_MAX` (200) with `truncate_text`'s default marker, applied only when `len(text) > _CELL_MAX`; **no** trailing `.strip()` (pass `strip=False`).
+
+Bytes/list coercion, per-app caps and the missing `strip()` in `csv_table` are
+thin app-specific wrappers around the one core; keep them at the call sites or
+add explicit flags as above — do not fold them into the default behavior.
+
+Apps may import only `core.app.app_manager.AppHandler` and `apps._lib.*`, never
+each other (COORDINATION.md:5), so five-way de-duplication needs a shared helper
+(VISION.md:34, auditor lens #4). Distinct from the #012/#015/#053 truncation and
+result-budget requests, the #105 `cap_lines` list helper, and the #089 coercion
+request. No `_lib`/core/README/BATCH-QUEUE/queue edit was made by the builder.
+
+Gate acceptance: add `sanitize_text` to `apps/_lib/output.py`, then drop each
+local `_CONTROL_RE`/`_BLANKS_RE` and sanitizer wrapper, calling the helper with
+the exact flags/caps recorded above. Rendered result/interface text must stay
+byte-identical for every app — observe one smoke per changed app (including a
+control-char / multi-newline input and the bytes and list EXIF paths). No core
+change; extension-only. Verified locally against `tests/sim_observe.py` and
+`tests/test_apps_file_search.py`.
+
 ## REQUEST: `apps/_lib/output.py` — profile-aware result-budget compactor (issue #015)
 
 **Status:** open — filed by the fix loop for issue #015 (P1, leverage/bloat).
