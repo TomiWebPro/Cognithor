@@ -13,6 +13,7 @@ from core.agent.command_input import (
     normalize_command,
     normalize_item,
     normalize_time_type,
+    note_result,
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     strip_reserved_action_keys,
@@ -375,6 +376,10 @@ class AgentRunner:
                 logger.info("Agent %s updated max_past_actions to %d via config command", agent.agent_id, new_val)
                 self._record_command_outcome(
                     agent_id, {"status": "updated", "max_past_actions": new_val})
+                # Issue #180: the simulator surfaces a result for config; mirror
+                # it in command_results so a production observer sees it too.
+                visible_results.append({"command": "config", "data":
+                    {"status": "updated", "max_past_actions": new_val}})
                 consumed = True
 
             elif command == "create_note" and self.notes_manager is not None:
@@ -397,6 +402,8 @@ class AgentRunner:
                     is_persistent=False,
                 )
                 logger.info("Agent %s created note %s", agent_id, note_id)
+                visible_results.append({"command": "create_note", "data":
+                    note_result("created", note_id)})
                 consumed = True
             elif command == "edit_note" and self.notes_manager is not None:
                 note_id = cmd_obj.get("note_id")
@@ -413,6 +420,8 @@ class AgentRunner:
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
+                        visible_results.append({"command": "edit_note", "data":
+                            note_result("updated", note_id)})
                     consumed = True
                 else:
                     response, i = self._drop_command_block(response, brace_pos, end)
@@ -434,6 +443,8 @@ class AgentRunner:
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
+                        visible_results.append({"command": "reset_note_lifetime", "data":
+                            note_result("extended", note_id, max_interactions=max_int)})
                     consumed = True
                 else:
                     response, i = self._drop_command_block(response, brace_pos, end)
@@ -463,6 +474,8 @@ class AgentRunner:
                                     except ValueError:
                                         pass
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
+                        visible_results.append({"command": "delete_note", "data":
+                            note_result("deleted", note_id)})
                     consumed = True
                 else:
                     response, i = self._drop_command_block(response, brace_pos, end)
@@ -543,10 +556,12 @@ class AgentRunner:
                     result = self.alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     if result:
                         logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
-                        self._record_command_outcome(agent_id, {
+                        outcome = {
                             "success": True, "alarm_id": result,
                             "time": alarm_time, "message": message,
-                        })
+                        }
+                        self._record_command_outcome(agent_id, outcome)
+                        visible_results.append({"command": "set_alarm", "data": outcome})
                     else:
                         logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
                         self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
@@ -562,9 +577,11 @@ class AgentRunner:
                     # Issue #145: only the owning agent can acknowledge.
                     if self.alarm_svc.acknowledge_alarm(alarm_id, agent_id):
                         logger.info("Agent %s acknowledged alarm %s", agent_id, alarm_id)
-                        self._record_command_outcome(agent_id, {
+                        outcome = {
                             "success": True, "alarm_id": alarm_id, "status": "acknowledged",
-                        })
+                        }
+                        self._record_command_outcome(agent_id, outcome)
+                        visible_results.append({"command": "acknowledge_alarm", "data": outcome})
                     else:
                         self._record_command_outcome(agent_id, {"error": f"Alarm '{alarm_id}' not found"})
                     consumed = True
@@ -577,9 +594,11 @@ class AgentRunner:
                     wait_seconds = wait_candidate
                     logger.info("Agent %s requested wait of %.1f seconds", agent_id, wait_seconds)
                     # Simulator records only the successful wait outcome.
-                    self._record_command_outcome(agent_id, {
+                    outcome = {
                         "status": "finished_waiting", "duration_seconds": wait_seconds,
-                    })
+                    }
+                    self._record_command_outcome(agent_id, outcome)
+                    visible_results.append({"command": "wait", "data": outcome})
                     consumed = True
                 else:
                     # Do not silently accept the command as a successful no-op
@@ -632,16 +651,26 @@ class AgentRunner:
                         payload = {"error": f"Invalid time format: {target_str}"}
                     if payload is not None:
                         self._record_command_outcome(agent_id, payload)
+                        # Issue #180: only a successful wait_until is a result
+                        # payload on the simulator path (errors are {"type":"error"}).
+                        if "error" not in payload:
+                            visible_results.append({"command": "wait_until", "data": payload})
                     consumed = True
 
             elif command in ("execute", "run"):
-                self._do_execute(cmd_obj, agent_id)
+                result_data = self._do_execute(cmd_obj, agent_id)
+                if result_data is not None:
+                    visible_results.append({"command": "execute", "data": result_data})
                 consumed = True
             elif command in ("open_app", "open"):
-                self._do_open_app(cmd_obj, agent_id)
+                result_data = self._do_open_app(cmd_obj, agent_id)
+                if result_data is not None:
+                    visible_results.append({"command": "open", "data": result_data})
                 consumed = True
             elif command in ("close_tab", "close"):
-                self._do_close_tab(cmd_obj, agent_id)
+                result_data = self._do_close_tab(cmd_obj, agent_id)
+                if result_data is not None:
+                    visible_results.append({"command": "close", "data": result_data})
                 consumed = True
 
             if consumed:
@@ -680,7 +709,7 @@ class AgentRunner:
         # quoted bare keys here, so opt in to that behavior explicitly.
         return _parse_json_block_shared(text, start, fix_keys=True)
 
-    def _do_execute(self, cmd: dict, agent_id: str) -> None:
+    def _do_execute(self, cmd: dict, agent_id: str) -> Optional[dict]:
         app_id = cmd.get("app_id", "")
         action = cmd.get("action", cmd.get("params", {}))
         if not isinstance(action, dict):
@@ -706,7 +735,7 @@ class AgentRunner:
                         summary="execute_denied",
                         time_svc=self.time_svc,
                     )
-                return
+                return None
             if record.config:
                 try:
                     config = json.loads(record.config)
@@ -725,7 +754,7 @@ class AgentRunner:
                     summary="execute_no_handler",
                     time_svc=self.time_svc,
                 )
-            return
+            return None
 
         try:
             result = handler.execute(action)
@@ -758,7 +787,9 @@ class AgentRunner:
                 "Agent %s execute of app '%s' aborted by handler exception",
                 agent_id, app_id,
             )
-            return
+            # The simulator emits a result payload for the handler-exception
+            # path too (the bounded error dict), so mirror it (issue #180).
+            return result
         self.app_tab_mgr.process_tab_operations(result, agent_id)
         if self.past_actions_svc is not None:
             summary = result.get("past_action_summary")
@@ -774,8 +805,11 @@ class AgentRunner:
                 time_svc=self.time_svc,
             )
         logger.info("Agent %s executed app '%s'", agent_id, app_id)
+        # Issue #180: the full result is the ``data`` the simulator surfaces in
+        # its execute result payload; return it for command_results parity.
+        return result
 
-    def _do_open_app(self, cmd: dict, agent_id: str) -> None:
+    def _do_open_app(self, cmd: dict, agent_id: str) -> Optional[dict]:
         app_id = cmd.get("app_id", "")
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
@@ -803,6 +837,8 @@ class AgentRunner:
                     time_svc=self.time_svc,
                 )
             logger.info("Agent %s opened app '%s' (tab %s)", agent_id, app_id, tab_id)
+            # Issue #180: same ``data`` shape as the simulator's open result.
+            return {"tab_id": tab_id, "app_id": app_id, "status": "opened", "interface": interface}
         except ValueError as e:
             logger.warning("Agent %s failed to open app '%s': %s", agent_id, app_id, e)
             if self.past_actions_svc is not None:
@@ -813,8 +849,9 @@ class AgentRunner:
                     summary="open_app_error",
                     time_svc=self.time_svc,
                 )
+            return None
 
-    def _do_close_tab(self, cmd: dict, agent_id: str) -> None:
+    def _do_close_tab(self, cmd: dict, agent_id: str) -> Optional[dict]:
         tab_id = cmd.get("tab_id", "")
         if not tab_id:
             logger.warning("Agent %s sent close_tab without tab_id", agent_id)
@@ -825,7 +862,7 @@ class AgentRunner:
                     summary="close_tab_error",
                     time_svc=self.time_svc,
                 )
-            return
+            return None
         try:
             closed = self.app_tab_mgr.close_tab(tab_id, agent_id=agent_id)
             if closed:
@@ -837,6 +874,8 @@ class AgentRunner:
                         time_svc=self.time_svc,
                     )
                 logger.info("Agent %s closed tab %s", agent_id, tab_id)
+                # Issue #180: same ``data`` shape as the simulator's close result.
+                return {"tab_id": tab_id, "status": "closed"}
             else:
                 logger.warning("Agent %s failed to close tab %s: not found", agent_id, tab_id)
                 if self.past_actions_svc is not None:
@@ -846,6 +885,7 @@ class AgentRunner:
                         summary="close_tab_error",
                         time_svc=self.time_svc,
                     )
+                return None
         except ValueError as e:
             logger.warning("Agent %s failed to close tab %s: %s", agent_id, tab_id, e)
             if self.past_actions_svc is not None:
@@ -855,3 +895,4 @@ class AgentRunner:
                     summary="close_tab_error",
                     time_svc=self.time_svc,
                 )
+            return None

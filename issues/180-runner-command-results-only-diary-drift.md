@@ -1,6 +1,6 @@
 # [P1] Runner returns `command_results` only for diary commands; simulator returns it for every consumed command
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -72,3 +72,8 @@ app execute, a `config` update, and a `set_alarm` all yield the same
 `command_results`/`result` entry in both paths.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 180 mirror simulator result payloads in runner command_results`). Extended `visible_results` in `core/agent/runner.py` so every consumed command that the simulator surfaces as a `{"type":"result"}` payload now yields a matching `command_results` entry: `config`, the four note commands, `set_alarm`, `acknowledge_alarm`, `wait`, successful `wait_until`, and `execute`/`open`/`close`. `_do_execute`, `_do_open_app` and `_do_close_tab` now return their bounded result data (None on the error branches the simulator reports as `{"type":"error"}`), and the diary/past-action recording paths are untouched. Added `note_result()` to `core/agent/command_input.py` and routed the four note result payloads through it in both `runner.py` and `sim_agent_service/simulator.py`, so the note `data` shape has one definition and cannot re-diverge.
+
+Verified: `python3 -m py_compile` on all three touched source files; `tests/test_core_parity_command_results_smoke.py` flips 4 non-strict xfails to XPASS (`1 passed, 4 xpassed`) — the config/set_alarm/wait/create_note cases the issue says were missing; `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`); `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` → 21 passed, no new failures (baseline 21 passed). Observed `#063 runner list_diary: ... command_results=['list_diary'] ...` still present and `#042 parity` payload keys still match.
+
+Note: this shared worktree had concurrent, uncommitted issue #172 edits in the same three source files. Only the #180 hunks from these files were staged for this commit; the #172 work was deliberately left unstaged for its owning run.

@@ -219,3 +219,16 @@ def clamp_max_past_actions(value, default: int = 15) -> int:
     except (TypeError, ValueError):
         return default
     return max(MIN_PAST_ACTIONS, min(number, MAX_PAST_ACTIONS_CAP))
+
+
+def note_result(action: str, note_id: str, **extra) -> dict:
+    """Compact in-turn result ``data`` for a note command (issue #180).
+
+    Both ``AgentRunner._handle_commands_in_order`` (as a ``command_results``
+    entry) and ``sim_agent_service._dispatch`` (as a ``{"type":"result"}``
+    payload) emit this same shape. Defining it once keeps the four note
+    commands from drifting between the two paths again.
+    """
+    data = {"success": True, "type": "notes", "action": action, "note_id": note_id}
+    data.update(extra)
+    return data
