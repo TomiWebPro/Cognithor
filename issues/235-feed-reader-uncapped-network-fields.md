@@ -1,6 +1,6 @@
 # [P1] feed_reader emits network-controlled title / link / published verbatim — 600 KB injected into every rebuilt turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -79,4 +79,51 @@ App-shaped, net dept owns `apps/feed_reader/`; no core or `_lib/` edits.
    small. Read the rebuilt context with your own eyes; do not assert wording.
 
 ## Builder notes
+
+Fix-dept run on `build/test` (synced with `origin/main`: "Already up to
+date", no conflict). All 13 issues named as candidates in the run prompt
+(015, 023, 030, 046, 051, 053, 056, 059, 061, 065, 086, 090, 096) were
+already `done` from earlier runs, so — per "never duplicate another run's
+work" — I took the lowest-numbered still-open P1 drift/bloat issue instead
+(#235, the only open P1 with Area: waste or drift). An earlier run skipped
+#235 because net's lane was actively building; that lane is now `done`, so
+the app dir was safe to touch. No `apps/_lib/`, README.md, BATCH-QUEUE.md or
+`queues/` edits.
+
+App-shaped fix confined to `apps/feed_reader/handler.py` (suggested fix
+steps 1-2), no core or `_lib/` changes:
+- Added `_TITLE_CHARS=200`, `_LINK_CHARS=500`, `_PUBLISHED_CHARS=120` and a
+  `_bound_field(text, limit)` helper: short values are returned unchanged
+  (ordinary feeds stay byte-for-byte identical), oversized values go
+  through the existing `_truncate()` helper so they get the `…` marker.
+- `parse_feed` now bounds the RSS/Atom feed title, every item's resolved
+  link and every `published`/`pubDate` value at parse time, and folds those
+  three flags into the existing `truncated` result. Item title/summary
+  caps, all result keys and `past_action_summary` are untouched.
+- Because the capped result is what `generate_interface()` and the
+  labeled-tab `_update_tabs` payload persist, the 600 KB per-turn context
+  leak is closed at the source rather than papered over in rendering.
+
+Observation (observe, don't assert wording), driving the real `parse_feed`
++ `generate_feed_reader_interface`:
+- Hostile XML with 200 KB `title`, `link` and `pubDate`: feed_title=200,
+  link=500, published=120, `truncated=True`, interface 1,136 chars / 11
+  lines (was ~600,086 chars) with `…` markers on each oversized line.
+- Normal feed: title/link/date render verbatim, `truncated=False`,
+  interface 180 chars — unchanged from before the fix.
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0 (baseline EXIT=0). Read key lines
+  including `### catalog:` (feed_reader present), `### open list_directory
+  -> opened tab=...`, `### execute -> success=True entries=[...]`,
+  labeled-tab `tab_in_context=True`, `### write->read roundtrip:
+  read_back='written by agent'`, 551 `###` sections and `OBSERVE SESSION
+  COMPLETE`; no handler exceptions or drift. Normalized diff vs baseline
+  shows only random ids/timestamps/temp paths.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed
+  (baseline: 3 passed) — no new failures.
+
+Code fix commit: `923f7a65ffac49c43f0cd76862a626d6e600d7d9` —
+`fix: 235-feed-reader-uncapped-network-fields` (this status flip is the
+follow-up closeout commit).
 
