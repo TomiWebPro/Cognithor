@@ -1,6 +1,6 @@
 # [P1] DNS resolution (`socket.getaddrinfo`) is outside every network app's timeout budget
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -41,3 +41,32 @@ App-shaped, no frozen-core change (per COORDINATION.md rule 2, builders file `pr
 1. Add a shared `apps/_lib/net.py` helper that resolves with a deadline, e.g. run `socket.getaddrinfo` in a daemon `threading.Thread` and `join(timeout=min(timeout_seconds, cap))`; on expiry return an error shaped like the existing `"Could not resolve host: …"` result so each app's current error path already renders it.
 2. Route all five call sites through it: `fetch_url:128`, `http_api:94`, `feed_reader:95`, `web_search:134`, `notify:70`. Do not change result/redirect/allowlist shapes, pinned-IP behavior (#088/#174), byte caps, or credential-forwarding policy (#171).
 3. Observe via `python -m cli_service.server -s`: a normal public fetch still works, and a hostname with a deliberately stalled resolver returns a bounded, visible error instead of hanging, in `fetch_url`, `http_api`, `feed_reader`, `web_search` and `notify`.
+
+## Builder notes
+
+Fixed on `build/test` in one commit (`fix: #190 bound DNS lookups in five network apps`).
+All five call sites now route `socket.getaddrinfo` through an app-local
+`_getaddrinfo_bounded()` helper that runs the lookup on a daemon worker and
+`join(timeout=min(timeout_seconds, 5.0))`; on expiry it returns `None`, which
+each caller maps to its existing observable error
+(`Could not resolve host: …` / `Could not resolve webhook host: …` /
+`Blocked redirect: could not resolve host …`). The effective deadline is the
+app's clamped `timeout_seconds` (capped at 5 s); redirect/flush paths with no
+local timeout use the 5 s cap. Allowlist, pinned-IP (#088/#174), byte-cap,
+redirect and credential-forwarding (#171) behaviour is unchanged; normal
+resolutions still return the same addrinfo results.
+
+No gate-owned file was edited: `apps/_lib/` was left alone (the shared
+`apps/_lib/net.py` bounded-resolver request for this issue is already filed in
+`proposals/_lib-requests.md`; gate may consolidate these app-local copies when
+that helper lands). No `core/`, `sim_agent_service/`, `api_service/`,
+`endpoint/`, `README.md`, `BATCH-QUEUE.md` or `queues/` edits.
+
+Observed directly on all five handlers with a deliberately stalled resolver
+monkeypatched in: normal localhost lookup still returned `('127.0.0.1', 80)`;
+the stalled lookup returned `None` in ~0.25 s with a 0.25 s budget instead of
+hanging. Verification: `python3 tests/sim_observe.py` exit 0,
+`OBSERVE SESSION COMPLETE`; `python3 -m pytest
+tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` →
+21 passed (same as baseline), no new failures. `py_compile` clean on all five
+handlers.
