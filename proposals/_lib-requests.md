@@ -21,6 +21,31 @@ multiple apps currently reimplement locally. Gate may promote these into
   check and immune to per-agent `fs_allow_roots`/`allowed_roots`. Apply it
   uniformly to `sqlite_query`, the fs apps and `terminal`.
 
+## REQUEST (new, filed 2026-11-25): `apps/_lib/params.py::coerce_float` for issue #201
+
+`build/test` leaves #201 open rather than edit gate-owned `apps/_lib/` (COORDINATION.md:24). Eleven apps reimplement finite-float coercion
+(`claim_audit`, `evidence_synth`, `research_loop`, `run_compose`, `diagnose`,
+`source_appraisal`, `relevance_score`, `source_compare`, `source_diversity`,
+`provenance_check`, `source_dedup`); `diagnose` already drifted by dropping the
+NaN/±inf guard. Apps may not import each other, so only gate can de-duplicate.
+
+Proposed API (extend the existing `apps/_lib/params.py` requests #122/#131;
+distinct from #089 `coerce_int`, which is int-only and has no finite guard):
+
+```python
+# apps/_lib/params.py
+def coerce_float(value, default, lo, hi, *, clamp=True, error=False):
+    """float() with (TypeError, ValueError) fallback, explicit NaN/±inf
+    rejection, optional [lo, hi] clamp; error=True returns (value, error)."""
+```
+
+Gate lands the helper; then each of the 11 apps replaces its local
+`_float`/`_clamp_float`/`_parse_float`/`_parse_threshold` with an import,
+preserving its current return shape and bounds, and `diagnose` regains the
+finite-value guard so `"NaN"`/`"Infinity"` fall back to the default. Observe
+via `tests/sim_observe.py` that threshold params still round-trip.
+**No builder may edit `apps/_lib/`; issue #201 stays open until gate lands this.**
+
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 
 **Status:** accepted by gate (2026-11-17) — queued for gate implementation of
