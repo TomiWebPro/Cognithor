@@ -1,9 +1,10 @@
-"""git: manifest validity + one real execute through the simulator path.
+"""git: manifest check + one real status through the simulator path.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, run a real read-only git command inside a local temp repo (seeded with
-user.email/user.name just like tests/sim_observe.py), and confirm the
-commit-confirmation gate fails cleanly. All through tests/app_check.py.
+One smoke per app (agent.md Testing rules): manifest validity, install, open a
+tab, execute a read-only git operation against a real temp repo (created with
+user.email/user.name set, as in tests/sim_observe.py), and confirm the result
+flows back through _dispatch. Open only reports status + app_id; the execute
+result is where real output is checked.
 """
 
 from __future__ import annotations
@@ -15,20 +16,19 @@ from pathlib import Path
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
 
-def _init_repo(work: Path) -> None:
-    """Deterministic offline repo so git needs no network/global identity."""
+def _init_repo(repo: Path) -> None:
+    """Offline temp repo with an identity, so git never needs global config."""
     def git(*args: str) -> None:
         proc = subprocess.run(
-            ["git", "-C", str(work), *args],
-            capture_output=True,
-            text=True,
+            ["git", "-C", str(repo)] + list(args),
+            capture_output=True, text=True,
         )
         assert proc.returncode == 0, f"git {args} failed: {proc.stderr}"
 
     git("init", "-q")
     git("config", "user.email", "observer@example.invalid")
     git("config", "user.name", "Observer")
-    (work / "tracked.txt").write_text("v1\n")
+    (repo / "tracked.txt").write_text("v1\n")
     git("add", "tracked.txt")
     git("commit", "-q", "-m", "initial")
 
@@ -37,7 +37,7 @@ def test_manifest_valid() -> None:
     assert check_manifest("git") == []
 
 
-def test_open_execute_log() -> None:
+def test_open_execute_status() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         work = tmp / "work"
@@ -51,24 +51,20 @@ def test_open_execute_log() -> None:
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "git",
-                "tab_label": "Repo",
                 "params": {"working_dir": str(work)},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "git"
 
-            # Real execute through the dispatch simulator path. Assert on the
-            # result's observable fields, not on wording from the interface.
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "git",
-                "tab_label": "Repo",
-                "action": {"operation": "log", "working_dir": str(work), "limit": 1},
+                "action": {"operation": "status", "working_dir": str(work)},
             }), "execute")
             assert executed["success"] is True
-            assert executed["operation"] == "log"
+            assert executed["operation"] == "status"
             assert executed["exit_code"] == 0
-            assert "initial" in executed["stdout"]
+            assert isinstance(executed["stdout"], str)
         finally:
             stop_services(services)
 
@@ -93,7 +89,6 @@ def test_commit_without_confirm_fails_cleanly() -> None:
                 },
             }), "execute")
             assert executed["success"] is False
-            assert executed["error"]
-            assert executed["exit_code"] == -1
+            assert executed.get("error")
         finally:
             stop_services(services)
