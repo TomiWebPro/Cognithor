@@ -1,8 +1,9 @@
-"""python_sandbox: manifest validity + one real execute through the simulator path.
+"""python_sandbox: manifest check + one real print-only snippet through dispatch.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, run one print-only snippet with confirm=true, and confirm the confirmation
-gate fails cleanly. All through tests/app_check.py's _dispatch path.
+One smoke per app (agent.md Testing rules): manifest validity, install, open a
+tab, execute a deterministic print snippet behind the confirm gate, and confirm
+the child-interpreter output flows back through _dispatch. Open only reports
+status + app_id; output is asserted on the execute result.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-_SNIPPET = "print(sum(range(10)))"
+CODE = "print(6*7)"
 
 
 def test_manifest_valid() -> None:
@@ -28,27 +29,24 @@ def test_open_execute_print_snippet() -> None:
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "python_sandbox",
-                "tab_label": "Calc",
-                "params": {"code": _SNIPPET},
+                "params": {"code": CODE},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "python_sandbox"
 
-            # Real execute through the dispatch simulator path: print-only.
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "python_sandbox",
-                "tab_label": "Calc",
-                "action": {"code": _SNIPPET, "confirm": True},
+                "action": {"code": CODE, "confirm": True},
             }), "execute")
             assert executed["success"] is True
             assert executed["exit_code"] == 0
-            assert "45" in executed["stdout"]
+            assert executed["stdout"].strip() == "42"
         finally:
             stop_services(services)
 
 
-def test_execute_without_confirm_fails_cleanly() -> None:
+def test_without_confirm_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -56,9 +54,9 @@ def test_execute_without_confirm_fails_cleanly() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "python_sandbox",
-                "action": {"code": "print(1 + 1)"},
+                "action": {"code": CODE},
             }), "execute")
             assert executed["success"] is False
-            assert executed["error"]
+            assert executed.get("error")
         finally:
             stop_services(services)
