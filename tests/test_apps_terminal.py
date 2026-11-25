@@ -1,9 +1,10 @@
-"""terminal: manifest validity + one real execute through the simulator path.
+"""terminal: manifest check + one real allowlisted echo through the simulator path.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, run one allowlisted command, and confirm a clean policy error — all driven
-through tests/app_check.py's _dispatch path, exactly as a human would type into
-`python -m cli_service.server -s`.
+One smoke per app (agent.md Testing rules): manifest validity, install, open a
+tab, execute an allowlisted command, and confirm the result flows back through
+_dispatch the same way a human driving `python -m cli_service.server -s` sees it.
+The open interface only shows a pending request, so assertions on real output
+live on the execute result, never on the open interface wording.
 """
 
 from __future__ import annotations
@@ -24,25 +25,22 @@ def test_open_execute_allowlisted_echo() -> None:
         try:
             install_app(services, agent_id, "terminal")
 
-            # Protocol loop: open returns only status + app_id (the open
-            # interface shows "not executed yet"; output belongs to execute).
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "terminal",
+                "params": {"command": "echo hello"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "terminal"
 
-            # Real execute through the dispatch simulator path: allowlisted
-            # echo only (no shell, no chaining, no path-prefixed binary).
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "terminal",
-                "action": {"command": "echo smoke-ok", "timeout": 5000},
+                "action": {"command": "echo hello", "timeout": 5000},
             }), "execute")
             assert executed["success"] is True
             assert executed["exit_code"] == 0
-            assert "smoke-ok" in executed["stdout"]
+            assert executed["stdout"].strip() == "hello"
         finally:
             stop_services(services)
 
@@ -55,9 +53,10 @@ def test_disallowed_command_fails_cleanly() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "terminal",
-                "action": {"command": "python -c 'print(1)'"},
+                "action": {"command": "rm -rf /"},
             }), "execute")
             assert executed["success"] is False
-            assert executed["error"]
+            assert executed.get("error")
+            assert executed["exit_code"] == -1
         finally:
             stop_services(services)
