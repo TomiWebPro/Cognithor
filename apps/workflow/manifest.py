@@ -96,6 +96,7 @@ MANIFEST = {
         {"name": "success", "type": "boolean", "description": "True when the recipe was fanned out", "required": True},
         {"name": "recipe", "type": "string", "description": "Recipe that was run", "required": False},
         {"name": "steps", "type": "array", "description": "List of {index, app_id, tab_label} opened", "required": False},
+        {"name": "rejected", "type": "array", "description": "Custom stages rejected by config/validation, each {index, app_id, reason}", "required": False},
         {"name": "step_count", "type": "integer", "description": "Number of tabs opened", "required": False},
         {"name": "opened_tabs", "type": "integer", "description": "Number of tabs opened (same as step_count)", "required": False},
         {"name": "plan", "type": "string", "description": "Compact, tab-readable recipe plan", "required": False},

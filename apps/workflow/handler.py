@@ -18,13 +18,13 @@ _HARD_TIMEOUT = 60
 _STEP_STR_CHARS = 200
 _INTERFACE_LINES = 48
 
-# Only apps that are known to be registered may be opened as pipeline stages;
-# an unknown app_id would make process_tab_operations raise on a missing registry entry.
-_ALLOWED_APPS = {
-    "file_search", "read_from_file", "write_to_file", "edit_file", "list_directory",
-    "file_watch", "sqlite_query", "terminal", "fetch_url", "web_search", "feed_reader",
-    "http_api", "pdf_reader", "csv_table", "image_describe", "workflow",
-}
+# Issue #212: no static per-app allowlist. Any well-formed app id may be a
+# stage — core's process_tab_operations is the single choke point that enforces
+# install/enable policy (it catches ValueError and skips unauthorized tabs).
+# Injected workflow config may optionally narrow the set via ``allowed_apps``
+# or ``denied_apps``; rejected stages are surfaced explicitly instead of being
+# silently dropped.
+_APP_ID_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -43,6 +43,19 @@ def _clean_str(value, max_chars: int = _STEP_STR_CHARS) -> str:
     text = _CONTROL_RE.sub(" ", text)
     text, _, _ = truncate_text(text, max_chars=max_chars, marker="...")
     return text.strip()
+
+
+def _config_app_list(cfg: dict, key: str) -> set[str]:
+    """Read an optional list/set of app ids from the injected workflow config."""
+    raw = cfg.get(key)
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (ValueError, TypeError):
+            raw = [raw]
+    if not isinstance(raw, (list, tuple, set)):
+        return set()
+    return {str(x).strip() for x in raw if str(x).strip()}
 
 
 def _builtin_steps(params: dict, app_config: dict) -> list[dict]:
@@ -80,23 +93,42 @@ def _builtin_steps(params: dict, app_config: dict) -> list[dict]:
     ]
 
 
-def _custom_steps(params: dict) -> list[dict]:
+def _custom_steps(params: dict, app_config: Optional[dict] = None) -> tuple[list[dict], list[dict]]:
     raw = params.get("stepsJson", "")
     if not raw or not str(raw).strip():
-        return []
+        return [], []
     try:
         parsed = json.loads(str(raw))
     except (ValueError, TypeError):
-        return []
+        return [], []
     if not isinstance(parsed, list):
-        return []
+        return [], []
+
+    cfg = app_config if isinstance(app_config, dict) else {}
+    allowed = _config_app_list(cfg, "allowed_apps")
+    denied = _config_app_list(cfg, "denied_apps")
 
     steps: list[dict] = []
-    for item in parsed:
+    rejected: list[dict] = []
+    for index, item in enumerate(parsed, start=1):
         if not isinstance(item, dict):
+            rejected.append({"index": index, "app_id": "", "reason": "step is not an object"})
             continue
         app_id = _clean_str(item.get("app_id", ""), 64)
-        if app_id not in _ALLOWED_APPS:
+        if not _APP_ID_RE.match(app_id):
+            rejected.append({"index": index, "app_id": app_id, "reason": "invalid app_id"})
+            continue
+        if allowed and app_id not in allowed:
+            rejected.append({
+                "index": index, "app_id": app_id,
+                "reason": "not in workflow allowed_apps config",
+            })
+            continue
+        if app_id in denied:
+            rejected.append({
+                "index": index, "app_id": app_id,
+                "reason": "in workflow denied_apps config",
+            })
             continue
         label = _clean_str(item.get("tab_label", ""), 64)
         raw_params = item.get("params", {})
@@ -107,7 +139,7 @@ def _custom_steps(params: dict) -> list[dict]:
                 if key:
                     clean_params[key] = _clean_str(v)
         steps.append({"app_id": app_id, "tab_label": label or None, "params": clean_params})
-    return steps
+    return steps, rejected
 
 
 def execute_workflow(
@@ -138,12 +170,13 @@ def execute_workflow(
         "newString": new_string,
         "testCommand": test_command,
     }
+    rejected: list[dict] = []
     if recipe == "custom":
-        steps = _custom_steps({"stepsJson": steps_json})
-        if not steps:
+        steps, rejected = _custom_steps({"stepsJson": steps_json}, app_config)
+        if not steps and not rejected:
             return {
                 "success": False,
-                "error": "recipe=custom requires a valid non-empty stepsJson list of allowed apps",
+                "error": "recipe=custom requires a valid non-empty stepsJson list of apps",
                 "recipe": recipe,
             }
     else:
@@ -176,6 +209,12 @@ def execute_workflow(
             if preview:
                 plan_rows.append(f"     {k}: {preview}")
 
+    for rej in rejected:
+        plan_rows.append(
+            f"{rej['index']}. {rej.get('app_id') or '(invalid app_id)'}  "
+            f"(rejected: {rej.get('reason', 'policy')})"
+        )
+
     plan = "\n".join(plan_rows)
     plan, t_clip, _ = truncate_text(plan, max_chars=max_chars)
     truncated = truncated or t_clip
@@ -191,11 +230,13 @@ def execute_workflow(
         "steps": step_summaries,
         "step_count": len(selected),
         "opened_tabs": len(open_tabs),
+        "rejected": rejected,
         "plan": plan,
         "truncated": truncated,
         "_open_tabs": open_tabs,
         "past_action_summary": (
             f"Workflow '{recipe}' fanned out {len(selected)} step(s): {chain}"
+            + (f", rejected {len(rejected)}" if rejected else "")
             + (" (truncated)" if truncated else "")
         ),
     }
@@ -230,6 +271,11 @@ def generate_workflow_interface(
         ]
         for step in res.get("steps", []):
             lines.append(f"    {step['index']}. {step['app_id']}  ({step.get('tab_label', '')})")
+        for rej in res.get("rejected", []):
+            lines.append(
+                f"    {rej.get('index', '?')}. {rej.get('app_id') or '(invalid app_id)'}  "
+                f"(rejected: {rej.get('reason', 'policy')})"
+            )
         plan = res.get("plan", "")
         if plan:
             lines.append("")

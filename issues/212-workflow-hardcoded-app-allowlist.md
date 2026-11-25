@@ -1,6 +1,6 @@
 # [P1] workflow hardcodes a 16-app allowlist — 58 of 74 live apps are silently unusable as stages
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -63,4 +63,39 @@ tab, or surface a visible rejection — never vanish silently. No core or
 `apps/_lib/` edits are required.
 
 ## Builder notes
+Fixed newest-first on `build/test` as the second (last, per "max 2 issues")
+issue of this run. App-local fix in `apps/workflow/handler.py` + `manifest.py`;
+no core, `apps/_lib/`, README.md, BATCH-QUEUE.md or `queues/` edit.
+
+- Removed the 16-id `_ALLOWED_APPS` constant and the `continue` that silently
+  dropped custom stages. Any well-formed snake_case app id is now a valid
+  stage; core's `process_tab_operations` remains the single install/enable
+  choke point (it catches ValueError and skips unauthorized tabs — see #034),
+  so no hand-maintained catalog is needed for a new app to be composable.
+- Added `_config_app_list()` so injected `_app_config` can optionally narrow
+  the set via `allowed_apps` / `denied_apps`. Stages filtered by that policy,
+  or by validation (non-object step, invalid app id), now produce an explicit
+  `rejected` row `{index, app_id, reason}` instead of vanishing: the row is in
+  the result, in the plan text, in `past_action_summary` ("rejected N"), and
+  in the rebuilt workflow tab interface. `manifest.py` gains a `rejected`
+  output. Empty/malformed `stepsJson` still fails cleanly.
+
+Observation (not wording assertions): drove custom recipes through the
+simulator `_dispatch` path with the agent's newer apps installed —
+`code_scan` + `run_control` stages now open real tabs (`tabs` shows both) and
+`workflow` reports `success=True, steps=[code_scan, run_control]`. A recipe
+with `"bad app!"` and a non-object step yields `rejected` for both with
+visible reasons in the plan and context. An injected `allowed_apps` config
+pre-filters and reports the dropped stage. `python3 tests/sim_observe.py` →
+exit 0 (READ full output: `### launch_decision workflow_hint -> workflow:
+success=True opened=4`, `### plan_rehearsal readiness->workflow: success=True
+steps=2`, `OBSERVE SESSION COMPLETE`, no tracebacks). Baseline vs after:
+`pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py
+-q` = 22 passed before and after (plus `test_apps_workflow.py` = 25 passed)
+— no new failures. One commit:
+`fix: 212 workflow custom stages accept any installed app`.
+
+Note: another run in this shared worktree concurrently restored
+`apps/workflow/handler.py` mid-edit; the file was re-applied and verified
+immediately before this commit.
 
