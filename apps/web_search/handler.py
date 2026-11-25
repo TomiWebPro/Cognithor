@@ -230,7 +230,9 @@ class _DDGLiteResultsParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs_dict = dict(attrs)
-        classes = (attrs_dict.get("class") or "").split()
+        # Compare class tokens case-insensitively (#222): markup variations
+        # must stay on this linear path instead of forcing a regex fallback.
+        classes = {token.lower() for token in (attrs_dict.get("class") or "").split()}
         if tag == "a" and "result-link" in classes:
             if len(self.results) >= self.max_results:
                 return
@@ -318,19 +320,12 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, time
         parser.feed(body)
         results = [r for r in parser.results if r.get("title") or r.get("url")][:max_results]
 
-        # Fallback regex if parser finds nothing (markup variations)
-        if not results:
-            for m in re.finditer(r'<a[^>]+class="[^"]*result-link[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>(.*?)</tr>', body, re.I | re.S):
-                if len(results) >= max_results:
-                    break
-                href, title_html, tail = m.group(1), m.group(2), m.group(3)
-                sn_m = re.search(r'class="[^"]*result-snippet[^"]*"[^>]*>(.*?)</td>', tail, re.I | re.S)
-                snippet = _clean_text(sn_m.group(1)) if sn_m else ""
-                results.append({
-                    "title": _clean_text(title_html),
-                    "url": _extract_uddg(href),
-                    "snippet": snippet,
-                })
+        # No regex fallback (#222): the old nested-quantifier fallback ran an
+        # unbounded ReDoS over the whole body whenever the parser found nothing,
+        # and no CPU/CPU-wall deadline protected the agent or simulator turn.
+        # Unknown markup is an honest, bounded zero-result response; class
+        # tokens are now matched case-insensitively above so ordinary casing
+        # variations stay on the linear HTMLParser path.
 
         results, fields_truncated = _compact_result_fields(results)
         truncated = read_truncated or len(parser.results) > max_results

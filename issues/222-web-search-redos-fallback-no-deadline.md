@@ -1,6 +1,6 @@
 # [P1] `web_search` fallback result regex has no execution deadline (ReDoS hangs the turn)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -82,4 +82,21 @@ App-shaped, one session, no core edits:
    yields results.
 
 ## Builder notes
+
+Fixed on `build/test` in one commit (`fix: #222 remove unbounded web_search fallback regex`).
+Applied the issue's preferred fix: deleted the nested-quantifier `re.finditer` fallback
+at former `:321-333` (it ran an unbounded ReDoS over the whole 262 KB body whenever
+the parser found nothing), so unknown markup now yields the existing bounded
+`result_count: 0` shape. Made `_DDGLiteResultsParser` class-token checks
+case-insensitive (lowercased token set) so casing variations stay on the linear
+HTMLParser path and still yield results. No core / `_lib` / frozen-dir edits.
+
+Observation (`/tmp/opencode/obs222/run.py`, offline stubbed opener, agent.md
+"observe, don't assert"): a 2000-anchor uppercase-class body with no `</tr>`
+returned `success=True` in 0.072 s (the old regex path measured >20 s at just
+800 repeats); normal lite pages with both upper- and lowercase class tokens
+still returned one correctly parsed result with title/url/snippet.
+`python3 tests/sim_observe.py` exited 0 and
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+reported 22 passed / no new failures, both before and after the change.
 
