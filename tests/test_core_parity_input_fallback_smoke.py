@@ -9,8 +9,8 @@ A human rehearsing an ``open``/``close`` whose target arrives in ``_raw``
 therefore changes tabs on the simulator path but not in production.
 
 Observations are tab state (open app ids), never wording. The controls pin the
-already-agreeing named-key forms; the two drift cases are non-strict xfails so
-a symmetric fix flips them to XPASS (the established drift-guard convention).
+already-agreeing named-key forms; the two fallback cases are now strict passing
+tests (issue #211 added the shared `target_from_raw` resolver to both paths).
 """
 
 from __future__ import annotations
@@ -110,12 +110,6 @@ def test_close_by_named_tab_id_same_tabs() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=("simulator.py:232 accepts `_raw` as an open target fallback but "
-            "runner.py:779 reads only `app_id`, so an `_raw`-only open creates "
-            "a tab on the simulator path and none in production"),
-)
 def test_open_by_raw_fallback_same_tabs() -> None:
     """Both paths must agree when the open target arrives in ``_raw``."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -131,12 +125,6 @@ def test_open_by_raw_fallback_same_tabs() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=("simulator.py:262 accepts `_raw` as a close target fallback but "
-            "runner.py:818 reads only `tab_id`, so an `_raw`-only close removes "
-            "a tab on the simulator path but leaves it open in production"),
-)
 def test_close_by_raw_fallback_same_tabs() -> None:
     """Both paths must agree when the close target arrives in ``_raw``."""
     with tempfile.TemporaryDirectory() as tmp:

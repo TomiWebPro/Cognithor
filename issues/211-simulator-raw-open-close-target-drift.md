@@ -1,6 +1,6 @@
 # [P0] Simulator accepts `_raw` as the open/close target; AgentRunner ignores it (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -60,4 +60,51 @@ run `python3 tests/sim_observe.py`, reading the output to confirm both paths
 open and close the same tab.
 
 ## Builder notes
+
+Fix-dept run on `build/test`, second (and last, per "max 2 issues") issue of
+the run. All candidate issues in the run prompt were already `done`, as were
+the other P2/shared-helper items; #197 (lowest-numbered open issue needing a
+shared helper) and then #211 (next one) were taken in that order, following
+the precedent in #229. Working tree was clean before this issue; no
+`apps/_lib/`, dept-owned app dir, README.md, BATCH-QUEUE.md or `queues/` edit.
+
+Shared helper (step 1 of suggested fix):
+- `core/agent/command_input.py`: added `target_from_raw(args, key, *, default="")`
+  — the single resolver for a command target from its named key with the
+  simulator's historical `_raw` fallback. The named key always wins and is
+  never stripped; only the `_raw` fallback is stripped, preserving the old
+  close behavior. `default` preserves each path's original missing-target
+  value (simulator open used `None`, the other callers used `""`).
+- `sim_agent_service/simulator.py`: `_handle_open` / `_handle_close` now call
+  the helper in place of their inline `or args.get("_raw")` expressions.
+- `core/agent/runner.py`: `_do_open_app` / `_do_close_tab` now call the same
+  helper, so `{"command":"open","_raw":"<app>"}` and
+  `{"command":"close","_raw":"<tab id>"}` change tabs in production exactly as
+  they do in rehearsal. Past-action recording, result shapes and the
+  harness-key stripping from #146/#107 are untouched.
+
+Drift guards (suggested fix's last step): removed the two non-strict xfail
+markers from `tests/test_core_parity_input_fallback_smoke.py`; the `_raw` open
+and close cases are now ordinary passing parity tests on observed tab state.
+
+Observation: driving both paths with `_raw`-only open/close now yields the same
+open-app-id list on each (previously the simulator opened/closed and the
+runner did not); named-key controls remain unchanged.
+
+Verification (observe, don't assert):
+- `python3 tests/sim_observe.py` → EXIT=0; full observe session and
+  `OBSERVE SESSION COMPLETE` unchanged.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline
+  3 passed) — no new failures.
+- `python3 -m pytest tests/test_core_parity_input_fallback_smoke.py -q` → 4
+  passed (both former xfails now pass strictly).
+- Broader parity subset (`test_core_command_set_parity`,
+  `test_core_parity_rejected_payload_smoke`,
+  `test_core_parity_rejected_trace_hardening_smoke`,
+  `test_core_parity_cross_input_smoke`, `test_core_parity_residual_state_smoke`,
+  `test_core_parity_wait_time_type`) → 77 passed, 11 xfailed.
+- A full `python3 -m pytest -q` run of all 989 tests was started but exceeded
+  the 10-minute command timeout; no failures were observed before timeout.
+
+Code fix + this status flip are one commit: `fix: 211 simulator raw open close target drift`.
 

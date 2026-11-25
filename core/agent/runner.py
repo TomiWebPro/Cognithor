@@ -24,6 +24,7 @@ from core.agent.command_input import (
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     strip_reserved_action_keys,
+    target_from_raw,
     unescape_input_quotes,
 )
 from core.past_action.past_actions import PastActionsService
@@ -891,7 +892,9 @@ class AgentRunner:
         return result
 
     def _do_open_app(self, cmd: dict, agent_id: str) -> Optional[dict]:
-        app_id = cmd.get("app_id", "")
+        # Issue #211: same shared target resolution as the simulator, so a
+        # command whose target arrives in `_raw` opens the same tab on both paths.
+        app_id = target_from_raw(cmd, "app_id")
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
         # Issue #146: model-supplied open params are untrusted exactly like the
@@ -940,7 +943,8 @@ class AgentRunner:
             return err
 
     def _do_close_tab(self, cmd: dict, agent_id: str) -> Optional[dict]:
-        tab_id = cmd.get("tab_id", "")
+        # Issue #211: mirror the simulator's `_raw` fallback for the tab id.
+        tab_id = target_from_raw(cmd, "tab_id")
         if not tab_id:
             logger.warning("Agent %s sent close_tab without tab_id", agent_id)
             err = error_result("tab_id required")

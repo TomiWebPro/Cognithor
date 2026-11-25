@@ -39,6 +39,7 @@ from core.agent.command_input import (
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
     note_result as _note_result,
+    target_from_raw as _target_from_raw,
     past_actions_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
     unescape_input_quotes as _unescape_input_quotes,
@@ -238,7 +239,7 @@ def _context_kwargs_from_agent(agent: Optional[object]) -> dict:
 
 
 def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
-    app_id = args.get("app_id") or args.get("_raw")
+    app_id = _target_from_raw(args, "app_id", default=None)
     tab_label = args.get("tab_label")
     params = args.get("params")
     # Issue #146: mirror AgentRunner._do_open_app — strip model-supplied
@@ -268,7 +269,7 @@ def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
 
 
 def _handle_close(args: dict, services: dict, agent_id: str) -> Optional[dict]:
-    tab_id = args.get("tab_id") or args.get("_raw", "").strip()
+    tab_id = _target_from_raw(args, "tab_id")
     if not tab_id:
         return error_result("tab_id required")
 

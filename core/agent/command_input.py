@@ -146,6 +146,25 @@ def normalize_command(command: str) -> str:
     return COMMAND_ALIASES.get(command, command)
 
 
+def target_from_raw(args: dict, key: str, *, default=""):
+    """Resolve a command target from its named key or the ``_raw`` fallback.
+
+    Issue #211: the simulator accepted a bare ``_raw`` value as the
+    ``open``/``close`` target while ``AgentRunner`` read only ``app_id`` /
+    ``tab_id``, so the same rehearsed command changed tabs in one path and not
+    the other. One helper on the shared input-normalizer module makes both
+    paths accept the identical target input form. A named key always wins;
+    only the ``_raw`` fallback is stripped (the simulator's historical close
+    behavior). ``default`` preserves each caller's original missing-target
+    value.
+    """
+    value = args.get(key)
+    if value:
+        return value
+    raw = args.get("_raw", default)
+    return raw.strip() if isinstance(raw, str) else raw
+
+
 def is_positive_duration(value) -> Optional[float]:
     """Coerce to a finite positive float, or return None for any other value.
 
