@@ -1,13 +1,13 @@
-"""html_to_text: manifest validity + one real execute through the simulator path.
+"""html_to_text: manifest validity + one real open/execute through the simulator.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, strip a tiny inline HTML page into text plus absolute links, and confirm
-the result flows back through _dispatch exactly as a human would drive
-`python main.py -s`.
+One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
+strip a tiny inline HTML page into text plus absolute links, and confirm the
+result flows back through _dispatch exactly as a human would drive
+`python -m cli_service.server -s`.
 
-The open interface only shows the pending request ("Not executed yet"); the
-cleaned text appears on the execute result. Tests observe structure, not
-wording.
+The open result carries only status + app_id (the open interface shows the
+pending request, "not executed yet"). The cleaned text belongs to execute and is
+asserted there only. Structure is observed, not wording.
 """
 
 from __future__ import annotations
@@ -49,17 +49,16 @@ def test_open_execute_and_observe(tmp_path: Path) -> None:
     try:
         install_app(services, agent_id, "html_to_text")
 
-        # open a tab (protocol loop step). The open interface only shows the
-        # pending request; the cleaned text appears only after execute.
+        # Protocol loop: open returns only status + app_id. No cleaned text is
+        # asserted here -- the open interface shows "not executed yet".
         opened = result_of(dispatch(services, agent_id, {
             "command": "open",
             "app_id": "html_to_text",
-            "params": {"html": "<p>Hi</p>"},
         }), "open")
         assert opened["status"] == "opened"
         assert opened["app_id"] == "html_to_text"
 
-        # real execute through the simulator path
+        # Real execute through the simulator path (the human simulation loop).
         executed = result_of(dispatch(services, agent_id, {
             "command": "execute",
             "app_id": "html_to_text",
