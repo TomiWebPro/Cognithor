@@ -1,6 +1,6 @@
 # [P1] Encryption toggle silently falls back to plaintext SQLite
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #13272)
 - App/core paths:
@@ -79,3 +79,21 @@ Frozen-core security exception (same class as #168), no app changes:
    banner agrees.
 
 ## Builder notes
+
+Fixed in `secure_db_service/` only (allowed area; no `api_service/` or
+`endpoint/` edits). Added `NoCipherDriverError` and a side-effect-free
+`_import_cipher_driver()` helper in `secure_db_service/service.py`;
+`_get_driver()` now fails closed instead of flipping `use_encryption` to
+False and returning plain `sqlite3`, and `toggle_encryption()` checks driver
+availability before any key generation or temp-file write. Exported the new
+error from `secure_db_service/__init__.py`. Because `toggle_encryption()`
+now raises, the `security_router` never persists
+`database_encryption_enabled=true` and returns an error instead of
+`{"updated": true}` — no plaintext DB is produced. Observable check: with no
+cipher driver installed, `toggle_encryption(True)` raises
+`NoCipherDriverError`, leaves `use_encryption=False`, leaves only the original
+DB file (no `.tmp`), and existing rows stay intact; `connect()` with
+`use_encryption=True` also fails closed. The API-side step 3 (returning a
+clean 4xx with an actionable message) remains a follow-up for the gate/owner
+of frozen `api_service/routers/security_router.py`.
+- Commit: `fix: 219 encryption toggle fails closed without SQLCipher driver`

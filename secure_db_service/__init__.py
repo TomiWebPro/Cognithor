@@ -12,7 +12,7 @@ from .key_manager import (
     get_or_create_key,
     resolve_key,
 )
-from .service import DegradedError, SecureDbService
+from .service import DegradedError, NoCipherDriverError, SecureDbService
 
 __all__ = [
     "SERVICE_NAME",
@@ -26,6 +26,7 @@ __all__ = [
     "get_or_create_key",
     "resolve_key",
     "DegradedError",
+    "NoCipherDriverError",
     "SecureDbService",
     "encrypt_databases",
     "decrypt_databases",

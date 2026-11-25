@@ -35,6 +35,28 @@ class DegradedError(RuntimeError):
     """Raised when database is corrupted and service enters degraded mode."""
 
 
+class NoCipherDriverError(RuntimeError):
+    """Encryption was requested but no SQLCipher driver is importable."""
+
+
+def _import_cipher_driver():
+    """Return a SQLCipher dbapi2 module, or None if none is installed.
+
+    Importing is side-effect free: the caller decides what to do when no
+    driver is available instead of having this helper silently downgrade.
+    """
+    try:
+        from pysqlcipher3 import dbapi2 as cipher
+        return cipher
+    except ImportError:
+        pass
+    try:
+        from sqlcipher3 import dbapi2 as cipher
+        return cipher
+    except ImportError:
+        return None
+
+
 class _DegradedCursor:
     lastrowid = 0
     rowcount = -1
@@ -120,24 +142,18 @@ class SecureDbService:
             return sqlite3
         if self._cipher_module is not None:
             return self._cipher_module
-        try:
-            from pysqlcipher3 import dbapi2 as cipher
-            self._cipher_module = cipher
-            self._cipher_available = True
-            return cipher
-        except ImportError:
-            try:
-                from sqlcipher3 import dbapi2 as cipher
-                self._cipher_module = cipher
-                self._cipher_available = True
-                return cipher
-            except ImportError:
-                logger.warning(
-                    "Encryption requested but neither pysqlcipher3 nor sqlcipher3 is installed. "
-                    "Falling back to plain sqlite3."
-                )
-                self.use_encryption = False
-                return sqlite3
+        cipher = _import_cipher_driver()
+        if cipher is None:
+            # Fail closed. Silently returning sqlite3 here used to rewrite the
+            # caller's security request and write the DB dump in the clear
+            # while status surfaces still claimed it was encrypted (issue #219).
+            raise NoCipherDriverError(
+                "Encryption requested but neither pysqlcipher3 nor sqlcipher3 "
+                "is installed; refusing to fall back to plaintext SQLite."
+            )
+        self._cipher_module = cipher
+        self._cipher_available = True
+        return cipher
 
     def _get_encryption_key(self) -> Optional[str]:
         if not self.use_encryption:
@@ -332,6 +348,15 @@ class SecureDbService:
             if self.degraded:
                 raise DegradedError(
                     f"Cannot toggle encryption: database is in degraded mode: {self.degraded_reason}"
+                )
+
+            if enable and self._cipher_module is None and _import_cipher_driver() is None:
+                # Check before any key generation or temp-file write so a
+                # failed enable cannot leave a plaintext DB or a stale flag.
+                raise NoCipherDriverError(
+                    "Cannot enable encryption: neither pysqlcipher3 nor "
+                    "sqlcipher3 is installed. Install a SQLCipher driver "
+                    "before enabling encryption."
                 )
 
             generated_key: str | None = None
