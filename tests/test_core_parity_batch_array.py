@@ -200,13 +200,6 @@ def test_batch_note_diary_param_coercion_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=("#243: the runner splices each consumed block out of a real JSON "
-            "array but reattaches the [,] punctuation, leaving a literal '[,]' "
-            "free-form assistant past action and response; _dispatch consumes "
-            "the whole array as one submission"),
-)
 def test_real_array_literal_leaves_no_delimiter_residue() -> None:
     """A real JSON-array literal must leave no array punctuation on either path.
 
