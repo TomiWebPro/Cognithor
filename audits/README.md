@@ -4,6 +4,7 @@ This directory is **audit-owned**. The deterministic scanner
 (`scripts/app_audit.py`) and the scheduler relay review one Cognithor app at a
 time. The goal is product/agent ergonomics, not code security: the existing
 `issues/` audit already covers security, drift, waste and shared helpers.
+See `audits/PLAN.md` for the measured findings, phases and the token verdict.
 
 ## Why a separate audit
 
