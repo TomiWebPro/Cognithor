@@ -66,6 +66,24 @@ Gate still owns the shared helper and the import migration.
   check and immune to per-agent `fs_allow_roots`/`allowed_roots`. Apply it
   uniformly to `sqlite_query`, the fs apps and `terminal`.
 
+### Local action this run (issue #182)
+
+No `apps/_lib/` edit (gate owns it). Both named read channels now carry an
+identical `_service_path_error()` stand-in, marked for mechanical replacement
+by the shared helper: `apps/sqlite_query/handler.py` refuses a service-owned
+`dbPath` before opening the connection (read-only *and* write mode), and
+`apps/read_from_file/handler.py` refuses one before reading any bytes. Both
+run after `resolve_fs_path` (so symlinks are already resolved) and are
+independent of `app_config`, so no `fs_allow_roots`/`allowed_roots` value can
+override the denial. The denied set at minimum covers `<repo>/data/` (the live
+`cognithor.db` / `cognithor_logs.db`), `<repo>/.git/`, `endpoint_config.json`
+and key/credential-style names; the observable error is
+"Service configuration paths are not accessible to apps (issue #182)" and is
+also emitted as a `past_action_summary` so the human sees the refusal in the
+rebuilt tab. Gate still owns the shared helper and must extend the same guard
+to the remaining writing apps and `terminal`, plus move service state out of
+the default jail root.
+
 ## REQUEST (new, filed 2026-11-25): `apps/_lib/params.py::coerce_float` for issue #201
 
 `build/test` leaves #201 open rather than edit gate-owned `apps/_lib/` (COORDINATION.md:24). Eleven apps reimplement finite-float coercion

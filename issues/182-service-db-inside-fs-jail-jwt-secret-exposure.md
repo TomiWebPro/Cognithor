@@ -1,6 +1,6 @@
 # [P0] Service DB lives inside the default FS jail root — agent can read the live JWT signing secret via sqlite_query/read_from_file
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -95,3 +95,14 @@ secret — a response-redaction fix, not a filesystem/SQL channel), #031 (fixed
 the DB *path* guard but left cwd as a permitted root, which contains the DB),
 and #013/#079/#136/#177 (all concern paths escaping *outside* the roots; here
 the sensitive path is inside by design).
+
+## Builder notes
+
+Fixed on `build/test` (commit subject: `fix: 182-service-db-inside-fs-jail-jwt-secret-exposure`). Lowest-numbered open issue needing a shared helper; the whole listed candidate tail (052/071/…/160) was already `done`. No `apps/_lib/` edit (gate-owned, COORDINATION.md:19/24) and no core / README / BATCH-QUEUE / queues edit. Both named read channels now refuse service-owned paths through an identical local `_service_path_error()` stand-in, marked for mechanical replacement by gate's shared deny-list:
+
+- `apps/sqlite_query/handler.py`: after `resolve_fs_path`, refuse a denied `dbPath` before opening any connection, in both read-only and explicit write mode; observable error + `past_action_summary` render in the rebuilt tab.
+- `apps/read_from_file/handler.py`: after `resolve_fs_path`, refuse a denied file before any byte is read; same observable error shape.
+- The local guard runs on the fully resolved (symlink-followed) path and ignores `app_config`, so no `fs_allow_roots`/`allowed_roots` value can override it. Denied: `<repo>/data/` (live `cognithor.db` / `cognithor_logs.db`), `<repo>/.git/`, `endpoint_config.json`, and key/credential-style names.
+- `proposals/_lib-requests.md`: appended the "Local action this run (issue #182)" note to the existing gate-owned path-guard request; gate must still extend the guard to the other writing apps and `terminal` and move service state out of the default jail root (steps 1/2 of the issue are deployment/gate work, not builder work).
+
+Observed (not asserted) at the handler level with a scratch `data/cognithor.db`: `SELECT key, value FROM api_config`, an explicit `allow_write+confirm_write` `UPDATE`, a raw `read_from_file`, and a per-agent root-override attempt all return `Service configuration paths are not accessible to apps (issue #182)`; a normal workspace file still reads successfully. Verified with `python3 tests/sim_observe.py` (exit 0) and `python3 -m pytest tests/test_apps_file_search.py -q` (no new failures).

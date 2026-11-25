@@ -1,11 +1,45 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Optional
 
 from apps._lib.fs import format_size
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+
+
+# Issue #182: local stand-in for the gate-owned apps/_lib/path_guard.py
+# service-path deny-list (sqlite_query carries the same copy).
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DENIED_DIRS = ("data", ".git")
+_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def _service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for service-owned paths (issue #182)."""
+    try:
+        real = os.path.realpath(resolved)
+        path = Path(real)
+        denied = False
+        for name in _DENIED_DIRS:
+            denied_dir = (_PROJECT_ROOT / name).resolve()
+            if path == denied_dir or denied_dir in path.parents:
+                denied = True
+                break
+        lc_name = path.name.lower()
+        if lc_name in _DENIED_FILE_NAMES or lc_name.endswith(_DENIED_SUFFIXES):
+            denied = True
+        if not denied:
+            return None
+    except Exception:
+        return None
+    return "Service configuration paths are not accessible to apps (issue #182)"
+
 
 _MAX_CONTENT_CHARS = 4000
 _HARD_MAX_CONTENT_CHARS = 16000
@@ -60,6 +94,14 @@ def execute_read_file(
             must_exist=True,
             expect="file",
         )
+        service_error = _service_path_error(resolved)
+        if service_error:
+            return {
+                "success": False,
+                "error": service_error,
+                "path": resolved,
+                "past_action_summary": f"read_from_file denied: {service_error}",
+            }
         size = os.path.getsize(resolved)
         offset = _coerce_non_negative_int(offset, 0)
         req_max = _MAX_CONTENT_CHARS if max_chars is None else _coerce_non_negative_int(max_chars, _MAX_CONTENT_CHARS)

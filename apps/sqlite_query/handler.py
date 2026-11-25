@@ -11,6 +11,45 @@ from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
 
+# Issue #182: the default jail root (process CWD) contains the live service
+# state, so resolve_fs_path alone happily resolves `data/cognithor.db`. Gate
+# owns apps/_lib/path_guard.py, so keep a local stand-in here and in
+# read_from_file until the shared, non-overridable deny-list lands there.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DENIED_DIRS = ("data", ".git")
+_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def _service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for service-owned paths (issue #182).
+
+    Checked AFTER resolve_fs_path (so symlinks are already followed) but
+    independent of app_config, so no fs_allow_roots/allowed_roots value can
+    override it. Marked for mechanical replacement by gate's shared helper.
+    """
+    try:
+        real = os.path.realpath(resolved)
+        path = Path(real)
+        denied = False
+        for name in _DENIED_DIRS:
+            denied_dir = (_PROJECT_ROOT / name).resolve()
+            if path == denied_dir or denied_dir in path.parents:
+                denied = True
+                break
+        lc_name = path.name.lower()
+        if lc_name in _DENIED_FILE_NAMES or lc_name.endswith(_DENIED_SUFFIXES):
+            denied = True
+        if not denied:
+            return None
+    except Exception:
+        return None
+    return "Service configuration paths are not accessible to apps (issue #182)"
+
+
 _CELL_MAX = 200
 _TOTAL_TEXT_MAX = 8000
 
@@ -260,6 +299,19 @@ def execute_sqlite_query(
             "past_action_summary": f"sqlite_query denied: {err.get('error', str(e))}",
         })
         return err
+
+    # Issue #182: a path inside the jail can still be the live service DB.
+    service_error = _service_path_error(db_abs)
+    if service_error:
+        return {
+            "success": False,
+            "error": service_error,
+            "query_mode": mode_label,
+            "dbPath": db_abs,
+            "query": query,
+            "elapsed_ms": 0,
+            "past_action_summary": f"sqlite_query denied: {service_error}",
+        }
 
     # Issue #186: refuse file-creating / non-read statements BEFORE SQLite
     # runs them. resolve_fs_path confines only `dbPath`; ATTACH/DETACH/VACUUM
