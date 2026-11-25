@@ -1,6 +1,6 @@
 # [P0] `context_window=0` resolves to 4096 in AgentRunner but stays 0 in the simulator
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -33,4 +33,20 @@ agent.md "Testing rules" #3 (binding): "The simulator is the contract. `sim_agen
 Make both paths resolve the cap with the same explicit-none rule: replace `agent.context_window or 4096` in `core/agent/runner.py:69` with `agent.context_window if agent.context_window is not None else 4096` (or share one normalizer used by runner, `_dispatch`, and `simulation_main`). Keep non-zero behavior byte-for-byte identical. The fix must touch the runner/simulator harness rather than an app — both are the contract itself, not app code. Proof: drive an agent with `context_window=0` through both paths and confirm the stored `__context_window__` `max_tokens` matches; the xfail in `tests/test_core_parity_context_zero_smoke.py` should flip to XPASS.
 
 ## Builder notes
+Fixed newest-first (build/test). In `core/agent/runner.py`
+`AgentRunner._build_agent_context`, replaced `agent.context_window or 4096`
+with an explicit-None resolution (`agent.context_window if ... is not None
+else 4096`). An explicit cap of `0` is now preserved by the production path,
+matching the simulator's `getattr(agent, "context_window", 4096)` / `hasattr`
+resolution, so both write the same `max_tokens` into `__context_window__`.
+Non-zero caps are byte-for-byte unchanged; callers pass `context_window` to
+`get_agent_context` as before.
 
+Observed (not asserted wording): drove agents with cap `0`, `300`, `4096`
+through both `_dispatch` and the runner's `_build_agent_context` and read the
+stored tab budget — `0/0`, `300/300`, `4096/4096`. The previously-xfail
+`tests/test_core_parity_context_zero_smoke.py::test_zero_cap_stored_budget_same`
+now XPASSes (2 passed, 1 xpassed). `python3 tests/sim_observe.py` exits 0;
+`pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+= 22 passed (no new failures). One commit:
+`fix: #205 resolve context_window=0 identically in runner and simulator`.

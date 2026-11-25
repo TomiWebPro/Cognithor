@@ -79,7 +79,12 @@ class AgentRunner:
             agent_id,
             max_past_actions=max_pa,
             show_context_window=agent.show_context_window,
-            context_window=agent.context_window or 4096,
+            # Issue #205: an explicit 0 is a real cap, not a missing value.
+            # The simulator's `getattr(agent, "context_window", 4096)` keeps 0,
+            # so `or` here used to write 4096 into __context_window__ on this
+            # path while the rehearsal wrote 0. Resolve on explicit None only.
+            context_window=(agent.context_window
+                            if agent.context_window is not None else 4096),
             agent_can_change_max_past_actions=agent.agent_can_change_max_past_actions,
             show_notes=getattr(agent, "show_notes", True),
             show_diary=getattr(agent, "show_diary", True),
