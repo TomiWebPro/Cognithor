@@ -1,6 +1,6 @@
-# App metrics (2026-11-25T23:29:40+00:00)
+# App metrics (2026-11-25T23:35:55+00:00)
 
-Apps: 74  core_hash: 91f97bb52d9e37a3  catalog: 752 tok (head 24) / 162 ids-only / 7032 all-full
+Apps: 74  core_hash: d524198882bcd921  catalog: 752 tok (head 24) / 162 ids-only / 7032 all-full
 
 | app | ifT | par | out | cfg | state | caps | refs | pri | flags |
 |---|---:|---:|---:|---:|---|---|---:|---|---|
