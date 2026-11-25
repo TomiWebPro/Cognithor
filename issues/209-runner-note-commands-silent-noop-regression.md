@@ -1,6 +1,6 @@
 # [P0] Note edit/reset/delete silently consume invalid `note_id`s in the runner while the simulator shows errors (reverted #147 fix)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24)
 - App/core paths:
@@ -55,4 +55,28 @@ Re-apply #147 in one session, keeping both paths identical:
 3. Observe (don't assert) via `python -m cli_service.server -s` and a production-run trace: the three commands with ids `"nonexistent"`, `""` and a foreign-agent id show the same error payload in both paths; a real note still edits/extends/deletes and refreshes its tab; `tests/sim_observe.py` still exits 0.
 
 ## Builder notes
+
+Re-applied the reverted #147 fix on current `build/test` (run 2026-11-25).
+Edited `core/agent/runner.py` only (no `sim_agent_service/` change was needed —
+the simulator's validation half was never reverted). In `edit_note`,
+`reset_note_lifetime` and `delete_note` the runner now coerce `note_id` exactly
+as the simulator does, reject a falsy id and an owner-scoped missing note with
+the simulator's identical error payload (`note_id required for <cmd>` /
+`Note '<id>' not found`) surfaced via `visible_results`, and consume the block
+on every branch. Missing `content` / missing-or-invalid `max_interactions`
+remain the shared no-op branches (issues #127 / #112). No note past actions are
+recorded on either path, preserving the #052/#180 parity asserted by
+`tests/test_core_command_set_parity.py`.
+
+Frozen-core exception: `VISION.md:13` / `COORDINATION.md` rule 2 normally bar
+builder edits to `core/`, but agent.md Testing rule #3 makes the
+simulator-vs-runner contract binding and this issue is the explicit
+P0 drift fix for the reverted #147 work; the matching open issue (#209) is
+flipped to `done` in this same run/commit.
+
+Verification (observed, not asserted): `python3 tests/sim_observe.py` exits 0;
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+= 22 passed (baseline 22 passed, no new failures). Direct observation of the
+five malformed-id cases showed byte-identical sim/run error payloads with the
+command block consumed. Commit: `fix: 209 re-apply reverted 147 note validation`.
 

@@ -450,15 +450,33 @@ class AgentRunner:
                     note_result("created", note_id)})
                 consumed = True
             elif command == "edit_note" and self.notes_manager is not None:
-                note_id = cmd_obj.get("note_id")
+                note_id = cmd_obj.get("note_id", "")
                 content = cmd_obj.get("content")
                 title = cmd_obj.get("title")
-                if note_id is not None and content is not None:
+                # Issue #192: coerce before the falsy check exactly as the
+                # simulator does, so a non-string id cannot reach SQLite and a
+                # coerced-but-unknown id takes the same "not found" branch.
+                if note_id is not None:
                     note_id = str(note_id)
-                    # Issue #144: only mutate notes owned by the acting agent;
-                    # foreign/unknown ids are ignored (simulator surfaces the
-                    # matching "not found" error on its path).
-                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                if content is None:
+                    # Missing content stays a no-op on both paths (issue #127).
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
+                # Issue #209 (re-applied #147): mirror the simulator's explicit
+                # validation instead of silently consuming a bad id. The error
+                # goes to visible_results — the runner's equivalent of the
+                # simulator's {"type":"error"} result — so a human/API observer
+                # sees it. Neither path records a note past action (#052/#180),
+                # so past-action parity is preserved.
+                if not note_id:
+                    err = error_result("note_id required for edit_note")
+                    visible_results.append({"command": "error", "data": err})
+                else:
+                    # Issue #144: only mutate notes owned by the acting agent.
+                    if self.notes_manager.get_note(note_id, agent_id) is None:
+                        err = error_result(f"Note '{note_id}' not found")
+                        visible_results.append({"command": "error", "data": err})
+                    else:
                         self.notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
@@ -466,22 +484,33 @@ class AgentRunner:
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
                         visible_results.append({"command": "edit_note", "data":
                             note_result("updated", note_id)})
-                    consumed = True
-                else:
-                    response, i = self._drop_command_block(response, brace_pos, end)
-                    continue
+                consumed = True
             elif command == "reset_note_lifetime" and self.notes_manager is not None:
-                note_id = cmd_obj.get("note_id")
+                note_id = cmd_obj.get("note_id", "")
+                # Issue #192: same str() coercion as the simulator.
+                if note_id is not None:
+                    note_id = str(note_id)
                 max_int = cmd_obj.get("max_interactions")
-                if note_id is not None and max_int is not None:
+                if max_int is not None:
                     try:
                         max_int = int(max_int)
                     except (TypeError, ValueError):
                         max_int = None
-                if note_id is not None and max_int is not None:
-                    note_id = str(note_id)
+                if max_int is None:
+                    # Missing/invalid cap is a no-op on both paths (issue #112).
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
+                # Issue #209 (re-applied #147): explicit validation, same error
+                # payloads as the simulator, surfaced in visible_results.
+                if not note_id:
+                    err = error_result("note_id required for reset_note_lifetime")
+                    visible_results.append({"command": "error", "data": err})
+                else:
                     # Issue #144: owner-scoped like edit_note above.
-                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                    if self.notes_manager.get_note(note_id, agent_id) is None:
+                        err = error_result(f"Note '{note_id}' not found")
+                        visible_results.append({"command": "error", "data": err})
+                    else:
                         self.notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
@@ -489,16 +518,23 @@ class AgentRunner:
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
                         visible_results.append({"command": "reset_note_lifetime", "data":
                             note_result("extended", note_id, max_interactions=max_int)})
-                    consumed = True
-                else:
-                    response, i = self._drop_command_block(response, brace_pos, end)
-                    continue
+                consumed = True
             elif command == "delete_note" and self.notes_manager is not None:
-                note_id = cmd_obj.get("note_id")
+                note_id = cmd_obj.get("note_id", "")
+                # Issue #192: same str() coercion as the simulator.
                 if note_id is not None:
                     note_id = str(note_id)
+                # Issue #209 (re-applied #147): explicit validation, same error
+                # payloads as the simulator, surfaced in visible_results.
+                if not note_id:
+                    err = error_result("note_id required for delete_note")
+                    visible_results.append({"command": "error", "data": err})
+                else:
                     # Issue #144: owner-scoped like edit_note above.
-                    if self.notes_manager.get_note(note_id, agent_id) is not None:
+                    if self.notes_manager.get_note(note_id, agent_id) is None:
+                        err = error_result(f"Note '{note_id}' not found")
+                        visible_results.append({"command": "error", "data": err})
+                    else:
                         self.notes_manager.delete_note(note_id, agent_id=agent_id)
                         # Issue #138: the simulator closes every open __note__
                         # tab bound to this note id. Mirror that here so the
@@ -520,10 +556,7 @@ class AgentRunner:
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
                         visible_results.append({"command": "delete_note", "data":
                             note_result("deleted", note_id)})
-                    consumed = True
-                else:
-                    response, i = self._drop_command_block(response, brace_pos, end)
-                    continue
+                consumed = True
             elif command == "write_diary" and self.diary_svc is not None:
                 content = cmd_obj.get("content")
                 if content is not None:
