@@ -304,6 +304,26 @@ class AgentRunner:
         head = response[:brace_pos].rstrip()
         return (head + response[end:]).strip(), brace_pos
 
+    @staticmethod
+    def _strip_injected_markers(response: str, markers: list[str]) -> str:
+        """Remove internal command-result markers without harming prose (#250).
+
+        Marker text already present in the model's own prose is authoritative.
+        Only the instance injected while replacing the command block is removed.
+        """
+        cleaned = response
+        for marker in markers:
+            start = cleaned.find(marker)
+            if start < 0:
+                continue
+            end = start + len(marker)
+            while start > 0 and cleaned[start - 1] in "\r\n":
+                start -= 1
+            while end < len(cleaned) and cleaned[end] in "\r\n":
+                end += 1
+            cleaned = cleaned[:start] + cleaned[end:]
+        return cleaned.strip()
+
     def _handle_commands_in_order(self, response: str, agent, agent_id: str) -> tuple[str, Optional[float]]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -794,13 +814,13 @@ class AgentRunner:
                 continue
             i = end
 
-        # Issue #063: a turn made only of injected command results must not also
-        # be recorded as a free-form "response" row (issue #035) — the dedicated
-        # past actions above already carry the observable payload.
-        residual = response
-        for marker in injected_markers:
-            residual = residual.replace(marker, "", 1)
-        result_only = bool(injected_markers) and not residual.strip()
+        # Issue #250: markers are internal plumbing, never assistant prose. Keep
+        # the dedicated structured __diary__ result rows and visible_results,
+        # but strip the markers from the returned response so a mixed-prose turn
+        # cannot persist them into __past_actions__ or leak them through the API.
+        if injected_markers:
+            response = self._strip_injected_markers(response, injected_markers)
+        result_only = bool(injected_markers) and not response.strip()
         return response, wait_seconds, visible_results, result_only
 
     def _find_note_tab(self, agent_id: str, note_id: str):
