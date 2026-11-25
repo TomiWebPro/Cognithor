@@ -4701,6 +4701,51 @@ def main() -> int:
               f"saved_banner={'[Alarm Ringing!]' in _i116_saved}")
         show("#116 simulator context head", "\n".join(_i116_ctx.splitlines()[:5]), 6)
 
+        # #207: a plain-input rehearsal used to collect ringing alarms TWICE —
+        # _dispatch consumed the full banner, then _handle_input collected the
+        # already-triggered alarms again and saved a compact reminder instead.
+        # Drive the same armed alarm through a command-less item and READ both
+        # the emitted context and the persisted snapshot: production collects
+        # once, so the full [Alarm Ringing!] banner must survive here too.
+        import datetime as _i207_dt
+        _i207_agent = services["agent_mgr"].create_agent(name="i207-plain-alarm").agent_id
+        _i207_time = services["time_svc"]
+        _i207_alarms = services["alarm_svc"]
+        _i207_sched = services.get("alarm_scheduler")
+        _i207_msg = "PLAIN INPUT ALARM (i207)"
+        _i207_now = _i207_time.now()
+        _i207_id = _i207_alarms.set_alarm(
+            _i207_agent, (_i207_now + _i207_dt.timedelta(seconds=60)).isoformat(),
+            "agent", _i207_msg,
+        )
+        _i207_epoch = _i207_time._agent_epoch
+        if _i207_sched:
+            _i207_sched.stop()
+        try:
+            _i207_time.set_config(
+                agent_epoch=(_i207_epoch + _i207_dt.timedelta(seconds=120)).isoformat())
+            _i207_ctx = next(
+                r["context"] for r in dispatch(services, _i207_agent, {"input": "hello"})
+                if r.get("status") == "received")
+            _i207_saved_row = services["svc"].query_one(
+                "SELECT last_context FROM agents WHERE agent_id = ?", (_i207_agent,))
+            _i207_saved = (_i207_saved_row["last_context"] if _i207_saved_row else "") or ""
+        finally:
+            _i207_time.set_config(agent_epoch=_i207_epoch.isoformat())
+            if _i207_id:
+                _i207_alarms.acknowledge_alarm(_i207_id)
+            if _i207_sched:
+                _i207_sched.start()
+        print(f"### #207 plain-input alarm, emitted context: "
+              f"banner={'[Alarm Ringing!]' in _i207_ctx} "
+              f"msg={_i207_msg in _i207_ctx} "
+              f"reminder={'Alarms awaiting acknowledgement' in _i207_ctx}")
+        print(f"### #207 plain-input alarm, saved context: "
+              f"banner={'[Alarm Ringing!]' in _i207_saved} "
+              f"msg={_i207_msg in _i207_saved} "
+              f"reminder={'Alarms awaiting acknowledgement' in _i207_saved}")
+        show("#207 plain-input context head", "\n".join(_i207_ctx.splitlines()[:5]), 6)
+
         # #115: a labeled tab must be the authoritative store for a stateful
         # app, not a process-global dict. Write state into an open labeled tab,
         # wipe the handler's module ledger (the equivalent of a process

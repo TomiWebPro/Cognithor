@@ -1,6 +1,6 @@
 # [P0] Plain-input simulator rehearsal collects ringing alarms twice, downgrading the full banner to a compact reminder
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -40,3 +40,19 @@ agent.md:38-42 is binding: "`_dispatch` must always accept exactly what producti
 Make alarm collection once-per-turn on both paths: add an optional `alarm_notification: str = ""` parameter to `_handle_input` (`simulator.py:279-284`), delete the second `collect_alarm_notification` call at `:298`, and pass the value already collected at `:404` from the `:488` call site. Keep `_context`'s `alarm_notification=` wiring unchanged so the shared builder remains the single source of truth. `_handle_input` currently has only that one caller, so no other path needs a collector; if a new caller is added later it must collect once and pass the result in. No core edit needed — the duplication is simulator-only. Verify by observation in `python -m cli_service.server -s`: set an alarm, advance the clock past it, submit a plain input item, and read the rebuilt context plus saved context — the full `[Alarm Ringing!]` message must appear exactly once, with the acknowledge affordance, and no `[Alarms awaiting acknowledgement: …]` line for the same alarm.
 
 ## Builder notes
+Fixed on `build/test` (simulator-only; gate-owned `apps/_lib/` and frozen
+`core/`, `api_service/`, `endpoint/` untouched). Added an optional
+`alarm_notification` parameter to `_handle_input` and pass through the single
+banner already collected in `_dispatch`; removed the second
+`collect_alarm_notification` call that consumed the fired alarms and made the
+shared builder emit (and save) a compact ``Alarms awaiting acknowledgement``
+reminder instead of the full `[Alarm Ringing!]` banner. Added a #207 observation
+block to `tests/sim_observe.py`: with an alarm armed past the simulated clock,
+a command-less `{"input": "hello"}` rehearsal now shows `banner=True msg=True
+reminder=False` in both the emitted context and the saved snapshot (before the
+fix both were `banner=False msg=False reminder=True`). Verification:
+`python3 tests/sim_observe.py` exit 0 (observed #217 and #207 lines);
+`python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` = 22 passed, no new failures.
+Commit: `fix: #207 collect plain-input alarms once per dispatch`.
+

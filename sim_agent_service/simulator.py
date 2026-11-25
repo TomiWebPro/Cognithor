@@ -293,6 +293,7 @@ def _handle_input(
     services: dict,
     agent_id: str,
     agent: Optional[object] = None,
+    alarm_notification: str = "",
 ) -> dict:
     try:
         parsed = json.loads(content)
@@ -305,10 +306,11 @@ def _handle_input(
     # production hides for this agent (a human must see what the agent sees).
     flags = _context_kwargs_from_agent(agent)
 
-    # Issue #116: surface fired alarms in the plain-input context too, using
-    # the same shared builder as the command-dispatch path and production.
-    alarm_notification = collect_alarm_notification(services.get("alarm_svc"), agent_id)
-
+    # Issue #207: alarm collection happens once per dispatch, in _dispatch.
+    # Collecting again here would find the just-fired alarms already marked
+    # triggered and downgrade the full banner to a compact reminder — unlike
+    # production AgentRunner, which collects once and reuses the result. Pass
+    # that single value through to the shared builder (#116).
     ctx = _context(
         agent_id, app_tab_mgr,
         notes_manager=services.get("notes_manager"),
@@ -525,7 +527,9 @@ def _dispatch(
             )
 
         if not command:
-            handler_result = _handle_input(json.dumps(item), services, agent_id, agent=agent)
+            handler_result = _handle_input(
+                json.dumps(item), services, agent_id, agent=agent,
+                alarm_notification=alarm_notification)
             results.append(handler_result)
             if past_actions_svc:
                 pa_record = {k: v for k, v in handler_result.items()
