@@ -106,6 +106,7 @@ def _parse_cap(value, default: int, lo: int, hi: int):
     return n, True
 
 
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _parse_threshold(value):
     if value is None or value == "":
         return _DEFAULT_THRESHOLD, True

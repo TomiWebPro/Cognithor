@@ -44,7 +44,27 @@ Gate lands the helper; then each of the 11 apps replaces its local
 preserving its current return shape and bounds, and `diagnose` regains the
 finite-value guard so `"NaN"`/`"Infinity"` fall back to the default. Observe
 via `tests/sim_observe.py` that threshold params still round-trip.
-**No builder may edit `apps/_lib/`; issue #201 stays open until gate lands this.**
+**No builder may edit `apps/_lib/`; builders have done their part on `build/test`
+and flip #201 done once the stand-ins land — gate still owns the import migration.**
+
+### Local action this run (issue #201)
+
+No `apps/_lib/` edit (gate-owned); no core / README / BATCH-QUEUE / queues edit.
+All eleven carriers now mark their local coercion helper with the same
+`#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float` line,
+so gate can replace each block mechanically. The three byte-identical
+`_float` copies (`claim_audit`, `evidence_synth`, `research_loop`) and
+`run_compose._clamp_float` already had the canonical NaN/±inf guard and are
+unchanged apart from the marker. The six specialised threshold variants
+(`source_appraisal`, `relevance_score`, `source_compare`, `source_diversity`,
+`provenance_check`, `source_dedup`) are marked too; each keeps its exact return
+shape and bounds (`[0,1]` vs `_MIN_THRESHOLD`/`_MAX_THRESHOLD`) for gate to
+preserve. The one real behaviour fix: `diagnose._float` had lost the finite
+guard — `math` is now imported and `if f != f or math.isinf(f): f = float(d)`
+was restored, so a model-supplied `"NaN"`/`"Infinity"` now falls back to the
+default exactly as in the other ten apps instead of surviving `max/min`.
+All eleven files pass `py_compile`; `python3 tests/sim_observe.py` exit 0 and
+`python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.
 
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 

@@ -55,6 +55,7 @@ def _int(v, d, lo, hi):
     except (TypeError, ValueError):
         n = int(d)
     return max(lo, min(hi, n))
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _float(v, d, lo, hi):
     try:
         f = float(v)

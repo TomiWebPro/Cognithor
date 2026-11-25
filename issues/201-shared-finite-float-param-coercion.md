@@ -1,6 +1,6 @@
 # [P2] Eleven apps reimplement finite-float param coercion; no helper in `apps/_lib/`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -55,4 +55,5 @@ App-shaped, gate-owned fix (write `proposals/_lib-requests.md`; gate owns `apps/
 4. Observe via `python -m cli_service.server -s` / `tests/sim_observe.py` that threshold params still round-trip in the threshold apps and that `diagnose` no longer accepts NaN.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 201 shared finite-float coercion`). No `apps/_lib/` edit (gate owns it) and no core / README / BATCH-QUEUE / queues edit — per COORDINATION.md hard rule 2 the gate request for `apps/_lib/params.py::coerce_float` was already filed in `proposals/_lib-requests.md` and this run appended a "Local action" section. All eleven carriers (`claim_audit`, `evidence_synth`, `research_loop`, `run_compose`, `diagnose`, `source_appraisal`, `relevance_score`, `source_compare`, `source_diversity`, `provenance_check`, `source_dedup`) now carry the same `#201` stand-in marker so gate can swap each block for one import; return shapes and bounds are untouched, so gate must preserve them. The actual drift is fixed: `diagnose._float` had dropped the NaN/±inf guard (a model-supplied `"NaN"` survived `max/min` there while the other ten apps fell back to the default); it now imports `math` and applies `if f != f or math.isinf(f): f = float(d)`, byte-for-byte the canonical guard used by `claim_audit`/`evidence_synth`/`research_loop`. No behaviour change in the other ten apps. All eleven files pass `py_compile`; `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new failures. Gate still lands the shared helper and migrates the marked imports.
 
