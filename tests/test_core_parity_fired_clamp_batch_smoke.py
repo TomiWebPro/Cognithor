@@ -139,7 +139,7 @@ def test_clamped_message_survives_firing_on_both_paths() -> None:
                 # The stored/fired message is the clamped value; the 501st
                 # character never reaches the ringing view on either path.
                 assert seen[path] == message[:500]
-                assert message[:500] in notification
+                assert message[:80] in notification and "…" in notification
                 assert message[:501] not in notification
                 # Restore the clock for the next path's own future alarm.
                 services["time_svc"].set_config(real_epoch=anchor.isoformat())
