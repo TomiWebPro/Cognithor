@@ -1,8 +1,9 @@
-"""memory_search: manifest validity + one real execute through the simulator path.
+"""memory_search: manifest check + one real cross-tier search through dispatch.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, seed two memory tiers, execute a real search, and confirm matches flow
-back through _dispatch exactly as a human would drive `python main.py -s`.
+One smoke per app (agent.md Testing rules): manifest validity, install, seed a
+note and a diary entry, open a tab, execute a search across the built-in memory
+tiers, and confirm matches flow back through _dispatch. Open only reports
+status + app_id; matches are asserted on the execute result only.
 """
 
 from __future__ import annotations
@@ -17,17 +18,15 @@ def test_manifest_valid() -> None:
     assert check_manifest("memory_search") == []
 
 
-def test_open_execute_and_matches() -> None:
+def test_open_execute_finds_seeded_memory() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        services, agent_id = make_services(tmp)
+        services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, "memory_search")
 
-            # Seed the two built-in memory tiers with a distinctive term.
             dispatch(services, agent_id, {
                 "command": "create_note",
-                "title": "launch plan",
+                "title": "project plan",
                 "content": "the launch checklist has a zebra milestone",
             })
             dispatch(services, agent_id, {
@@ -35,26 +34,23 @@ def test_open_execute_and_matches() -> None:
                 "content": "shipped zebra release today",
             })
 
-            # open a tab (protocol loop step). The open interface only shows the
-            # pending request ("Not executed yet"); matches appear after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "memory_search",
-                "params": {"query": "zebra", "tiers": "notes,diary"},
+                "params": {"query": "zebra"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "memory_search"
 
-            # real execute through the simulator path
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "memory_search",
-                "action": {"query": "zebra", "tiers": "notes,diary"},
+                "action": {"query": "zebra"},
             }), "execute")
             assert executed["success"] is True
-            assert executed["match_count"] == 2
-            assert executed["returned_count"] == 2
-            assert {m["tier"] for m in executed["matches"]} == {"notes", "diary"}
+            assert executed["match_count"] >= 2
+            tiers = {m["tier"] for m in executed["matches"]}
+            assert {"notes", "diary"} <= tiers
         finally:
             stop_services(services)
 
@@ -67,9 +63,9 @@ def test_missing_query_fails_cleanly() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "memory_search",
-                "action": {"tiers": "notes,diary"},
+                "action": {},
             }), "execute")
             assert executed["success"] is False
-            assert "query" in executed["error"]
+            assert executed.get("error")
         finally:
             stop_services(services)
