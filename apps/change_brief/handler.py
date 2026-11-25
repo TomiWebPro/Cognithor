@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import Optional
 
 from apps._lib.interface import build_interface
@@ -114,8 +115,10 @@ def _decode_list(raw, label: str):
     return data, ""
 
 
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _tokens(text) -> set:
-    return set(_TOKEN_RE.findall(str(text or "").lower()))
+    folded = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return set(_TOKEN_RE.findall(folded))
 
 
 def _risk_of(path: str) -> str:

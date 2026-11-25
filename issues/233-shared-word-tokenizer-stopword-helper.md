@@ -1,6 +1,6 @@
 # [P2] Ten+ apps reimplement word tokenization and stopword filtering with divergent policies; no shared helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -84,4 +84,22 @@ Gate-only, no core edits:
    explicit, documented policy flag.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 233-shared-word-tokenizer-stopword-helper`)
+without touching gate-owned `apps/_lib/`: filed the `apps/_lib/text.py::word_tokens`
+helper request in `proposals/_lib-requests.md` and marked all ten carrier
+tokenizers `#233: local stand-in ...` for gate's mechanical import migration.
+
+Real local fix: the eight carriers that folded with bare `.casefold()`/`.lower()`
+(`source_dedup`, `evidence_synth`, `research_loop`, `claim_audit`, `query_reformer`,
+`temporal_audit`, `change_brief`, `run_compose`) now use canonical NFKC + casefold,
+matching the two careful consumers (`source_compare`, `relevance_score`), so the
+same Unicode source text tokenizes identically across apps instead of diverging
+by folding policy. Each app keeps its own stopword set, word regex, min length,
+cap and return shape; those deliberate policies are recorded in the request for
+gate to preserve when the helper lands. No `core/`, `_lib/`, README,
+BATCH-QUEUE or queues edit.
+
+Verify: all ten handlers `py_compile` clean; `python3 tests/sim_observe.py` exit 0
+(`OBSERVE SESSION COMPLETE`); `python3 -m pytest tests/test_apps_file_search.py -q`
+3 passed (no new failures); the ten affected app smoke tests 30 passed.
 

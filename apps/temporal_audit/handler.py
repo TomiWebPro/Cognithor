@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import date, timedelta
 from typing import Optional
 
@@ -147,9 +148,11 @@ def _detect_cues(text: str) -> list[str]:
     return out
 
 
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _keywords(text: str, max_words: int = _KEYWORDS_CAP) -> list[str]:
     out: list[str] = []
-    for word in _WORD_RE.findall(text.lower()):
+    folded = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    for word in _WORD_RE.findall(folded):
         if word in _STOPWORDS or len(word) < 2 or word in out:
             continue
         out.append(word)

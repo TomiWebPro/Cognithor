@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections import Counter
 from typing import Optional
 
@@ -160,10 +161,11 @@ def _meta_rep(source: dict) -> dict:
     }
 
 
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _tokens(source: dict) -> list[str]:
     text = " ".join(str(source.get(k) or "") for k in ("title", "snippet", "text"))
     text = _TAG_RE.sub(" ", text)
-    text = text.casefold()
+    text = unicodedata.normalize("NFKC", text).casefold()
     return [
         tok for tok in _WORD_RE.findall(text)
         if len(tok) > 1 and tok not in _STOPWORDS

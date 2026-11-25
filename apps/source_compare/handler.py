@@ -106,6 +106,7 @@ def _cap_text(value, max_chars: int):
     return out, was or len(text) > max_chars
 
 
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _tokens(sentence: str) -> frozenset:
     folded = unicodedata.normalize("NFKC", sentence).casefold()
     return frozenset(

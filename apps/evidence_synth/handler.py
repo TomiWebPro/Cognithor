@@ -147,8 +147,10 @@ def _app_config_from(p, handler):
             pass
     return {}
 # --- shared internal 1: token-overlap core (extract + cluster) -------------
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _tokens(text):
-    return frozenset(t for t in _TOKEN_RE.findall(str(text or "").casefold()) if len(t) > 1 and t not in _STOP)
+    folded = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return frozenset(t for t in _TOKEN_RE.findall(folded) if len(t) > 1 and t not in _STOP)
 def _similarity(a, b):
     if not a and not b:
         return 1.0

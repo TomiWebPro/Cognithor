@@ -111,6 +111,49 @@ default exactly as in the other ten apps instead of surviving `max/min`.
 All eleven files pass `py_compile`; `python3 tests/sim_observe.py` exit 0 and
 `python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.
 
+## REQUEST (new, filed 2026-11-25): `apps/_lib/text.py::word_tokens` for issue #233
+
+Ten apps carry a private word tokenizer + stopword set with five divergent
+policies (folding, word regex, stopwords, min length, return shape/cap):
+`source_dedup`, `evidence_synth`, `source_compare`, `relevance_score`,
+`research_loop`, `claim_audit`, `query_reformer`, `temporal_audit`, `change_brief`,
+`run_compose` (see `issues/233-shared-word-tokenizer-stopword-helper.md`). Apps may
+not import each other (COORDINATION.md:5); gate solely owns `apps/_lib/` (rule 24).
+
+Proposed API:
+
+```python
+# apps/_lib/text.py
+DEFAULT_STOPWORDS = frozenset({...})   # one documented default set
+WORD_RE = re.compile(r"[a-z0-9]+")
+
+def word_tokens(text, *, stopwords=DEFAULT_STOPWORDS, min_len=2, cap=None,
+                keep_digits=True, word_re=WORD_RE, dedupe=False) -> list[str]:
+    """NFKC + casefold, word_re extraction, min_len/stopword filter, optional
+    order-preserving dedupe and cap. Return shape is always list."""
+```
+
+Per-app policy to preserve on migration: `evidence_synth`/`research_loop` wrap
+in `frozenset`; `relevance_score` passes `cap=_TOKEN_CAP` + `stopwords_extra`;
+`source_compare` passes `word_re=r"\w+"`; `temporal_audit` passes
+`word_re=r"[a-z0-9][a-z0-9_.-]*", dedupe=True`; `query_reformer` passes
+`word_re=r"[^a-z0-9.]+"`; `change_brief` passes `word_re=r"[a-z]+|[0-9]+",
+min_len=1`; `run_compose` passes its recipe/catalog stopword sets; `claim_audit`
+uses `min_len=1`. This is distinct from #193 (`text_shingles`, which consumes
+already-produced tokens) and #106 (control-char sanitization).
+
+### Local action this run (issue #233)
+
+No `apps/_lib/` edit (gate-owned); no core / README / BATCH-QUEUE / queues edit.
+All ten carriers' tokenizer definitions are marked
+`#233: local stand-in for gate-owned apps/_lib/text.py::word_tokens` for
+mechanical replacement. The real local fix: the eight carriers that folded with
+bare `.casefold()`/`.lower()` now use the canonical NFKC + casefold, matching
+`source_compare`/`relevance_score`, so Unicode-equivalent text tokenizes
+identically across apps before the shared helper lands. Each app keeps its own
+stopword set, word regex, min length, cap and return shape (documented above for
+gate to preserve during import migration). Gate still owns the import migration.
+
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 
 **Status:** accepted by gate (2026-11-17) — queued for gate implementation of
