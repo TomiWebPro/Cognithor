@@ -198,3 +198,51 @@ def test_batch_note_diary_param_coercion_same_state() -> None:
             )
         finally:
             stop_services(services)
+
+
+@pytest.mark.xfail(
+    strict=False,
+    reason=("#243: the runner splices each consumed block out of a real JSON "
+            "array but reattaches the [,] punctuation, leaving a literal '[,]' "
+            "free-form assistant past action and response; _dispatch consumes "
+            "the whole array as one submission"),
+)
+def test_real_array_literal_leaves_no_delimiter_residue() -> None:
+    """A real JSON-array literal must leave no array punctuation on either path.
+
+    Observation only: count assistant past-action rows containing the [,]
+    residue and check the runner's returned response. Every existing case in
+    this file drives the runner with concatenated objects, so the advertised
+    batch wire form was never exercised. No rendered wording is asserted.
+    """
+    batch = [
+        {"command": "wait", "duration": 1},
+        {"command": "wait", "duration": 2},
+    ]
+    raw = json.dumps(batch)
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            observed = {}
+            for path in ("sim", "run"):
+                aid = _fresh_agent(services, f"array-residue-{path}")
+                response = ""
+                if path == "sim":
+                    dispatch(services, aid, batch)
+                else:
+                    agent = services["agent_mgr"].get_agent(aid)
+                    response, _, _, _ = _runner(services)._handle_commands_in_order(
+                        raw, agent, aid)
+                rows = [
+                    r.content
+                    for r in services["past_actions_svc"].get_recent_actions(aid, 50)
+                    if r.role == "assistant"
+                ]
+                observed[path] = (
+                    [c for c in rows if "[,]" in c],
+                    "[,]" in response,
+                )
+            assert observed["sim"] == ([], False)
+            assert observed["run"] == ([], False)
+        finally:
+            stop_services(services)
