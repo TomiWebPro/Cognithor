@@ -1,9 +1,9 @@
-"""reminder: manifest validity + one real open/execute on simulated time.
+"""reminder: manifest check + one real set/check through the simulator path.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, set a 1s reminder, advance the agent clock (no real sleep), check that it
-came due, and confirm a set without a message fails cleanly. All through
-tests/app_check.py's _dispatch path.
+One smoke per app (agent.md Testing rules): manifest validity, install, open a
+tab, set a short one-shot reminder, advance the agent's simulated clock (no real
+sleeping), and check that it fires through the authoritative alarm path. Open
+only reports status + app_id; firing is asserted on the execute results only.
 """
 
 from __future__ import annotations
@@ -16,18 +16,11 @@ from app_check import check_manifest, dispatch, install_app, make_services, resu
 
 
 def _advance_agent_clock(services: dict, seconds: int) -> None:
-    """Jump the agent's own simulated clock forward by re-basing its epochs.
-
-    TimeService maps agent_time = agent_epoch + (real_now - real_epoch) * ratio.
-    Re-basing agent_epoch to the current agent time and real_epoch to `seconds`
-    ago advances the agent clock without sleeping in real time.
-    """
-    time_svc = services["time_svc"]
-    agent_now = time_svc.now()
-    real_now = dt.datetime.now(dt.timezone.utc)
-    time_svc.set_config(
-        real_epoch=(real_now - dt.timedelta(seconds=seconds)).isoformat(),
-        agent_epoch=agent_now.isoformat(),
+    """Re-anchor the authoritative clock forward on simulated time."""
+    now = services["time_svc"].now()
+    services["time_svc"].set_config(
+        real_epoch=dt.datetime.now(dt.timezone.utc).isoformat(),
+        agent_epoch=(now + dt.timedelta(seconds=seconds)).isoformat(),
         ratio=1.0,
     )
 
@@ -36,7 +29,7 @@ def test_manifest_valid() -> None:
     assert check_manifest("reminder") == []
 
 
-def test_open_set_check_fires_on_simulated_time() -> None:
+def test_open_set_check_fires() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -45,7 +38,7 @@ def test_open_set_check_fires_on_simulated_time() -> None:
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "reminder",
-                "tab_label": "Reminders",
+                "params": {},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "reminder"
@@ -53,30 +46,20 @@ def test_open_set_check_fires_on_simulated_time() -> None:
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "reminder",
-                "tab_label": "Reminders",
-                "action": {"action": "set", "in": "1s", "message": "smoke reminder"},
+                "action": {"action": "set", "in": "30s", "message": "stand up"},
             }), "execute")
             assert created["success"] is True
             alarm_id = created["alarm_id"]
-            assert alarm_id
 
-            _advance_agent_clock(services, 10)
+            _advance_agent_clock(services, 35)
             checked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "reminder",
-                "tab_label": "Reminders",
                 "action": {"action": "check"},
             }), "execute")
             assert checked["success"] is True
             assert checked["fired_count"] >= 1
             assert any(f["alarm_id"] == alarm_id for f in checked["fired"])
-
-            # Leave no pending state behind.
-            dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "reminder",
-                "action": {"action": "cancel", "alarm_id": alarm_id},
-            })
         finally:
             stop_services(services)
 
@@ -89,9 +72,9 @@ def test_set_without_message_fails_cleanly() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "reminder",
-                "action": {"action": "set", "in": "10m"},
+                "action": {"action": "set", "in": "30s"},
             }), "execute")
             assert executed["success"] is False
-            assert executed["error"]
+            assert executed.get("error")
         finally:
             stop_services(services)
