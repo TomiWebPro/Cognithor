@@ -20,6 +20,7 @@ def _clamp(value, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _clamp_float(value, default: float, lo: float, hi: float) -> float:
     try:
         n = float(value)

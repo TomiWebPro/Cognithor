@@ -270,14 +270,12 @@ def _gen_queries(query: str, strategies, goal_tokens, term_tokens, as_of: str,
     return rows, skipped_count
 
 
+#206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj: dict):
-    text, tr, _total = truncate_text(
-        json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF_CHARS, marker="",
-    )
-    if len(text) > _HANDOFF_CHARS_HARD:
-        text = text[:_HANDOFF_CHARS_HARD]
-        tr = True
-    return text, bool(tr)
+    out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF_CHARS, marker="")
+    if len(out) > _HANDOFF_CHARS_HARD:
+        out, tr = out[:_HANDOFF_CHARS_HARD], True
+    return out, bool(tr)
 
 
 def _next_actions(rows: list[dict], max_chars: int):

@@ -7,7 +7,7 @@ own tab under `diagnose_state`; module _STATE is a tab-less fallback. Offline,
 stdlib only; no execution and no I/O beyond guarded reads.
 """
 from __future__ import annotations
-import ast, json, os, re, textwrap
+import ast, json, math, os, re, textwrap
 from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
@@ -99,9 +99,11 @@ def _int(v, d, lo, hi):
     try: n = int(v)
     except (TypeError, ValueError): n = int(d)
     return max(lo, min(hi, n))
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _float(v, d, lo, hi):
     try: f = float(v)
     except (TypeError, ValueError): f = float(d)
+    if f != f or math.isinf(f): f = float(d)
     return max(lo, min(hi, f))
 def _bool(v, d=False):
     if v is None:

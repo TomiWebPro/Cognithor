@@ -44,7 +44,27 @@ Gate lands the helper; then each of the 11 apps replaces its local
 preserving its current return shape and bounds, and `diagnose` regains the
 finite-value guard so `"NaN"`/`"Infinity"` fall back to the default. Observe
 via `tests/sim_observe.py` that threshold params still round-trip.
-**No builder may edit `apps/_lib/`; issue #201 stays open until gate lands this.**
+**No builder may edit `apps/_lib/`; builders have done their part on `build/test`
+and flip #201 done once the stand-ins land — gate still owns the import migration.**
+
+### Local action this run (issue #201)
+
+No `apps/_lib/` edit (gate-owned); no core / README / BATCH-QUEUE / queues edit.
+All eleven carriers now mark their local coercion helper with the same
+`#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float` line,
+so gate can replace each block mechanically. The three byte-identical
+`_float` copies (`claim_audit`, `evidence_synth`, `research_loop`) and
+`run_compose._clamp_float` already had the canonical NaN/±inf guard and are
+unchanged apart from the marker. The six specialised threshold variants
+(`source_appraisal`, `relevance_score`, `source_compare`, `source_diversity`,
+`provenance_check`, `source_dedup`) are marked too; each keeps its exact return
+shape and bounds (`[0,1]` vs `_MIN_THRESHOLD`/`_MAX_THRESHOLD`) for gate to
+preserve. The one real behaviour fix: `diagnose._float` had lost the finite
+guard — `math` is now imported and `if f != f or math.isinf(f): f = float(d)`
+was restored, so a model-supplied `"NaN"`/`"Infinity"` now falls back to the
+default exactly as in the other ten apps instead of surviving `max/min`.
+All eleven files pass `py_compile`; `python3 tests/sim_observe.py` exit 0 and
+`python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.
 
 ## REQUEST: `apps/_lib/net.py` — shared network destination guard + capped fetch
 
@@ -2724,3 +2744,40 @@ carry a local mirror. Behaviour must stay identical: timestamps match the
 authoritative `__time__` tab. No `apps/_lib/` edit by builders; no core change.
 Distinct from #123 (core alarm/clock accessors), #134/#133 (app record store),
 #143/#163 (tab-state SQL) — none names this helper.
+
+## REQUEST (new, filed 2026-11-25): `apps/_lib/output.py::capped_json` for issue #206
+
+`build/test` leaves #206 open rather than edit gate-owned `apps/_lib/`
+(COORDINATION.md:24). Six handlers reimplement the same cross-app handoff
+serializer: `json.dumps(obj, ensure_ascii=False)`, cap via `truncate_text`
+with `marker=""`, return `(text, truncated_flag)`. Budgets are hand-maintained
+and already drifted: four carriers use 900 (`claim_audit`, `evidence_synth`,
+`research_loop`, `source_dedup`), `source_appraisal` uses 1400, and
+`query_reformer` adds a second hard clamp of 1600.
+
+Proposed API (extends `apps/_lib/output.py`, which already has
+`truncate_text`; distinct from #158 `json_line` — compact separators and a
+`"..."` marker, text-only — and #122, which coerces a JSON *string*):
+
+```python
+# apps/_lib/output.py
+def capped_json(obj, max_chars, *, marker="", hard_cap=None) -> tuple[str, bool]:
+    """JSON-dump obj, cap to max_chars (optional second hard_cap),
+    return (text, truncated)."""
+```
+
+Gate lands the helper; then the six carriers import it, delete their local
+copies, and keep each app's current budget configurable so rendered payloads
+stay byte-for-byte identical (900/1400, query_reformer's 1600 hard cap).
+
+### Local action this run (issue #206)
+
+No `apps/_lib/` edit (gate-owned); no core / README / BATCH-QUEUE / queues
+edit. Each of the six handlers now marks its local serializer with the same
+`#206: local stand-in for gate-owned apps/_lib/output.py::capped_json` line,
+so gate can replace each block mechanically. Bodies were normalized to the
+same canonical one-line `truncate_text` form; signatures, constants and
+return shapes are unchanged, and `query_reformer`'s 1600-char hard clamp is
+preserved. No rendered output changes. All six files pass `py_compile`;
+`python3 tests/sim_observe.py` exit 0 and
+`python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.

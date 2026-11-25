@@ -76,6 +76,7 @@ def _int(v, d, lo, hi):
     return max(lo, min(hi, n))
 
 
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _float(v, d, lo, hi):
     try:
         f = float(v)
@@ -110,6 +111,7 @@ def _as_obj(raw):
     return (data, "") if isinstance(data, dict) else ({}, "value must be a JSON object")
 
 
+#206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj):
     out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF, marker="")
     return out, bool(tr)

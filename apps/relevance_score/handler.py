@@ -62,6 +62,7 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _parse_threshold(value, default: float):
     """Return (threshold, error). A bad threshold is a clean error, not a clamp."""
     if value is None:

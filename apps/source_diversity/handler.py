@@ -94,6 +94,7 @@ def _cap(value, max_chars: int) -> str:
     return _cap_ex(value, max_chars)[0]
 
 
+#201: local stand-in for gate-owned apps/_lib/params.py::coerce_float (NaN/±inf guard + clamp).
 def _parse_threshold(value) -> float:
     """Return a threshold in [0, 1], or None on bad/out-of-range input."""
     if value in (None, ""):

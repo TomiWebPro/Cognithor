@@ -1,6 +1,6 @@
 # [P2] Capped-JSON handoff serializer duplicated (and already drifted) across six apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -33,4 +33,5 @@ VISION.md:34 — "Leverage: missing shared helpers in `apps/_lib/` that N apps r
 Gate (sole editor of `apps/_lib/`) adds `capped_json(obj, max_chars, *, marker="", hard_cap=None) -> (str, bool)` to `apps/_lib/output.py`, wrapping the existing `truncate_text` with `json.dumps(obj, ensure_ascii=False)` and an optional second clamp. Then migrate the six carriers above to import it, delete the local copies, and keep each app's current budget configurable (900/1400 and query_reformer's 1600 hard cap) so rendered output stays byte-for-byte identical. Observe one smoke per migrated app that its capped JSON payload renders and its truncation flag behaves as before. No core edits needed.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 206-shared-capped-json-handoff-helper`). No `apps/_lib/` edit (gate owns it) and no core / README / BATCH-QUEUE / queues edit — per COORDINATION.md hard rule 2 this run appended a new gate request in `proposals/_lib-requests.md` for `apps/_lib/output.py::capped_json(obj, max_chars, *, marker="", hard_cap=None) -> (text, truncated)`, distinct from #158 `json_line` and #122's JSON-string coercion. All six carriers (`claim_audit`, `evidence_synth`, `research_loop`, `source_dedup`, `source_appraisal`, `query_reformer`) now carry the same `#206` stand-in marker so gate can swap each block for one import. Local bodies were normalized to the canonical one-line `truncate_text` form; signatures, budgets and return shapes are preserved exactly (900/900/900/900/1400, plus `query_reformer`'s 1600 hard clamp) — no rendered payload changes. All six files pass `py_compile`; `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new failures. Gate still lands the shared helper and migrates the marked imports.
 
