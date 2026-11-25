@@ -875,23 +875,11 @@ def _dispatch(
                 results.append({"type": "error", "data": err})
             else:
                 date = item.get("date")
-                entries = diary_svc.list_entries(agent_id, date=date)
-                data = []
-                for e in entries:
-                    # Match the production runner's bounded list_diary payload
-                    # (core/agent/runner.py): cap each entry's content so the
-                    # emitted result and recorded past action cannot bloat the
-                    # rebuilt context (issue #073). Keep fields/semantics intact.
-                    content = e.content or ""
-                    if len(content) > 2000:
-                        content = content[:2000] + "\n...[truncated]"
-                    data.append({
-                        "date": e.date,
-                        "content": content,
-                        "created_at": e.created_at,
-                        "updated_at": e.updated_at,
-                    })
-                result = {"entries": data}
+                # Issue #203: both paths call the same DiaryService helper, so
+                # the count cap, the #073 per-entry truncation and the
+                # total_count/truncated flags cannot drift between the human
+                # rehearsal and a production run.
+                result = diary_svc.list_diary_command_payload(agent_id, date=date)
                 results.append({"type": "result", "command": "list_diary", "data": result})
                 if past_actions_svc:
                     # Issue #164: same [__diary__] role label as AgentRunner.

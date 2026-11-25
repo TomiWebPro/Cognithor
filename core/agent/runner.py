@@ -507,19 +507,11 @@ class AgentRunner:
                     continue
             elif command == "list_diary" and self.diary_svc is not None:
                 date = cmd_obj.get("date")
-                entries = self.diary_svc.list_entries(agent_id, date=date)
-                data = []
-                for e in entries:
-                    content = e.content or ""
-                    if len(content) > 2000:
-                        content = content[:2000] + "\n...[truncated]"
-                    data.append({
-                        "date": e.date,
-                        "content": content,
-                        "created_at": e.created_at,
-                        "updated_at": e.updated_at,
-                    })
-                result = {"entries": data}
+                # Issue #203: one bounded payload for both dispatch paths. The
+                # helper caps the entry count in SQL, keeps the #073 per-entry
+                # truncation, and exposes total_count/truncated so an omitted
+                # entry is observable instead of silently disappearing.
+                result = self.diary_svc.list_diary_command_payload(agent_id, date=date)
                 if self.past_actions_svc is not None:
                     # No summary: the JSON payload itself is the observable
                     # content in the rebuilt __past_actions__ tab (summary
