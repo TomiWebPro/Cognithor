@@ -8,7 +8,8 @@ this file observes the unguarded combinations:
 * two alarms firing together, and a non-idle agent being triggered but not woken;
 * a fresh alarm alongside an already-triggered one in one notification;
 * the bounded pending-alarm block inside an assembled window;
-* when a newly-set alarm becomes visible across the turn boundary.
+* that a newly-set alarm is visible in the very next rebuilt context — #217
+  expires the interface cache per build, so no turn boundary is needed.
 
 Assertions are on alarm rows, ids present in the window, and status flags —
 never on the wording of a rendered interface. One observed product bug is
@@ -144,8 +145,13 @@ def test_pending_alarm_block_is_bounded_in_assembled_context() -> None:
             stop_services(services)
 
 
-def test_new_alarm_visible_only_after_turn_boundary() -> None:
-    """A newly-set alarm enters the window only after advance_turn clears cache."""
+def test_new_alarm_visible_in_next_rebuilt_context() -> None:
+    """A newly-set alarm enters the window at the next build, without a turn boundary.
+
+    #217 made the interface cache valid for one context build instead of a
+    whole turn, so an alarm set after a warm build must already be visible in
+    the next rebuild; advance_turn no longer gates that observation.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -161,7 +167,7 @@ def test_new_alarm_visible_only_after_turn_boundary() -> None:
             )
             mid = mgr.get_agent_context(
                 agent_id, notes_manager=services["notes_manager"])
-            assert LIVE_MARKER not in mid
+            assert LIVE_MARKER in mid
 
             mgr.advance_turn(agent_id, notes_manager=services["notes_manager"])
             after = mgr.get_agent_context(
