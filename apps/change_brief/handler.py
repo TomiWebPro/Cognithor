@@ -637,6 +637,9 @@ class ChangeBriefHandler(AppHandler):
 
         result["state_json"] = _state_string(new_state)
         if tab_label:
+            # Tab is authoritative. Do not also pay for the same state in the
+            # execute result; tab-less/offline callers still receive state_json.
+            result.pop("state_json", None)
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,
                 "tab_label": tab_label,

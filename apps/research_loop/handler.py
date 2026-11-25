@@ -853,6 +853,9 @@ class ResearchLoopHandler(AppHandler):
         new_state = result.get("_state", {})
         _STATE[agent_id] = dict(new_state)
         if tab_label:
+            # Tab is authoritative. Do not also pay for the same state in the
+            # execute result; tab-less/offline callers still receive loop_state.
+            result.pop("loop_state", None)
             # Store the authoritative state as a JSON object (not a hand-truncated
             # JSON string). truncate_text appends a plain marker that makes the
             # payload invalid JSON, so the next execute silently reloads {} and
