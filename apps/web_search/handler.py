@@ -5,6 +5,7 @@ import ipaddress
 import re
 import socket
 import threading
+import time
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -184,8 +185,34 @@ def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Validate every redirect target before urllib follows it (#092)."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_bytes: int = _MAX_BODY_BYTES,
+                 deadline: Optional[float] = None) -> None:
         self.redirects = 0
+        # Issue #208: bound intermediate 3xx bodies and share one per-call
+        # deadline across every hop instead of a fresh full timeout each hop.
+        self.max_bytes = max_bytes
+        self.deadline = deadline
+        self.max_redirections = _MAX_REDIRECTS
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Issue #208: the stdlib's bare fp.read() on each 3xx response reads the
+        # whole intermediate body before following Location. Drain at most the
+        # body cap, close, then let the stdlib run its URL/loop checks and call
+        # redirect_request() for destination validation.
+        try:
+            fp.read(self.max_bytes + 1)
+        except Exception:
+            pass
+        finally:
+            try:
+                fp.close()
+            except Exception:
+                pass
+        if self.deadline is not None:
+            req.timeout = max(0.0, self.deadline - time.monotonic())
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self.redirects += 1
@@ -291,7 +318,10 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, time
         },
         method="POST",
     )
-    opener = urllib.request.build_opener(_SafeRedirectHandler())
+    opener = urllib.request.build_opener(_SafeRedirectHandler(
+        max_bytes=_MAX_BODY_BYTES,
+        deadline=time.monotonic() + timeout_seconds,
+    ))
     try:
         with opener.open(req, timeout=timeout_seconds) as resp:
             status = getattr(resp, "status", None) or resp.getcode()

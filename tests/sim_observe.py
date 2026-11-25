@@ -68,13 +68,27 @@ def main() -> int:
                     + entity + b'">]><rss version="2.0"><channel><title>bad</title>'
                     b'<item><title>' + refs + b'</title></item></channel></rss>'
                 )
+                self.send_response(200)
+            elif self.path == "/redir-big":
+                # Issue #208: a 3xx with a body far larger than the app's cap.
+                body = b"X" * (2 * 1024 * 1024)
+                self.send_response(302)
+                self.send_header("Location", "/hello")
+            elif self.path == "/redir-loop":
+                body = b"loop"
+                self.send_response(302)
+                self.send_header("Location", "/redir-loop")
             else:
                 body = b"hello from local fetch"
-            self.send_response(200)
+                self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                # Issue #208: the app closes a bounded intermediate read early.
+                pass
 
         def do_POST(self):  # noqa: N802 - deterministic local webhook for notify
             length = int(self.headers.get("Content-Length", "0"))
@@ -4847,6 +4861,36 @@ def main() -> int:
         show("#210 __context__ after rejected entity feed", "\n".join(
             ln for ln in _i210_ctx.splitlines()
             if "feed_reader" in ln or "Error" in ln), 8)
+
+        # #208: a 3xx whose body dwarfs the advertised cap must not be drained
+        # in full, and a self-redirect loop must terminate inside the deadline.
+        # Drive both through the simulator and READ the rebuilt context.
+        _i208_agent = services["agent_mgr"].create_agent(name="i208-redirect").agent_id
+        install_app(services, _i208_agent, "http_api")
+        services["agent_app_mgr"].set_app_config(
+            _i208_agent, "http_api",
+            __import__("json").dumps({
+                "base_url": f"http://127.0.0.1:{port}",
+                "allowed_hosts": ["127.0.0.1"],
+            }))
+        _i208_open = _result_of(dispatch(services, _i208_agent, {
+            "command": "open", "app_id": "http_api", "tab_label": "Redirects"}), "open")
+        _i208_big = _result_of(dispatch(services, _i208_agent, {
+            "command": "execute", "app_id": "http_api", "tab_label": "Redirects",
+            "action": {"path": "/redir-big", "max_bytes": 64, "timeout_seconds": 5}}), "execute")
+        _i208_loop = _result_of(dispatch(services, _i208_agent, {
+            "command": "execute", "app_id": "http_api", "tab_label": "Redirects",
+            "action": {"path": "/redir-loop", "max_bytes": 64, "timeout_seconds": 2}}), "execute")
+        _i208_ctx = next(r["content"] for r in dispatch(services, _i208_agent,
+                         {"command": "context"}) if r.get("type") == "context")
+        print(f"### #208 big-302: open={_i208_open.get('status')} "
+              f"success={_i208_big.get('success')} status={_i208_big.get('status')!r} "
+              f"body={_i208_big.get('body')!r}")
+        print(f"### #208 redirect-loop: success={_i208_loop.get('success')} "
+              f"error={str(_i208_loop.get('error'))[:120]!r}")
+        show("#208 __context__ after redirect observations", "\n".join(
+            ln for ln in _i208_ctx.splitlines()
+            if "http_api" in ln or "Error" in ln or "Redirect" in ln), 10)
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

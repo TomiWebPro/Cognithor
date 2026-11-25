@@ -17,6 +17,7 @@ import json
 import socket
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,7 @@ _DEFAULT_MAX_QUEUE = 50
 _MAX_MAX_QUEUE = 200
 _DEFAULT_MAX_FLUSH = 5
 _MAX_MAX_FLUSH = 20
+_MAX_REDIRECTS = 5
 _MAX_INTERFACE_LINES = 50
 _MAX_TITLE = 120
 
@@ -223,8 +225,34 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     shared net guard is tracked separately in `proposals/_lib-requests.md`.
     """
 
-    def __init__(self, allow_private: bool):
+    def __init__(self, allow_private: bool, max_bytes: int = _MAX_MAX_BODY,
+                 deadline: Optional[float] = None):
         self.allow_private = allow_private
+        # Issue #208: bound the chain and carry one deadline per flush across
+        # every hop of every delivery instead of a fresh timeout per hop.
+        self.max_bytes = max_bytes
+        self.deadline = deadline
+        self.max_redirections = _MAX_REDIRECTS
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Issue #208: the stdlib's bare fp.read() on each 3xx body lets a
+        # malicious webhook stream an unbounded intermediate response. Drain at
+        # most the body cap, close, then let the stdlib run its URL/loop checks
+        # and call redirect_request() for destination validation.
+        try:
+            fp.read(self.max_bytes + 1)
+        except Exception:
+            pass
+        finally:
+            try:
+                fp.close()
+            except Exception:
+                pass
+        if self.deadline is not None:
+            req.timeout = max(0.0, self.deadline - time.monotonic())
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         newurl = urllib.parse.urljoin(req.full_url, newurl)
@@ -334,6 +362,10 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
     api_key = str(config.get("api_key", "") or "")
     delivered = 0
     failed = 0
+    # Issue #208: one wall-clock budget for the whole flush, shared by every
+    # delivery and every redirect hop, so an endless 3xx chain cannot multiply
+    # the timeout by the number of queued messages.
+    deadline = time.monotonic() + timeout
     for row in rows:
         payload = json.dumps({
             "id": str(row.get("id") or ""),
@@ -346,13 +378,15 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
         opener = _build_pinned_opener(
             lambda u: _pinned_ip_for(u, allow_private, timeout),
-            _SafeRedirectHandler(allow_private),
+            _SafeRedirectHandler(allow_private, max_bytes=max_body,
+                                 deadline=deadline),
         )
         status = ""
         response = ""
         ok = False
         try:
-            with opener.open(req, timeout=timeout) as resp:  # guarded by _validate_url + redirect handler
+            # Issue #208: remaining flush budget, not a fresh full timeout.
+            with opener.open(req, timeout=max(0.0, deadline - time.monotonic())) as resp:  # guarded by _validate_url + redirect handler
                 status = f"HTTP {resp.status}"
                 final_url = resp.geturl()
                 _, final_err = _validate_url(final_url, allow_private, timeout)

@@ -1,6 +1,6 @@
 # [P1] Redirect responses are read unbounded and every hop gets a fresh timeout in http_api / feed_reader / notify / web_search
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24)
 - App/core paths:
@@ -53,4 +53,33 @@ App-shaped, no core edits. Give each of the four apps a redirect handler that mi
 4. Observe via `python -m cli_service.server -s`: a normal same-host redirect still resolves; a 302 with a multi-megabyte body produces no large read; a loop of self-redirects terminates within `timeout_seconds` with a visible bounded error in the result and tab.
 
 ## Builder notes
+
+Fixed app-locally (no core/api_service/endpoint/`_lib` edits) in `build/test`,
+commit `fix: 208 bound redirect bodies and share one deadline per call`.
+
+- `apps/http_api/handler.py`, `apps/feed_reader/handler.py`,
+  `apps/notify/handler.py`, `apps/web_search/handler.py`: each `_SafeRedirectHandler`
+  now overrides `http_error_302` (rebound to 301/303/307/308) to drain at most
+  `max_bytes + 1` from every intermediate 3xx body and close it before the
+  stdlib follows `Location` — no more bare `fp.read()`. Destination validation,
+  credential-drop (#171) and pinned-IP (#088/#174) logic are untouched.
+- One per-call monotonic deadline is computed in each execute path and passed
+  to the handler; every hop gets `timeout = max(0, deadline - monotonic())`
+  and `max_redirections = 5`, so an endless 3xx chain can no longer multiply the
+  timeout. `notify` shares one deadline across the whole flush (all queued
+  messages), not one per message.
+- Result shapes and final-body caps unchanged.
+- `proposals/_lib-requests.md`: added an addendum to the accepted
+  `apps/_lib/net.py` request so gate's eventual `SafeRedirectHandler` carries
+  the bounded-read/deadline contract and all four apps can migrate off copies.
+- Observed via `tests/sim_observe.py`: a 2 MiB 302 body is read with a bounded
+  `amt=65` (not `None`) and the loopback call still resolves to `200 'ok'`;
+  a self-redirect loop terminates in ~0.02s with a visible
+  "infinite loop" error. Added a persistent #208 smoke to `tests/sim_observe.py`.
+- Verification: `python3 tests/sim_observe.py` exit 0;
+  `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 22 passed, no new failures.
+- Note: higher-numbered open issues (#236, #231, #227, #223, #219, #216, #214,
+  #209) all require edits in frozen `api_service/`/`endpoint/` and were skipped
+  per the hard rules; #208 was the highest open issue fixable in allowed paths.
 

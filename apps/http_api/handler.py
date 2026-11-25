@@ -6,6 +6,7 @@ import json
 import socket
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +19,7 @@ _DEFAULT_TIMEOUT = 10
 _MAX_TIMEOUT = 30
 _DEFAULT_MAX_BYTES = 65536
 _MAX_MAX_BYTES = 262144
+_MAX_REDIRECTS = 5
 _BODY_PREVIEW_CHARS = 4000
 _INTERFACE_LINES = 50
 _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -295,10 +297,39 @@ def _build_pinned_opener(resolve, *extra):
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def __init__(self, allowed_hosts: Optional[set[str]] = None,
-                 trusted_origin=None, secret_headers=None):
+                 trusted_origin=None, secret_headers=None,
+                 max_bytes: int = _MAX_MAX_BYTES, deadline: Optional[float] = None):
         self.allowed_hosts = allowed_hosts or set()
         self.trusted_origin = trusted_origin
         self.secret_headers = {str(h).lower() for h in (secret_headers or set())}
+        # Issue #208: bound the redirect chain and share one per-call deadline
+        # across every hop instead of giving each hop a fresh full timeout.
+        self.max_bytes = max_bytes
+        self.deadline = deadline
+        self.max_redirections = _MAX_REDIRECTS
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Issue #208: urllib's default handler does a bare fp.read() on every
+        # 3xx response before following Location, so a multi-megabyte (or
+        # endless) intermediate body defeats the advertised byte cap. Drain at
+        # most the cap, close the body, then hand back to the stdlib for its
+        # URL/loop checks and redirect_request() destination validation.
+        try:
+            fp.read(self.max_bytes + 1)
+        except Exception:
+            pass
+        finally:
+            try:
+                fp.close()
+            except Exception:
+                pass
+        if self.deadline is not None:
+            req.timeout = max(0.0, self.deadline - time.monotonic())
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    # stdlib aliases these names to the base class function at definition time,
+    # so rebind them to our bounded override explicitly.
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         newurl = urllib.parse.urljoin(req.full_url, newurl)
@@ -411,7 +442,8 @@ def execute_http_api(
         lambda u: _pinned_ip_for(u, allowed_hosts, timeout_seconds),
         _SafeRedirectHandler(
             allowed_hosts, trusted_origin=trusted_origin,
-            secret_headers=secret_headers,
+            secret_headers=secret_headers, max_bytes=max_bytes,
+            deadline=time.monotonic() + timeout_seconds,
         ),
     )
     try:
