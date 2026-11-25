@@ -1,6 +1,6 @@
 # [P0] git `diff.*.textconv` / `filter.*` config still executes commands — #175 fix bypass
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -88,4 +88,32 @@ App-shaped, dev dept owns `apps/git/` — no core or `_lib` edits. Extend the
    created. Verify the `filter.*` variant on the confirmed `git add` path too.
 
 ## Builder notes
+
+App-shaped fix (suggested fix #1), `apps/git/handler.py` only — no `core/`,
+`api_service/`, `endpoint/`, `apps/_lib/`, `README.md`, `BATCH-QUEUE.md` or
+`queues/` edit. Kept the #175 exact-name denylist and added
+`_EXEC_CONFIG_PATTERNS` plus `_is_exec_config_key`, so `_check_exec_config`
+now refuses any non-empty key matching `^diff\..+\.(textconv|command)$` or
+`^filter\..+\.(clean|smudge|process)$` before any git subcommand runs. Result
+shapes, caps, timeout clamp, minimal env, the six `-c` overrides and the
+`confirm` gate are unchanged. Did not add a blanket `.gitattributes`
+refusal (suggested fix #3 is optional and would reject legitimate attribute
+files that select no execution key).
+
+Observation (observe, don't assert wording) via `execute_git` on a throwaway
+repo with the exact argv/environment the app builds:
+- Clean repo `diff`: `success=True`, exit 0.
+- `diff.evil.textconv` + `*.txt diff=evil` + an unstaged change: `success=False`,
+  `exit=-1`, visible policy error naming `diff.evil.textconv`; no `LEAKED` file.
+- `filter.evil.clean` + `*.txt filter=evil` + confirmed `git add`: `success=False`,
+  `exit=-1`, visible policy error naming `filter.evil.clean`; no marker file.
+- Exact #175 key `diff.external`: still refused, no marker file.
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0; `OBSERVE SESSION COMPLETE` present.
+- `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 22 passed — no new failures.
+- Extra: `python3 -m pytest tests/test_apps_git.py -q` → 3 passed.
+
+Code fix + this status flip are one commit: `fix: 228 refuse patterned git exec-config keys`.
 

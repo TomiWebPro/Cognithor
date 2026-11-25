@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from typing import Optional
 
@@ -50,6 +51,18 @@ _EXEC_CONFIG_KEYS = {
     "core.askpass",
     "credential.helper",
 }
+# Issue #228: a fixed key list misses per-driver execution keys selected by a
+# model-writable .gitattributes. These families execute commands too and cannot
+# be neutralized by a fixed `-c` override without changing a normal diff.
+_EXEC_CONFIG_PATTERNS = (
+    re.compile(r"^diff\..+\.(textconv|command)$", re.IGNORECASE),
+    re.compile(r"^filter\..+\.(clean|smudge|process)$", re.IGNORECASE),
+)
+
+
+def _is_exec_config_key(name: str) -> bool:
+    """True for exact (#175) and patterned (#228) command-execution keys."""
+    return name in _EXEC_CONFIG_KEYS or any(p.match(name) for p in _EXEC_CONFIG_PATTERNS)
 
 
 def _coerce_int(value, default: int, lo: int, hi: int) -> int:
@@ -219,8 +232,12 @@ def _check_exec_config(repo: str, gitdir: str, timeout_seconds: int) -> Optional
     effective config (includes resolved) with a minimal env executes nothing;
     any execution-capable key with a value is a policy error rather than a
     silent no-op, so the human reading the tab sees what was refused. Issue
-    #237: metadata + work tree are pinned so this probe reads the in-jail
-    config, not one an out-of-jail `gitdir:` pointer would redirect it to.
+    #228: cover patterned `diff.<driver>.textconv` and
+    `filter.<driver>.clean|smudge|process` keys as well as the fixed list, so a
+    .gitattributes-selected driver cannot turn a read-only diff or a confirmed
+    `git add` into command execution. Issue #237: metadata + work tree are
+    pinned so this probe reads the in-jail config, not one an out-of-jail
+    `gitdir:` pointer would redirect it to.
     """
     try:
         proc = subprocess.run(
@@ -243,7 +260,7 @@ def _check_exec_config(repo: str, gitdir: str, timeout_seconds: int) -> Optional
             continue
         key, _, value = entry.partition(b"\n")
         name = key.decode("utf-8", "replace").strip().lower()
-        if name in _EXEC_CONFIG_KEYS and value.strip():
+        if _is_exec_config_key(name) and value.strip():
             return (
                 f"Refusing git in '{repo}': repository config sets execution key "
                 f"'{name}'. A model-writable .git/config must not drive command execution."
