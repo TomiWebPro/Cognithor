@@ -4,11 +4,13 @@ import datetime
 from typing import TYPE_CHECKING, Optional
 
 from core.app.app_manager import AppHandler
-
 # Issue #114: the __time__ tab is persistent, so every pending-alarm line and
-# every message char is paid on EVERY context rebuild. Bound both.
-_PENDING_ALARM_CAP = 10
-_PENDING_MSG_CAP = 80
+# every message char is paid on EVERY context rebuild. Issue #204: reuse the
+# very same caps for the fresh ringing banner so the two surfaces cannot drift.
+from core.time.alarm_service import (
+    ALARM_MSG_CAP as _PENDING_MSG_CAP,
+    ALARM_NOTICE_CAP as _PENDING_ALARM_CAP,
+)
 
 if TYPE_CHECKING:
     from core.time.time_service import TimeService

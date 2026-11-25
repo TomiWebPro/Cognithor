@@ -12,6 +12,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Issue #204: the fresh "ringing" banner is prepended to every turn's prompt
+# and saved context, so it must be as bounded as the __time__ tab's pending
+# list (issue #114). Both live here so the two surfaces cannot drift apart.
+ALARM_NOTICE_CAP = 10
+ALARM_MSG_CAP = 80
+
 
 def _generate_alarm_id() -> str:
     import secrets
@@ -31,9 +37,14 @@ def build_alarm_notification(fresh: list[dict], previous: list[dict]) -> str:
     """
     if fresh:
         alarm_lines = ["[Alarm Ringing!]"]
-        for a in fresh:
+        for a in fresh[:ALARM_NOTICE_CAP]:
             msg = a.get("message", "") or "(no message)"
+            if len(msg) > ALARM_MSG_CAP:
+                msg = msg[:ALARM_MSG_CAP] + "…"
             alarm_lines.append(f"  {msg} (id={a['id']})")
+        hidden = len(fresh) - min(len(fresh), ALARM_NOTICE_CAP)
+        if hidden > 0:
+            alarm_lines.append(f"  ... ({hidden} more alarms firing)")
         alarm_lines.append('  Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}')
         alarm_lines.append("")
         return "\n".join(alarm_lines)
