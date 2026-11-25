@@ -1,9 +1,8 @@
 """memory_search: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, seed two memory tiers through the simulator, run a real FTS query, and
-confirm an empty query fails cleanly. Assertions read only the execute result
-(the open interface shows "not executed yet" until execute runs).
+tab, seed two memory tiers, execute a real search, and confirm matches flow
+back through _dispatch exactly as a human would drive `python main.py -s`.
 """
 
 from __future__ import annotations
@@ -13,56 +12,54 @@ from pathlib import Path
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-_TERM = "smoketokenquokka"  # unique token so the observation is deterministic
-
 
 def test_manifest_valid() -> None:
     assert check_manifest("memory_search") == []
 
 
-def test_open_execute_fts_across_tiers() -> None:
+def test_open_execute_and_matches() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "memory_search")
 
-            # Seed two tiers through the same simulator dispatch path a human
-            # uses (temporal note + append-only diary).
+            # Seed the two built-in memory tiers with a distinctive term.
             dispatch(services, agent_id, {
                 "command": "create_note",
-                "title": "smoke",
-                "content": f"{_TERM} note body",
+                "title": "launch plan",
+                "content": "the launch checklist has a zebra milestone",
             })
             dispatch(services, agent_id, {
                 "command": "write_diary",
-                "content": f"{_TERM} diary body",
+                "content": "shipped zebra release today",
             })
 
+            # open a tab (protocol loop step). The open interface only shows the
+            # pending request ("Not executed yet"); matches appear after execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "memory_search",
-                "tab_label": "Search",
+                "params": {"query": "zebra", "tiers": "notes,diary"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "memory_search"
 
-            # Real execute through the dispatch simulator path. Observe the
-            # result shape/counts, never the rendered wording of a snippet.
+            # real execute through the simulator path
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "memory_search",
-                "tab_label": "Search",
-                "action": {"query": _TERM},
+                "action": {"query": "zebra", "tiers": "notes,diary"},
             }), "execute")
             assert executed["success"] is True
-            assert executed["match_count"] >= 2
-            assert {"notes", "diary"} <= {m["tier"] for m in executed["matches"]}
-            assert executed["returned_count"] == len(executed["matches"])
+            assert executed["match_count"] == 2
+            assert executed["returned_count"] == 2
+            assert {m["tier"] for m in executed["matches"]} == {"notes", "diary"}
         finally:
             stop_services(services)
 
 
-def test_empty_query_fails_cleanly() -> None:
+def test_missing_query_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -70,9 +67,9 @@ def test_empty_query_fails_cleanly() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "memory_search",
-                "action": {"query": ""},
+                "action": {"tiers": "notes,diary"},
             }), "execute")
             assert executed["success"] is False
-            assert executed["error"]
+            assert "query" in executed["error"]
         finally:
             stop_services(services)
