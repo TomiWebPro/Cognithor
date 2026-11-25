@@ -1,12 +1,13 @@
-"""handoff_card: manifest validity + one real execute through the simulator path.
+"""handoff_card: manifest validity + one real open/execute through the simulator.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, capture one named card from an explicit value, and confirm the card state
-flows back through _dispatch exactly as a human would drive `python main.py -s`.
+One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
+capture one named card from an explicit value, and confirm the card state flows
+back through _dispatch exactly as a human would drive
+`python -m cli_service.server -s`.
 
-The open interface only shows the pending request ("Not executed yet"); the
-captured card appears on the execute result. Tests observe structure, not
-wording.
+The open result carries only status + app_id (the open interface shows the
+pending request, "not executed yet"). The captured card belongs to execute and
+is asserted there only. Structure is observed, not wording.
 """
 
 from __future__ import annotations
@@ -41,17 +42,17 @@ def test_open_execute_and_observe(tmp_path: Path) -> None:
     try:
         install_app(services, agent_id, "handoff_card")
 
-        # open a tab (protocol loop step). The open interface only shows the
-        # pending request; the captured card appears only after execute.
+        # Protocol loop: open returns only status + app_id. No card data is
+        # asserted here -- the open interface shows "not executed yet".
         opened = result_of(dispatch(services, agent_id, {
             "command": "open",
             "app_id": "handoff_card",
-            "params": {"op": "list"},
         }), "open")
         assert opened["status"] == "opened"
         assert opened["app_id"] == "handoff_card"
 
-        # real execute through the simulator path (offline capture path)
+        # Real execute through the simulator path (offline capture path, the
+        # human simulation loop).
         executed = result_of(dispatch(services, agent_id, {
             "command": "execute",
             "app_id": "handoff_card",
