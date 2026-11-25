@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from app_check import check_manifest, dispatch, install_app, make_services, stop_services
+from core.app.app_manager import _compact_tab_section
 
 
 def show(title, text, max_lines=12):
@@ -133,6 +134,26 @@ def main() -> int:
         print(f"### list_directory labeled-tab execute: open={ld_label_open['status']} "
               f"success={ld_label_exec.get('success')} entries={len(ld_label_exec.get('entries', []))} "
               f"tab_in_context={'Labeled' in ld_label_ctx and 'list_directory' in ld_label_ctx}")
+
+        # 3c. issue #242: an over-long model-supplied tab_label must be capped
+        # before it is persisted and before it is rendered in the per-turn
+        # header, and must stay bounded after #041 compaction (which keeps the
+        # header line verbatim).
+        overlong_label = "L" * 10000
+        dispatch(services, agent_id,
+                 {"command": "open", "app_id": "list_directory",
+                  "tab_label": overlong_label, "params": {"path": str(work)}})
+        long_ctx = next(r["content"] for r in dispatch(services, agent_id, {"command": "context"})
+                        if r.get("type") == "context")
+        long_header = next((ln for ln in long_ctx.splitlines() if "[list_directory]" in ln), "")
+        long_section = next((ln for ln in long_ctx.splitlines()
+                             if ln.startswith("[tab ") and "list_directory" in ln), "")
+        long_compact_header = _compact_tab_section(long_section).partition("\n")[0]
+        stored_labels = [t.tab_label or "" for t in services["app_tab_mgr"].list_open_apps(agent_id)
+                         if t.app_id == "list_directory"]
+        print(f"### #242 over-long tab_label: stored_max={max(map(len, stored_labels), default=0)} "
+              f"header_len={len(long_header)} compacted_header_len={len(long_compact_header)} "
+              f"full_label_leaked={overlong_label in long_ctx}")
 
         # 4. write -> read roundtrip
         target = work / "out.txt"
