@@ -1,6 +1,6 @@
 # [P2] Nine scanner apps duplicate the guarded source-tree walker and exclude-dir policy
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (run #13272)
 - App/core paths:
@@ -73,3 +73,4 @@ Gate-owned change (COORDINATION.md:19,24), then app-shaped adoption:
    observe, don't assert wording. No `core/` edits.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 221-shared-guarded-source-tree-walker`). No `apps/_lib/` edit (gate owns it) and no core / README / BATCH-QUEUE / queues edit. Per COORDINATION.md hard rule 2 a new gate request for `apps/_lib/scan.py::collect_source_paths` was filed in `proposals/_lib-requests.md`, including the canonical `DEFAULT_EXCLUDE_DIRS`, a `base_exclude` override for `call_site_audit`'s narrower set, per-app extras (`__pypackages__`, `.eggs`, hidden dirs), a monotonic `deadline`, mid-walk `max_files` enforcement, path-guard revalidation, sorted/deduped output and the nine consumers. All nine carriers (`code_scan`, `test_coverage_map`, `call_site_audit`, `change_impact`, `api_diff`, `code_grep`, `code_outline`, `repo_map`, `test_selector`) now carry the same `#221` stand-in marker for mechanical replacement; the six that already capped during discovery are unchanged apart from the marker. Three real behavior fixes landed locally: `test_coverage_map._collect_paths` now takes `max_files`, stops inside both the glob and `os.walk` branches and returns a `truncated` flag consumed by `execute_test_coverage_map`; `api_diff._extract_surface` stops the walk at `max_files` (its old collect-then-slice made `truncated` always False); `repo_map._load_disk` stops collecting candidates at `max_files` instead of walking the whole tree before the parse-time cap. Exclude drift was deliberately left as-is and documented for gate rather than changing app output silently. All nine files pass `py_compile`; `python3 tests/sim_observe.py` exit 0 with `OBSERVE SESSION COMPLETE`; `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new failures (same as baseline). Gate still lands the shared helper and migrates the marked imports.

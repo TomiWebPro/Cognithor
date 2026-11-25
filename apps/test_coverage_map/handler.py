@@ -24,6 +24,8 @@ from core.app.app_manager import AppHandler
 _APP_ID = "test_coverage_map"
 _DEFAULT_SOURCE = "*.py"
 _DEFAULT_TESTS = "test_*.py,tests/**/*.py"
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# Canonical exclude set; gate owns the shared copy (see proposals/_lib-requests.md).
 _DEFAULT_EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", ".mypy_cache", ".tox", "dist", "build",
@@ -160,24 +162,32 @@ def _fail(error: str) -> dict:
     }
 
 
-def _collect_paths(raw, cfg: dict, default: str, issues: list):
+def _collect_paths(raw, cfg: dict, default: str, issues: list,
+                   max_files: int | None = None):
     """Resolve comma-separated paths/globs to guarded .py files.
 
     Path-guard denials raise (caller converts to a clean success=False error).
-    Missing glob bases / files become issue rows. Returns (files, truncated).
+    Missing glob bases / files become issue rows. Returns (files, truncated);
+    the cap is enforced *during* discovery, never after a full-tree walk
+    (issue #221, local stand-in until gate lands the shared walker).
     """
     base = str(cfg.get("working_dir") or ".").strip() or "."
     patterns = _split_names(raw if raw is not None and str(raw).strip() else default)
     files: list[str] = []
     seen: set[str] = set()
+    truncated = False
 
     def add(fp: str, root: str) -> None:
+        nonlocal truncated
         fp = os.path.normpath(fp)
         if not os.path.isfile(fp):
             return
         if not _within(os.path.realpath(fp), root):
             return
         if fp in seen:
+            return
+        if max_files is not None and len(files) >= max_files:
+            truncated = True
             return
         seen.add(fp)
         files.append(fp)
@@ -199,6 +209,8 @@ def _collect_paths(raw, cfg: dict, default: str, issues: list):
             try:
                 matches = glob.glob(os.path.join(root, rel), recursive=True)
                 for fp in sorted(matches, key=str.lower):
+                    if truncated:
+                        break
                     add(fp, root)
             except Exception as exc:
                 issues.append({"file": pat, "reason": _clean_str(str(exc), 200)})
@@ -214,16 +226,20 @@ def _collect_paths(raw, cfg: dict, default: str, issues: list):
             if os.path.isdir(resolved):
                 for dirpath, dirnames, filenames in os.walk(
                         resolved, topdown=True, followlinks=False):
+                    if truncated:
+                        break
                     dirnames[:] = sorted(
                         (d for d in dirnames if d not in excluded), key=str.lower)
                     for name in sorted(filenames, key=str.lower):
+                        if truncated:
+                            break
                         if fnmatch.fnmatch(name, "*.py"):
                             add(os.path.join(dirpath, name), resolved)
             elif os.path.isfile(resolved):
                 add(resolved, os.path.dirname(resolved) or resolved)
             else:
                 issues.append({"file": pat, "reason": "path not found"})
-    return files
+    return files, truncated
 
 
 def _read_source(fp: str, byte_cap: int):
@@ -377,19 +393,19 @@ def execute_test_coverage_map(params: dict, cfg: dict,
 
     issues: list = []
     try:
-        source_files = _collect_paths(
-            params.get("source_paths"), cfg, _DEFAULT_SOURCE, issues)
-        test_files = _collect_paths(
-            params.get("test_paths"), cfg, _DEFAULT_TESTS, issues)
+        source_files, src_tr = _collect_paths(
+            params.get("source_paths"), cfg, _DEFAULT_SOURCE, issues,
+            max_files=max_files)
+        test_files, test_tr = _collect_paths(
+            params.get("test_paths"), cfg, _DEFAULT_TESTS, issues,
+            max_files=max_files)
     except Exception as exc:  # path-guard denial, etc. -> clean failure
         out = path_error_result(exc, "")
         out.update(_fail(out.get("error", str(exc))))
         out["success"] = False
         return out
 
-    truncated = False
-    if len(source_files) > max_files or len(test_files) > max_files:
-        truncated = True
+    truncated = src_tr or test_tr
     source_files = source_files[:max_files]
     test_files = test_files[:max_files]
     if not source_files:

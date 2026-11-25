@@ -21,6 +21,8 @@ from core.app.app_manager import AppHandler
 _APP_ID = "api_diff"
 _OPS = {"snapshot", "diff", "clear"}
 _DEFAULT_NAME = "baseline"
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# Canonical exclude set; gate owns the shared copy (see proposals/_lib-requests.md).
 _DEFAULT_EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", ".mypy_cache", ".tox", "dist", "build",
@@ -259,20 +261,30 @@ def _extract_surface(path: str, cfg: dict, file_glob: str, exclude_dirs,
     root = resolve_fs_path(candidate, app_config=cfg, default=base,
                            must_exist=True, expect="dir" if is_dir else "file")
 
+    # #221: enforce max_files *during* the walk. The old collect-then-slice
+    # form walked the whole tree and could never set `truncated` (the slice
+    # had already removed the excess). Gate owns the shared walker; this is
+    # the local stand-in until it lands.
     if is_dir:
-        files = []
+        files: list[str] = []
         excluded = _DEFAULT_EXCLUDE_DIRS | set(_split_names(exclude_dirs))
+        truncated = False
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            if truncated:
+                break
             dirnames[:] = sorted((d for d in dirnames if d not in excluded), key=str.lower)
             for name in sorted(filenames, key=str.lower):
-                if fnmatch.fnmatch(name, file_glob):
-                    files.append(os.path.join(dirpath, name))
-        files = files[:max_files]
+                if not fnmatch.fnmatch(name, file_glob):
+                    continue
+                if len(files) >= max_files:
+                    truncated = True
+                    break
+                files.append(os.path.join(dirpath, name))
     else:
         files = [root]
+        truncated = False
 
     symbols: dict = {}
-    truncated = len([f for f in files]) > max_files
     total_bytes = 0
     for fp in files:
         if not _within(os.path.realpath(fp), root):

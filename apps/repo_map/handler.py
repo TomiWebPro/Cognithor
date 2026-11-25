@@ -30,6 +30,9 @@ _APP_ID = "repo_map"
 _VALID_OPS = ("map", "clear")
 _MAX_TABS = 200
 
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# Canonical set + this app's .eggs extra; gate owns the shared copy (see
+# proposals/_lib-requests.md) and must keep that extra via an argument.
 _EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", ".mypy_cache", ".tox", ".eggs", "dist", "build",
@@ -193,18 +196,28 @@ def _load_disk(params: dict, cfg: dict, includes: list[str], excludes: list[str]
         return [], [], False, _clean(wd_raw, 300), res.get("error", str(exc))
 
     real_base = os.path.realpath(base)
+    # #221: stop the walk at the cap instead of collecting the full tree and
+    # truncating only while parsing. Local stand-in for the gate-owned walker.
     candidates: list[str] = []
+    walk_truncated = False
     for dirpath, dirnames, filenames in os.walk(base, topdown=True, followlinks=False):
+        if walk_truncated:
+            break
         dirnames[:] = sorted((d for d in dirnames if d not in _EXCLUDE_DIRS), key=str.lower)
         for name in sorted(filenames, key=str.lower):
             if not name.endswith(".py"):
                 continue
-            rel = _display_path(os.path.join(dirpath, name), base)
-            if _path_matches(rel, includes, excludes):
-                candidates.append(os.path.join(dirpath, name))
+            fp = os.path.join(dirpath, name)
+            rel = _display_path(fp, base)
+            if not _path_matches(rel, includes, excludes):
+                continue
+            if len(candidates) >= max_files:
+                walk_truncated = True
+                break
+            candidates.append(fp)
 
     sources: list[dict] = []
-    truncated = False
+    truncated = walk_truncated
     total_bytes = 0
     for fp in candidates:
         if len(sources) >= max_files:

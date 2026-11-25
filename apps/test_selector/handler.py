@@ -27,6 +27,9 @@ from core.app.app_manager import AppHandler
 _APP_ID = "test_selector"
 _DEFAULT_PATTERNS = ["test_*.py", "*_test.py"]
 _TEST_DIRS = {"tests", "spec", "test", "specs"}
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# Canonical exclude set plus this app's hidden-dir filter; gate owns the shared
+# copy (see proposals/_lib-requests.md).
 _EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", ".mypy_cache", ".tox", "dist", "build",

@@ -32,6 +32,10 @@ DEF_MAX_FIND = 60; HARD_MAX_FIND = 200
 DEF_MAX_FILES = 60; HARD_MAX_FILES = 300
 DEF_MAX_CHARS = 240; HARD_MAX_CHARS = 1000
 MAX_TEXT = 40_000; MAX_SRC = 12_000; MAX_BYTES = 512 * 1024; MAX_LINES = 2000
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# This is the canonical exclude set; gate owns the shared copy (see
+# proposals/_lib-requests.md). _collect_paths already enforces max_files and
+# the deadline *during* both the glob and os.walk branches.
 EXCLUDE = {".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".tox", "dist", "build"}
 # Issue #162: backstop deadline (seconds) for filesystem path collection. The
 # primary guard is the max_files early-stop; this only catches trees with huge

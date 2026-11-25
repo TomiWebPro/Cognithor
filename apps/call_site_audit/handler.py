@@ -30,6 +30,9 @@ _INTERFACE_MAX_LINES = 48
 _INTERFACE_MAX_CHARS = 4_000
 _MAX_UNSAFE_FILES = 12
 
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# This app's narrower default (no dist/build) is kept until gate supplies the
+# shared walker with a per-app exclude argument (see proposals/_lib-requests.md).
 _DEFAULT_EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", ".mypy_cache", ".tox",
