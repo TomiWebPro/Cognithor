@@ -16,7 +16,7 @@ _KINDS = ('step', 'tool_call', 'fetch', 'char', 'second')
 _LIMITS = {'step': (100, 1, 1000), 'tool_call': (200, 1, 1000), 'fetch': (50, 0, 1000), 'char': (100000, 1, 1000000), 'second': (3600, 0, 100000)}
 _LIMIT_KEYS = {'step': 'max_steps', 'tool_call': 'max_tool_calls', 'fetch': 'max_fetches', 'char': 'max_context_chars', 'second': 'max_agent_seconds'}
 _STATUS = ('ok', 'fail', 'skip'); _OUTCOMES = ('ok', 'fail', 'partial'); _EXHAUST = ('abort', 'fallback', 'skip')
-_EFFECTS = ('read_only', 'guarded_write', 'external_effect', 'irreversible'); _UNDOS = ('none', 'restore', 'inverse', 'manual')
+_EFFECTS = ('read_only', 'guarded_write', 'external_effect', 'irreversible', 'unclassified'); _UNDOS = ('none', 'restore', 'inverse', 'manual')
 _EXTERNAL = frozenset('notify.send notify.flush http_api.call feed_reader.poll reminder.set cron_job.add agent_mail.send agent_chat.send'.split())
 _IRREVERSIBLE = frozenset('git.commit write_to_file edit_file patch_apply.apply patch_apply terminal.run'.split())
 _CONFIRM = frozenset('write_to_file edit_file patch_apply patch_apply.apply'.split())
@@ -481,7 +481,9 @@ def _classify(app, op, confirm, overrides):
         return 'irreversible', 'durable mutation with no built-in undo'
     if key in _GUARDED or app in _GUARDED:
         return 'guarded_write', 'bounded/guarded execution'
-    return 'read_only', 'unclassified (no side effects assumed)'
+    # Fail closed: an app we do not know cannot be assumed side-effect-free.
+    # Counting it as read_only made replay-safe / undo verdicts actively lie.
+    return 'unclassified', 'unclassified side effects - confirm before replay'
 def _mode_safety(op, p, state, rc, cc) -> dict:
     if op == 'clear':
         return _result('safety', True, 'cleared', state=state, summary='run_control: safety clear')
@@ -508,11 +510,12 @@ def _mode_safety(op, p, state, rc, cc) -> dict:
             return _result('safety', False, err=reason, state=state, summary='run_control: safety bad effect')
         counts[effect] += 1
         idempotent = effect == 'read_only' or (effect == 'guarded_write' and confirm)
-        if effect in ('external_effect', 'irreversible'):
+        if effect in ('external_effect', 'irreversible', 'unclassified'):
             non.append(label)
             if point_index < 0:
                 point_index = len(rows)
-            reason += ' | effect already applied - do not blind-retry'
+            if effect != 'unclassified':
+                reason += ' | effect already applied - do not blind-retry'
         rows.append({'label': label, 'app_id': app, 'effect': effect, 'reason': _clean(reason, cc), 'idempotent': idempotent, 'confirm': confirm})
     if not rows:
         return _result('safety', False, err='No usable steps after validation.', state=state, summary='run_control: safety no rows')
@@ -524,7 +527,7 @@ def _mode_safety(op, p, state, rc, cc) -> dict:
     recovery = _jline({'op': 'define', 'app_id': effect_app, 'max_attempts': 1 if point else 3, 'on_exhaust': 'abort'}, cc * 2)
     branch = _jline({'op': 'set', 'name': 'past_effect_gate', 'point_of_no_return': point, 'default_branch': 'halt'}, cc * 4)
     state['last_safety'] = {'rows': rows, 'point_of_no_return': point}
-    lines = [f"Steps: {len(rows)}  RO: {counts['read_only']}  GW: {counts['guarded_write']}  EXT: {counts['external_effect']}  IRR: {counts['irreversible']}  Replay-safe: {'yes' if replay_safe else 'no'}",
+    lines = [f"Steps: {len(rows)}  RO: {counts['read_only']}  GW: {counts['guarded_write']}  EXT: {counts['external_effect']}  IRR: {counts['irreversible']}  UNK: {counts['unclassified']}  Replay-safe: {'yes' if replay_safe else 'no'}",
              f"  Point of no return: {point or '-'}"]
     for row in rows[:rc]:
         lines.append(f"  {row['effect']} {row['label']} ({row['app_id'] or '-'}) - {row['reason']}")
@@ -576,13 +579,13 @@ def _mode_undo(op, p, state, rc, cc) -> dict:
     for step in reversed(norm[:index]):
         app, sop, label, params = step['app_id'], step['op'], step['label'], step['params']
         key = f'{app}.{sop}' if sop else app
-        effect = effect_map.get(label) or _BUILTIN_EFFECT.get(key) or _BUILTIN_EFFECT.get(app) or 'read_only'
+        effect = effect_map.get(label) or _BUILTIN_EFFECT.get(key) or _BUILTIN_EFFECT.get(app) or 'unclassified'
         kind = undo_spec.get(key) or undo_spec.get(app) or ''; undo_params = {}; reason = ''
         if not kind and app == 'write_to_file' and 'prior' in params:
             kind = 'restore'; undo_params = {'app_id': 'write_to_file', 'params': {'path': params.get('path', ''), 'content': params.get('prior', '')}}; reason = 'restore prior file content'
         if not kind and app == 'patch_apply' and sop in ('apply', '') and 'undo' in params:
             kind = 'inverse'; undo_params = {'app_id': 'patch_apply', 'params': {'diff': params.get('undo', ''), 'dry_run': True}}; reason = 'apply inverse diff (dry-run first)'
-        if not kind and effect in ('external_effect', 'irreversible'):
+        if not kind and effect in ('external_effect', 'irreversible', 'unclassified'):
             kind = 'manual'; reason = 'no automated inverse - undo by hand'
         if not kind:
             kind = 'none'; reason = 'no state to unwind'

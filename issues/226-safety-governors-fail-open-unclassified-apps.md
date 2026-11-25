@@ -1,6 +1,6 @@
 # [P1] Safety/replay governors fail open: unclassified side-effecting apps are reported read_only / permitted
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -84,3 +84,30 @@ effect classification; this finding is about the safety verdict computed for ste
 that are already in the plan.
 
 ## Builder notes
+Fixed 2026-11-25 on `build/test` (newest-first fix loop; #236/#231/#227 and
+other frozen-path issues were out of scope for this branch).
+
+- `apps/run_control/handler.py`: `_classify` now returns a new `unclassified`
+  effect (added to `_EFFECTS`) for any app/op absent from the hard-coded tables
+  instead of `read_only`. Unclassified steps are counted as `UNK: N`, create a
+  point of no return (so `Replay-safe: no`), are never `idempotent`, and plan as
+  `manual` in undo (so `Reversible: no` / `Ready: no`). Undo's unknown-app
+  fallback also fails closed. Known effects and success-path result shapes are
+  unchanged.
+- `apps/plan_rehearsal/handler.py`: unlisted apps stay an explicit `unknown`
+  decision with a confirm-before-replay reason, are surfaced as `Unclassified:
+  N`, and `permitted` now fails closed on unknowns regardless of
+  `strict_unknown` (previously default-false let them through).
+- No `apps/_lib/` edit (gate-owned). Filed a request in
+  `proposals/_lib-requests.md` for a gate-owned `apps/_lib/effects.py` that
+  reads each app's manifest `effect_class`, so a new app needs zero edits to
+  these two governors. No `core/`, `api_service/`, `endpoint/`, `README.md`,
+  `BATCH-QUEUE.md` or `queues/` edit.
+- Observed via `simulator._dispatch` (not asserted): an unlisted app yields
+  `Replay-safe: no` / `Permitted: no` with `Unclassified: N`, no silent
+  `read_only` assumption; known apps still render and execute cleanly.
+  `python3 tests/sim_observe.py` exit 0; `python3 -m pytest
+  tests/test_core_command_set_parity.py tests/test_apps_file_search.py
+  tests/test_apps_run_control.py tests/test_apps_plan_rehearsal.py -q` →
+  28 passed, no new failures.
+- Commit: `fix: 226 fail closed on unclassified side-effecting apps`.

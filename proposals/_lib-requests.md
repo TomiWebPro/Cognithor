@@ -2911,3 +2911,49 @@ returns `_fail("regex timeout")`; `csv_table` keeps its existing
 `timeout_exceeded`/`truncated` shape. `field_extract` and `run_diagnose` remain
 on their already-correct local helpers. Both handlers pass `py_compile`.
 
+
+## REQUEST (new, filed 2026-11-25): `apps/_lib/effects.py` manifest-driven effect class for issue #226
+
+`apps/run_control/handler.py` and `apps/plan_rehearsal/handler.py` still classify
+side effects from their own hard-coded app-id tables. New apps added the
+sanctioned way (`manifest.py + handler.py`, zero core edits) are therefore
+invisible to both governors until someone hand-edits those two tables — the
+opposite of extension-only growth (COORDINATION.md:6, VISION.md:12-15).
+
+Builders cannot edit `apps/_lib/` (gate-owned, COORDINATION.md:24), so this run
+only made both governors **fail closed** for unlisted apps (`unclassified`
+effect / `unknown` decision, never `read_only`/`Permitted: yes`), with an
+explicit `unclassified: N` count in the safety and policy reports.
+
+### Proposed API
+
+```python
+# apps/_lib/effects.py  (gate-owned)
+EFFECT_CLASSES = ("read_only", "guarded_write", "external_effect",
+                  "irreversible", "unclassified")
+
+def effect_class(app_id: str, op: str = "", *, confirm: bool = False,
+                 app_config: dict | None = None) -> str:
+    """Resolve an app's declared side-effect class from its own manifest
+    (`effect_class` / `side_effects` field) plus optional per-op overrides.
+    Reads only data the app owns; returns 'unclassified' for anything absent
+    or malformed — NEVER 'read_only'."""
+```
+
+Gate lands the helper; then `run_control._classify` and
+`plan_rehearsal._effect_for` import it, delete their literal tables and keep
+their current result shapes and fail-closed defaults. A new app then declares
+its own class in `manifest.py` with zero edits to either governor.
+
+### Local action this run (issue #226)
+
+No `apps/_lib/`, `core/`, `api_service/`, `endpoint/`, `README.md`,
+`BATCH-QUEUE.md` or `queues/` edit. `run_control` now returns an
+`unclassified` effect (new `_EFFECTS` member) for any app/op absent from its
+tables, counts it in `UNK:`, treats it as a point of no return (so
+`Replay-safe: no`) and as `manual` in undo (so `Ready: no`). `plan_rehearsal`
+counts unknowns as `Unclassified: N` and makes `Permitted` fail closed
+regardless of `strict_unknown`. Observed through `simulator._dispatch`: an
+unlisted app yields `Replay-safe: no` / `Permitted: no` and no silent
+`read_only` assumption; known apps and all success-path result shapes are
+unchanged.

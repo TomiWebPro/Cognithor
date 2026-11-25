@@ -552,7 +552,7 @@ def _decide(app_id, step_op, effect, dept, policy, external_count):
         return "allowed", "risk_table", "guarded write (confirm honored at app)"
     if effect in ("external_effect", "irreversible"):
         return "confirm_required", "risk_table", f"{effect} requires confirm"
-    return "unknown", "risk_table", "app not in risk table"
+    return "unknown", "risk_table", "app not in risk table - unclassified side effects (confirm before replay)"
 
 
 def _policy_mode(params, opts, steps, truncated, max_rows, max_chars, agent_id) -> dict:
@@ -593,7 +593,11 @@ def _policy_mode(params, opts, steps, truncated, max_rows, max_chars, agent_id) 
                         "rule": rule, "reason": _clean_str(reason, max_chars)})
     if len(permits) > max_rows:
         truncated = True
-    permitted = counts["denied"] == 0 and (not policy["strict_unknown"] or counts["unknown"] == 0)
+    # Fail closed: an unclassified step is never silently "permitted".
+    # strict_unknown only controls how loudly unknowns are surfaced; it must
+    # not be the switch that makes an unsafe plan look safe to a human.
+    counts["unclassified"] = counts["unknown"]
+    permitted = counts["denied"] == 0 and counts["unknown"] == 0
     ready = permitted and counts["confirm_required"] == 0 and counts["unknown"] == 0
     hints = {
         "branch_hint": _json_line({"op": "eval", "name": "plan_rehearsal_permit",
@@ -605,7 +609,8 @@ def _policy_mode(params, opts, steps, truncated, max_rows, max_chars, agent_id) 
     }
     report = (f"Steps: {len(permits)}  Allowed: {counts['allowed']}  "
               f"Confirm: {counts['confirm_required']}  Denied: {counts['denied']}  "
-              f"Unknown: {counts['unknown']}  Permitted: {'yes' if permitted else 'no'}")
+              f"Unknown: {counts['unknown']}  Unclassified: {counts['unclassified']}  "
+              f"Permitted: {'yes' if permitted else 'no'}")
     return {
         "success": True, "permitted": permitted, "ready": ready, "rows": permits[:max_rows],
         "permits": permits[:max_rows], "counts": counts, "denied": denied, "confirm": confirm,
