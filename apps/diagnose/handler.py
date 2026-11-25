@@ -324,23 +324,13 @@ def _mode_report(text, rows, n):
             "truncated": bool(cap),
             "past_action_summary": f"diagnose report: {verdict}" + (" (truncated)" if cap else "")}
 # ------------------------------ explain ------------------------------
-def _source_read_budget(max_lines: int) -> int:
-    """Bound one source window before reading or splitting the file (issue #244)."""
-    return max(8000, max_lines * 200 * 4) + 8192
-
-
-def _frame_source(fr, wd, cfg, max_lines, byte_budget=None):
+def _frame_source(fr, wd, cfg, max_lines):
     raw = fr.get("file", "")
     candidate = raw if os.path.isabs(raw) else os.path.join(wd or ".", raw)
     try:
         resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
-        budget = _source_read_budget(max_lines)
-        if byte_budget is not None:
-            budget = min(budget, max(0, int(byte_budget)))
         with open(resolved, "rb") as fh:
-            data = fh.read(budget + 1)
-        file_truncated = len(data) > budget
-        data = data[:budget]
+            data = fh.read(1024 * 1024 + 1)
         if b"\0" in data[:8192]:
             raise ValueError("binary file")
         lines = data.decode("utf-8", "replace").splitlines()
@@ -352,7 +342,7 @@ def _frame_source(fr, wd, cfg, max_lines, byte_budget=None):
         snippet = "\n".join(f"{i + 1}: {lines[i]}" for i in range(lo, hi))
         snippet, tr, _ = truncate_text(snippet, max_chars=max(200, max_lines * 200))
         fr.update({"source": snippet, "resolved": resolved, "skipped": ""})
-        return bool(file_truncated or tr)
+        return bool(tr)
     except Exception as e:
         fr.update({"source": "", "skipped": f"path not readable: {type(e).__name__}"})
         return False
@@ -373,22 +363,9 @@ def _mode_explain(text, wd, cfg, rows, max_lines, focus_index, include_source):
     truncated = len(frames) > rows
     frames = frames[:rows]
     if include_source:
-        # Issue #244: one cumulative read allowance across the whole frame loop,
-        # not up to 100 independent 1 MiB reads per execute.
-        remaining = _source_read_budget(max_lines)
-        exhausted = False
         for fr in frames:
-            if exhausted:
-                fr.update({"source": "", "skipped": "source read budget exhausted"})
+            if _frame_source(fr, wd, cfg, max_lines):
                 truncated = True
-                continue
-            if _frame_source(fr, wd, cfg, max_lines, byte_budget=remaining):
-                truncated = True
-            # A failed guarded read must not consume the allowance: only a
-            # source that actually reached the reader counts toward the budget.
-            if fr.get("resolved"):
-                remaining = 0
-                exhausted = True
     if focus_index is not None:
         fi = _int(focus_index, 1, 1, max(1, len(frames)))
         if not 1 <= fi <= len(frames):
@@ -472,11 +449,8 @@ def _acquire_source(p, cfg, focus_line, max_lines):
     if not raw or not str(raw).strip():
         raise ValueError("no source: pass inline 'source' or a path-guarded 'path'")
     resolved = resolve_fs_path(raw, app_config=cfg, expect="file", must_exist=True)
-    budget = _source_read_budget(max_lines)
     with open(resolved, "rb") as fh:
-        data = fh.read(budget + 1)
-    file_truncated = len(data) > budget
-    data = data[:budget]
+        data = fh.read(1024 * 1024 + 1)
     if b"\0" in data[:8192]:
         raise ValueError("source file appears to be binary (NUL byte found)")
     all_lines = data.decode("utf-8", "replace").splitlines()
@@ -485,7 +459,7 @@ def _acquire_source(p, cfg, focus_line, max_lines):
     window = "\n".join(f"{i + 1}: {all_lines[i]}" for i in range(lo, hi))
     src, src_tr, _ = truncate_text(window, max_chars=max(8000, max_lines * 300))
     return (src, lo + 1, resolved, str(raw),
-            bool(file_truncated or src_tr or lo > 0 or hi < len(all_lines)), focus_line)
+            bool(len(data) > 1024 * 1024 or src_tr or lo > 0 or hi < len(all_lines)), focus_line)
 def _literal_ok(v):
     if v is None or isinstance(v, (bool, int, str)): return True
     if isinstance(v, float): return v == v and abs(v) != float("inf")
