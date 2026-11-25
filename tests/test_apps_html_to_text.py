@@ -8,8 +8,11 @@ The open interface only shows the pending request; text/links appear after execu
 
 from __future__ import annotations
 
+import logging
 import tempfile
 from pathlib import Path
+
+import pytest
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
@@ -18,6 +21,18 @@ HTML = (
     "<p>Hello <b>world</b>.</p><a href='/next'>Next</a></body></html>"
 )
 URL = "https://example.com/page"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_root_logging():
+    """make_services attaches a DbLogHandler per call; drop handlers added by
+    this test so a later test cannot log into a deleted temp DB and recurse."""
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for handler in list(root.handlers):
+        if handler not in before:
+            root.removeHandler(handler)
 
 
 def test_manifest_valid() -> None:
