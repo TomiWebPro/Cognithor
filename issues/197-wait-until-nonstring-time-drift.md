@@ -1,6 +1,6 @@
 # [P0] Non-string `wait_until` time is accepted by the runner but rejected by the simulator
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -75,4 +75,51 @@ a command that makes the production agent sleep for hours.
    stored past action; a valid future ISO time still waits on both.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+
+Fix-dept run on `build/test` (synced with `origin/main`: "Already up to date",
+no conflict). All issues in the run prompt's candidate pool (071, 089, 098,
+104, 105, 106, 120, 121, 122, 129, 130, 131, 132, 141, 142, 151, 158, 159,
+160, 052, 072, 084, 147, 148, 149, 150, 102, 110, 111, 112) were already
+`done`, as was every other open-tail P2/shared-helper item — following the
+precedent recorded in #229, I took the lowest-numbered *open* issue whose fix
+still needs a shared helper (#197). No concurrent run was editing this issue.
+Did not touch any dept-owned app dir, `apps/_lib/`, `api_service/`,
+`endpoint/`, README.md, BATCH-QUEUE.md or `queues/`.
+
+Shared helper, core-unavoidable (VISION.md:13, COORDINATION.md rule 2):
+- `core/agent/command_input.py`: added `coerce_time_value(value) -> str` — one
+  definition of the `str()` coercion both dispatch paths apply to a present
+  `wait_until` time before `datetime.fromisoformat`. `normalize_alarm_time`
+  (the #172 helper) now delegates to it, so there is a single coercion
+  primitive instead of two copies (suggested fix step 1).
+- `core/agent/runner.py` and `sim_agent_service/simulator.py`: the `wait_until`
+  branch in each path now calls the shared helper after the existing falsy
+  guard. The simulator coerces inside the `else` branch, so `0`/`""`/`[]`
+  still take the shared "time required for wait_until" branch and the runner's
+  payload strings now match the simulator's (step 2). The time-type
+  normalization, error payloads and past-action recording are unchanged.
+
+No `apps/_lib/` edit was needed (the shared helper belongs to the frozen-core
+command-input contract, not the gate-owned app helper library), so no new
+`proposals/_lib-requests.md` entry was filed for this fix.
+
+Observation (observe, don't assert) driving both paths side by side for
+`time` = `20261125`, `"20261125"`, `20200101`, `""`, `"bogus"` and a proper
+future ISO string: both now emit the same payload — numeric dates coerce and
+parse instead of producing "Invalid time format", past dates report
+"Target time is in the past", falsy values report "time required for
+wait_until", `"bogus"` reports "Invalid time format: bogus", and a valid
+future ISO time still yields `finished_waiting` on both paths (step 3).
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0 (baseline EXIT=0); git/sim smoke
+  lines and `OBSERVE SESSION COMPLETE` unchanged.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline
+  3 passed) — no new failures.
+- Related parity suites (`tests/test_core_parity_wait_time_type.py`,
+  `tests/test_core_command_set_parity.py`,
+  `tests/test_core_parity_wait_until_missing_time.py`,
+  `tests/test_core_config_wait_parity.py`,
+  `tests/test_core_parity_residual_state_smoke.py`) → 53 passed.
+
+Code fix + this status flip are one commit: `fix: 197 wait-until-nonstring-time-drift`.

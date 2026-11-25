@@ -167,6 +167,19 @@ def is_positive_duration(value) -> Optional[float]:
     return number
 
 
+def coerce_time_value(value) -> str:
+    """Coerce a model-supplied time to the string ``fromisoformat`` parses.
+
+    Issue #197: production ``AgentRunner`` str-coerced a present non-string
+    ``wait_until`` time while the simulator passed the raw value to
+    ``datetime.fromisoformat`` (``TypeError`` -> "Invalid time format"), so a
+    numeric date slept for hours in one path and was refused in the other.
+    Defining the coercion once keeps the accepted input set identical; both
+    callers guard falsy values *before* applying it.
+    """
+    return str(value)
+
+
 def normalize_alarm_time(value) -> str:
     """Coerce a model-supplied alarm ``time`` to the string the time services parse.
 
@@ -178,7 +191,7 @@ def normalize_alarm_time(value) -> str:
     (issue #172). Sharing the coercion makes the accepted input set identical;
     callers still guard falsy values before using it.
     """
-    return str(value)
+    return coerce_time_value(value)
 
 
 def normalize_time_type(value) -> str:

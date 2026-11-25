@@ -12,6 +12,7 @@ from core.agent.command_input import (
     clamp_max_past_actions,
     close_result,
     command_result,
+    coerce_time_value,
     error_result,
     is_positive_duration,
     normalize_alarm_time,
@@ -673,7 +674,10 @@ class AgentRunner:
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 else:
-                    target_str = str(target_str)
+                    # Issue #197: use the shared coercion so a present
+                    # non-string time (e.g. 20261125) is accepted here exactly
+                    # as it is in the simulator's wait_until branch.
+                    target_str = coerce_time_value(target_str)
                     time_type = normalize_time_type(cmd_obj.get("time_type", "agent"))
                     payload = None
                     try:

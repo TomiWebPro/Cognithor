@@ -26,6 +26,7 @@ from core.agent.command_input import (
     clamp_max_past_actions,
     close_result as _close_result,
     command_result as _command_result,
+    coerce_time_value as _coerce_time_value,
     error_result,
     is_positive_duration,
     normalize_alarm_time as _normalize_alarm_time,
@@ -1011,6 +1012,10 @@ def _dispatch(
             if not target:
                 payload = error_result("time required for wait_until")
             else:
+                # Issue #197: apply the same coercion AgentRunner uses before
+                # fromisoformat; the falsy guard above stays ahead of it so
+                # 0 / "" / [] still take the shared "time required" branch.
+                target = _coerce_time_value(target)
                 try:
                     _dt = __import__('datetime')
                     time_type = _normalize_time_type(item.get("time_type", "agent"))
