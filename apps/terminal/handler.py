@@ -27,19 +27,26 @@ _MAX_ARG_CHARS = 512
 def _date_reads_file_operand(argv: list[str]) -> bool:
     """True if a `date` invocation names a file operand.
 
-    GNU `date` accepts `-f FILE` / `--file[=FILE]` ("read dates from FILE"),
-    which echoes every non-date line of an arbitrary host file to stderr.
-    `date` needs no file operand for legitimate use, so any option carrying
-    `-f` (including short-option clusters and long-option abbreviations) is a
-    filesystem-jail escape attempt and must be refused before execution.
+    GNU `date` has two options that touch an arbitrary host path:
+    `-f FILE` / `--file[=FILE]` ("read dates from FILE", echoed to stderr)
+    and `-r FILE` / `--reference[=FILE]` ("display FILE's mtime"). The latter
+    was the #238 jail escape: `date` is allowlisted but not a `_FS_ARG_BINARIES`
+    member, so its operands never reach the shared path guard. `date` needs no
+    file operand for legitimate clock reads, so any option carrying `-f` or
+    `-r` (including short-option clusters and long-option abbreviations) is
+    refused before execution.
     """
     for arg in argv[1:]:
         if arg.startswith("--"):
-            # Covers --file, --file=PATH and unique abbreviations (--fi, --fil).
-            if arg[2:].split("=", 1)[0].startswith("f"):
+            name = arg[2:].split("=", 1)[0]
+            # --file / --reference, their =PATH forms and unique
+            # abbreviations (--fi, --fil, --re, --ref, --refer, ...).
+            # --rfc-* is an output-format family, not a file operand, so it
+            # stays usable; any other r-prefixed long option is refused.
+            if name.startswith("f") or (name.startswith("r") and not name.startswith("rfc")):
                 return True
-        elif arg.startswith("-") and arg != "-" and "f" in arg[1:]:
-            # Covers -f, -fPATH and clusters such as -uf.
+        elif arg.startswith("-") and arg != "-" and ("f" in arg[1:] or "r" in arg[1:]):
+            # Covers -f/-r, -fPATH/-rPATH and clusters such as -uf/-ur.
             return True
     return False
 
@@ -71,8 +78,8 @@ def _validate_and_tokenize_command(command: str) -> tuple[Optional[list[str]], O
         )
     if first == "date" and _date_reads_file_operand(argv):
         return None, (
-            "Command 'date' with a file operand (-f/--file) is not allowed: it can read "
-            "arbitrary host files outside the filesystem jail."
+            "Command 'date' with a file operand (-f/--file or -r/--reference) is not allowed: "
+            "it can read arbitrary host files outside the filesystem jail."
         )
     return argv, None
 

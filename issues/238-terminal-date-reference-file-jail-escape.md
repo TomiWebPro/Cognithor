@@ -1,6 +1,6 @@
 # [P1] terminal `date -r` / `--reference` reads arbitrary host file metadata past the FS jail
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -40,4 +40,40 @@ App-shaped, dev dept owns `apps/terminal/` — no core or `_lib` edits.
 4. Observe via `python -m cli_service.server -s`: `date`, `date -u` still work; `date -r <outside-root path>` and `date --reference=<path>` return a visible policy error and no stat occurs.
 
 ## Builder notes
+
+Fix-dept run on `build/test` (newest-first tail attack; synced with
+`origin/main` — "Already up to date", no conflict). Took the highest-numbered
+open issue (#238). No other newest-first run was active; oldest-first runs
+(fix-a P1, fix-c P2) cannot reach this tail. Did not touch `apps/_lib/`,
+`core/`, `sim_agent_service/`, `api_service/`, `endpoint/`, README.md,
+BATCH-QUEUE.md or `queues/`.
+
+App-shaped fix confined to `apps/terminal/handler.py` (suggested fix step 1):
+- `_date_reads_file_operand` now refuses both file-reading `date` options:
+  short clusters containing `r` (as well as the existing `f`) and long
+  options beginning with `r` (covers `--reference` and unique abbreviations
+  `--re`/`--ref`/`--refer`/...). `--rfc-*` is explicitly exempted because it
+  is an output-format family, not a file operand, so legitimate clock reads
+  keep working. The policy error message now names both forms.
+- `date` was NOT added to `_FS_ARG_BINARIES` (step 2) — that helper treats
+  every non-option arg as a path and would wrongly reject `date +%s` format
+  strings. Allowlist, metacharacter rejection, arg/command caps, output
+  truncation and timeout clamp are unchanged (step 3).
+
+Observation (observe, don't assert wording) via the simulator dispatch path
+(`tests/app_check.py` helpers) and direct handler calls (step 4):
+- `date`, `date -u`, `date +%s`, `date --rfc-3339=seconds` → success, exit 0,
+  normal clock output — legitimate reads still work.
+- `date -r /etc/hostname`, `date --reference=/etc/hostname`,
+  `date --ref=/etc/hostname`, `date -ur /etc/hostname`, `date -f /etc/hostname`
+  → success=False, exit=-1, empty stdout and a visible policy error
+  (`... file operand (-f/--file or -r/--reference) is not allowed ...`) in the
+  tab interface. No stat/file read occurs.
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0 (baseline EXIT=0).
+- `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 22 passed (baseline 22 passed) — no new failures.
+
+Code fix + this status flip are one commit: `fix: 238 terminal date reference jail escape`.
 
