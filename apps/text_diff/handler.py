@@ -11,6 +11,7 @@ from core.app.app_manager import AppHandler
 
 _APP_ID = "text_diff"
 _MAX_INPUT_CHARS = 200_000
+_READ_CHUNK_CHARS = 64 * 1024  # issue #224: bounded read window
 _MAX_CONTEXT_LINES = 20
 _MAX_DIFF_LINES = 400
 _RESULT_MAX_CHARS = 12_000
@@ -68,8 +69,20 @@ def _read_side(inline, path, app_config: dict, side: str):
         base = str(app_config.get("working_dir") or ".").strip() or "."
         candidate = raw_path if os.path.isabs(raw_path) else os.path.join(base, raw_path)
         resolved = resolve_fs_path(candidate, app_config=app_config, default=base, expect="file")
+        # Issue #224: stream only the cap + 1 chars. The declared 200k cap used
+        # to be applied *after* fh.read(), so a huge file was fully decoded and
+        # allocated before being thrown away. Peak memory is now O(cap+chunk)
+        # and `truncate_text` still reports "input truncated" truthfully.
+        parts: list[str] = []
+        remaining = _MAX_INPUT_CHARS + 1
         with open(resolved, "r", encoding="utf-8", errors="replace") as fh:
-            data = fh.read()
+            while remaining > 0:
+                chunk = fh.read(min(_READ_CHUNK_CHARS, remaining))
+                if not chunk:
+                    break
+                parts.append(chunk)
+                remaining -= len(chunk)
+        data = "".join(parts)
         source = f"file:{resolved}"
     else:
         data = "" if inline is None else (inline if isinstance(inline, str) else str(inline))
