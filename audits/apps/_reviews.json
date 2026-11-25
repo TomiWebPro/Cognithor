@@ -1,0 +1,9 @@
+{
+ "diagnose": {
+  "core_hash": "91f97bb52d9e37a3",
+  "review_file": "audits/apps/diagnose.md",
+  "reviewed_at": "2026-11-25T23:29:38+00:00",
+  "src_hash": "8f0f2cc9421e4f48",
+  "verdict": "KEEP+FIX"
+ }
+}
