@@ -1,6 +1,6 @@
 # [P2] `run_diagnose` keeps canonical state in a module global; its `state_json` tab echo is write-only
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -45,4 +45,23 @@ App-shaped, no core edits (follow the #115 pattern already used by `claim_audit`
 4. Observe via `python -m cli_service.server -s` / `tests/sim_observe.py`: build state in a labeled tab, clear the module global (process-restart equivalent, DB untouched), run another execute and confirm the state is recovered from the tab and the second labeled tab starts empty.
 
 ## Builder notes
+Fixed on `build/test` (app-shaped, no core edits). Added
+`_tab_state(ctx, agent_id, tab_label)` in `apps/run_diagnose/handler.py`: it
+reads canonical state from the matching labeled tab's persisted params via the
+sanctioned `AppHandlerContext.list_open_tabs()` (#196), preferring the new
+`diagnose_state` dict key and falling back to parsing `state_json`. A matching
+tab that never echoed state is treated as empty — it does not inherit another
+tab's module-global state. `execute_run_diagnose` now seeds state from that tab
+when no explicit `state_json` is supplied; `_STATE` remains only the offline/
+tab-less fallback, and `_update_tabs` now echoes the dict state alongside the
+`state_json` string so the tab is the single source of truth.
+Verified by observation through the simulator dispatch path (`/tmp/opencode/
+obsrun/observe_202.py`): built state in tab `RD-A`, cleared `h._STATE` (process
+restart equivalent) and the next shape diff recovered the recorded baseline
+(`baseline_keys=1`, verdict `compatible`); a second tab `RD-B` whose global was
+poisoned still started empty (`shape diff needs baseline and observed shapes`).
+`python3 tests/sim_observe.py` exit 0 (all 8 run_diagnose lenses + chain clean);
+`python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py tests/test_apps_run_diagnose.py -q` → 24 passed.
+Commit: `fix: #202 run_diagnose reads canonical state from labeled tabs`.
 

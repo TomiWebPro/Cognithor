@@ -1,6 +1,6 @@
 # [P2] Model-controlled `tab_label` is rendered unbounded in every tab header every turn and survives the only compaction guardrail
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths: apps/_lib/interface.py:11-13; core/app/app_manager.py:60-70,540-541,601,646,658-661; core/agent/runner.py:731-733,835-848
@@ -58,4 +58,19 @@ in the rendered header and that the shortened header stays bounded after compact
 triggers. No new core capability is introduced — this is a bound on an existing field.
 
 ## Builder notes
+Fixed on `build/test` (core-only, gate-owned `apps/_lib/` untouched). Added
+`_cap_tab_label` (`_MAX_TAB_LABEL_CHARS = 120`, `... [truncated]` suffix) in
+`core/app/app_manager.py`; applied it in `open_app` (the shared runner /
+simulator / `_open_tabs` choke point, before the DB INSERT) and again in
+`_generate_interface`, so the header handed to the gate-owned `app_header`
+helper and the core fallback renderer is bounded even for labels already
+stored in `agent_open_apps`. Added a #242 observation block to
+`tests/sim_observe.py`: a 10,000-char label is persisted at 120 chars, the
+rendered header stays short, and the header remains bounded after #041
+compaction (compaction keeps the first line verbatim); the full label never
+appears in context.
+Verification: `python3 tests/sim_observe.py` exit 0 (observed the #242 line);
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+= 21 passed, no new failures.
+Commit: `fix: #242 cap model-supplied tab_label before persist and render`.
 

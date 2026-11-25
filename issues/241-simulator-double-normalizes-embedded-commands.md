@@ -1,6 +1,6 @@
 # [P1] Simulator normalizes embedded free-form commands twice; multi-shortcut objects dispatch a different command than production
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths: sim_agent_service/simulator.py:366-375,473; core/agent/runner.py:339-341; core/agent/command_input.py:106-120
@@ -76,4 +76,22 @@ shortcut). Add a simulator/runner parity smoke case with two shortcut keys in on
 embedded block; observe via `tests/sim_observe.py` that both open a tab.
 
 ## Builder notes
+Fixed on `build/test` (sim-only). In `sim_agent_service/simulator.py::_dispatch`
+the redundant `_normalize(item)` is now skipped when `embedded_mode` is true —
+those items were already normalized once by `_extract_embedded_commands`,
+mirroring the runner's single pass. `normalize_item` is first-match-wins and
+not idempotent, so the old second pass could rewrite a trailing `wait`
+shortcut and execute `wait` instead of `open`. Structured whole-input items
+are still normalized exactly once in `_dispatch`.
+
+Added `test_embedded_multi_shortcut_object_dispatches_identically` to
+`tests/test_core_command_set_parity.py`: the same embedded text with both
+`open_app` and `wait` shortcuts yields `open` on both paths and opens one
+`list_directory` tab in each. Direct observation confirmed identical command
+and tab state (`simulator result commands: ['open']`, `runner visible
+commands: ['open']`, both one tab, `wait_seconds=None`).
+Verification: `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+= 22 passed, no new failures.
+Commit: `fix: #241 normalize embedded simulator commands only once`.
 

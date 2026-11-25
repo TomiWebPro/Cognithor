@@ -470,7 +470,14 @@ def _dispatch(
                 )
             continue
 
-        item = _normalize(item)
+        # Issue #241: embedded free-form blocks were already normalized once by
+        # _extract_embedded_commands, mirroring the runner's single pass.
+        # normalize_item is first-match-wins and therefore NOT idempotent: a
+        # second pass can rewrite another shortcut key (e.g. a trailing
+        # "wait") into a different command than production executes. Only
+        # structured (whole-input) items need normalization here.
+        if not embedded_mode:
+            item = _normalize(item)
         # Coerce a non-string ``command`` before .lower() so malformed values
         # like {"command": 5} are tolerated here just as in production — the
         # AgentRunner applies the same defensive str() (issue #126). Without

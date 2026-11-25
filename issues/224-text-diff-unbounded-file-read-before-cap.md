@@ -1,6 +1,6 @@
 # [P2] `text_diff` reads both files fully before applying its 200k-char cap
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -64,4 +64,18 @@ App-shaped, one session, no core or `apps/_lib/` edits:
    "too large" or "input truncated" result within one turn.
 
 ## Builder notes
+Fixed on `build/test` (app-shaped; no core or `apps/_lib/` edits). Replaced
+`fh.read()` in `_read_side` with a bounded chunked loop (`_READ_CHUNK_CHARS =
+64*1024`) that reads at most `_MAX_INPUT_CHARS + 1` chars, following the #086
+streaming pattern in `read_from_file`. Peak allocation is now O(cap + chunk)
+instead of the whole decoded file, while `truncate_text` still reports
+`input truncated` truthfully and small-file behavior is byte-for-byte unchanged.
+Observed via the handler path (`/tmp/opencode/obsrun/observe_224.py`): a small
+file diff still renders (`changed=False`, no truncation); a 400k-char path
+returned success with `(input truncated)` in `a_source`/`b_source`,
+`truncated=True`, a bounded 12,072-char diff and 0.002s runtime — no full-file
+materialisation. `python3 tests/sim_observe.py` exit 0; `python3 -m pytest
+tests/test_core_command_set_parity.py tests/test_apps_file_search.py
+tests/test_apps_run_diagnose.py tests/test_apps_text_diff.py -q` → 27 passed.
+Commit: `fix: #224 bound text_diff file reads at the 200k-char cap`.
 

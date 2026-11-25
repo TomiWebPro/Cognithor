@@ -70,6 +70,27 @@ def _compact_tab_section(text: str) -> str:
     return f"{header}\n  {_CONTEXT_COMPACT_MARKER.format(n=hidden)}"
 
 
+# Issue #242: ``tab_label`` is model-controlled via the brace-parsed open
+# command, yet it is embedded in the tab header that is rendered on *every*
+# context rebuild. Unlike an oversized body, the header survives #041
+# compaction verbatim, so an unbounded label is an unbounded per-turn token
+# cost. Bound it at the shared open_app choke point (before persisting) and
+# again at render time, so labels already stored in agent_open_apps cannot
+# bypass the cap. apps/_lib/ is gate-owned, so this lives in frozen core.
+_MAX_TAB_LABEL_CHARS = 120
+_TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
+
+
+def _cap_tab_label(tab_label):
+    """Return ``tab_label`` with a bounded rendered length (#242)."""
+    if not isinstance(tab_label, str):
+        return tab_label
+    if len(tab_label) <= _MAX_TAB_LABEL_CHARS:
+        return tab_label
+    keep = _MAX_TAB_LABEL_CHARS - len(_TAB_LABEL_TRUNCATION_SUFFIX)
+    return tab_label[:keep] + _TAB_LABEL_TRUNCATION_SUFFIX
+
+
 def _json_persist_safe(value, _seen=None):
     """Return a JSON-serializable, cycle-free copy of app-supplied tab params.
 
@@ -532,6 +553,9 @@ class AppTabManager:
         tab_id: Optional[str] = None,
         is_persistent: bool = False,
     ) -> str:
+        # #242: cap at render time too, so labels persisted by an older build
+        # (or written directly to agent_open_apps) cannot re-open the hole.
+        tab_label = _cap_tab_label(tab_label)
         handler = self._handlers.get(app_id)
         interface = ""
         if handler is not None:
@@ -628,6 +652,10 @@ class AppTabManager:
                     )
 
         tab_id = self._ensure_unique_tab_id()
+        # #242: this is the single choke point shared by the runner, simulator
+        # and app-emitted _open_tabs. Cap before generating + persisting so the
+        # stored label and the rendered header are both bounded.
+        tab_label = _cap_tab_label(tab_label)
         # Issue #146: ``params`` can come from the model (open command,
         # app-emitted _open_tabs) or the simulator. Strip harness-owned keys
         # before stamping the trusted acting agent_id — the old ``setdefault``
