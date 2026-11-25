@@ -5,6 +5,7 @@ import ipaddress
 import socket
 import ssl
 import threading
+import time
 import urllib.parse
 from typing import Optional
 
@@ -241,9 +242,14 @@ def _single_pinned_request(
     pinned_ip: str,
     method: str,
     req_headers: dict,
-    timeout_seconds: int,
+    timeout_seconds: float,
 ) -> tuple[int, str, object, http.client.HTTPMessage]:
-    """One HTTP transaction against a pinned IP. Returns (status, reason, body_reader, headers)."""
+    """One HTTP transaction against a pinned IP. Returns (status, reason, body_reader, headers).
+
+    ``timeout_seconds`` is the *remaining* share of the caller's overall
+    deadline (#218), not a fresh full per-hop budget. http.client accepts a
+    float socket timeout.
+    """
     scheme = parsed.scheme
     host = parsed.hostname or ""
     port = parsed.port or (443 if scheme == "https" else 80)
@@ -301,6 +307,22 @@ def execute_fetch_url(
     timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
     max_bytes = _clamp_int(max_bytes, _DEFAULT_MAX_BYTES, 1, _MAX_MAX_BYTES)
 
+    # Issue #218: one wall-clock budget for the entire redirect chain. The old
+    # loop gave each hop a fresh full timeout, so five self-redirects could
+    # occupy ~5x the advertised budget. Each hop below now gets only what is
+    # left of this deadline; when it is exhausted we stop opening new hops.
+    deadline = time.monotonic() + timeout_seconds
+
+    def _timeout_result(final_url: str) -> dict:
+        return {
+            "success": False,
+            "ok": False,
+            "url": url,
+            "final_url": final_url,
+            "error": f"Fetch timed out after {timeout_seconds}s",
+            "past_action_summary": f"Fetch failed for {url}",
+        }
+
     allowed_hosts = allowed_hosts or set()
     policy_error = _validate_destination(url, allowed_hosts, timeout_seconds)
     if policy_error:
@@ -327,11 +349,14 @@ def execute_fetch_url(
     hops = 0
     try:
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return _timeout_result(current_url)
             parsed = urllib.parse.urlparse(current_url)
             hostname = parsed.hostname or ""
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
 
-            hop_error = _validate_destination(current_url, allowed_hosts, timeout_seconds)
+            hop_error = _validate_destination(current_url, allowed_hosts, remaining)
             if hop_error:
                 return {
                     "success": False,
@@ -346,7 +371,7 @@ def execute_fetch_url(
                 # Explicitly trusted host: still resolve for connection, but
                 # skip the public-address requirement.
                 try:
-                    infos = _getaddrinfo_bounded(hostname, port, timeout_seconds)
+                    infos = _getaddrinfo_bounded(hostname, port, remaining)
                     pinned = [info[4][0] for info in (infos or []) if info[4]]
                 except Exception:
                     pinned = []
@@ -360,7 +385,7 @@ def execute_fetch_url(
                         "past_action_summary": f"Fetch failed for {url}",
                     }
             else:
-                pinned, resolve_error = _resolve_public_ips(hostname, port, timeout_seconds)
+                pinned, resolve_error = _resolve_public_ips(hostname, port, remaining)
                 if resolve_error:
                     return {
                         "success": False,
@@ -371,8 +396,13 @@ def execute_fetch_url(
                         "past_action_summary": f"Fetch blocked by destination policy for {url}",
                     }
 
+            # Re-check after DNS/policy work so a slow resolver cannot leave
+            # a positive-but-expired socket timeout for the connection itself.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return _timeout_result(current_url)
             status, reason, resp, resp_headers = _single_pinned_request(
-                parsed, pinned[0], method, req_headers, timeout_seconds
+                parsed, pinned[0], method, req_headers, remaining
             )
             try:
                 final_url = current_url
