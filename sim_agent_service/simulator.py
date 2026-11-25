@@ -26,6 +26,7 @@ from core.agent.command_input import (
     clamp_max_past_actions,
     close_result as _close_result,
     command_result as _command_result,
+    coerce_app_id as _coerce_app_id,
     coerce_time_value as _coerce_time_value,
     error_result,
     is_positive_duration,
@@ -241,7 +242,10 @@ def _context_kwargs_from_agent(agent: Optional[object]) -> dict:
 
 
 def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
-    app_id = _target_from_raw(args, "app_id", default=None)
+    # Issue #207: coerce falsy/non-string ids through the same shared helper as
+    # the runner, so a malformed app_id is refused identically on both paths
+    # instead of crashing one of them in `_is_system_app`.
+    app_id = _coerce_app_id(_target_from_raw(args, "app_id", default=None))
     tab_label = args.get("tab_label")
     params = args.get("params")
     # Issue #146: mirror AgentRunner._do_open_app — strip model-supplied

@@ -12,6 +12,7 @@ from core.agent.command_input import (
     clamp_max_past_actions,
     close_result,
     command_result,
+    coerce_app_id,
     coerce_time_value,
     error_result,
     is_positive_duration,
@@ -929,7 +930,17 @@ class AgentRunner:
     def _do_open_app(self, cmd: dict, agent_id: str) -> Optional[dict]:
         # Issue #211: same shared target resolution as the simulator, so a
         # command whose target arrives in `_raw` opens the same tab on both paths.
-        app_id = target_from_raw(cmd, "app_id")
+        # Issue #207: coerce falsy/non-string ids before they reach open_app,
+        # where _is_system_app would raise AttributeError and abort the turn.
+        app_id = coerce_app_id(target_from_raw(cmd, "app_id"))
+        if app_id is None:
+            err = app_not_found_error(None)
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(err),
+                    time_svc=self.time_svc,
+                )
+            return err
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
         # Issue #146: model-supplied open params are untrusted exactly like the

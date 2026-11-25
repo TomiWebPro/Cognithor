@@ -1,6 +1,6 @@
 # [P0] `open`/`open_app` with a null or non-string `app_id` aborts the production turn; the simulator returns an observable error
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24)
 - App/core paths:
@@ -70,4 +70,19 @@ Core-unavoidable (both endpoints are the harness contract, not app code), one se
 3. Observe (don't assert) via `python -m cli_service.server -s` and a production-run trace: `{"command":"open","app_id":null}`, `false`, `""`, omitted, `"list_directory"` and `"__note__"` all produce the same visible result/past action in both paths; in particular the production session stays alive for the falsy cases.
 
 ## Builder notes
+Fixed newest-first (build/test). Added a shared `coerce_app_id()` predicate to
+`core/agent/command_input.py` that returns a usable non-empty string id or
+`None` for `null`/`false`/`""`/omitted/non-string values. Both
+`AgentRunner._do_open_app` and the simulator's `_handle_open` now run their
+`app_id` through it: the runner rejects malformed ids *before* calling
+`open_app` (so `_is_system_app` can no longer raise `AttributeError` and abort
+the turn), emitting the same bounded `{"error": "App 'None' not found"}` payload
+the simulator already surfaced, with the same past-action record. Valid string
+ids (including system ids) pass through unchanged.
 
+Observed with a scripted both-paths session: `null`, `false`, `""`, omitted,
+`123`, `[...]` and `{...}` now all return the identical error on both paths and
+neither session crashes; a valid app still opens. `python3 tests/sim_observe.py`
+exits 0; `pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` = 22 passed (no new failures). One commit:
+`fix: #207 coerce falsy/non-string app_id on both open paths`.

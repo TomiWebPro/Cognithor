@@ -165,6 +165,24 @@ def target_from_raw(args: dict, key: str, *, default=""):
     return raw.strip() if isinstance(raw, str) else raw
 
 
+def coerce_app_id(value):
+    """Return a usable string app id, or ``None`` for missing/invalid input.
+
+    Issue #207: a model (esp. a small local one) may emit ``null``, ``false``
+    or a non-string for an ``open`` command's ``app_id``. The production
+    ``AgentRunner`` used to forward that raw value into
+    ``AppTabManager.open_app``, where ``_is_system_app`` does
+    ``app_id.startswith("__")`` and raises ``AttributeError`` — aborting the
+    whole turn. The simulator's falsy short-circuit returned an observable
+    "App 'None' not found" instead. Defining the coercion once on this shared
+    input-normalizer module makes both paths reject the same inputs with the
+    same bounded error payload (via :func:`app_not_found_error`), so neither a
+    rehearsal nor a production run crashes on malformed app ids. Valid string
+    ids pass through byte-for-byte, including system ids like ``__note__``.
+    """
+    return value if isinstance(value, str) and value else None
+
+
 def is_positive_duration(value) -> Optional[float]:
     """Coerce to a finite positive float, or return None for any other value.
 
