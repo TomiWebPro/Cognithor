@@ -888,17 +888,21 @@ class EvidenceSynthHandler(AppHandler):
         state = _load_state(params.get(_STATE_KEY))
         if not state:
             state = _tab_state(getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""))
-        if not state:
+        # Tab state is authoritative. The module _STATE map is only a fallback
+        # for tab-less calls: a fresh labeled tab must read empty rather than
+        # inherit another tab's agent-scoped global state (issue #240).
+        if not state and not tab_label:
             state = _STATE.get(str(agent_id or ""), {})
         result = execute_evidence_synth(params, config=_app_config_from(params, self), state=state)
         new_state = result.get("_state", {})
         _STATE[str(agent_id or "")] = dict(new_state)
         if tab_label:
-            # Full authoritative state (doc-cache/ledgers included) in the tab so
-            # the next execute can read it; capped JSON string as tab param.
-            tab_state = truncate_text(json.dumps(new_state, ensure_ascii=False), max_chars=8000)[0]
+            # Store the authoritative state as a JSON object (not a hand-truncated
+            # JSON string). truncate_text appends a plain marker that makes the
+            # payload invalid JSON, so the next execute silently reloads {} and
+            # loses the source-of-truth tab (issue #240).
             result["_update_tabs"] = [{"app_id": _APP_ID, "tab_label": tab_label,
-                                       "params": {_STATE_KEY: tab_state, "agent_id": agent_id}}]
+                                       "params": {_STATE_KEY: new_state, "agent_id": agent_id}}]
         return result
     def get_action_summary(self, params, result):
         return result.get("past_action_summary") or f"evidence_synth: {result.get('mode', 'extract')}"

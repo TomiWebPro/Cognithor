@@ -1,6 +1,6 @@
 # [P1] Tab-authoritative state is truncated into invalid JSON before echo, so the source-of-truth tab cannot round-trip
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths: apps/evidence_synth/handler.py:80-85,89-94,795-799,894-899; apps/research_loop/handler.py:26,838-851; apps/_lib/output.py:7-16
@@ -80,4 +80,32 @@ state. Observe with `tests/sim_observe.py`: seed >8000 chars of docs, clear the 
 `_STATE`, confirm the next execute recovers the same doc count from the tab.
 
 ## Builder notes
+
+Fixed newest-first on `build/test` (one issue this run). App-shaped, no core edits,
+no `apps/_lib/` edits.
+
+- `apps/evidence_synth/handler.py` + `apps/research_loop/handler.py`: the
+  labeled-tab `_update_tabs` params now store the authoritative state as a JSON
+  **object** (`new_state`) instead of `truncate_text(json.dumps(...))`. The
+  truncation marker made the persisted param invalid JSON, so `_load_state`
+  swallowed the parse error and silently reloaded `{}`, losing the source-of-truth
+  tab. Matches the established pattern in `answer`, `relevance_score`,
+  `temporal_audit`, `search_pool` (store object, not hand-truncated string).
+- Both handlers: added the `not tab_label` guard on the module `_STATE` fallback
+  so a fresh labeled tab reads empty instead of inheriting another tab's
+  agent-scoped global state (matches `answer:866`).
+- `_load_state` already accepts dict-or-string, so pre-existing string states
+  remain readable (backward compatible).
+
+Observed via simulator (`python3 -P /tmp/opencode/observe_240.py`): seeded 6 docs
+(~40k JSON chars) into labeled ES tab — tab `doc_state` is now a dict with all 6
+docs; after clearing module `_STATE`, `list` still reports 6 docs; fresh tab ES2
+reports 0. `research_loop` tab `loop_state` is a dict, survives global wipe, and
+a fresh tab reads empty.
+
+Verification: `python3 tests/sim_observe.py` exit 0;
+`python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+→ 22 passed (no new failures).
+
+Commit: `fix: #240 round-trip tab-authoritative state as JSON object`
 
