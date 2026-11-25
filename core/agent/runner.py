@@ -15,6 +15,7 @@ from core.agent.command_input import (
     coerce_app_id,
     coerce_time_value,
     error_result,
+    fix_json_keys,
     is_positive_duration,
     is_paused,
     normalize_alarm_time,
@@ -364,6 +365,28 @@ class AgentRunner:
                     and not _block_parses(response)
                     and _block_parses(unescaped)):
                 response = unescaped
+
+        # Issue #243: the simulator treats a whole JSON array as one consumed
+        # submission, while the brace scanner used to leave its [,] delimiters
+        # behind. Normalize a real array into its object blocks before the scan
+        # and consume the wrapper outright; embedded prose and concatenated
+        # objects keep their existing textual behavior.
+        whole_array_batch = False
+        if isinstance(response, str):
+            stripped = response.strip()
+            if stripped.startswith("["):
+                try:
+                    parsed_array = _json.loads(fix_json_keys(stripped))
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    pass
+                else:
+                    if isinstance(parsed_array, list):
+                        whole_array_batch = True
+                        response = "".join(
+                            _json.dumps(item, ensure_ascii=False)
+                            for item in parsed_array
+                            if isinstance(item, dict)
+                        )
 
         wait_seconds: Optional[float] = None
         # Issue #085: reset per-call so run() can tell whether this turn's
@@ -813,6 +836,12 @@ class AgentRunner:
                 i = brace_pos
                 continue
             i = end
+
+        # Issue #243: a whole-array submission has no assistant prose outside
+        # its items. Unknown/rejected items are consumed just like _dispatch,
+        # so no raw object or array punctuation may survive as a response row.
+        if whole_array_batch:
+            response = ""
 
         # Issue #250: markers are internal plumbing, never assistant prose. Keep
         # the dedicated structured __diary__ result rows and visible_results,
