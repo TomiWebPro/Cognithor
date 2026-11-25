@@ -1,51 +1,38 @@
-"""cron_job: manifest validity + one real open/execute on simulated time.
+"""cron_job: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, create a 1s recurring job, advance the agent clock (no real sleep), check
-that it fired, and confirm an invalid interval fails cleanly. All through
-tests/app_check.py's _dispatch path.
+tab, create a recurring job, advance the agent's simulated clock, check that
+it fired, and confirm the result flows back through _dispatch exactly as a
+human would drive `python main.py -s`. No real-time sleep: time is the
+agent's own clock (VISION.md).
 """
 
 from __future__ import annotations
 
-import datetime as dt
+import datetime
 import tempfile
 from pathlib import Path
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
 
-def _advance_agent_clock(services: dict, seconds: int) -> None:
-    """Jump the agent's own simulated clock forward by re-basing its epochs.
-
-    TimeService maps agent_time = agent_epoch + (real_now - real_epoch) * ratio.
-    Re-basing agent_epoch to the current agent time and real_epoch to `seconds`
-    ago advances the agent clock without sleeping in real time.
-    """
-    time_svc = services["time_svc"]
-    agent_now = time_svc.now()
-    real_now = dt.datetime.now(dt.timezone.utc)
-    time_svc.set_config(
-        real_epoch=(real_now - dt.timedelta(seconds=seconds)).isoformat(),
-        agent_epoch=agent_now.isoformat(),
-        ratio=1.0,
-    )
-
-
 def test_manifest_valid() -> None:
     assert check_manifest("cron_job") == []
 
 
-def test_open_create_check_fires_on_simulated_time() -> None:
+def test_open_create_check_and_fires() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
+        tmp = Path(tmp)
+        services, agent_id = make_services(tmp)
         try:
             install_app(services, agent_id, "cron_job")
 
+            # open a tab (protocol loop step). The open interface only shows the
+            # pending request ("Not executed yet"); results appear on execute.
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",
                 "app_id": "cron_job",
-                "tab_label": "Jobs",
+                "params": {"action": "list"},
             }), "open")
             assert opened["status"] == "opened"
             assert opened["app_id"] == "cron_job"
@@ -53,7 +40,6 @@ def test_open_create_check_fires_on_simulated_time() -> None:
             created = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
-                "tab_label": "Jobs",
                 "action": {
                     "action": "create",
                     "name": "heartbeat",
@@ -62,31 +48,32 @@ def test_open_create_check_fires_on_simulated_time() -> None:
                 },
             }), "execute")
             assert created["success"] is True
-            job_id = created["job"]["id"]
-            assert job_id
+            assert created["action"] == "create"
+            assert created["job"]["id"]
+            assert created["job"]["interval_seconds"] == 1
 
-            _advance_agent_clock(services, 10)
+            # Advance the agent clock on the simulated TimeService (no sleeping).
+            time_svc = services["time_svc"]
+            ahead = time_svc.now() + datetime.timedelta(seconds=3)
+            time_svc.set_config(agent_epoch=ahead.isoformat())
+
             checked = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
-                "tab_label": "Jobs",
                 "action": {"action": "check"},
             }), "execute")
             assert checked["success"] is True
-            assert checked["fired_count"] >= 1
-            assert any(f["id"] == job_id for f in checked["fired"])
-
-            # Leave no recurring state behind.
-            dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "cron_job",
-                "action": {"action": "cancel", "job_id": job_id},
-            })
+            assert checked["action"] == "check"
+            assert checked["fired_count"] == 1
+            assert checked["fired"][0]["id"] == created["job"]["id"]
+            assert checked["fired"][0]["run_count"] == 1
+            assert checked["next_run_in_seconds"] is not None
+            assert checked["_wait_seconds"] > 0
         finally:
             stop_services(services)
 
 
-def test_invalid_interval_fails_cleanly() -> None:
+def test_cancel_without_job_id_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -94,14 +81,9 @@ def test_invalid_interval_fails_cleanly() -> None:
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "cron_job",
-                "action": {
-                    "action": "create",
-                    "name": "bad",
-                    "message": "should not be created",
-                    "interval": "0s",
-                },
+                "action": {"action": "cancel"},
             }), "execute")
             assert executed["success"] is False
-            assert executed["error"]
+            assert "job_id" in executed["error"]
         finally:
             stop_services(services)
