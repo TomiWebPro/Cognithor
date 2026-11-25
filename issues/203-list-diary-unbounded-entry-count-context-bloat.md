@@ -1,6 +1,6 @@
 # [P1] `list_diary` injects an unbounded number of diary entries into every rebuilt context
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -45,4 +45,40 @@ Core + shared-service change is unavoidable here (the command lives in `AgentRun
 3. Verify by observation (agent.md rule #1): in `python -m cli_service.server -s`, seed >cap diary entries, run `{"command":"list_diary"}` and confirm the returned result/past action show only the newest `cap` entries with `truncated=true`, and that the next rebuilt context stays bounded. Keep the two dispatch paths byte-identical in shape (simulator is the contract).
 
 ## Builder notes
+
+Fix-dept run on `build/test`: `git fetch origin && git merge origin/main` →
+"Already up to date" (no conflict). All issues named in the run's candidate
+list (015/023/030/046/051/053/056/059/061/065/086/090/096) were already
+`done`, so the oldest open P1 waste/drift issue was picked instead. Did not
+touch #239 (another run has uncommitted work on it in this worktree), any
+dept-owned app dir, `apps/_lib/`, `README.md`, `BATCH-QUEUE.md` or `queues/`.
+
+What changed:
+- `core/diary/diary_service.py`: `list_entries(..., limit=None)` now applies
+  `LIMIT ?` in SQL (newest rows first) when a bound is requested; callers that
+  need full history keep the unchanged default. Added `count_entries()` and a
+  single `list_diary_command_payload()` helper that caps entries at 20, keeps
+  the existing #073 2000-char per-entry truncation, and returns
+  `total_count` + `truncated` so omitted entries stay observable.
+- `core/agent/runner.py` and `sim_agent_service/simulator.py`: both `list_diary`
+  branches now call that one shared helper instead of duplicating the loop, so
+  the emitted result, recorded past action and in-turn view cannot drift
+  (simulator stays the contract).
+
+Verification (observe, don't assert):
+- Seeded 25 distinct-date diary rows; both paths observed
+  `entries=20 total=25 truncated=True newest=entry-24 oldest=entry-05`,
+  payloads byte-identical (`PARITY payload_equal=True`).
+- `python3 tests/sim_observe.py` → EXIT 0; key lines read:
+  `#048 list_diary retains full entry: chars=2015 ...`,
+  `#063 simulator list_diary: result_payload=True entries_visible=True`,
+  `#063 runner list_diary: in_response=True command_results=['list_diary']
+  entries_visible=True result_only=True new_past_actions=1`,
+  `OBSERVE SESSION COMPLETE` — no exceptions.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline 3,
+  no new failures). `test_core_parity_diary_edges.py` +
+  `test_core_context_diary_tail_smoke.py` → 5 passed.
+
+Code fix commit: `4e64b7c4c24a01751691d4a23da4f6f3a9db6c5c` —
+`fix: 203-list-diary-unbounded-entry-count-context-bloat`.
 
