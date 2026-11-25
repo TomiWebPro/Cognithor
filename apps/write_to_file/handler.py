@@ -1,10 +1,42 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Optional
 
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+
+# Issue #231: local stand-in for the gate-owned apps/_lib/path_guard.py
+# service-path deny-list (sqlite_query/read_from_file carry the read-side copy).
+# Checked after resolve_fs_path and independent of app_config, so no
+# fs_allow_roots/allowed_roots value can override it. Marked for mechanical
+# replacement by gate's shared helper.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DENIED_DIRS = ("data", ".git")
+_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+_WRITE_DENIED = "Service configuration paths are not writable by apps (issue #231)"
+
+
+def _service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for service-owned paths (issue #231)."""
+    try:
+        path = Path(os.path.realpath(resolved))
+        for name in _DENIED_DIRS:
+            denied_dir = (_PROJECT_ROOT / name).resolve()
+            if path == denied_dir or denied_dir in path.parents:
+                return _WRITE_DENIED
+        lc_name = path.name.lower()
+        if lc_name in _DENIED_FILE_NAMES or lc_name.endswith(_DENIED_SUFFIXES):
+            return _WRITE_DENIED
+    except Exception:
+        return None
+    return None
+
 
 # Hard cap on the payload we are willing to write in one execute. Per-agent
 # app config may lower it via `max_file_bytes`, never raise it.
@@ -64,6 +96,15 @@ def execute_write_file(file_path: str, content: str, app_config: Optional[dict] 
             expect="any",
             allow_missing_leaf=True,
         )
+        service_error = _service_path_error(abs_path)
+        if service_error:
+            return {
+                "success": False,
+                "error": service_error,
+                "path": abs_path,
+                "requested_path": str(file_path),
+                "past_action_summary": f"write_to_file denied: {service_error}",
+            }
         if os.path.exists(abs_path) and os.path.isdir(abs_path):
             return {"success": False, "error": f"Is a directory: {abs_path}", "path": str(file_path)}
         dir_path = os.path.dirname(abs_path)

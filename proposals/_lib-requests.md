@@ -49,7 +49,7 @@ truncation flag; `api_diff` stops the walk at `max_files` and can finally set
 stops collecting candidates at `max_files` instead of walking the whole tree.
 Gate still owns the shared helper and the import migration.
 
-## REQUEST (new, filed 2026-11-25): gate-owned helpers for open findings #190 / #182
+## REQUEST (new, filed 2026-11-25): gate-owned helpers for open findings #190 / #182 / #231
 
 `build/test` left these open rather than edit gate-owned `apps/_lib/`:
 
@@ -83,6 +83,22 @@ also emitted as a `past_action_summary` so the human sees the refusal in the
 rebuilt tab. Gate still owns the shared helper and must extend the same guard
 to the remaining writing apps and `terminal`, plus move service state out of
 the default jail root.
+
+### Local action this run (issue #231)
+
+No `apps/_lib/` edit (gate owns it). All three writing apps now carry the same
+`_service_path_error()` stand-in, checked after `resolve_fs_path` and immune to
+`app_config`: `write_to_file` refuses a service-owned target before creating
+parent dirs or opening the file, `edit_file` refuses one before reading the
+source, and `patch_apply` adds the path to `failed_files` so its atomic write
+block cannot touch it (nor any other file in that apply). The denied set covers
+`endpoint_config.json`, `<repo>/data/`, `<repo>/.git/` and key/credential-style
+names; the observable error is
+"Service configuration paths are not writable by apps (issue #231)".
+Gate must still land the shared helper and extend it to `terminal`; issue #231
+step 2 (move `endpoint_config.json` to an operator-owned absolute path outside
+the jail, with rotation confirmation) remains gate/deployment work in frozen
+`endpoint/`, which builders may not edit.
 
 ## REQUEST (new, filed 2026-11-25): `apps/_lib/params.py::coerce_float` for issue #201
 

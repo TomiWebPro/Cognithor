@@ -1,6 +1,6 @@
 # [P1] Agent-writable endpoint_config.json in CWD allows provider/gateway takeover on next start
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -75,4 +75,14 @@ opposite of the frozen, operator-owned endpoint layer.
    gateway build.
 
 ## Builder notes
+
+Fixed on `build/test` (commit subject: `fix: 231-endpoint-config-json-workspace-write-gateway-takeover`). Newest-first tail pick: #236 (higher) is wholly in frozen `api_service/` and cannot be touched under the binding hard rules, so #231 is the highest-numbered open issue with an app-shaped fix. Step 1 (deny service-owned paths before writing) is implemented in the three writing apps; no `apps/_lib/` edit (gate-owned, COORDINATION.md:19/24) and no `endpoint/`, `core/`, README, BATCH-QUEUE or queues edit.
+
+- `apps/write_to_file/handler.py`: after `resolve_fs_path`, refuse a denied target before creating parent dirs or opening the file; observable error + `past_action_summary` render in the rebuilt tab.
+- `apps/edit_file/handler.py`: same guard after `resolve_fs_path`, before reading/rewriting the source.
+- `apps/patch_apply/handler.py`: after `resolve_fs_path`, a denied path is added to `failed_files`, which makes `clean` false so the atomic write block writes nothing in apply mode; the reason renders in the tab.
+- All three use an identical local `_service_path_error()` stand-in on the fully resolved (symlink-followed) path, independent of `app_config`, so no `fs_allow_roots`/`allowed_roots` value can override it. Denied: `endpoint_config.json`, `<repo>/data/` (live `cognithor.db`/`cognithor_logs.db`), `<repo>/.git/` and key/credential-style names. Marked for mechanical replacement by gate's shared helper; `proposals/_lib-requests.md` records the request.
+- Step 2 (relocate `endpoint_config.json` to an operator-owned absolute path outside the jail with rotation confirmation) is gate/deployment work in frozen `endpoint/` and remains for gate; builders may not edit that directory.
+
+Observed (not asserted): a `write_to_file` execute targeting `endpoint_config.json` now renders `Service configuration paths are not writable by apps (issue #231)` and creates no file; the same target through `edit_file` and `patch_apply` is refused. Verified with `python3 tests/sim_observe.py` (exit 0) and `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` (no new failures).
 

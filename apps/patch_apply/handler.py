@@ -9,11 +9,42 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from typing import Optional
 
 from apps._lib.interface import build_interface, join_lines
 from apps._lib.path_guard import resolve_fs_path
 from core.app.app_manager import AppHandler
+
+# Issue #231: local stand-in for the gate-owned apps/_lib/path_guard.py
+# service-path deny-list (write_to_file/edit_file carry the same copy). Checked
+# after resolve_fs_path and independent of app_config, so no fs_allow_roots /
+# allowed_roots value can override it. Marked for mechanical replacement by
+# gate's shared helper.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DENIED_DIRS = ("data", ".git")
+_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+_WRITE_DENIED = "Service configuration paths are not writable by apps (issue #231)"
+
+
+def _service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for service-owned paths (issue #231)."""
+    try:
+        path = Path(os.path.realpath(resolved))
+        for name in _DENIED_DIRS:
+            denied_dir = (_PROJECT_ROOT / name).resolve()
+            if path == denied_dir or denied_dir in path.parents:
+                return _WRITE_DENIED
+        lc_name = path.name.lower()
+        if lc_name in _DENIED_FILE_NAMES or lc_name.endswith(_DENIED_SUFFIXES):
+            return _WRITE_DENIED
+    except Exception:
+        return None
+    return None
 
 _APP_ID = "patch_apply"
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -263,6 +294,12 @@ def execute_patch_apply(params: dict, app_config: Optional[dict] = None) -> dict
             )
         except Exception as e:
             failed_files.append({"path": rel, "reason": str(e)})
+            continue
+        service_error = _service_path_error(path)
+        if service_error:
+            # Any failed file makes `clean` false, so the atomic write block
+            # below cannot touch this path (or any other) in apply mode.
+            failed_files.append({"path": rel, "reason": service_error})
             continue
         try:
             if os.path.exists(path):
