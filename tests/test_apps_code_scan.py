@@ -1,80 +1,59 @@
 """code_scan: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, run the secret lens over benign inline text (real execute), then observe a
-clean unknown-mode error path. Results flow back through _dispatch exactly as
-a human would drive `python main.py -s`.
+tab, then run a real secret lens through _dispatch exactly as a human would
+drive `python main.py -s`. The open interface only shows the pending request;
+findings appear on execute, so assertions on them live there.
 """
 
 from __future__ import annotations
 
-import logging
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-
-@pytest.fixture(autouse=True)
-def _isolate_root_logging():
-    """make_services attaches a DbLogHandler; do not leak it into a later test."""
-    root = logging.getLogger()
-    before = list(root.handlers)
-    yield
-    for handler in list(root.handlers):
-        if handler not in before:
-            root.removeHandler(handler)
+APP = "code_scan"
+SOURCE = "API_KEY = 'AKIAIOSFODNN7EXAMPLE'\npassword = 'hunter2'\n"
 
 
 def test_manifest_valid() -> None:
-    assert check_manifest("code_scan") == []
+    assert check_manifest(APP) == []
 
 
 def test_open_execute_and_matches() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
-            install_app(services, agent_id, "code_scan")
+            install_app(services, agent_id, APP)
 
-            # open a tab (protocol loop step): status + app_id only. The open
-            # interface shows "Not executed yet"; results appear after execute.
             opened = result_of(dispatch(services, agent_id, {
-                "command": "open",
-                "app_id": "code_scan",
-                "tab_label": "scan smoke",
-                "params": {"mode": "secret"},
+                "command": "open", "app_id": APP, "params": {"mode": "secret"},
             }), "open")
             assert opened["status"] == "opened"
-            assert opened["app_id"] == "code_scan"
+            assert opened["app_id"] == APP
 
-            # real execute: scan benign text; no secret rule should fire.
             executed = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "code_scan",
-                "tab_label": "scan smoke",
-                "action": {"mode": "secret", "text": "all systems nominal"},
+                "command": "execute", "app_id": APP,
+                "action": {"mode": "secret", "text": SOURCE},
             }), "execute")
             assert executed["success"] is True
             assert executed["mode"] == "secret"
-            assert executed["clean"] is True
-            assert executed["finding_count"] == 0
+            assert executed["finding_count"] >= 1
+            assert executed["clean"] is False
         finally:
             stop_services(services)
 
 
-def test_unknown_mode_fails_cleanly() -> None:
+def test_no_input_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
-            install_app(services, agent_id, "code_scan")
+            install_app(services, agent_id, APP)
             executed = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "code_scan",
-                "action": {"mode": "bogus", "text": "all systems nominal"},
+                "command": "execute", "app_id": APP, "action": {"mode": "secret"},
             }), "execute")
             assert executed["success"] is False
-            assert "mode" in executed["error"]
+            assert "no input" in executed["error"]
         finally:
             stop_services(services)
