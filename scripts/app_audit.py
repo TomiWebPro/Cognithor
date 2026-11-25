@@ -398,6 +398,11 @@ def _render_interfaces(app_ids: list[str], only: set[str] | None = None) -> dict
                 services["alarm_scheduler"].stop()
             except Exception:
                 pass
+        try:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+        except Exception:
+            pass
     return out
 
 
@@ -428,7 +433,9 @@ def scan(force_render: bool = False) -> dict:
         or prev_apps.get(a, {}).get("src_hash") != src_hashes[a]
         or not prev_apps.get(a, {}).get("iface_present")
     }
-    rendered = _render_interfaces(app_ids, only=changed if not force_render else None)
+    rendered = {} if not changed else _render_interfaces(
+        app_ids, only=None if force_render else changed,
+    )
 
     refs = _references(app_ids)
     overlaps = _similarity(manifests)
