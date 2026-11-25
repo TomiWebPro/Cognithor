@@ -288,6 +288,21 @@ def clamp_max_past_actions(value, default: int = 15) -> int:
     return max(MIN_PAST_ACTIONS, min(number, MAX_PAST_ACTIONS_CAP))
 
 
+def is_paused(agent) -> bool:
+    """True when an agent's persisted status forbids executing a turn (#225).
+
+    ``AgentRunner.run()`` and ``simulator._dispatch()`` must agree on this gate:
+    a paused agent gets no turn advance, no context rebuild, no LLM call and no
+    command dispatch. Keeping the predicate here stops the two paths drifting.
+    """
+    return getattr(agent, "status", "active") == "paused"
+
+
+def paused_error(agent_id) -> str:
+    """The single error message both paths emit for a refused paused turn."""
+    return f"Agent {agent_id} is paused \u2014 cannot execute"
+
+
 def note_result(action: str, note_id: str, **extra) -> dict:
     """Compact in-turn result ``data`` for a note command (issue #180).
 

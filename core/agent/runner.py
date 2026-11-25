@@ -15,6 +15,7 @@ from core.agent.command_input import (
     coerce_time_value,
     error_result,
     is_positive_duration,
+    is_paused,
     normalize_alarm_time,
     normalize_command,
     normalize_item,
@@ -23,6 +24,7 @@ from core.agent.command_input import (
     open_result,
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
+    paused_error,
     strip_reserved_action_keys,
     target_from_raw,
     unescape_input_quotes,
@@ -114,8 +116,8 @@ class AgentRunner:
             agent = self.agent_mgr.get_agent(agent_id)
             if agent is None:
                 raise ValueError(f"Agent not found: {agent_id}")
-            if getattr(agent, "status", "active") == "paused":
-                raise ValueError(f"Agent {agent_id} is paused — cannot execute")
+            if is_paused(agent):
+                raise ValueError(paused_error(agent_id))
 
             # Issue #076: only *freshly* triggered alarms get the full ringing
             # banner. Previously-triggered-but-unacknowledged alarms used to be

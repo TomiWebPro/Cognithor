@@ -1,6 +1,6 @@
 # [P0] Paused agent: production refuses the whole turn, simulator executes every command
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -64,3 +64,29 @@ no tab/state changes, one error row, `__past_actions__` matching production's
 refusal. No frozen-core change is needed for the simulator-side fix.
 
 ## Builder notes
+Fixed 2026-11-25 on `build/test` (newest-first fix loop; #236/#234/#231/#228/
+#227 are frozen-path or dept-owned and out of scope for this branch).
+
+- `core/agent/command_input.py`: added shared `is_paused(agent)` and
+  `paused_error(agent_id)` so production and simulator cannot drift on either
+  the predicate or the message. `core/agent/runner.py` now calls both instead
+  of its inline `getattr`/f-string — success path byte-identical.
+- `sim_agent_service/simulator.py`: `_dispatch` resolves the agent's persisted
+  status fresh from `agent_mgr` (like `run()` does) and, when paused, emits
+  exactly one `{"type":"error","data":{"error": ...}}` row, records the user
+  line plus that error as past actions, and returns **before** `advance_turn`,
+  alarm collection, context rebuild or the command loop. `simulation_main`
+  refuses a paused selection (and exits early if every agent is paused) so no
+  context panel is built for it either.
+- No `apps/_lib/`, `api_service/`, `endpoint/`, `README.md`, `BATCH-QUEUE.md`
+  or `queues/` edit. `core/` + `sim_agent_service/` were edited together with
+  this issue's Status flip, as the branch rule requires.
+- Observed through `simulator._dispatch` (not asserted): active agent →
+  `result`+`context`; paused agent → one `error` row, zero context rows, tab
+  count unchanged, matching assistant past action; resumed agent → original
+  success path. `AgentRunner.run()` on a paused agent raises the identical
+  `ValueError` text.
+- `python3 tests/sim_observe.py` exit 0; required
+  `pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py
+  -q` → 22 passed, no new failures; broader core parity smoke set → 24 passed.
+- Commit: `fix: 225 paused-agent simulator/runner drift`.

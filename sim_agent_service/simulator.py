@@ -29,12 +29,14 @@ from core.agent.command_input import (
     coerce_time_value as _coerce_time_value,
     error_result,
     is_positive_duration,
+    is_paused,
     normalize_alarm_time as _normalize_alarm_time,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
     open_result as _open_result,
     parse_json_block as _parse_json_block_shared,
+    paused_error,
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
@@ -407,6 +409,24 @@ def _dispatch(
     flags = _context_kwargs_from_agent(agent)
     max_pa = flags["max_past_actions"]
     acc = flags["agent_can_change_max_past_actions"]
+
+    # Issue #225: production AgentRunner.run() refuses the WHOLE turn for a
+    # paused agent before advancing time, rebuilding context or handling any
+    # command. Mirror that gate here, resolving status fresh from the agent
+    # manager the way run() does, so a human rehearsing a paused agent cannot
+    # see a fabricated successful turn production would never perform.
+    mgr = services.get("agent_mgr")
+    turn_agent = mgr.get_agent(agent_id) if mgr else None
+    if turn_agent is None:
+        turn_agent = agent
+    if is_paused(turn_agent):
+        err = error_result(paused_error(agent_id))
+        results.append({"type": "error", "data": err})
+        if past_actions_svc:
+            past_actions_svc.record_action(agent_id, "user", raw, time_svc=time_svc)
+            past_actions_svc.record_action(agent_id, "assistant", json.dumps(err), time_svc=time_svc)
+            past_actions_svc.trim_actions(agent_id, max_pa)
+        return results
 
     # Issue #116: fire due alarms and build the ringing banner once per
     # dispatch (production AgentRunner does this once per run()), so every
@@ -1120,6 +1140,12 @@ def simulation_main() -> None:
         print("No agents found. Create one through the interactive CLI (-i).")
         sys.exit(1)
 
+    # Issue #225: production refuses a paused agent's whole turn; refuse it at
+    # selection too so the simulator never builds/prints that agent's context.
+    if all(is_paused(a) for a in agents):
+        print("All agents are paused — cannot execute. Resume an agent first.")
+        sys.exit(1)
+
     print()
     print_banner(subtitle="Agent Simulator")
     print()
@@ -1135,7 +1161,12 @@ def simulation_main() -> None:
             choice = input("\nSelect agent (number): ").strip()
             idx = int(choice) - 1
             if 0 <= idx < len(agents):
-                agent = agents[idx]
+                selected = agents[idx]
+                if is_paused(selected):
+                    print(f"\n{paused_error(selected.agent_id)}")
+                    print("Select an active agent, or resume it first.")
+                    continue
+                agent = selected
             else:
                 print("Invalid selection.")
         except (ValueError, EOFError, KeyboardInterrupt):
