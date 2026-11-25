@@ -1,6 +1,6 @@
 # [P1] Every turn loads every triggered alarm from the DB just to render three IDs
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -47,4 +47,48 @@ Core edit is unavoidable — this is a built-in harness tier shared by both disp
 3. Verify by observation (agent.md rule #1): in `python -m cli_service.server -s`, set >3 alarms, advance the clock past them, submit a plain turn, and read the rebuilt context — the compact reminder shows three IDs and a correct `+N more`, the fresh banner still shows the messages, and the collector's query returns at most three rows. Keep runner and simulator byte-identical in shape.
 
 ## Builder notes
+
+Fix-dept run on `build/test`: `git fetch origin && git merge origin/main` →
+"Already up to date" (no conflict). Every issue in the run's candidate list
+(015/023/030/046/051/053/056/059/061/065/086/090/096) was already `done`, so
+the oldest genuinely open P1 waste/drift issue was picked instead (#215). Left
+#229/#232 open for later runs, did not touch any other run's uncommitted files,
+any dept-owned app dir, `apps/_lib/`, `README.md`, `BATCH-QUEUE.md` or `queues/`.
+
+What changed (core edit is unavoidable — shared harness tier used by both
+dispatch paths; capping at either caller would reintroduce the drift agent.md
+forbids):
+- `core/time/alarm_service.py`: added `AlarmService.get_triggered_alarm_ids(
+  agent_id, limit=3, exclude_ids=())` and `count_triggered_alarms(agent_id,
+  exclude_ids=())`. Both select only `id` / `COUNT(*)`, apply the exclusions in
+  SQL **before** the `LIMIT`, and order by `alarm_time ASC` — the same ordering
+  the old full-row query used, so the displayed prefix is unchanged.
+- `collect_alarm_notification()` now routes the compact reminder through those
+  two bounded helpers instead of `get_triggered_alarms()`'s unbounded
+  `SELECT *`. The fresh `[Alarm Ringing!]` branch and `check_alarms()` are
+  untouched, so #204/#076/#116 behavior is identical.
+- `build_alarm_notification()` accepts a bounded list of ids plus
+  `previous_count` for the exact `+N more` figure, while still accepting the
+  legacy list-of-dicts form used by direct callers/tests. No runner or
+  simulator edit was needed: both already funnel through this shared helper.
+
+Observation (agent.md rule 1, not assertions): seeded 8 triggered alarms with
+500-char messages — `get_triggered_alarm_ids(limit=3)` returned exactly 3 ids,
+`count_triggered_alarms()` returned 8, excluding the first 2 ids returned
+`['id02','id03','id04']` with count 6, and the rebuilt reminder read
+`[Alarms awaiting acknowledgement: id00, id01, id02 (+5 more)]`. No full rows
+or messages are materialized on the per-turn path.
+
+Verification:
+- `python3 tests/sim_observe.py` → EXIT 0 through `OBSERVE SESSION COMPLETE`;
+  key lines read: `#076 ringing banner across 3 turns: [True, False, False]`,
+  `#076 compact reminder across 3 turns: [False, True, True]`,
+  `#076 triggered alarm still pending (ack semantics unchanged)`,
+  `reminder tab in context: [Alarms awaiting acknowledgement: ...]`.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline 3,
+  no new failures; the noted `test_open_execute_and_matches` baseline failure
+  did not recur). Alarm smoke tests → 11 passed.
+
+Code fix commit: `4c94bf2ebb52991d4898f7aad6182d670aa18a8e` —
+`fix: 215-triggered-alarm-unbounded-fetch-every-turn`.
 
