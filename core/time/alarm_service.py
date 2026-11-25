@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime
 import logging
 import string
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Iterable, Optional
 
 from secure_db_service import SecureDbService
 
@@ -26,7 +26,11 @@ def _generate_alarm_id() -> str:
     return ''.join(secrets.choice(chars) for _ in range(8))
 
 
-def build_alarm_notification(fresh: list[dict], previous: list[dict]) -> str:
+def build_alarm_notification(
+    fresh: list[dict],
+    previous: list[dict] | list[str],
+    previous_count: Optional[int] = None,
+) -> str:
     """Build the ``[Alarm Ringing!]`` context decoration (issues #076/#116).
 
     Single source of truth shared by the production ``AgentRunner`` and the
@@ -34,6 +38,11 @@ def build_alarm_notification(fresh: list[dict], previous: list[dict]) -> str:
     is the contract"). Only *freshly* fired alarms get the full multi-line
     banner; previously-triggered-but-unacknowledged alarms get one bounded
     reminder line so a rebuilt context is not spammed on every turn.
+
+    Issue #215: ``previous`` is normally a bounded list of *ids* plus an exact
+    ``previous_count`` for the "+N more" figure, so the reminder no longer
+    needs every triggered row materialized on every turn. The legacy list of
+    dicts is still accepted for direct callers.
     """
     if fresh:
         alarm_lines = ["[Alarm Ringing!]"]
@@ -49,9 +58,10 @@ def build_alarm_notification(fresh: list[dict], previous: list[dict]) -> str:
         alarm_lines.append("")
         return "\n".join(alarm_lines)
     if previous:
-        ids = [a["id"] for a in previous]
+        ids = [p if isinstance(p, str) else p["id"] for p in previous]
+        total = previous_count if previous_count is not None else len(ids)
         shown = ", ".join(ids[:3])
-        more = f" (+{len(ids) - 3} more)" if len(ids) > 3 else ""
+        more = f" (+{total - 3} more)" if total > 3 else ""
         return (
             f"[Alarms awaiting acknowledgement: {shown}{more}] "
             '— acknowledge with {"command":"acknowledge_alarm","alarm_id":"..."}'
@@ -71,11 +81,16 @@ def collect_alarm_notification(alarm_svc, agent_id: str) -> str:
         return ""
     fresh = alarm_svc.check_alarms(agent_id)
     fresh_ids = {a["id"] for a in fresh}
-    previous = [
-        a for a in alarm_svc.get_triggered_alarms(agent_id)
-        if a["id"] not in fresh_ids
-    ]
-    return build_alarm_notification(fresh, previous)
+    # Issue #215: the compact reminder renders only three ids. Fetch just
+    # those (with exclusions applied in SQL *before* the LIMIT) plus a cheap
+    # exact count, instead of materializing every triggered row every turn.
+    previous_ids = alarm_svc.get_triggered_alarm_ids(
+        agent_id, limit=3, exclude_ids=fresh_ids
+    )
+    previous_count = alarm_svc.count_triggered_alarms(
+        agent_id, exclude_ids=fresh_ids
+    )
+    return build_alarm_notification(fresh, previous_ids, previous_count=previous_count)
 
 
 class AlarmService:
@@ -199,6 +214,59 @@ class AlarmService:
             }
             for r in rows
         ]
+
+    def get_triggered_alarm_ids(
+        self,
+        agent_id: str,
+        limit: int = 3,
+        exclude_ids: Iterable[str] = (),
+    ) -> list[str]:
+        """Bounded id-only query behind the compact reminder (issue #215).
+
+        Exclusions are applied in SQL *before* the LIMIT so freshly-fired
+        alarms do not consume any of the three display slots. Only ids are
+        selected — never the up-to-500-char message or the other row fields.
+        """
+        exclude = [str(i) for i in exclude_ids]
+        if exclude:
+            placeholders = ",".join("?" for _ in exclude)
+            sql = (
+                "SELECT id FROM agent_alarms "
+                "WHERE agent_id = ? AND triggered = 1 "
+                f"AND id NOT IN ({placeholders}) "
+                "ORDER BY alarm_time ASC LIMIT ?"
+            )
+            params = (agent_id, *exclude, limit)
+        else:
+            sql = (
+                "SELECT id FROM agent_alarms "
+                "WHERE agent_id = ? AND triggered = 1 "
+                "ORDER BY alarm_time ASC LIMIT ?"
+            )
+            params = (agent_id, limit)
+        return [r["id"] for r in self._svc.query(sql, params)]
+
+    def count_triggered_alarms(
+        self, agent_id: str, exclude_ids: Iterable[str] = ()
+    ) -> int:
+        """Cheap exact COUNT for the reminder's "+N more" (issue #215)."""
+        exclude = [str(i) for i in exclude_ids]
+        if exclude:
+            placeholders = ",".join("?" for _ in exclude)
+            sql = (
+                "SELECT COUNT(*) AS n FROM agent_alarms "
+                "WHERE agent_id = ? AND triggered = 1 "
+                f"AND id NOT IN ({placeholders})"
+            )
+            params = (agent_id, *exclude)
+        else:
+            sql = (
+                "SELECT COUNT(*) AS n FROM agent_alarms "
+                "WHERE agent_id = ? AND triggered = 1"
+            )
+            params = (agent_id,)
+        row = self._svc.query_one(sql, params)
+        return int(row["n"]) if row else 0
 
     def count_pending_alarms(self, agent_id: str) -> int:
         """Cheap COUNT for the always-on time tab (issue #114).
