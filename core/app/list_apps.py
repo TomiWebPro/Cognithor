@@ -10,6 +10,11 @@ from core.app.app_manager import AppHandler
 # context every turn, so every token here is paid repeatedly (issue #045).
 # Keep it to one compact line per app with a short description budget.
 _DESC_MAX = 80
+# Issue #200: the count of app lines was unbounded and this tab is exempt from
+# the global context budget (persistent + `__`-prefixed), so with a large
+# install it was the single largest block in every rebuilt context. Render a
+# bounded head plus one "more" marker; execute() still exposes the full list.
+_CATALOG_MAX_APPS = 24
 
 
 class ListAppsHandler(AppHandler):
@@ -32,9 +37,14 @@ class ListAppsHandler(AppHandler):
             f"[Available Apps]{label} open: {{open_app:\"<id>\"}}; "
             f"batch: [{{open_app:\"<id>\"}}, {{close_tab:\"<id>\"}}]"
         ]
+        shown = 0
+        total = 0
         for ia in installed:
             app = self._app_registry.get_app(ia.app_id)
             if app is None:
+                continue
+            total += 1
+            if shown >= _CATALOG_MAX_APPS:
                 continue
             name = " ".join(str(app.name or "").split())
             desc = " ".join(str(app.description or "").split())
@@ -46,6 +56,11 @@ class ListAppsHandler(AppHandler):
             # One line per app; the inline command stays observable to humans
             # and parseable by the brace parser, no repeated blank lines/template.
             lines.append(f'  {{open_app:"{app.app_id}"}}{detail}')
+            shown += 1
+        if total > shown:
+            lines.append(
+                f"  (+{total - shown} more — execute list_apps for the full catalog)"
+            )
 
         return "\n".join(lines)
 
@@ -56,4 +71,7 @@ class ListAppsHandler(AppHandler):
             "success": True,
             "type": "system_list_apps",
             "app_count": len(installed),
+            # Issue #200: the tab shows only a bounded head; the full catalog
+            # stays observable on demand via execute (human or agent).
+            "apps": [ia.app_id for ia in installed],
         }

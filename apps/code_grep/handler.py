@@ -30,6 +30,9 @@ _REGEX_INPUT_CAP = 4096
 _REGEX_TIME_BUDGET_SECONDS = 2.0
 _CATASTROPHIC_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
 
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# Canonical set + this app's __pypackages__ extra; gate owns the shared copy
+# (see proposals/_lib-requests.md) and must keep that extra via an argument.
 _DEFAULT_EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", "__pypackages__", ".mypy_cache", ".tox", "dist", "build",

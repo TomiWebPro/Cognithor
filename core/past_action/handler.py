@@ -4,6 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Optional
 
 from core.app.app_manager import AppHandler
+from core.past_action.past_actions import past_actions_help_lines
 
 if TYPE_CHECKING:
     from core.past_action.past_actions import PastActionsService
@@ -30,11 +31,8 @@ class PastActionsHandler(AppHandler):
                 f"[Past Actions]{label}",
                 "  Status: Open",
                 "",
-                f"  Your past actions will be truncated after {max_count} interactions and will be moved out of the window.",
-                "  You will no longer be able to see or know that action.",
             ]
-            if agent_can_change:
-                lines.append('  To change: {"command": "config", "max_past_actions": <number>}')
+            lines.extend(past_actions_help_lines(max_count, agent_can_change))
             lines.append("  (no recent actions)")
             return "\n".join(lines)
         return interface

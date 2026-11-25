@@ -1,6 +1,6 @@
 # [P1] `__list_apps__` catalog is uncapped and budget-exempt — largest block in every rebuilt context
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -47,4 +47,24 @@ One-session fix in `core/app/list_apps.py` (no core redesign):
 4. Observe via `python -m cli_service.server -s` / `tests/sim_observe.py`: read the full session-start context before/after and confirm `__list_apps__` no longer dominates while every app remains reachable via `open_app`.
 
 ## Builder notes
+Fixed in `core/app/list_apps.py` (presentation only; VISION.md:13 /
+COORDINATION.md rule 2 exception for frozen-core bloat):
+
+- Added `_CATALOG_MAX_APPS = 24`; `generate_interface()` now renders at most
+  24 app lines (each still a parseable `{open_app:"<id>"}` form) and a single
+  `(+N more — execute list_apps for the full catalog)` marker instead of the
+  unbounded list. The always-open, budget-exempt `__list_apps__` tab no longer
+  scales linearly with installs; no change to discovery of the shown apps.
+- `execute()` keeps `app_count` and now also returns the full `apps` id list,
+  so a human/agent can observe the rest on demand via the simulator.
+
+Observed with 74 installed apps: catalog interface dropped from 9,271 to
+2,998 chars (26 lines: header + 24 app lines + `(+50 more …)`), with 25
+`{open_app:...}` forms and `execute` returning `app_count=74`, `apps_len=74`
+(first `app_000`, last `app_073`). `python3 tests/sim_observe.py` exit 0 —
+READ the full output: `### session start`, `### catalog:` (all 74 ids still
+listed there by the observe script), `### open/execute` success, `tab_in_context=True`,
+`OBSERVE SESSION COMPLETE`, no tracebacks.
+`python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed, no new
+failures vs baseline. Committed as `fix: 200-list-apps-catalog-unbounded-per-turn-bloat`.
 

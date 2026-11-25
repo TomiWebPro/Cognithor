@@ -25,6 +25,8 @@ from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_
 from core.app.app_manager import AppHandler
 
 _APP_ID = "change_impact"
+# #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
+# Canonical exclude set; gate owns the shared copy (see proposals/_lib-requests.md).
 _DEFAULT_EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     ".pytest_cache", ".mypy_cache", ".tox", "dist", "build",

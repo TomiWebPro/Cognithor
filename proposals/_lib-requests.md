@@ -4,6 +4,51 @@ Builders must not edit `apps/_lib/`. This file records shared helpers that
 multiple apps currently reimplement locally. Gate may promote these into
 `apps/_lib/` and update consumers.
 
+## REQUEST (new, filed 2026-11-25): `apps/_lib/scan.py::collect_source_paths` for issue #221
+
+Nine scanner apps carry the same guarded source-tree discovery loop with three
+different cap/exclude policies: `code_scan`, `test_coverage_map`,
+`call_site_audit`, `change_impact`, `api_diff`, `code_grep`, `code_outline`,
+`repo_map`, `test_selector` (see `issues/221-shared-guarded-source-tree-walker.md`).
+
+Proposed API:
+
+```python
+# apps/_lib/scan.py
+DEFAULT_EXCLUDE_DIRS = frozenset({
+    ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv", "venv",
+    ".pytest_cache", ".mypy_cache", ".tox", "dist", "build",
+})
+
+def collect_source_paths(root, *, app_config=None, patterns=("*.py",),
+                         max_files=200, deadline=None, exclude_dirs=(),
+                         base_exclude=DEFAULT_EXCLUDE_DIRS,
+                         hide_dot_dirs=False, path_guard=None):
+    """Return (paths, truncated). Enforce max_files/deadline DURING the walk,
+    prune excluded dirs topdown, followlinks=False, sorted case-insensitive,
+    dedupe by realpath, and re-validate every file against the path guard."""
+```
+
+`exclude_dirs` merges into `base_exclude` so per-app extras keep their current
+output: `code_grep`/`code_outline` add `__pypackages__`, `repo_map` adds
+`.eggs`, `call_site_audit` passes a narrower `base_exclude` (no `dist`/`build`),
+`test_selector` also sets `hide_dot_dirs=True`. Preserve each app's glob/anchor behavior
+(#141) and result shape/caps; no `core/` edits.
+
+### Local action this run (issue #221)
+
+No `apps/_lib/` edit (gate-owned). All nine carriers now mark their local
+walker/exclude set with `#221: local stand-in for gate-owned
+apps/_lib/scan.py::collect_source_paths` for mechanical replacement. The six
+apps that already capped during discovery (`code_scan`, `call_site_audit`,
+`change_impact`, `code_grep`, `code_outline`, `test_selector`) keep their
+behavior. Three real behavior fixes landed locally: `test_coverage_map`
+enforces `max_files` inside both glob and `os.walk` and now returns the
+truncation flag; `api_diff` stops the walk at `max_files` and can finally set
+`truncated` (the old collect-then-slice made it always False); `repo_map`
+stops collecting candidates at `max_files` instead of walking the whole tree.
+Gate still owns the shared helper and the import migration.
+
 ## REQUEST (new, filed 2026-11-25): gate-owned helpers for open findings #190 / #182
 
 `build/test` left these open rather than edit gate-owned `apps/_lib/`:

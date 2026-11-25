@@ -1147,8 +1147,6 @@ class AppTabManager:
                 text = f"[tab {index}] {text}"
             else:
                 text = f"[tab {index}] {text[:idx]}{text[idx:]}"
-            if rec.is_persistent:
-                text += "\n  (persistent tab)"
             return text
 
         filtered_records = [rec for rec in other_records if rec.interface_text]
