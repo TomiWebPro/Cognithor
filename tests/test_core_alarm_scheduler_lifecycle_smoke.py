@@ -4,7 +4,9 @@ The alarm-progression siblings drive ``_tick()`` by hand; none observe the
 scheduler as a background daemon. These two close that gap: start/is_running/
 stop (including idempotent double-start) and a real ``_run()`` loop that fires a
 due alarm and wakes an idle agent. Observations are state only (flags, triggered
-ids, agent status), never log or message wording.
+ids, agent status), never log or message wording. The daemon writes the trigger
+flag before the status wake, so the wake is polled to the same deadline instead
+of asserted on the first observed trigger (which raced under load).
 """
 
 from __future__ import annotations
@@ -90,15 +92,17 @@ def test_scheduler_daemon_loop_fires_due_alarm_and_wakes_idle_agent() -> None:
             scheduler.start()
 
             fired: list[str] = []
+            status = agent_mgr.get_agent(agent_id).status
             deadline = time.monotonic() + 3.0
             while time.monotonic() < deadline:
                 fired = [a["id"] for a in alarm_svc.get_triggered_alarms(agent_id)]
-                if alarm_id in fired:
+                status = agent_mgr.get_agent(agent_id).status
+                if alarm_id in fired and status == "active":
                     break
                 time.sleep(0.02)
 
             assert alarm_id in fired
-            assert agent_mgr.get_agent(agent_id).status == "active"
+            assert status == "active"
         finally:
             if scheduler is not None:
                 scheduler.stop()
