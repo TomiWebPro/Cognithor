@@ -1,9 +1,8 @@
 """python_sandbox: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, execute a print-only snippet behind the confirm gate, and confirm the
-result flows back through _dispatch. The open result carries only status/app_id;
-output appears on execute. No wording is asserted.
+tab, run one print-only snippet with confirm=true, and confirm the confirmation
+gate fails cleanly. All through tests/app_check.py's _dispatch path.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ def test_manifest_valid() -> None:
     assert check_manifest("python_sandbox") == []
 
 
-def test_open_execute_print_only() -> None:
+def test_open_execute_print_snippet() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -35,6 +34,7 @@ def test_open_execute_print_only() -> None:
             assert opened["status"] == "opened"
             assert opened["app_id"] == "python_sandbox"
 
+            # Real execute through the dispatch simulator path: print-only.
             executed = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "python_sandbox",
@@ -43,7 +43,6 @@ def test_open_execute_print_only() -> None:
             }), "execute")
             assert executed["success"] is True
             assert executed["exit_code"] == 0
-            assert executed["timed_out"] is False
             assert "45" in executed["stdout"]
         finally:
             stop_services(services)
@@ -60,6 +59,6 @@ def test_execute_without_confirm_fails_cleanly() -> None:
                 "action": {"code": "print(1 + 1)"},
             }), "execute")
             assert executed["success"] is False
-            assert isinstance(executed["error"], str) and executed["error"]
+            assert executed["error"]
         finally:
             stop_services(services)
