@@ -1,12 +1,13 @@
-"""field_extract: manifest validity + one real execute through the simulator path.
+"""field_extract: manifest validity + one real open/execute through the simulator.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, pull labelled fields from a tiny inline passage, and confirm the wide row
-flows back through _dispatch exactly as a human would drive `python main.py -s`.
+One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
+pull labelled fields from a tiny inline passage, and confirm the wide row flows
+back through _dispatch exactly as a human would drive
+`python -m cli_service.server -s`.
 
-The open interface only shows the pending request ("Not executed yet"); the
-extracted fields appear on the execute result. Tests observe structure, not
-wording.
+The open result carries only status + app_id (the open interface shows the
+pending request, "not executed yet"). The fields belong to execute and are
+asserted there only. Structure is observed, not wording.
 """
 
 from __future__ import annotations
@@ -49,17 +50,16 @@ def test_open_execute_and_observe(tmp_path: Path) -> None:
     try:
         install_app(services, agent_id, "field_extract")
 
-        # open a tab (protocol loop step). The open interface only shows the
-        # pending request; the fields appear only after execute.
+        # Protocol loop: open returns only status + app_id. No fields are
+        # asserted here -- the open interface shows "not executed yet".
         opened = result_of(dispatch(services, agent_id, {
             "command": "open",
             "app_id": "field_extract",
-            "params": {"op": "extract"},
         }), "open")
         assert opened["status"] == "opened"
         assert opened["app_id"] == "field_extract"
 
-        # real execute through the simulator path
+        # Real execute through the simulator path (the human simulation loop).
         executed = result_of(dispatch(services, agent_id, {
             "command": "execute",
             "app_id": "field_extract",
