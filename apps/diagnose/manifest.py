@@ -79,5 +79,7 @@ MANIFEST = {
          "description": "Per field char cap (1-1000).", "required": False, "default": 240},
         {"name": "top_k", "type": "integer", "label": "Top K",
          "description": "Top hypotheses/candidates surfaced (1-15).", "required": False, "default": 5},
+        {"name": "working_dir", "type": "string", "label": "Working Directory",
+         "description": "Default directory for relative paths (falls back to '.').", "required": False, "default": ""},
     ],
 }

@@ -45,5 +45,7 @@ MANIFEST = {
         {"name": "treat_error", "type": "boolean", "label": "Treat Error As Fail", "description": "Count 'error' status as fail.", "required": False, "default": True},
         {"name": "max_tests", "type": "integer", "label": "Max Tests", "description": "Max test results per side (1-100).", "required": False, "default": 60},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per text/hint char cap (1-500).", "required": False, "default": 240},
+        {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Max transition rows kept (1-100).", "required": False, "default": 30},
+        {"name": "treat_skip", "type": "string", "label": "Treat Skip", "description": "Count a skipped test as fail|ignore.", "required": False, "default": "ignore"},
     ],
 }

@@ -298,11 +298,18 @@ class _DDGLiteResultsParser(HTMLParser):
             self._text_buf.append(data)
 
 
-def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS, timeout_seconds: int = _DEFAULT_TIMEOUT) -> dict:
+def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS,
+                       timeout_seconds: int = _DEFAULT_TIMEOUT,
+                       app_config: Optional[dict] = None) -> dict:
     query = (query or "").strip()
     if not query:
         return {"success": False, "error": "query is required"}
 
+    cfg = app_config if isinstance(app_config, dict) else {}
+    if max_results is None:
+        max_results = cfg.get("max_results", _DEFAULT_MAX_RESULTS)
+    if timeout_seconds is None:
+        timeout_seconds = cfg.get("timeout_seconds", _DEFAULT_TIMEOUT)
     max_results = _clamp_int(max_results, _DEFAULT_MAX_RESULTS, 1, _MAX_MAX_RESULTS)
     timeout_seconds = _clamp_int(timeout_seconds, _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
 
@@ -436,8 +443,9 @@ class WebSearchHandler(AppHandler):
     def execute(self, params: dict) -> dict:
         result = execute_web_search(
             params.get("query", ""),
-            max_results=params.get("max_results", _DEFAULT_MAX_RESULTS),
-            timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
+            max_results=params.get("max_results"),
+            timeout_seconds=params.get("timeout_seconds"),
+            app_config=params.get("_app_config"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):

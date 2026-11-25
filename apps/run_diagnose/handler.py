@@ -837,6 +837,12 @@ def execute_run_diagnose(p: dict, handler=None) -> dict:
     _cap.deadline = time.monotonic() + 5
     rc = _clamp(p.get('max_rows'), 20, 1, 60)
     cc = _clamp(p.get('max_chars'), 300, 1, 1000)
+    # Per-agent config supplies defaults; an explicit call value still wins.
+    cfg = p.get('_app_config') if isinstance(p.get('_app_config'), dict) else {}
+    if p.get('max_rows') is None:
+        rc = _clamp(cfg.get('max_rows'), 20, 1, 60)
+    if p.get('max_chars') is None:
+        cc = _clamp(cfg.get('max_chars'), 300, 1, 1000)
     agent_id = _clean(p.get('agent_id'), 64)
     tab_label = p.get('_tab_label') or p.get('tab_label')
     raw = p.get('state_json')

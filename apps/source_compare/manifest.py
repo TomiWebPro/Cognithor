@@ -44,5 +44,7 @@ MANIFEST = {
         {"name": "max_sentences", "type": "integer", "label": "Max Sentences", "description": "Max sentences compared per side (1-200).", "required": False, "default": 60},
         {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Max aligned rows emitted (1-80).", "required": False, "default": 30},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per snippet/reason char cap (max 1000).", "required": False, "default": 300},
+        {"name": "max_docs", "type": "integer", "label": "Max Docs", "description": "Cached documents kept per tab (1-30).", "required": False, "default": 12},
+        {"name": "max_doc_chars", "type": "integer", "label": "Max Doc Chars", "description": "Per cached document char cap (1-20000).", "required": False, "default": 6000},
     ],
 }
