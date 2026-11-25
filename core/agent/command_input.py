@@ -246,3 +246,21 @@ def note_result(action: str, note_id: str, **extra) -> dict:
     data = {"success": True, "type": "notes", "action": action, "note_id": note_id}
     data.update(extra)
     return data
+
+
+def error_result(error: str, **extra) -> dict:
+    """Bounded ``data`` payload for a rejected command's in-turn result (#239).
+
+    The simulator wraps this as ``{"type":"error", "data": data}`` while the
+    production runner wraps the identical dict as a ``command_results`` entry
+    keyed by ``command="error"`` (the error "kind"). Keeping the payload's
+    construction in one place means a human rehearsing a malformed command and
+    an API observer reading a real run see the same bounded error, and the two
+    paths cannot silently re-diverge on its shape.
+
+    ``extra`` carries contextual fields (e.g. ``app_id``) that a caller may add
+    beside the error string; both paths pass identical values.
+    """
+    data = {"error": error}
+    data.update(extra)
+    return data

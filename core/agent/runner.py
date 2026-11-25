@@ -9,6 +9,7 @@ from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     clamp_max_past_actions,
+    error_result,
     is_positive_duration,
     normalize_alarm_time,
     normalize_command,
@@ -349,8 +350,9 @@ class AgentRunner:
             if command == "config":
                 raw_max = cmd_obj.get("max_past_actions")
                 if raw_max is None:
-                    self._record_command_outcome(
-                        agent_id, {"error": "max_past_actions required for config command"})
+                    err = error_result("max_past_actions required for config command")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 try:
@@ -362,13 +364,19 @@ class AgentRunner:
                     # Mirror the simulator's structured error so the outcome is
                     # observable in __past_actions__ instead of log-only. Both
                     # bounds come from the shared command_input contract (#058).
-                    self._record_command_outcome(agent_id, {"error": range_error})
+                    err = error_result(range_error)
+                    self._record_command_outcome(agent_id, err)
+                    # Issue #239: the simulator also emits an in-turn error
+                    # result; surface the same bounded payload here so a human
+                    # or API observer sees the rejection on the production path.
+                    visible_results.append({"command": "error", "data": err})
                     logger.warning("Config command rejected: %s", range_error)
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 if not getattr(agent, "agent_can_change_max_past_actions", False):
-                    self._record_command_outcome(
-                        agent_id, {"error": "Agent not allowed to change max_past_actions"})
+                    err = error_result("Agent not allowed to change max_past_actions")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
                     logger.warning("Config command rejected: agent not allowed to change max_past_actions")
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
@@ -537,7 +545,9 @@ class AgentRunner:
                     # Match simulator: time is required; emit an observable
                     # warning instead of silently swallowing the JSON block.
                     logger.warning("Agent %s sent set_alarm without a time (command ignored)", agent_id)
-                    self._record_command_outcome(agent_id, {"error": "time required for set_alarm"})
+                    err = error_result("time required for set_alarm")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 else:
@@ -553,7 +563,9 @@ class AgentRunner:
                         # observable error, never a raised exception that kills
                         # the turn (mirrors wait_until's bounded error path).
                         logger.warning("Agent %s sent invalid set_alarm time: %s", agent_id, alarm_time)
-                        self._record_command_outcome(agent_id, {"error": f"Invalid time format: {alarm_time}"})
+                        err = error_result(f"Invalid time format: {alarm_time}")
+                        self._record_command_outcome(agent_id, err)
+                        visible_results.append({"command": "error", "data": err})
                     else:
                         if result:
                             logger.info("Agent %s set alarm %s at %s (%s): %s", agent_id, result, alarm_time, time_type, message)
@@ -565,12 +577,16 @@ class AgentRunner:
                             visible_results.append({"command": "set_alarm", "data": outcome})
                         else:
                             logger.warning("Agent %s attempted to set alarm in the past: %s", agent_id, alarm_time)
-                            self._record_command_outcome(agent_id, {"error": "Alarm time is in the past"})
+                            err = error_result("Alarm time is in the past")
+                            self._record_command_outcome(agent_id, err)
+                            visible_results.append({"command": "error", "data": err})
                     consumed = True
             elif command == "acknowledge_alarm" and self.alarm_svc is not None:
                 alarm_id = cmd_obj.get("alarm_id")
                 if alarm_id is None:
-                    self._record_command_outcome(agent_id, {"error": "alarm_id required"})
+                    err = error_result("alarm_id required")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 else:
@@ -584,7 +600,9 @@ class AgentRunner:
                         self._record_command_outcome(agent_id, outcome)
                         visible_results.append({"command": "acknowledge_alarm", "data": outcome})
                     else:
-                        self._record_command_outcome(agent_id, {"error": f"Alarm '{alarm_id}' not found"})
+                        err = error_result(f"Alarm '{alarm_id}' not found")
+                        self._record_command_outcome(agent_id, err)
+                        visible_results.append({"command": "error", "data": err})
                     consumed = True
             elif command == "wait":
                 # Issue #078/#189: the simulator rejects missing/invalid/
@@ -606,9 +624,9 @@ class AgentRunner:
                     # wait. Surface the rejection as an observable assistant past
                     # action (same payload as the simulator) and strip the block
                     # so it is not also stored as a free-form response.
-                    self._record_command_outcome(agent_id, {
-                        "error": "duration must be a positive number",
-                    })
+                    err = error_result("duration must be a positive number")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
                     consumed = True
             elif command == "wait_until":
                 target_str = cmd_obj.get("time")
@@ -618,7 +636,9 @@ class AgentRunner:
                 # matched here, so `""` fell through to fromisoformat and
                 # surfaced a divergent `Invalid time format:` error.
                 if not target_str:
-                    self._record_command_outcome(agent_id, {"error": "time required for wait_until"})
+                    err = error_result("time required for wait_until")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
                 else:
@@ -652,16 +672,23 @@ class AgentRunner:
                         payload = {"error": f"Invalid time format: {target_str}"}
                     if payload is not None:
                         self._record_command_outcome(agent_id, payload)
-                        # Issue #180: only a successful wait_until is a result
-                        # payload on the simulator path (errors are {"type":"error"}).
-                        if "error" not in payload:
+                        # Issue #239: the simulator emits an in-turn error for a
+                        # rejected wait_until too, so mirror it here as an error
+                        # "kind" result while leaving the success shape intact.
+                        if "error" in payload:
+                            visible_results.append({"command": "error", "data": payload})
+                        else:
                             visible_results.append({"command": "wait_until", "data": payload})
                     consumed = True
 
             elif command in ("execute", "run"):
                 result_data = self._do_execute(cmd_obj, agent_id)
                 if result_data is not None:
-                    visible_results.append({"command": "execute", "data": result_data})
+                    # Issue #239: a denial/no-handler error dict must be
+                    # observable in-turn just like the simulator's error result,
+                    # while a normal handler result keeps the "execute" label.
+                    label = "error" if "error" in result_data else "execute"
+                    visible_results.append({"command": label, "data": result_data})
                 consumed = True
             elif command in ("open_app", "open"):
                 result_data = self._do_open_app(cmd_obj, agent_id)
@@ -728,14 +755,17 @@ class AgentRunner:
             record = self.agent_app_mgr.get_agent_app(agent_id, app_id)
             if record is None or not record.is_enabled:
                 logger.warning("Agent %s tried to execute uninstalled/disabled app '%s'", agent_id, app_id)
-                err = {"error": f"App '{app_id}' is not installed or not enabled for this agent"}
+                err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
                 if self.past_actions_svc is not None:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err),
                         app_id=app_id,
                         time_svc=self.time_svc,
                     )
-                return None
+                # Issue #239: return the bounded error dict so the caller can
+                # surface it in command_results (the simulator emits the same
+                # error on its in-turn channel).
+                return err
             if record.config:
                 try:
                     config = json.loads(record.config)
@@ -746,14 +776,14 @@ class AgentRunner:
         handler = self.app_tab_mgr._handlers.get(app_id)
         if handler is None:
             logger.warning("No handler for app '%s'", app_id)
-            err = {"error": f"No handler registered for app: {app_id}"}
+            err = error_result(f"No handler registered for app: {app_id}")
             if self.past_actions_svc is not None:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(err),
                     app_id=app_id,
                     time_svc=self.time_svc,
                 )
-            return None
+            return err
 
         try:
             result = handler.execute(action)

@@ -23,6 +23,7 @@ from cli_service.display import console, print_banner, print_error, print_warnin
 from core.time.alarm_service import collect_alarm_notification
 from core.agent.command_input import (
     clamp_max_past_actions,
+    error_result,
     is_positive_duration,
     normalize_alarm_time as _normalize_alarm_time,
     normalize_command,
@@ -578,7 +579,7 @@ def _dispatch(
             if agent_app_mgr is not None and not app_id.startswith("__"):
                 record = agent_app_mgr.get_agent_app(agent_id, app_id)
                 if record is None or not record.is_enabled:
-                    err = {"error": f"App '{app_id}' is not installed or not enabled for this agent"}
+                    err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
                     results.append({"type": "error", "data": err, "app_id": app_id})
                     if past_actions_svc:
                         past_actions_svc.record_action(
@@ -596,7 +597,7 @@ def _dispatch(
 
             handler = services["app_tab_mgr"]._handlers.get(app_id)
             if handler is None:
-                err = {"error": f"No handler registered for app: {app_id}"}
+                err = error_result(f"No handler registered for app: {app_id}")
                 results.append({"type": "error", "data": err, "app_id": app_id})
                 if past_actions_svc:
                     past_actions_svc.record_action(
@@ -659,7 +660,7 @@ def _dispatch(
         elif command in ("config",):
             new_max = item.get("max_past_actions")
             if new_max is None:
-                err = {"error": "max_past_actions required for config command"}
+                err = error_result("max_past_actions required for config command")
                 results.append({"type": "error", "data": err})
                 if past_actions_svc:
                     past_actions_svc.record_action(
@@ -675,14 +676,14 @@ def _dispatch(
                     # Same shared range check the production runner uses, so
                     # oversized values are rejected identically in both paths
                     # and cannot inflate every rebuilt context (issue #058).
-                    err = {"error": range_error}
+                    err = error_result(range_error)
                     results.append({"type": "error", "data": err})
                     if past_actions_svc:
                         past_actions_svc.record_action(
                             agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                         )
                 elif not acc:
-                    err = {"error": "Agent not allowed to change max_past_actions"}
+                    err = error_result("Agent not allowed to change max_past_actions")
                     results.append({"type": "error", "data": err})
                     if past_actions_svc:
                         past_actions_svc.record_action(
@@ -903,7 +904,7 @@ def _dispatch(
                     message = message[:MAX_ALARM_MESSAGE_CHARS]
                 time_type = _normalize_time_type(item.get("time_type", "agent"))
                 if not alarm_time:
-                    err = {"error": "time required for set_alarm"}
+                    err = error_result("time required for set_alarm")
                     results.append({"type": "error", "data": err})
                     # Issue #155: match AgentRunner's _record_command_outcome —
                     # the rejected command is still an observable assistant past
@@ -921,7 +922,7 @@ def _dispatch(
                     try:
                         alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     except (TypeError, ValueError):
-                        err = {"error": f"Invalid time format: {alarm_time}"}
+                        err = error_result(f"Invalid time format: {alarm_time}")
                         results.append({"type": "error", "command": "set_alarm", "data": err})
                         if past_actions_svc:
                             past_actions_svc.record_action(agent_id, "assistant", json.dumps(err), time_svc=time_svc)
@@ -931,14 +932,14 @@ def _dispatch(
                             result = {"success": True, "alarm_id": alarm_id, "time": alarm_time, "message": message}
                             results.append({"type": "result", "command": "set_alarm", "data": result})
                         else:
-                            err = {"error": PAST_ALARM_ERROR}
+                            err = error_result(PAST_ALARM_ERROR)
                             results.append({"type": "error", "data": err})
                         if past_actions_svc:
                             past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if alarm_id else err), time_svc=time_svc)
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("acknowledge_alarm",):
             if not alarm_svc:
-                err = {"error": "Alarm service not available"}
+                err = error_result("Alarm service not available")
                 results.append({"type": "error", "data": err})
                 if past_actions_svc:
                     past_actions_svc.record_action(
@@ -950,7 +951,7 @@ def _dispatch(
                 result = None
                 err = None
                 if alarm_id is None:
-                    err = {"error": "alarm_id required"}
+                    err = error_result("alarm_id required")
                     results.append({"type": "error", "data": err})
                 else:
                     # Issue #139: match AgentRunner — str-coerce every non-None
@@ -963,7 +964,7 @@ def _dispatch(
                         result = {"success": True, "alarm_id": alarm_id, "status": "acknowledged"}
                         results.append({"type": "result", "command": "acknowledge_alarm", "data": result})
                     else:
-                        err = {"error": f"Alarm '{alarm_id}' not found"}
+                        err = error_result(f"Alarm '{alarm_id}' not found")
                         results.append({"type": "error", "data": err})
                 if past_actions_svc:
                     payload = result if result is not None else err
@@ -979,7 +980,7 @@ def _dispatch(
             # `duration <= 0` and be written into past actions as invalid JSON).
             duration = is_positive_duration(item.get("duration", 0))
             if duration is None:
-                err = {"error": "duration must be a positive number"}
+                err = error_result("duration must be a positive number")
                 results.append({"type": "error", "data": err})
                 # Issue #187: match AgentRunner's _record_command_outcome —
                 # a rejected wait is still an observable assistant past action,
@@ -1000,7 +1001,7 @@ def _dispatch(
             payload = None
             is_error = True
             if not target:
-                payload = {"error": "time required for wait_until"}
+                payload = error_result("time required for wait_until")
             else:
                 try:
                     _dt = __import__('datetime')
@@ -1024,9 +1025,9 @@ def _dispatch(
                         payload = {"status": "finished_waiting", "duration_seconds": diff, "until": target}
                         is_error = False
                     else:
-                        payload = {"error": PAST_WAIT_UNTIL_ERROR}
+                        payload = error_result(PAST_WAIT_UNTIL_ERROR)
                 except Exception:
-                    payload = {"error": f"Invalid time format: {target}"}
+                    payload = error_result(f"Invalid time format: {target}")
             if is_error:
                 results.append({"type": "error", "data": payload})
             else:
