@@ -131,6 +131,63 @@ def _resolve_repo_dir(raw_working_dir, app_config: dict) -> str:
     return repo
 
 
+def _resolve_git_dir(repo: str, app_config: dict) -> str:
+    """Return the in-jail git metadata directory for a repository.
+
+    Issue #237: git follows a ``gitdir:`` pointer stored in a regular ``.git``
+    file, which can redirect every subcommand's metadata reads/writes to a
+    path outside the filesystem jail. Resolve that pointer through the shared
+    path guard and refuse it when it escapes. A symlinked ``.git`` is resolved
+    through the guard too, so a link out of the jail is rejected here as well.
+    """
+    dotgit = os.path.join(repo, ".git")
+    if not os.path.lexists(dotgit):
+        raise PathAccessError(
+            f"Repository '{repo}' has no .git metadata; refusing to run git "
+            "against a directory whose repository location git would guess"
+        )
+    # realpath + containment on the .git entry itself closes a symlink escape.
+    dotgit = resolve_fs_path(dotgit, app_config=app_config, must_exist=True)
+    if os.path.isdir(dotgit):
+        return dotgit
+    if os.path.isfile(dotgit):
+        # Worktree/submodule form: `gitdir: <path>` (relative paths are from
+        # the directory holding the .git file, i.e. the repository root).
+        try:
+            with open(dotgit, "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read(4096)
+        except OSError as e:
+            raise PathAccessError(f"Cannot read .git pointer in '{repo}': {e}")
+        target = ""
+        for line in content.splitlines():
+            line = line.strip()
+            if line.lower().startswith("gitdir:"):
+                target = line.split(":", 1)[1].strip()
+                break
+        if not target:
+            raise PathAccessError(
+                f"Repository '{repo}' has a .git file without a usable gitdir: pointer"
+            )
+        candidate = target if os.path.isabs(target) else os.path.join(repo, target)
+        return resolve_fs_path(
+            candidate, app_config=app_config, must_exist=True, expect="dir"
+        )
+    raise PathAccessError(f"Repository '{repo}' has an unusable .git metadata entry")
+
+
+def _git_base_cmd(repo: str, gitdir: str) -> list[str]:
+    """Global git options that pin metadata + work tree to the jail (issue #237).
+
+    With both explicitly set, git cannot re-follow a ``.git`` pointer or a
+    ``core.worktree`` config value out of the allowed roots.
+    """
+    return [
+        "git", "--no-pager",
+        f"--git-dir={gitdir}",
+        f"--work-tree={repo}",
+    ]
+
+
 def _resolve_stage_paths(paths, repo: str, app_config: dict) -> list[str]:
     if isinstance(paths, (list, tuple)):
         items = [str(p) for p in paths if str(p).strip()]
@@ -155,17 +212,19 @@ def _resolve_stage_paths(paths, repo: str, app_config: dict) -> list[str]:
     return resolved
 
 
-def _check_exec_config(repo: str, timeout_seconds: int) -> Optional[str]:
+def _check_exec_config(repo: str, gitdir: str, timeout_seconds: int) -> Optional[str]:
     """Refuse repos whose config can make git execute a command (issue #175).
 
     A model with write access inside the jail can edit .git/config. Reading the
     effective config (includes resolved) with a minimal env executes nothing;
     any execution-capable key with a value is a policy error rather than a
-    silent no-op, so the human reading the tab sees what was refused.
+    silent no-op, so the human reading the tab sees what was refused. Issue
+    #237: metadata + work tree are pinned so this probe reads the in-jail
+    config, not one an out-of-jail `gitdir:` pointer would redirect it to.
     """
     try:
         proc = subprocess.run(
-            ["git", "--no-pager", "-C", repo, "config", "--list", "-z"],
+            _git_base_cmd(repo, gitdir) + ["config", "--list", "-z"],
             shell=False,
             env=_GIT_ENV,
             capture_output=True,
@@ -192,11 +251,10 @@ def _check_exec_config(repo: str, timeout_seconds: int) -> Optional[str]:
     return None
 
 
-def _run_git(repo: str, args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess:
-    cmd = ["git", "--no-pager"]
+def _run_git(repo: str, gitdir: str, args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess:
+    cmd = _git_base_cmd(repo, gitdir)
     for override in _GIT_SAFE_OVERRIDES:
         cmd.extend(["-c", override])
-    cmd.extend(["-C", repo])
     cmd.extend(args)
     return subprocess.run(
         cmd,
@@ -226,6 +284,9 @@ def execute_git(
 
     try:
         repo = _resolve_repo_dir(working_dir, cfg)
+        # Issue #237: resolve and confine the metadata dir before any git
+        # subcommand (including the config probe) can follow a .git pointer.
+        gitdir = _resolve_git_dir(repo, cfg)
     except Exception as e:
         return path_error_result(e, working_dir if working_dir is not None else ".")
 
@@ -235,7 +296,7 @@ def execute_git(
     # in _run_git neutralize config-driven hooks; this check makes the refusal
     # observable for keys (notably diff.external) we cannot neutralize without
     # silently changing what a normal diff returns.
-    exec_config_error = _check_exec_config(repo, timeout_seconds)
+    exec_config_error = _check_exec_config(repo, gitdir, timeout_seconds)
     if exec_config_error:
         return _fail(op, exec_config_error, repo)
 
@@ -254,7 +315,7 @@ def execute_git(
                 return _fail(op, "Commit is a state change: set confirm=true to proceed", repo)
             staged = _resolve_stage_paths(paths, repo, cfg)
             if staged:
-                add_proc = _run_git(repo, ["add", "--"] + staged, timeout_seconds)
+                add_proc = _run_git(repo, gitdir, ["add", "--"] + staged, timeout_seconds)
                 if add_proc.returncode != 0:
                     err = (add_proc.stderr or add_proc.stdout or "git add failed").strip()
                     return _fail(op, f"git add failed: {err}", repo)
@@ -262,7 +323,7 @@ def execute_git(
             else:
                 args = ["commit", "-a", "-m", msg]
 
-        proc = _run_git(repo, args, timeout_seconds)
+        proc = _run_git(repo, gitdir, args, timeout_seconds)
     except subprocess.TimeoutExpired:
         return _fail(op, f"git timed out after {timeout_seconds}s", repo)
     except Exception as e:

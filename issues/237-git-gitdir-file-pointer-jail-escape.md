@@ -1,6 +1,6 @@
 # [P0] git app follows a `.git` file `gitdir:` pointer outside the jail (read + commit write)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -44,4 +44,45 @@ App-shaped, dev dept owns `apps/git/` — no core or `_lib` edits.
 4. Observe via `python -m cli_service.server -s`: a normal repo's `status`/`diff`/`log`/`commit` still work; after planting a `.git` file pointing outside the roots, the operation returns an observable policy error and no external object/ref changes.
 
 ## Builder notes
+
+Fix-dept run on `build/test` (newest-first tail attack; second issue of the
+run). Synced with `origin/main` — "Already up to date", no conflict. Took the
+highest-numbered open issue remaining after #238. App-shaped, confined to
+`apps/git/handler.py` — no core, `_lib`, `api_service`, `endpoint`, README,
+BATCH-QUEUE or `queues` edits.
+
+What changed:
+- Added `_resolve_git_dir(repo, app_config)` (step 1). It resolves `<repo>/.git`
+  through the shared `resolve_fs_path` (realpath + containment, so a symlinked
+  `.git` out of the jail is refused too). A normal `.git` directory is used as
+  the gitdir. A regular `.git` file is parsed for `gitdir: <path>`; relative
+  targets are anchored at the repo root and the target is resolved through
+  `resolve_fs_path(must_exist=True, expect="dir")`, so an out-of-root pointer
+  raises the observable `PathAccessError` shape. Repos with no `.git` entry or
+  an unusable entry are refused rather than letting git guess a parent repo.
+- Added `_git_base_cmd(repo, gitdir)` pinning `--git-dir=<resolved gitdir>` and
+  `--work-tree=<repo>` (step 2). Both `_check_exec_config` (so the pre-flight
+  config probe reads the in-jail config) and `_run_git` (status/diff/log/commit
+  and `git add`) now use it — a pointer or `core.worktree` can no longer
+  redirect git. Result shapes, output caps, timeout clamp, minimal `_GIT_ENV`
+  and the #175/#228 config guards / confirm gate are unchanged (step 3).
+
+Observation (step 4), via direct `execute_git` with `fs_allow_roots` set to an
+in-jail root and the pointed-at gitdir outside it:
+- Normal repo: `status` and `log` → success, exit 0; sim_observe git
+  `status`/`log`/`commit` all still succeed.
+- Planted `.git` file with `gitdir: <outside>/.git`: `log` and a confirmed
+  `commit` → success=False with an observable path-access policy error; the
+  outside repo HEAD is unchanged (no external object/ref write).
+- Symlinked `.git` to the outside gitdir → refused with the same policy error.
+- Legitimate in-jail `.git` pointer (worktree form) → `log` still succeeds.
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0 (baseline EXIT=0); git status/log/
+  commit lines unchanged and `OBSERVE SESSION COMPLETE` present.
+- `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 22 passed (baseline 22 passed) — no new failures.
+- Extra: `python3 -m pytest tests/test_apps_git.py -q` → 3 passed.
+
+Code fix + this status flip are one commit: `fix: 237 git gitdir pointer jail escape`.
 
