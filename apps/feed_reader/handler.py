@@ -21,6 +21,9 @@ _MAX_MAX_BYTES = 262144
 _DEFAULT_MAX_ITEMS = 10
 _MAX_MAX_ITEMS = 20
 _SUMMARY_CHARS = 240
+_TITLE_CHARS = 200
+_LINK_CHARS = 500
+_PUBLISHED_CHARS = 120
 _INTERFACE_LINES = 50
 
 
@@ -328,6 +331,18 @@ def _truncate(text: str, limit: int) -> tuple[str, bool]:
     return text[: limit - 1] + "…", True
 
 
+def _bound_field(text: str, limit: int) -> tuple[str, bool]:
+    """Clamp a network-controlled field to one interface line (issue #235).
+
+    Short values are returned unchanged so ordinary feeds render exactly as
+    before; only oversized values go through _truncate()'s … marker.
+    """
+    text = text or ""
+    if len(text) <= limit:
+        return text, False
+    return _truncate(text, limit)
+
+
 def parse_feed(xml_text: str, max_items: int) -> dict:
     root = ET.fromstring(xml_text)
     root_name = _localname(root.tag)
@@ -338,30 +353,35 @@ def parse_feed(xml_text: str, max_items: int) -> dict:
                 channel = child
                 break
         container = channel if channel is not None else root
-        title = _child_text(container, {"title"})
+        raw_title = _child_text(container, {"title"})
         item_nodes = [c for c in list(container) if _localname(c.tag) == "item"]
     elif root_name == "feed":
-        title = _child_text(root, {"title"})
+        raw_title = _child_text(root, {"title"})
         item_nodes = [c for c in list(root) if _localname(c.tag) == "entry"]
     else:
         return {"feed_title": "", "items": [], "item_count": 0, "truncated": True,
                 "error": f"Unrecognized feed root: {root_name}"}
 
+    title, title_trunc = _bound_field(raw_title, _TITLE_CHARS)
     items = []
-    truncated = len(item_nodes) > max_items
+    truncated = len(item_nodes) > max_items or title_trunc
     for node in item_nodes[:max_items]:
         raw_title, t_trunc = _truncate(_child_text(node, {"title"}), 200)
         raw_summary, s_trunc = _truncate(
             _child_text(node, {"description", "summary", "content"}), _SUMMARY_CHARS
         )
-        published = _child_text(node, {"pubDate", "published", "updated", "date"})
+        published, p_trunc = _bound_field(
+            _child_text(node, {"pubDate", "published", "updated", "date"}),
+            _PUBLISHED_CHARS,
+        )
+        link, l_trunc = _bound_field(_item_link(node), _LINK_CHARS)
         items.append({
             "title": raw_title,
-            "link": _item_link(node),
+            "link": link,
             "published": published,
             "summary": raw_summary,
         })
-        truncated = truncated or t_trunc or s_trunc
+        truncated = truncated or t_trunc or s_trunc or p_trunc or l_trunc
 
     return {
         "feed_title": title,
