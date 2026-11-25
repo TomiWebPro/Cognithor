@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import logging
 import tempfile
 import threading
 from pathlib import Path
@@ -20,6 +21,19 @@ from pathlib import Path
 import pytest
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
+
+
+@pytest.fixture(autouse=True)
+def _isolate_root_logging():
+    """make_services attaches a DbLogHandler per call; drop handlers added by
+    this test so a later test cannot log into a deleted temp DB and recurse."""
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for handler in list(root.handlers):
+        if handler not in before:
+            root.removeHandler(handler)
+
 
 _RSS = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
