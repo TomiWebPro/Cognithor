@@ -285,3 +285,46 @@ def error_result(error: str, **extra) -> dict:
     data = {"error": error}
     data.update(extra)
     return data
+
+
+def app_not_found_error(app_id) -> dict:
+    """Bounded ``data`` for an unknown app (issue #229).
+
+    The simulator pre-checks the registry and used to spell this error
+    slightly differently from the ValueError raised by
+    ``AppTabManager.open_app`` on the runner path. Sharing the payload means
+    a human rehearsing an unknown app sees exactly what production reports.
+    """
+    return error_result(f"App '{app_id}' not found")
+
+
+def open_result(tab_id: str, app_id: str, interface=None) -> dict:
+    """Bounded ``data`` payload for a successful ``open`` (issue #229).
+
+    Both ``AgentRunner._do_open_app`` and the simulator's ``_handle_open``
+    used to build this dict inline. Defining it once keeps the in-turn
+    observation identical when a tab opens on either path.
+    """
+    data = {"tab_id": tab_id, "app_id": app_id, "status": "opened"}
+    if interface is not None:
+        data["interface"] = interface
+    return data
+
+
+def close_result(tab_id: str) -> dict:
+    """Bounded ``data`` payload for a successful ``close`` (issue #229)."""
+    return {"tab_id": tab_id, "status": "closed"}
+
+
+def command_result(command: str, data: dict, app_id=None) -> dict:
+    """In-turn result entry shared by the runner and simulator (issue #229).
+
+    The runner emits this shape directly in ``command_results``; the simulator
+    adds its own ``type`` key around it (``{"type": "result", **entry}``).
+    ``app_id`` is a top-level attribution key on ``execute`` results so an
+    observer can tell which app produced a result without reading its payload.
+    """
+    entry = {"command": command, "data": data}
+    if app_id is not None:
+        entry["app_id"] = app_id
+    return entry

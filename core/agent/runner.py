@@ -8,7 +8,10 @@ from typing import Optional
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
+    app_not_found_error,
     clamp_max_past_actions,
+    close_result,
+    command_result,
     error_result,
     is_positive_duration,
     normalize_alarm_time,
@@ -16,6 +19,7 @@ from core.agent.command_input import (
     normalize_item,
     normalize_time_type,
     note_result,
+    open_result,
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     strip_reserved_action_keys,
@@ -714,18 +718,22 @@ class AgentRunner:
                     # Issue #239: a denial/no-handler error dict must be
                     # observable in-turn just like the simulator's error result,
                     # while a normal handler result keeps the "execute" label.
+                    # Issue #229: the simulator also stamps a top-level app_id on
+                    # execute results; share that wrapper so production observers
+                    # can attribute a command_result to its app.
                     label = "error" if "error" in result_data else "execute"
-                    visible_results.append({"command": label, "data": result_data})
+                    visible_results.append(command_result(
+                        label, result_data, app_id=cmd_obj.get("app_id", "")))
                 consumed = True
             elif command in ("open_app", "open"):
                 result_data = self._do_open_app(cmd_obj, agent_id)
                 if result_data is not None:
-                    visible_results.append({"command": "open", "data": result_data})
+                    visible_results.append(command_result("open", result_data))
                 consumed = True
             elif command in ("close_tab", "close"):
                 result_data = self._do_close_tab(cmd_obj, agent_id)
                 if result_data is not None:
-                    visible_results.append({"command": "close", "data": result_data})
+                    visible_results.append(command_result("close", result_data))
                 consumed = True
 
             if consumed:
@@ -905,29 +913,40 @@ class AgentRunner:
                     time_svc=self.time_svc,
                 )
             logger.info("Agent %s opened app '%s' (tab %s)", agent_id, app_id, tab_id)
-            # Issue #180: same ``data`` shape as the simulator's open result.
-            return {"tab_id": tab_id, "app_id": app_id, "status": "opened", "interface": interface}
+            # Issue #180/#229: same ``data`` shape as the simulator's open result.
+            return open_result(tab_id, app_id, interface)
         except ValueError as e:
             logger.warning("Agent %s failed to open app '%s': %s", agent_id, app_id, e)
+            # Issue #229: the simulator pre-checks the registry and reports the
+            # shorter bounded error; normalize that one case so both in-turn
+            # channels surface the identical payload. Other ValueErrors (e.g.
+            # install/enable policy) already carry the same message on both.
+            err = (app_not_found_error(app_id)
+                   if str(e) == f"App '{app_id}' not found in registry"
+                   else error_result(str(e)))
             if self.past_actions_svc is not None:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant",
-                    json.dumps({"error": str(e)}),
+                    json.dumps(err),
                     time_svc=self.time_svc,
                 )
-            return None
+            # Issue #229: the simulator emits a truthy {"error": ...} dict for
+            # this failure, which dispatch surfaces as a normal result. Return
+            # it here too so the production in-turn channel is not silent.
+            return err
 
     def _do_close_tab(self, cmd: dict, agent_id: str) -> Optional[dict]:
         tab_id = cmd.get("tab_id", "")
         if not tab_id:
             logger.warning("Agent %s sent close_tab without tab_id", agent_id)
+            err = error_result("tab_id required")
             if self.past_actions_svc is not None:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant",
-                    json.dumps({"error": "tab_id required"}),
+                    json.dumps(err),
                     time_svc=self.time_svc,
                 )
-            return None
+            return err
         try:
             closed = self.app_tab_mgr.close_tab(tab_id, agent_id=agent_id)
             if closed:
@@ -938,23 +957,25 @@ class AgentRunner:
                         time_svc=self.time_svc,
                     )
                 logger.info("Agent %s closed tab %s", agent_id, tab_id)
-                # Issue #180: same ``data`` shape as the simulator's close result.
-                return {"tab_id": tab_id, "status": "closed"}
+                # Issue #180/#229: same ``data`` shape as the simulator's close result.
+                return close_result(tab_id)
             else:
                 logger.warning("Agent %s failed to close tab %s: not found", agent_id, tab_id)
+                err = error_result(f"Tab '{tab_id}' not found")
                 if self.past_actions_svc is not None:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant",
-                        json.dumps({"error": f"Tab '{tab_id}' not found"}),
+                        json.dumps(err),
                         time_svc=self.time_svc,
                     )
-                return None
+                return err
         except ValueError as e:
             logger.warning("Agent %s failed to close tab %s: %s", agent_id, tab_id, e)
+            err = error_result(str(e))
             if self.past_actions_svc is not None:
                 self.past_actions_svc.record_action(
                     agent_id, "assistant",
-                    json.dumps({"error": str(e)}),
+                    json.dumps(err),
                     time_svc=self.time_svc,
                 )
-            return None
+            return err

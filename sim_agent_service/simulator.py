@@ -22,13 +22,17 @@ from cli_service.display import console, print_banner, print_error, print_warnin
 
 from core.time.alarm_service import collect_alarm_notification
 from core.agent.command_input import (
+    app_not_found_error as _app_not_found_error,
     clamp_max_past_actions,
+    close_result as _close_result,
+    command_result as _command_result,
     error_result,
     is_positive_duration,
     normalize_alarm_time as _normalize_alarm_time,
     normalize_command,
     normalize_time_type as _normalize_time_type,
     fix_json_keys as _fix_json_keys,
+    open_result as _open_result,
     parse_json_block as _parse_json_block_shared,
     MAX_PAST_ACTIONS_CAP,
     MIN_PAST_ACTIONS,
@@ -248,7 +252,7 @@ def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
 
     app = app_registry.get_app(app_id) if app_id and not app_id.startswith("__") else None
     if app is None and not (app_id and app_id.startswith("__")):
-        return {"error": f"App '{app_id}' not found"}
+        return _app_not_found_error(app_id)
 
     try:
         tab_id, interface = app_tab_mgr.open_app(
@@ -257,23 +261,23 @@ def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
             tab_label=tab_label,
             params=params,
         )
-        return {"tab_id": tab_id, "app_id": app_id, "status": "opened", "interface": interface}
+        return _open_result(tab_id, app_id, interface)
     except ValueError as e:
-        return {"error": str(e)}
+        return error_result(str(e))
 
 
 def _handle_close(args: dict, services: dict, agent_id: str) -> Optional[dict]:
     tab_id = args.get("tab_id") or args.get("_raw", "").strip()
     if not tab_id:
-        return {"error": "tab_id required"}
+        return error_result("tab_id required")
 
     app_tab_mgr = services["app_tab_mgr"]
     try:
         if app_tab_mgr.close_tab(tab_id, agent_id=agent_id):
-            return {"tab_id": tab_id, "status": "closed"}
-        return {"error": f"Tab '{tab_id}' not found"}
+            return _close_result(tab_id)
+        return error_result(f"Tab '{tab_id}' not found")
     except ValueError as e:
-        return {"error": str(e)}
+        return error_result(str(e))
 
 
 def _process_tab_operations(result: dict, services: dict, agent_id: str) -> None:
@@ -512,7 +516,7 @@ def _dispatch(
         if command in ("open",):
             result = _handle_open(item, services, agent_id)
             if result:
-                results.append({"type": "result", "command": "open", "data": result})
+                results.append({"type": "result", **_command_result("open", result)})
                 if past_actions_svc:
                     pa = {k: v for k, v in result.items() if k != "interface"}
                     past_actions_svc.record_action(
@@ -522,7 +526,7 @@ def _dispatch(
         elif command in ("close",):
             result = _handle_close(item, services, agent_id)
             if result:
-                results.append({"type": "result", "command": "close", "data": result})
+                results.append({"type": "result", **_command_result("close", result)})
                 if past_actions_svc:
                     past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(result), time_svc=time_svc,
@@ -626,7 +630,7 @@ def _dispatch(
                         "error": f"handler exception: {err_msg}",
                         "app_id": app_id,
                     }
-                    results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
+                    results.append({"type": "result", **_command_result("execute", result, app_id=app_id)})
                     if past_actions_svc:
                         past_actions_svc.record_action(
                             agent_id, "assistant", json.dumps(result),
@@ -634,7 +638,7 @@ def _dispatch(
                         )
                     results.append({"type": "context", "content": _ctx()})
                 else:
-                    results.append({"type": "result", "command": "execute", "data": result, "app_id": app_id})
+                    results.append({"type": "result", **_command_result("execute", result, app_id=app_id)})
                     _process_tab_operations(result, services, agent_id)
                     if past_actions_svc:
                         # Issue #169: call the same get_action_summary() hook the
