@@ -1,6 +1,6 @@
 # [P1] Runner `command_results` still drift from simulator result payloads (open/close errors, execute `app_id`)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -101,4 +101,55 @@ Core-local parity plumbing (no app-dir changes), one session:
    Run `tests/test_core_command_set_parity.py` and `tests/sim_observe.py`.
 
 ## Builder notes
+
+Fix-dept run on `build/test` (synced with `origin/main`: "Already up to date",
+no conflict). The 13 issues listed as candidates in the run prompt (015, 023,
+030, 046, 051, 053, 056, 059, 061, 065, 086, 090, 096) were all already
+`done` from prior loop runs, so I took the lowest-numbered still-open P1
+drift/bloat issue instead (#229). Did not touch any dept-owned app dir
+(the other open P1 bloat issue, #235, is net's `feed_reader`, whose lane is
+actively building), `apps/_lib/`, README.md, BATCH-QUEUE.md or `queues/`.
+
+What changed (core-local parity plumbing, no app-dir changes):
+- `core/agent/command_input.py`: added one shared source of truth for the
+  in-turn payloads — `app_not_found_error(app_id)`, `open_result(...)`,
+  `close_result(...)` and `command_result(command, data, app_id=None)` —
+  alongside the existing `error_result`/`note_result` helpers (suggested fix
+  step 3). The simulator adds only its own `type` key around `command_result`.
+- `core/agent/runner.py`: `_do_open_app` / `_do_close_tab` now return the
+  bounded `{"error": ...}` dict on every failure branch instead of `None`,
+  so the existing `visible_results.append` sites surface those failures in
+  `command_results`, matching the simulator's truthy-error result entry.
+  The unknown-app ValueError message is normalized through the shared helper
+  so rehearsal and production report the identical payload. `execute`
+  results now carry a top-level `app_id` from `cmd_obj` (normal/error labels
+  alike), matching `simulator.py`'s result entries. Past-action recording is
+  unchanged; no duplicate assistant rows were introduced.
+- `sim_agent_service/simulator.py`: `_handle_open` / `_handle_close` and the
+  open/close/execute dispatch appends now build their payloads through the
+  same shared helpers, so future additions cannot re-diverge silently.
+
+Verification (observe, don't assert):
+- Direct side-by-side observation of in-turn entries for `open` with an
+  unknown app, `close` with a missing tab, and `execute` on `list_directory`:
+  simulator and runner payloads are now identical in all three cases
+  (previously open/close produced `command_results=[]` in production and
+  execute lacked the top-level `app_id`).
+- `python3 tests/sim_observe.py` → EXIT=0; read key lines including
+  `### open list_directory -> opened tab=...`, `### execute -> success=True
+  entries=[...]`, labeled-tab `tab_in_context=True`,
+  `### write->read roundtrip: ... read_back='written by agent'`,
+  `### fetch_url: open=opened success=False`, 551 `###` sections and
+  `OBSERVE SESSION COMPLETE` — no handler exceptions or sim/runner drift.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed
+  (baseline: 3 passed), no new failures.
+- Related parity suites: `tests/test_core_command_set_parity.py`,
+  `tests/test_core_parity_result_shape_hardening_smoke.py`,
+  `tests/test_core_parity_command_results_smoke.py`,
+  `tests/test_core_parity_input_fallback_smoke.py` → 26 passed, 2 xfailed,
+  4 xpassed — no regressions.
+
+Code fix commit: `702577bcedb643060a889920b5434734dc7ed941` —
+`fix: 229-runner-result-payload-drift` (this status flip is the follow-up
+closeout commit).
 
