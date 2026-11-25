@@ -19,6 +19,7 @@ from core.agent.command_input import (
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     strip_reserved_action_keys,
+    unescape_input_quotes,
 )
 from core.past_action.past_actions import PastActionsService
 from core.time.alarm_service import collect_alarm_notification
@@ -303,6 +304,32 @@ class AgentRunner:
         """
         import datetime as _datetime
         import json as _json
+
+        # Issue #232: _dispatch strips backslash escapes before quotes on a
+        # whole-input command via the shared _unescape_input_quotes helper, so
+        # `{\"command\": \"wait\", ...}` executes there. Production used to hand
+        # that raw text straight to the brace scanner, where every escaped quote
+        # kept in_string open and the block was silently skipped. Adopt the same
+        # normalization — but only when the untouched text has no parseable
+        # block: the shared scanner already handles escaped quotes *inside* JSON
+        # string values (#067/#111), and blindly rewriting those would corrupt a
+        # valid embedded `execute` action on this path.
+        def _block_parses(text: str) -> bool:
+            brace = text.find('{')
+            if brace == -1:
+                return False
+            try:
+                self._parse_json_block(text, brace)
+                return True
+            except (ValueError, json.JSONDecodeError):
+                return False
+
+        if isinstance(response, str):
+            unescaped = unescape_input_quotes(response)
+            if (unescaped != response
+                    and not _block_parses(response)
+                    and _block_parses(unescaped)):
+                response = unescaped
 
         wait_seconds: Optional[float] = None
         # Issue #085: reset per-call so run() can tell whether this turn's

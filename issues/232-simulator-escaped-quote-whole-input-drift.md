@@ -1,6 +1,6 @@
 # [P1] Simulator unescapes whole-input quotes that AgentRunner's brace parser rejects (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -69,3 +69,11 @@ form.
 
 ## Builder notes
 
+Fixed on `build/test` (commit `fix: 232 share whole-input quote unescaping between simulator and runner`). Core-local + simulator only; no app dirs, `apps/_lib/`, api_service, endpoint, README or queue files touched.
+
+1. Added `unescape_input_quotes(raw)` to `core/agent/command_input.py` — one shared implementation of the `raw.replace('\\"', '"')` rewrite that used to live only in `_dispatch`. Both paths now call it, so the accepted wire form cannot drift again. The docstring records why escaped quotes *inside* JSON string values are intentionally out of scope (the shared brace scanner already handles those).
+2. `sim_agent_service/simulator.py` now calls `_unescape_input_quotes(raw)` instead of the inline `.replace`, preserving its structured-path behavior exactly (#101 consolidation intact).
+3. `core/agent/runner.py` adopts the same normalization in `_handle_commands_in_order` **guarded**: it only switches to the unescaped text when the raw response has no parseable command block and the unescaped one does. A blanket unescape would have broken the legitimate embedded form where escaped quotes sit *inside* a JSON string value (`tests/test_core_parity_execute_action_smoke.py::test_nested_embedded_execute_action_same_on_both_paths`), so the guard keeps #067/#111 behavior untouched while closing the whole-input gap.
+4. Direct both-path observation with `{\"command\": \"wait\", \"duration\": 5}`: simulator → `result/context` + assistant row `{"status": "finished_waiting", "duration_seconds": 5.0}`; runner → `wait_seconds=5.0`, `command_results=['wait']`, identical assistant row. Plain and embedded `wait` forms still match on both paths.
+
+Verified: `python3 tests/sim_observe.py` exit 0 (`OBSERVE SESSION COMPLETE`); `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q` → 22 passed (baseline 22 passed, no new failures); focused regression batch (`test_core_parity_execute_action_smoke.py`, `test_core_parity_embedded_commands.py`, `test_core_parity_input_fallback_smoke.py`) → 8 passed, 2 xfailed (baseline unchanged); normalized sim_observe diff shows only random ids/timestamps/temp paths, no semantic change.

@@ -58,6 +58,27 @@ def fix_json_keys(raw: str) -> str:
     return _BARE_KEY_RE.sub(r'\1"\2":', raw)
 
 
+def unescape_input_quotes(raw: str) -> str:
+    r"""Strip backslash escapes sitting directly before JSON structure quotes.
+
+    Issue #232: a model (or a human rehearsing in the simulator) sometimes emits
+    a whole command with every JSON quote escaped, e.g.
+    ``{\"command\": \"wait\", \"duration\": 5}``. ``_dispatch`` has always
+    removed those escapes before parsing a whole-input command, so it executed;
+    production ``AgentRunner`` passed the raw text straight to the brace scanner,
+    where each escaped quote left ``in_string`` open, the closing ``}`` was
+    swallowed, and the block was silently skipped and recorded as free-form
+    text. Defining the rewrite here — and calling it from both paths — keeps the
+    accepted input set identical.
+
+    Escaped quotes *inside* a JSON string value are deliberately left untouched:
+    :func:`parse_json_block` already handles those on the original text, and
+    blindly rewriting them here would turn a valid embedded ``execute`` action
+    into malformed JSON.
+    """
+    return raw.replace('\\"', '"')
+
+
 def parse_json_block(text: str, start: int, *, fix_keys: bool = False) -> tuple[dict, int]:
     """Scan a brace-delimited JSON object from ``start``; return ``(obj, end)``.
 

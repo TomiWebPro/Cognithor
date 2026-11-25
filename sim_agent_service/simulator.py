@@ -36,6 +36,7 @@ from core.agent.command_input import (
     note_result as _note_result,
     past_actions_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
+    unescape_input_quotes as _unescape_input_quotes,
 )
 
 # Gate-unblock: core/ is frozen (COORDINATION.md "Growth is extension-only" /
@@ -434,7 +435,10 @@ def _dispatch(
     # not on every context render.
     services["app_tab_mgr"].advance_turn(agent_id, notes_manager=notes_manager)
 
-    clean = raw.replace('\\"', '"')
+    # Issue #232: whole-input quote unescaping is a shared normalization with
+    # the production runner (core.agent.command_input), not a simulator-only
+    # convenience, so the accepted wire form cannot drift between the two paths.
+    clean = _unescape_input_quotes(raw)
     clean = _fix_json_keys(clean)
     embedded_mode = False
     try:
