@@ -36,6 +36,9 @@ def test_open_execute_describes_image(tmp_path: Path) -> None:
         }), "open")
         assert opened["status"] == "opened"
         assert opened["app_id"] == "image_describe"
+        # KNOWN BASELINE: the open interface carries only tab metadata — no
+        # execute results (dimensions/thumbnail) leak here. Structural, not wording.
+        assert set(opened) == {"app_id", "interface", "status", "tab_id"}
 
         executed = result_of(dispatch(services, agent_id, {
             "command": "execute",
