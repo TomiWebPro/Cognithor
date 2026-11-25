@@ -1,6 +1,6 @@
 # [P2] Unauthenticated login rate limiter grows without bound (per-IP keys never evicted)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #13272)
 - App/core paths:
@@ -63,3 +63,9 @@ Keep the 5-per-60s / 429 policy but bound the state:
    legitimate login succeeds. No `core/`, app or `_lib/` change.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 220-unbounded-login-rate-limit-state`). `api_service/routers/auth_router.py` only — no core, app, `apps/_lib/`, README, BATCH-QUEUE or queues edit; no shared helper needed (state is local to the router).
+- Replaced the module-level `defaultdict(list)` with a plain `dict` guarded by a `threading.Lock`; `_check_login_rate` now inspects with `.get(ip, [])` so a rejected/unseen caller never creates a permanent key.
+- Bound distinct keys at `_MAX_TRACKED_IPS = 10_000`: once the cap is reached `_sweep_stale()` drops keys whose newest attempt has aged out of the 60s window, and any remaining pressure evicts the least-recently-active key. `_prune()` reuses the same rolling-window cutoff everywhere.
+- Attempt recording moved into a locked `_record_login_attempt()` (compacts the window before appending), so the check and the append cannot race with a sweep/eviction and never `KeyError` on an evicted IP. The 5-per-60s / 429 policy, error text and response shapes are unchanged.
+- Observed with a real FastAPI `TestClient` (`api_service/main.py` router, `get_config_mgr` overridden, varying `x-test-ip` → ASGI `client.host`): with the cap lowered to 4, 12 unique IPs kept the map at ≤4 keys; a single IP still returned 401×5 then 429. Direct clock-driven observation confirmed stale keys are swept at the cap and a least-recent key is evicted under a fresh-IP flood.
+- Verify: `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.
