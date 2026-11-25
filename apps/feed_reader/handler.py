@@ -4,6 +4,7 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -84,7 +85,40 @@ def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
     )
 
 
-def _resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None]:
+_DNS_TIMEOUT_CAP = 5.0
+
+
+def _getaddrinfo_bounded(hostname: str, port: int,
+                         timeout_seconds: Optional[float] = None) -> Optional[list]:
+    """Bound ``socket.getaddrinfo`` with a deadline (issue #190).
+
+    getaddrinfo has no timeout argument and blocks synchronously, so a
+    blackholing/attacker-controlled resolver would hang the agent (and the
+    human simulator) turn well past the connection timeout. Run the lookup on
+    a daemon worker and join with a cap; on expiry return None so each caller's
+    existing error path renders an observable failure. An expired daemon thread
+    is simply left to finish; it never keeps the process alive.
+    """
+    box: dict = {}
+
+    def worker():
+        try:
+            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except Exception as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
+        float(timeout_seconds), _DNS_TIMEOUT_CAP
+    )
+    thread.join(timeout=max(0.0, budget))
+    if thread.is_alive():
+        return None
+    return box.get("infos")
+
+
+def _resolve_public_ips(hostname: str, port: int, timeout_seconds: Optional[float] = None) -> tuple[list[str], str | None]:
     """Resolve once; all-or-nothing public-address check.
 
     App-local copy of the network policy pending the shared apps/_lib/net.py
@@ -93,11 +127,8 @@ def _resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None
     success or ([], error) when any resolved address is non-public/unparseable
     or resolution fails.
     """
-    try:
-        infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except socket.gaierror:
-        return [], f"Could not resolve host: {hostname}"
-    except Exception:
+    infos = _getaddrinfo_bounded(hostname, port, timeout_seconds)
+    if infos is None:
         return [], f"Could not resolve host: {hostname}"
 
     addrs: list[str] = []
@@ -119,7 +150,7 @@ def _resolve_public_ips(hostname: str, port: int) -> tuple[list[str], str | None
     return addrs, None
 
 
-def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) -> str | None:
+def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None, timeout_seconds: Optional[float] = None) -> str | None:
     allowed_hosts = allowed_hosts or set()
     try:
         parsed = urllib.parse.urlparse(url)
@@ -147,7 +178,7 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None) ->
     # DNS resolution: all resolved addresses must be public. Delegated to the
     # canonical helper so this app cannot drift from fetch_url/http_api.
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    _, error = _resolve_public_ips(hostname, port)
+    _, error = _resolve_public_ips(hostname, port, timeout_seconds)
     return error
 
 
@@ -215,7 +246,7 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(factory, req)
 
 
-def _pinned_ip_for(url: str, allowed_hosts: set[str]) -> tuple[Optional[str], str | None]:
+def _pinned_ip_for(url: str, allowed_hosts: set[str], timeout_seconds: Optional[float] = None) -> tuple[Optional[str], str | None]:
     """Resolve once (honouring the allowlist) and return (ip, error)."""
     try:
         parsed = urllib.parse.urlparse(url)
@@ -226,15 +257,12 @@ def _pinned_ip_for(url: str, allowed_hosts: set[str]) -> tuple[Optional[str], st
         return None, "URL must include a host"
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     if _host_matches_allowlist(hostname, allowed_hosts):
-        try:
-            infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-            ips = [info[4][0] for info in infos if info[4]]
-        except Exception:
-            ips = []
+        infos = _getaddrinfo_bounded(hostname, port, timeout_seconds)
+        ips = [info[4][0] for info in (infos or []) if info[4]]
         if not ips:
             return None, f"Could not resolve host: {hostname}"
         return ips[0], None
-    ips, err = _resolve_public_ips(hostname, port)
+    ips, err = _resolve_public_ips(hostname, port, timeout_seconds)
     if err:
         return None, err
     return ips[0], None
@@ -362,7 +390,7 @@ def execute_feed_reader(
     max_bytes = _clamp_int(max_bytes, _DEFAULT_MAX_BYTES, 1, _MAX_MAX_BYTES)
     allowed_hosts = allowed_hosts or set()
 
-    policy_error = _validate_destination(url, allowed_hosts)
+    policy_error = _validate_destination(url, allowed_hosts, timeout_seconds)
     if policy_error:
         return {
             "success": False, "ok": False, "url": url, "error": policy_error,
@@ -376,13 +404,13 @@ def execute_feed_reader(
                 req_headers[str(k)] = str(v)
     req = urllib.request.Request(url, headers=req_headers, method="GET")
     opener = _build_pinned_opener(
-        lambda u: _pinned_ip_for(u, allowed_hosts),
+        lambda u: _pinned_ip_for(u, allowed_hosts, timeout_seconds),
         _SafeRedirectHandler(allowed_hosts),
     )
     try:
         with opener.open(req, timeout=timeout_seconds) as resp:
             final_url = resp.geturl()
-            final_error = _validate_destination(final_url, allowed_hosts)
+            final_error = _validate_destination(final_url, allowed_hosts, timeout_seconds)
             if final_error:
                 return {
                     "success": False, "ok": False, "url": url, "final_url": final_url,

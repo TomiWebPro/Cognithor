@@ -16,6 +16,7 @@ import ipaddress
 import json
 import socket
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,7 +57,40 @@ def _fmt(dt: datetime.datetime) -> str:
     return dt.isoformat(timespec="seconds")
 
 
-def _validate_url(url: str, allow_private: bool) -> tuple[str, str | None]:
+_DNS_TIMEOUT_CAP = 5.0
+
+
+def _getaddrinfo_bounded(hostname: str, port: int,
+                         timeout_seconds: Optional[float] = None) -> Optional[list]:
+    """Bound ``socket.getaddrinfo`` with a deadline (issue #190).
+
+    getaddrinfo has no timeout argument and blocks synchronously, so a
+    blackholing/attacker-controlled resolver would hang the agent (and the
+    human simulator) turn well past the connection timeout. Run the lookup on
+    a daemon worker and join with a cap; on expiry return None so each caller's
+    existing error path renders an observable failure. An expired daemon thread
+    is simply left to finish; it never keeps the process alive.
+    """
+    box: dict = {}
+
+    def worker():
+        try:
+            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+        except Exception as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
+        float(timeout_seconds), _DNS_TIMEOUT_CAP
+    )
+    thread.join(timeout=max(0.0, budget))
+    if thread.is_alive():
+        return None
+    return box.get("infos")
+
+
+def _validate_url(url: str, allow_private: bool, timeout_seconds: Optional[float] = None) -> tuple[str, str | None]:
     """Return (normalized_url, error). Blocks non-public destinations by default."""
     raw = str(url or "").strip()
     if not raw:
@@ -68,11 +102,12 @@ def _validate_url(url: str, allow_private: bool) -> tuple[str, str | None]:
     try:
         literals = [ipaddress.ip_address(host)]
     except ValueError:
-        try:
-            infos = socket.getaddrinfo(host, parts.port or (443 if parts.scheme == "https" else 80))
-            literals = [ipaddress.ip_address(info[4][0]) for info in infos]
-        except OSError:
+        infos = _getaddrinfo_bounded(
+            host, parts.port or (443 if parts.scheme == "https" else 80), timeout_seconds
+        )
+        if infos is None:
             return raw, f"Could not resolve webhook host: {host}"
+        literals = [ipaddress.ip_address(info[4][0]) for info in infos]
     if not literals:
         return raw, f"Could not resolve webhook host: {host}"
     if not allow_private:
@@ -146,7 +181,7 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(factory, req)
 
 
-def _pinned_ip_for(url: str, allow_private: bool) -> tuple[Optional[str], str | None]:
+def _pinned_ip_for(url: str, allow_private: bool, timeout_seconds: Optional[float] = None) -> tuple[Optional[str], str | None]:
     """Resolve the webhook host once and return (ip, error) for pinning."""
     raw = str(url or "").strip()
     parts = urllib.parse.urlsplit(raw)
@@ -155,11 +190,13 @@ def _pinned_ip_for(url: str, allow_private: bool) -> tuple[Optional[str], str | 
     try:
         literals = [ipaddress.ip_address(host)]
     except (ValueError, TypeError):
-        try:
-            infos = socket.getaddrinfo(host, port)
-            literals = [ipaddress.ip_address(info[4][0]) for info in infos if info[4]]
-        except (OSError, ValueError):
-            literals = []
+        infos = _getaddrinfo_bounded(host, port, timeout_seconds)
+        literals = []
+        if infos is not None:
+            try:
+                literals = [ipaddress.ip_address(info[4][0]) for info in infos if info[4]]
+            except (OSError, ValueError):
+                literals = []
     if not literals:
         return None, f"Could not resolve webhook host: {host}"
     if not allow_private:
@@ -288,7 +325,7 @@ def _list(store, agent_id: str, limit: int, config: Optional[dict] = None) -> di
 def _flush(store, agent_id: str, config: dict, max_body: int,
            max_queue: int, max_flush: int, timeout: int, allow_private: bool,
            now: datetime.datetime) -> dict:
-    url, err = _validate_url(config.get("webhook_url", ""), allow_private)
+    url, err = _validate_url(config.get("webhook_url", ""), allow_private, timeout)
     if err:
         return {"success": False, "error": err, "action": "flush"}
     rows = [r for r in store.all() if str(r.get("status") or "") == "pending"]
@@ -308,7 +345,7 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
             headers["Authorization"] = f"Bearer {api_key}"
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
         opener = _build_pinned_opener(
-            lambda u: _pinned_ip_for(u, allow_private),
+            lambda u: _pinned_ip_for(u, allow_private, timeout),
             _SafeRedirectHandler(allow_private),
         )
         status = ""
@@ -318,7 +355,7 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
             with opener.open(req, timeout=timeout) as resp:  # guarded by _validate_url + redirect handler
                 status = f"HTTP {resp.status}"
                 final_url = resp.geturl()
-                _, final_err = _validate_url(final_url, allow_private)
+                _, final_err = _validate_url(final_url, allow_private, timeout)
                 if final_err:
                     raise urllib.error.URLError(final_err)
                 raw = resp.read(max_body + 1)
