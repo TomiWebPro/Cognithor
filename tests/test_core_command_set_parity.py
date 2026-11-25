@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from app_check import dispatch, make_services, stop_services
+from app_check import dispatch, install_app, make_services, stop_services
 from core.agent.runner import AgentRunner
 from log_service import DbLogHandler
 
@@ -125,6 +125,40 @@ def test_every_runner_command_is_accepted_by_both_paths(name, payload) -> None:
             run_out = _outcome_shapes(services, run_agent)
 
             assert sim_out == run_out, name
+        finally:
+            stop_services(services)
+
+
+def test_embedded_multi_shortcut_object_dispatches_identically() -> None:
+    """#241: an embedded block with two shortcut keys is normalized exactly once
+    on both paths. Simulator used to normalize twice and execute the *second*
+    shortcut, so a human rehearsing saw `wait` while production opened a tab.
+    """
+    text = ('thinking... {"open_app": {"app_id": "list_directory"}, '
+            '"wait": {"duration": 1}} ...done')
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _ = make_services(Path(tmp))
+        try:
+            sim_agent = _fresh_agent(services, "cmdset-embedded-sim")
+            run_agent = _fresh_agent(services, "cmdset-embedded-run")
+            install_app(services, sim_agent, "list_directory")
+            install_app(services, run_agent, "list_directory")
+
+            sim_results = dispatch(services, sim_agent, text)
+            sim_commands = [r.get("command") for r in sim_results
+                            if r.get("type") == "result"]
+            agent = services["agent_mgr"].get_agent(run_agent)
+            _, _, visible, _ = _runner(services)._handle_commands_in_order(
+                text, agent, run_agent)
+            run_commands = [r.get("command") for r in visible]
+
+            assert sim_commands == ["open"]
+            assert run_commands == ["open"]
+            sim_tabs = [t for t in services["app_tab_mgr"].list_open_apps(sim_agent)
+                        if t.app_id == "list_directory"]
+            run_tabs = [t for t in services["app_tab_mgr"].list_open_apps(run_agent)
+                        if t.app_id == "list_directory"]
+            assert len(sim_tabs) == len(run_tabs) == 1
         finally:
             stop_services(services)
 
