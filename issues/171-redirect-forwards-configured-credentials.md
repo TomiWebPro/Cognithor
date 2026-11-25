@@ -1,6 +1,6 @@
 # [P1] Redirect hops forward configured bearer tokens / API keys to unrelated public hosts
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24)
 - App/core paths:
@@ -77,4 +77,23 @@ Observe in the simulator: a local test endpoint that 302s to a second host
 must show the second host receiving no `Authorization` header in both apps.
 
 ## Builder notes
+
+Fixed on `build/test` (newest-first tail run). In each app's
+`_SafeRedirectHandler.redirect_request`, after the existing destination
+re-validation and `super().redirect_request(...)`, the redirected `Request`'s
+headers are filtered whenever the hop leaves the configured trust zone
+(`http_api`, using `_effective_origin` and the names of configured secret
+headers) or the previous hop's origin (`notify`, configured bearer `api_key`).
+`Authorization`, `Proxy-Authorization`, `Cookie` and every configured secret
+header are dropped before the request is followed; same-origin hops keep their
+headers, and the pinned connection from #174 re-validates/re-pins the new hop.
+No `apps/_lib/` edit: a shared "safe redirect that drops credentials on host
+change" helper stays a gate request in `proposals/_lib-requests.md`.
+
+Observation: with a loopback endpoint that 302s to a second host, `http_api`
+sent `Authorization: Bearer SUPERSECRET` on the first hop and **none** on the
+second; `notify` likewise sent the bearer token on `/hook` and none on
+`/collect` (delivered=1, failed=0). The three app smokes, `tests/sim_observe.py`
+(exit 0) and the parity/file-search suite (21 passed) show no new failures.
+Commit: `fix: #171 strip configured credentials on cross-host redirects`.
 (leave empty; builder fills in what it did + commit)

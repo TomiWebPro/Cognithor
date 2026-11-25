@@ -194,7 +194,30 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         _, err = _validate_url(newurl, self.allow_private)
         if err:
             raise urllib.error.URLError(err)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        # Issue #171: urllib copies every header except content-length/content-
+        # type into the redirected Request, so the configured bearer token would
+        # be delivered to an unrelated public redirect target. Drop credentials
+        # as soon as a hop leaves the previous hop's origin.
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        old_origin = (
+            (old.scheme or "").lower(), (old.hostname or "").lower(),
+            old.port or (443 if old.scheme == "https" else 80),
+        )
+        new_origin = (
+            (new.scheme or "").lower(), (new.hostname or "").lower(),
+            new.port or (443 if new.scheme == "https" else 80),
+        )
+        if new_origin != old_origin:
+            drop = {"authorization", "proxy-authorization", "cookie"}
+            redirected.headers = {
+                k: v for k, v in redirected.headers.items()
+                if k.lower() not in drop
+            }
+        return redirected
 
 
 def _summary(row: dict) -> dict:

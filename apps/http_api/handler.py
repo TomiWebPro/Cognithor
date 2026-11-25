@@ -266,15 +266,33 @@ def _build_pinned_opener(resolve, *extra):
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self, allowed_hosts: Optional[set[str]] = None):
+    def __init__(self, allowed_hosts: Optional[set[str]] = None,
+                 trusted_origin=None, secret_headers=None):
         self.allowed_hosts = allowed_hosts or set()
+        self.trusted_origin = trusted_origin
+        self.secret_headers = {str(h).lower() for h in (secret_headers or set())}
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         newurl = urllib.parse.urljoin(req.full_url, newurl)
         err = _validate_destination(newurl, self.allowed_hosts)
         if err:
             raise urllib.error.URLError(err)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        # Issue #171: urllib copies every request header except
+        # content-length/content-type into the redirected Request, so a
+        # configured bearer token / API key would ride along to an unrelated
+        # public host. Drop credentials whenever the hop leaves the configured
+        # trust zone (or, with no configured zone, the initial request origin).
+        zone = self.trusted_origin or _effective_origin(req.full_url)
+        if _effective_origin(newurl) != zone:
+            drop = {"authorization", "proxy-authorization", "cookie"} | self.secret_headers
+            redirected.headers = {
+                k: v for k, v in redirected.headers.items()
+                if k.lower() not in drop
+            }
+        return redirected
 
 
 def _parse_config_headers(value) -> dict:
@@ -326,6 +344,8 @@ def execute_http_api(
     timeout_seconds: int = _DEFAULT_TIMEOUT,
     max_bytes: int = _DEFAULT_MAX_BYTES,
     allowed_hosts: Optional[set[str]] = None,
+    trusted_origin=None,
+    secret_headers=None,
 ) -> dict:
     base_url = (base_url or "").strip()
     if not base_url:
@@ -361,7 +381,10 @@ def execute_http_api(
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
     opener = _build_pinned_opener(
         lambda u: _pinned_ip_for(u, allowed_hosts),
-        _SafeRedirectHandler(allowed_hosts),
+        _SafeRedirectHandler(
+            allowed_hosts, trusted_origin=trusted_origin,
+            secret_headers=secret_headers,
+        ),
     )
     try:
         with opener.open(req, timeout=timeout_seconds) as resp:
@@ -528,6 +551,13 @@ class HttpApiHandler(AppHandler):
             timeout_seconds=params.get("timeout_seconds", _DEFAULT_TIMEOUT),
             max_bytes=params.get("max_bytes", _DEFAULT_MAX_BYTES),
             allowed_hosts=allowed_hosts,
+            # Issue #171: configured secrets are only attached inside the
+            # configured trust zone; strip them on any hop that leaves it.
+            trusted_origin=(
+                (configured_scheme, configured_host, configured_port)
+                if config_headers else None
+            ),
+            secret_headers=set(config_headers) if config_headers else None,
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
