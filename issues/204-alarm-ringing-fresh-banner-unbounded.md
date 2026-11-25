@@ -1,6 +1,6 @@
 # [P1] Fresh `[Alarm Ringing!]` banner emits an unbounded number of uncapped alarm lines
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -36,4 +36,37 @@ VISION.md:33 — "Waste: verbose interfaces, untruncated listings, duplicate con
 In `build_alarm_notification`, bound the `fresh` branch the same way `TimeHandler` bounds pending alarms: render at most 10 alarm lines, truncate each `message` to 80 chars with an ellipsis, and append a single `... (N more alarms firing)` line. Reuse the `_PENDING_ALARM_CAP` / `_PENDING_MSG_CAP` constants (or a shared pair in `core/time/`) so the banner and the `__time__` tab cannot drift apart. A core edit is unavoidable here: the alarm service is a built-in harness tier (not an app), and this function is already the single shared source of truth for both the runner and simulator paths — capping at either caller would reintroduce drift. Verify with one simulator observation (open time tab → set several alarms → advance clock → read the ringing banner) and confirm the banner and pending list use the same cap.
 
 ## Builder notes
+
+Fix-dept run on `build/test` (second issue this run; sibling #203 was the
+oldest open P1 waste/drift issue). Did not touch #239 or #220 (another run
+committed them in this same worktree while this run was in progress), any
+dept-owned app dir, `apps/_lib/`, `README.md`, `BATCH-QUEUE.md` or `queues/`.
+
+What changed:
+- `core/time/alarm_service.py`: added shared `ALARM_NOTICE_CAP = 10` and
+  `ALARM_MSG_CAP = 80`; `build_alarm_notification`'s fresh branch now renders
+  at most 10 alarm lines, truncates each message to 80 chars (`…`), and emits
+  one `... (N more alarms firing)` line for the rest. The acknowledgement hint
+  and the compact `previous` reminder branch are unchanged (#076/#116 intact).
+- `core/time/time_handler.py`: the `__time__` tab now imports those same
+  constants instead of redefining its own copies, so the banner and the pending
+  list can no longer drift on the caps (issue #114 behavior unchanged).
+- Single shared builder means the production runner and simulator observe the
+  same bounded banner — no per-caller cap, no new drift.
+
+Verification (observe, don't assert):
+- Direct observation with 15 fresh alarms carrying 400-char messages:
+  banner is 13 lines (header + 10 capped lines + `... (5 more alarms firing)`
+  + acknowledge hint), messages render at 80 chars + ellipsis, ids `a00`–`a09`
+  present and `a14` absent; `time_handler` reports the same 10/80 caps.
+- `python3 tests/sim_observe.py` → EXIT 0 through `OBSERVE SESSION COMPLETE`,
+  no exceptions or new drift.
+- `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed (baseline 3,
+  no new failures). `test_core_time_bounded_pending_smoke.py`,
+  `test_core_alarm_window_state_smoke.py`,
+  `test_core_time_window_residue_smoke.py` → 14 passed, 1 xfailed (the
+  pre-existing #076 mixed-banner xfail).
+
+Code fix commit: `6de05e2f3718090852926c0c07161da8ea472d39` —
+`fix: 204-alarm-ringing-fresh-banner-unbounded`.
 
