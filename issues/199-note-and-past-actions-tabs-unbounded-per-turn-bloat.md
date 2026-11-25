@@ -1,6 +1,6 @@
 # [P1] Note and past-actions tabs render unbounded content on every turn (context-bloat fixes reverted on main)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -78,4 +78,24 @@ VISION.md:13 / COORDINATION.md rule 2 exception and let gate land the change.
    action history render exactly as before.
 
 ## Builder notes
-(leave empty; builder fills in what it did + commit)
+Re-applied the reverted #113/#150 and #093/#149 presentation caps to the
+frozen-core renderers (VISION.md:13 / COORDINATION.md rule 2 exception):
+
+- `core/notes/notes_handler.py`: restored `_NOTE_TAB_MAX_LINES = 12` /
+  `_NOTE_TAB_MAX_CHARS = 1200`, a `(note truncated: N lines, M chars total;
+  full content via list_notes)` marker, and the compact lifetime + one-line
+  command block so `note_id` renders once instead of four times. Full body
+  remains in storage and list_notes/agent_notes.
+- `core/past_action/past_actions.py`: restored `past_actions_help_lines()`
+  (`Window: last N actions`) shared by both renderers and the presentation-only
+  `COLLAPSE_REPEATED_ACTIONS` grouping (`(xN)` count on runs of identical lines;
+  storage/max_count/chronological order untouched).
+- `core/past_action/handler.py`: uses the shared compact help lines in the
+  no-actions branch, removing the duplicated ~230-char paragraph.
+
+Observed: a 4,275-char/42-line note renders a bounded 1,618-char tab with
+`note_id` appearing once; six identical past actions render as one
+`HARNESS [git] ... (x6)` line (98-char tab). Short notes/histories keep their
+original form. `python3 tests/sim_observe.py` exit 0 (READ full output, no
+tracebacks); `python3 -m pytest tests/test_apps_file_search.py -q` → 3 passed,
+no new failures vs baseline. Committed as `fix: note-and-past-actions-tabs-unbounded-per-turn-bloat`.
