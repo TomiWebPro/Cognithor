@@ -1,13 +1,13 @@
-"""flaky_detector: manifest validity + one real execute through the simulator path.
+"""flaky_detector: manifest validity + one real open/execute through the simulator.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, classify one test across three tiny inline runs, and confirm the stability
-report flows back through _dispatch exactly as a human would drive
-`python main.py -s`.
+One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
+classify one test across three tiny inline runs, and confirm the stability report
+flows back through _dispatch exactly as a human would drive
+`python -m cli_service.server -s`.
 
-The open interface only shows the pending request ("Not executed yet"); the
-classification appears on the execute result. Tests observe structure, not
-wording.
+The open result carries only status + app_id (the open interface shows the
+pending request, "not executed yet"). The classification belongs to execute and
+is asserted there only. Structure is observed, not wording.
 """
 
 from __future__ import annotations
@@ -48,17 +48,16 @@ def test_open_execute_and_observe(tmp_path: Path) -> None:
     try:
         install_app(services, agent_id, "flaky_detector")
 
-        # open a tab (protocol loop step). The open interface only shows the
-        # pending request; the report appears only after execute.
+        # Protocol loop: open returns only status + app_id. No report data is
+        # asserted here -- the open interface shows "not executed yet".
         opened = result_of(dispatch(services, agent_id, {
             "command": "open",
             "app_id": "flaky_detector",
-            "params": {"op": "analyze"},
         }), "open")
         assert opened["status"] == "opened"
         assert opened["app_id"] == "flaky_detector"
 
-        # real execute through the simulator path
+        # Real execute through the simulator path (the human simulation loop).
         executed = result_of(dispatch(services, agent_id, {
             "command": "execute",
             "app_id": "flaky_detector",
