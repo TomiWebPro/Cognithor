@@ -34,6 +34,9 @@ def test_open_execute_previews_csv(tmp_path: Path) -> None:
         }), "open")
         assert opened["status"] == "opened"
         assert opened["app_id"] == "csv_table"
+        # KNOWN BASELINE: the open interface carries only tab metadata — no
+        # execute results (columns/rows) leak here. Structural, not wording.
+        assert set(opened) == {"app_id", "interface", "status", "tab_id"}
 
         executed = result_of(dispatch(services, agent_id, {
             "command": "execute",
