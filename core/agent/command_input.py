@@ -54,8 +54,46 @@ _BARE_KEY_RE = re.compile(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:')
 
 
 def fix_json_keys(raw: str) -> str:
-    """Quote bare JSON object keys so ``json.loads`` accepts model shorthand."""
-    return _BARE_KEY_RE.sub(r'\1"\2":', raw)
+    """Quote bare object keys without rewriting punctuation inside strings.
+
+    Issue #246: a regex over the whole block also matched ``,word:`` in valid
+    string values, corrupting notes, diary entries and alarm messages before
+    either dispatch path could parse them. Track JSON string/escape state and
+    apply the bare-key pattern only at structural ``{`` / ``,`` positions.
+    """
+    out: list[str] = []
+    in_string = False
+    escape = False
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch in "{,":
+            match = _BARE_KEY_RE.match(raw, i)
+            if match is not None:
+                out.append(f'{match.group(1)}"{match.group(2)}":')
+                i = match.end()
+                continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def unescape_input_quotes(raw: str) -> str:
