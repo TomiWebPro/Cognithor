@@ -203,11 +203,10 @@ def _year_of(source: dict) -> str:
     return match.group(0) if match else ""
 
 
+#206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj: dict):
-    text, tr, _total = truncate_text(
-        json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF_CHARS, marker="",
-    )
-    return text, bool(tr)
+    out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF_CHARS, marker="")
+    return out, bool(tr)
 
 
 def _empty_state() -> dict:

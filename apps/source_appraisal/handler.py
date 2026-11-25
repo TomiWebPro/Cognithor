@@ -237,11 +237,10 @@ def _failed(state: dict, op: str, err: str) -> dict:
     return _result(fresh, op, err)
 
 
+#206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj, max_chars: int = _HANDOFF_CHARS):
-    text, tr, _total = truncate_text(
-        json.dumps(obj, ensure_ascii=False), max_chars=max_chars, marker="",
-    )
-    return text, bool(tr)
+    out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=max_chars, marker="")
+    return out, bool(tr)
 
 
 def _appraise_doc(doc: dict, caps: dict, promo_threshold: float):

@@ -82,6 +82,7 @@ def _as_obj(raw):
         except (ValueError, TypeError):
             return {}, "value must be a valid JSON object"
     return (data, "") if isinstance(data, dict) else ({}, "value must be a JSON object")
+#206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj):
     out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF, marker="")
     return out, bool(tr)
