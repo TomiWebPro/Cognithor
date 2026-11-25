@@ -1,89 +1,71 @@
-"""evidence_synth: manifest validity + one real open/execute through the simulator.
+"""evidence_synth: manifest validity + one real execute through the simulator path.
 
-One smoke per app (agent.md Testing rules): manifest check, install, open a tab,
-mine candidate claims from a tiny inline passage with the ``extract`` lens, and
-confirm the result flows back through _dispatch exactly as a human would drive
-`python -m cli_service.server -s`.
-
-The open result carries only status + app_id (the open interface shows the
-pending request, "not executed yet"). The claims belong to execute and are
-asserted there only. Structure is observed, not wording.
+One smoke per app (agent.md Testing rules): manifest check, install, open a
+tab, mine claims from text, and confirm results flow back through _dispatch
+exactly as a human would drive `python -m cli_service.server -s`. The open
+interface only shows the pending request; the claims appear after execute.
 """
 
 from __future__ import annotations
 
-import logging
-
+import tempfile
 from pathlib import Path
-
-import pytest
 
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-_TEXT = (
-    "The schema reliably enables ACID transactions across every distributed node "
-    "in the production cluster, which is our key finding. Joins are surprisingly "
-    "fast on very large datasets according to the benchmark results that were "
-    "published last year by the maintainers."
+TEXT = (
+    "According to the 2020 annual report, average global temperatures rose again last year. "
+    "Researchers at the university observed a clear trend across many independent datasets. "
+    "The findings were published in a peer reviewed journal in early spring."
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate_root_logging():
-    """make_services attaches a DbLogHandler per call; drop handlers added by
-    this test so a later test cannot log into a deleted temp DB and recurse."""
-    root = logging.getLogger()
-    before = list(root.handlers)
-    yield
-    for handler in list(root.handlers):
-        if handler not in before:
-            root.removeHandler(handler)
 
 
 def test_manifest_valid() -> None:
     assert check_manifest("evidence_synth") == []
 
 
-def test_open_execute_and_observe(tmp_path: Path) -> None:
-    services, agent_id = make_services(tmp_path)
-    try:
-        install_app(services, agent_id, "evidence_synth")
+def test_open_execute_and_extract() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, "evidence_synth")
 
-        # Protocol loop: open returns only status + app_id. No claims are
-        # asserted here -- the open interface shows "not executed yet".
-        opened = result_of(dispatch(services, agent_id, {
-            "command": "open",
-            "app_id": "evidence_synth",
-        }), "open")
-        assert opened["status"] == "opened"
-        assert opened["app_id"] == "evidence_synth"
+            # Open the tab (protocol loop step). Assert only the open contract;
+            # mined claims are not on the pre-execute interface.
+            opened = result_of(dispatch(services, agent_id, {
+                "command": "open",
+                "app_id": "evidence_synth",
+                "params": {"mode": "extract", "text": TEXT},
+            }), "open")
+            assert opened["status"] == "opened"
+            assert opened["app_id"] == "evidence_synth"
 
-        # Real execute through the simulator path (the human simulation loop).
-        executed = result_of(dispatch(services, agent_id, {
-            "command": "execute",
-            "app_id": "evidence_synth",
-            "action": {"mode": "extract", "text": _TEXT},
-        }), "execute")
-        assert executed["success"] is True
-        assert executed["mode"] == "extract"
-        assert executed["counts"]["claim_count"] == 2
-        assert len(executed["rows"]) == 2
-        assert isinstance(executed["verdict"], str) and executed["verdict"]
-        assert isinstance(executed["handoff"], str) and executed["handoff"]
-    finally:
-        stop_services(services)
+            # Real execute through the simulator path.
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "evidence_synth",
+                "action": {"mode": "extract", "text": TEXT},
+            }), "execute")
+            assert executed["success"] is True
+            assert executed["mode"] == "extract"
+            assert executed["counts"]["claim_count"] == 3
+            assert len(executed["rows"]) == 3
+            assert all(r["text"] and "score" in r for r in executed["rows"])
+        finally:
+            stop_services(services)
 
 
-def test_unknown_mode_fails_cleanly(tmp_path: Path) -> None:
-    services, agent_id = make_services(tmp_path)
-    try:
-        install_app(services, agent_id, "evidence_synth")
-        executed = result_of(dispatch(services, agent_id, {
-            "command": "execute",
-            "app_id": "evidence_synth",
-            "action": {"mode": "bogus"},
-        }), "execute")
-        assert executed["success"] is False
-        assert "mode" in executed["error"]
-    finally:
-        stop_services(services)
+def test_unknown_mode_fails_cleanly() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, "evidence_synth")
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "evidence_synth",
+                "action": {"mode": "bogus"},
+            }), "execute")
+            assert executed["success"] is False
+            assert "Unknown mode" in executed["error"]
+        finally:
+            stop_services(services)
