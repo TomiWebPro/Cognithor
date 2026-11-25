@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 import os
 import re
+import signal
+import threading
 import time
 from typing import Optional
 
@@ -29,7 +31,80 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # before compiling, and check the soft deadline on every row rather than only
 # every 512 rows so a single slow filter cell cannot stall the whole scan.
 _REGEX_PATTERN_CAP = 500
-_CATASTROPHIC_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
+# #208: local stand-ins for the gate-owned `regex_guard` helper (see
+# proposals/_lib-requests.md) — same logic as apps/code_grep/handler.py.
+_GROUP_QUANTS = ("+", "*", "{")
+
+
+def _catastrophic_regex(pattern: str) -> bool:
+    """Reject a quantified group whose body also quantifies (nested included)."""
+    body_quant: list[bool] = []
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            j = i + 1
+            if j < n and pattern[j] == "^":
+                j += 1
+            while j < n:
+                if pattern[j] == "\\":
+                    j += 2
+                    continue
+                if pattern[j] == "]":
+                    break
+                j += 1
+            i = j + 1
+            continue
+        if ch == "(":
+            body_quant.append(False)
+            i += 1
+            continue
+        if ch == ")":
+            if body_quant:
+                inner = body_quant.pop()
+                quantified = i + 1 < n and pattern[i + 1] in _GROUP_QUANTS
+                if quantified and inner:
+                    return True
+                if body_quant and (inner or quantified):
+                    body_quant[-1] = True
+            i += 1
+            continue
+        if ch in "+*{|" and body_quant:
+            body_quant[-1] = True
+        i += 1
+    return False
+
+
+class _RegexTimeout(Exception):
+    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
+
+
+def _raise_regex_timeout(signum, frame):
+    raise _RegexTimeout()
+
+
+def _regex_search(pattern, text, flags: int, deadline: float):
+    """`re.search` with a real wall-clock deadline (main thread only)."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _RegexTimeout()
+    if threading.current_thread() is not threading.main_thread():
+        return re.search(pattern, text, flags)
+    old_handler = signal.getsignal(signal.SIGALRM)
+    old_timer = signal.getitimer(signal.ITIMER_REAL)
+    try:
+        signal.signal(signal.SIGALRM, _raise_regex_timeout)
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        return re.search(pattern, text, flags)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0.0)
+        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
+        if old_timer[0]:
+            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -74,14 +149,15 @@ def _column_index(columns: list[str], spec: str) -> Optional[int]:
     return None
 
 
-def _matches(cell: str, value: str, mode: str, compiled=None) -> bool:
+def _matches(cell: str, value: str, mode: str, compiled=None, deadline: float = 0.0) -> bool:
     if mode == "equals":
         return cell.strip().lower() == value.strip().lower()
     if mode == "regex":
         # Use the pattern compiled once at validation time (cells are already
-        # capped to _CELL_MAX chars by _clean_cell).
-        return (compiled.search(cell) if compiled is not None
-                else re.search(value, cell)) is not None
+        # capped to _CELL_MAX chars by _clean_cell), with a hard deadline
+        # around the C-level search (#208).
+        target = compiled if compiled is not None else value
+        return _regex_search(target, cell, 0, deadline) is not None
     return value.lower() in cell.lower()
 
 
@@ -161,7 +237,7 @@ def execute_csv_table(
                         "error": f"Regex filter too long (max {_REGEX_PATTERN_CAP} chars)",
                         "path": abs_path,
                     }
-                if _CATASTROPHIC_RE.search(filter_value):
+                if _catastrophic_regex(filter_value):
                     return {
                         "success": False,
                         "error": "Regex filter rejected: nested quantifier/alternation (ReDoS risk)",
@@ -197,7 +273,7 @@ def execute_csv_table(
 
                 if filter_active:
                     cell = row[col_idx] if col_idx is not None and col_idx < len(row) else ""
-                    if not _matches(cell, filter_value, filter_mode, regex_pattern):
+                    if not _matches(cell, filter_value, filter_mode, regex_pattern, deadline):
                         continue
                     matched_count += 1
 
@@ -210,6 +286,11 @@ def execute_csv_table(
                         rows.append(row)
                 else:
                     truncated = True
+    except _RegexTimeout:
+        # #208: the hard per-search deadline is reported exactly like the
+        # existing cooperative row deadline (observable, not a crash).
+        timeout_exceeded = True
+        truncated = True
     except Exception as e:
         return {"success": False, "error": f"Could not read CSV: {e}", "path": abs_path}
 

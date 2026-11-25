@@ -1,6 +1,6 @@
 # [P0] `code_grep` / `csv_table` ReDoS guard misses nested quantified groups and the deadline cannot interrupt `re.search`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -41,3 +41,8 @@ App-shaped, no core edits:
 Verify by observation (do not assert wording): in `python -m cli_service.server -s`, run `code_grep` with `query="((a+))+$", regex=true` against a line of ~30 `a`s plus `!` and observe a structured rejection/timeout in the rebuilt tab within ~1 s, and confirm a benign pattern still matches. Repeat with `csv_table` regex filtering on a 200-char cell. Confirm the timer is restored afterwards by running a normal search in the same session.
 
 ## Builder notes
+Fixed on `build/test` (commit `fix: 208-code-grep-csv-table-redos-guard-bypass`). App-shaped: `apps/code_grep/handler.py` and `apps/csv_table/handler.py` only — no core/`apps/_lib/`/README/BATCH-QUEUE/queues edit. Both handlers carry the same `#208: local stand-in for gate-owned apps/_lib/regex_guard helper` note; the request is appended to `proposals/_lib-requests.md` (gate owns `_lib/`).
+- Static vetting replaced the flat `_CATASTROPHIC_RE` with `_catastrophic_regex()`: a per-group stack that skips escapes/character classes and rejects a quantified group whose body also quantifies at any nesting depth. Observed rejected: `(a+)+$`, `(a|a)*`, `((a+))+$`, `(((a+)))+$`, `(a+(b+))+`; observed allowed: `(a)+`, `((a))+`, plain `a+`, `[+*]+`. Both apps agree.
+- Added the SIGALRM/ITIMER_REAL `_regex_search` shape from done #124 with handler + previous timer restored in `finally` and an off-main-thread cooperative fallback. `code_grep` routes `pattern.search` through it and returns `_fail("regex timeout")` on `_RegexTimeout`; `csv_table` routes `_matches` through it and maps the hard timeout to its existing `timeout_exceeded`/`truncated` result (no broad-except crash). Result wording/shapes otherwise unchanged.
+- Observed: with a 0.15 s deadline a catastrophic pattern raised `_RegexTimeout` in ~0.150 s on both apps and the previous SIGALRM handler was restored; a benign search still matched afterwards. End-to-end via the handler path, `code_grep` with `query="((a+))+$"` on a 30-`a` line and `csv_table` with the same regex filter returned structured rejections in ~0.000/0.002 s, while benign greps/filters still matched.
+- Verify: `python3 tests/sim_observe.py` exit 0; `python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.

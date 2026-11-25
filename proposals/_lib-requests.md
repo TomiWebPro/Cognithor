@@ -2869,3 +2869,45 @@ return shapes are unchanged, and `query_reformer`'s 1600-char hard clamp is
 preserved. No rendered output changes. All six files pass `py_compile`;
 `python3 tests/sim_observe.py` exit 0 and
 `python3 -m pytest tests/test_apps_file_search.py -q` shows no new failures.
+
+## REQUEST (new, filed 2026-11-25): `apps/_lib/regex_guard.py` for issue #208
+
+Four apps (`code_grep`, `csv_table`, `field_extract`, `run_diagnose`) now carry
+near-identical copies of the same two guards: a static catastrophic-backtracking
+vetter and a SIGALRM-backed bounded `re.search`. Builders cannot edit
+`apps/_lib/` (gate-owned, COORDINATION.md:24), so each copy is local for now.
+
+### Proposed API
+
+```python
+# apps/_lib/regex_guard.py
+class RegexTimeout(Exception): ...
+
+def catastrophic_regex(pattern: str) -> bool:
+    """True for a quantified group whose body also quantifies, at any nesting
+    depth: (a+)+, (a|a)*, ((a+))+, (((a+)))+, (a+(b+))+. Skips escapes and
+    character classes; still allows (a)+ and plain a+."""
+
+def bounded_search(compiled_or_pattern, text: str, deadline: float):
+    """re.search with a real wall-clock deadline. One-shot SIGALRM/ITIMER_REAL
+    on the main thread interrupts the C regex engine; handler and previous
+    timer are restored in finally. Off main thread, fall back to plain
+    re.search (the caller's cooperative deadline + bounded input remain)."""
+```
+
+Gate lands the helper; the four carriers import it, delete their local copies,
+and keep each app's current budget and result shapes byte-for-byte identical.
+
+### Local action this run (issue #208)
+
+No `apps/_lib/` edit (gate-owned); no core / README / BATCH-QUEUE / queues
+edit. `apps/code_grep/handler.py` and `apps/csv_table/handler.py` now mark the
+two local guards with the same `#208: local stand-ins for the gate-owned
+apps/_lib/regex_guard helper` note. Static vetting follows nested groups via a
+per-group stack (catches `((a+))+$`, `(((a+)))+$`, `(a+(b+))+` while still
+allowing `(a)+` and plain `a+`); every `re.search` goes through the bounded
+helper so the wall-clock budget is enforced *inside* the C call. `code_grep`
+returns `_fail("regex timeout")`; `csv_table` keeps its existing
+`timeout_exceeded`/`truncated` shape. `field_extract` and `run_diagnose` remain
+on their already-correct local helpers. Both handlers pass `py_compile`.
+
