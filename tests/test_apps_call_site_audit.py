@@ -1,76 +1,53 @@
 """call_site_audit: manifest validity + one real execute through the simulator path.
 
 One smoke per app (agent.md Testing rules): manifest check, install, open a
-tab, audit real call sites of a target function in a small Python file, then
-observe a clean missing-func error path. Results flow back through _dispatch
-exactly as a human would drive `python main.py -s`.
+tab, then audit a real Python file's call sites through _dispatch exactly as a
+human would drive `python main.py -s`. The open interface only shows the
+pending request; findings appear on execute, so assertions on them live there.
 """
 
 from __future__ import annotations
 
-import logging
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
-_SOURCE = "def client():\n    process('a', 'b')\n"
-
-
-@pytest.fixture(autouse=True)
-def _isolate_root_logging():
-    """make_services attaches a DbLogHandler; do not leak it into a later test."""
-    root = logging.getLogger()
-    before = list(root.handlers)
-    yield
-    for handler in list(root.handlers):
-        if handler not in before:
-            root.removeHandler(handler)
+APP = "call_site_audit"
+SOURCE = "from lib import foo\nfoo(1, 2)\nfoo(1)\n"
 
 
 def test_manifest_valid() -> None:
-    assert check_manifest("call_site_audit") == []
+    assert check_manifest(APP) == []
 
 
 def test_open_execute_and_matches() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        (tmp / "calls.py").write_text(_SOURCE)
+        (tmp / "use.py").write_text(SOURCE)
+
         services, agent_id = make_services(tmp)
         try:
-            install_app(services, agent_id, "call_site_audit")
+            install_app(services, agent_id, APP)
 
-            # open a tab (protocol loop step): status + app_id only. The open
-            # interface shows "Not executed yet"; results appear after execute.
             opened = result_of(dispatch(services, agent_id, {
-                "command": "open",
-                "app_id": "call_site_audit",
-                "tab_label": "calls smoke",
-                "params": {"op": "audit"},
+                "command": "open", "app_id": APP, "params": {"op": "audit"},
             }), "open")
             assert opened["status"] == "opened"
-            assert opened["app_id"] == "call_site_audit"
+            assert opened["app_id"] == APP
 
-            # real execute: audit a guarded file for calls to process(a, b).
-            audited = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "call_site_audit",
-                "tab_label": "calls smoke",
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
                 "action": {
-                    "op": "audit",
-                    "func": "process",
-                    "required_pos": 2,
-                    "working_dir": str(tmp),
+                    "func": "foo", "working_dir": str(tmp), "paths": "use.py",
+                    "required_pos": 2, "keywords": ["a", "b"],
                 },
             }), "execute")
-            assert audited["success"] is True
-            assert audited["op"] == "audit"
-            assert audited["func"] == "process"
-            assert audited["call_count"] >= 1
-            assert audited["safe"] is True
-            assert audited["unsafe_count"] == 0
+            assert executed["success"] is True
+            assert executed["func"] == "foo"
+            assert executed["call_count"] == 2
+            assert executed["unsafe_count"] == 1
+            assert executed["findings"][0]["status"] == "missing_required"
         finally:
             stop_services(services)
 
@@ -79,13 +56,11 @@ def test_missing_func_fails_cleanly() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
-            install_app(services, agent_id, "call_site_audit")
+            install_app(services, agent_id, APP)
             executed = result_of(dispatch(services, agent_id, {
-                "command": "execute",
-                "app_id": "call_site_audit",
-                "action": {"op": "audit", "working_dir": str(tmp)},
+                "command": "execute", "app_id": APP, "action": {"func": ""},
             }), "execute")
             assert executed["success"] is False
-            assert "func" in executed["error"]
+            assert "func must be" in executed["error"]
         finally:
             stop_services(services)
