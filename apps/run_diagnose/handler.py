@@ -4,7 +4,8 @@ Extension-only: stdlib + AppHandler + apps._lib.* only. One offline, read-only
 tab-state app: no execution, no I/O, no writes outside its own tab. The mode
 param selects check/drift/diagnose/replan/report/bridge/shape/lineage; every
 lens is a stateless diagnostic view over explicit JSON, with state_json seeding
-the shape/lineage registries for the offline path.
+the shape/lineage registries. Canonical state is read back from the labeled
+tab's persisted params (issue #202); module _STATE is the tab-less fallback.
 """
 from __future__ import annotations
 import difflib, json, re, signal, threading, time
@@ -13,7 +14,8 @@ from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 _APP_ID = 'run_diagnose'; _MODES = ('check', 'drift', 'diagnose', 'replan', 'report', 'bridge', 'shape', 'lineage')
-_STATE: dict = {}
+_STATE_KEY = 'diagnose_state'
+_STATE: dict = {}  # offline/tab-less fallback only — tabs are authoritative (issue #202)
 _CTRL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 _TYPENAME = {type(None): 'null', bool: 'boolean', int: 'integer', float: 'number', str: 'string', list: 'list', dict: 'object'}
 _UNTRUSTED = frozenset('refuted uncertain failed fallback skipped'.split())
@@ -216,6 +218,41 @@ def _seed_state(raw) -> dict:
             if isinstance(obj.get(key), dict):
                 state[key] = dict(obj[key])
     return state
+
+
+def _tab_state(ctx, agent_id, tab_label):
+    """Read canonical state from this app's persisted tab (issue #202).
+
+    The module `_STATE` map is only an offline/tab-less fallback: the tab's
+    params are the agent's authoritative world (agent.md:20). Returns None
+    when no matching tab exists, so callers can distinguish "never echoed"
+    from a real tab whose state is empty.
+    """
+    if not agent_id:
+        return None
+    try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
+    except Exception:
+        return None
+    for row in rows:
+        try:
+            aid = str(row.get('app_id', '') or '')
+            label = str(row.get('tab_label', '') or '')
+            raw = row.get('params')
+            params = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw
+        except Exception:
+            continue
+        if aid != _APP_ID or (tab_label and label and label != tab_label):
+            continue
+        if not isinstance(params, dict):
+            continue
+        state = params.get(_STATE_KEY)
+        if isinstance(state, dict):
+            return _seed_state(state)
+        if isinstance(params.get('state_json'), str):
+            return _seed_state(params['state_json'])
+        return {}  # tab exists but never echoed state — do not inherit _STATE
+    return None
 
 
 def _base(mode: str, op: str) -> dict:
@@ -801,10 +838,15 @@ def execute_run_diagnose(p: dict, handler=None) -> dict:
     rc = _clamp(p.get('max_rows'), 20, 1, 60)
     cc = _clamp(p.get('max_chars'), 300, 1, 1000)
     agent_id = _clean(p.get('agent_id'), 64)
+    tab_label = p.get('_tab_label') or p.get('tab_label')
     raw = p.get('state_json')
     state = _seed_state(raw)
     if not (isinstance(raw, str) and raw.strip()):
-        state.update(_STATE.get(agent_id, {}))
+        tabbed = _tab_state(getattr(handler, 'ctx', None), agent_id, tab_label)
+        if tabbed is not None:
+            state.update(tabbed)  # tab is authoritative; two labeled tabs stay independent
+        else:
+            state.update(_STATE.get(agent_id, {}))  # offline/tab-less fallback
     try:
         result = _ENGINES[mode](op, p, state, rc, cc)
     except _RegexTimeout:
@@ -812,6 +854,7 @@ def execute_run_diagnose(p: dict, handler=None) -> dict:
     except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
         result = _fail(mode, op, f'{type(exc).__name__}: {exc}')
     _STATE[agent_id] = state
+    result['_state'] = state
     result['state_json'] = _jline(_cap(state, 400, result), 4000)
     result['truncated'] = bool(result.get('truncated')) or _oversized(p, rc)
     return result
@@ -858,7 +901,8 @@ class RunDiagnoseHandler(AppHandler):
         if tab_label and result.get('success'):
             stored = {k: v for k, v in result.items() if not k.startswith('_') and k != 'state_json'}
             result['_update_tabs'] = [{'app_id': _APP_ID, 'tab_label': tab_label,
-                                       'params': {'result': stored, 'state_json': result.get('state_json', ''), 'agent_id': agent_id}}]
+                                       'params': {'result': stored, 'state_json': result.get('state_json', ''),
+                                                  _STATE_KEY: result.get('_state') or {}, 'agent_id': agent_id}}]
         return result
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         return result.get('past_action_summary') or f"run_diagnose: {result.get('mode', '?')}/{result.get('verdict', '?')}"
