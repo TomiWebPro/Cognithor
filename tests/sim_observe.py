@@ -59,7 +59,17 @@ def main() -> int:
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
-            body = b"hello from local fetch"
+            if self.path == "/evil.xml":
+                # Issue #210: a tiny internal-entity bomb served from loopback.
+                entity = b"A" * 200
+                refs = b"&boom;" * 12
+                body = (
+                    b'<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY boom "'
+                    + entity + b'">]><rss version="2.0"><channel><title>bad</title>'
+                    b'<item><title>' + refs + b'</title></item></channel></rss>'
+                )
+            else:
+                body = b"hello from local fetch"
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -4812,6 +4822,31 @@ def main() -> int:
         print(f"### #187 positive wait: result_types={[r.get('type') for r in _i187_ok]} "
               f"finished_waiting_row="
               f"{any('finished_waiting' in ln for ln in _i187_ok_tab.splitlines())}")
+
+        # #210: a fetched feed with DOCTYPE/ENTITY must be rejected before
+        # ET.fromstring expands it. Drive it through the simulator and READ the
+        # rebuilt context to confirm the observable failure (observe, not assert).
+        from app_check import result_of as _result_of
+
+        _i210_agent = services["agent_mgr"].create_agent(name="i210-xml-entity").agent_id
+        install_app(services, _i210_agent, "feed_reader")
+        services["agent_app_mgr"].set_app_config(
+            _i210_agent, "feed_reader",
+            __import__("json").dumps({"allowed_hosts": ["127.0.0.1"]}))
+        _i210_url = f"http://127.0.0.1:{port}/evil.xml"
+        _i210_open = _result_of(dispatch(services, _i210_agent, {
+            "command": "open", "app_id": "feed_reader", "tab_label": "EvilFeed",
+            "params": {"url": _i210_url}}), "open")
+        _i210_exec = _result_of(dispatch(services, _i210_agent, {
+            "command": "execute", "app_id": "feed_reader", "tab_label": "EvilFeed",
+            "action": {"url": _i210_url}}), "execute")
+        _i210_ctx = next(r["content"] for r in dispatch(services, _i210_agent,
+                         {"command": "context"}) if r.get("type") == "context")
+        print(f"### #210 entity feed: open={_i210_open.get('status')} "
+              f"success={_i210_exec.get('success')} error={_i210_exec.get('error')!r}")
+        show("#210 __context__ after rejected entity feed", "\n".join(
+            ln for ln in _i210_ctx.splitlines()
+            if "feed_reader" in ln or "Error" in ln), 8)
 
         print("\nOBSERVE SESSION COMPLETE — read the above as the agent would.")
         return 0

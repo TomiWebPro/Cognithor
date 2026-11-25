@@ -1,6 +1,6 @@
 # [P1] feed_reader parses model-chosen XML with ET.fromstring — byte cap defeated by entity expansion
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -54,4 +54,43 @@ tiny entity-expansion feed and read the resulting context to confirm the rejecti
 and that the turn stays responsive.
 
 ## Builder notes
+
+Fixed on `build/test` in one commit: `fix: 210 reject XML DOCTYPE/ENTITY in feed_reader`.
+App-local only — no `core/`, `sim_agent_service/`, `apps/_lib/`, `api_service/`,
+`endpoint/`, `README.md`, `BATCH-QUEUE.md` or `queues/` edit; no new dependency
+(no `defusedxml`), per the suggested app-local fix.
+
+- `parse_feed` now rejects any decoded body containing a `DOCTYPE`/`ENTITY`
+  declaration (case-insensitive regex on the decoded text) **before**
+  `ET.fromstring` can expand it, returning an observable error. `execute_feed_reader`
+  performs the same check immediately after decode so the parser and the huge
+  strings are never built; the result is `{"success": false, "ok": false,
+  "error": "XML DOCTYPE/ENTITY declarations are not allowed", ...}` with an
+  honest `past_action_summary`. A declaration embedded in a fetched body is
+  therefore visible to the human/simulator as a clean failure, not a stall.
+- Added a parse-wide character budget (`_MAX_EXPANDED_CHARS = 65536`) threaded
+  through `_text_of` / `_child_text` / `_item_link`: every `itertext()` walk
+  stops at the remaining budget, marks `budget["truncated"]`, and the final
+  result sets `truncated = true`. So even an entity-free giant feed cannot
+  materialize more than the cap across all processed nodes. Normal feeds keep
+  their exact previous result shapes and per-field caps.
+
+Observation (observe, don't assert): added a #210 block to
+`tests/sim_observe.py` that serves a tiny 200-byte internal entity referenced
+12x from loopback, opens a `feed_reader` tab as a fresh agent (allowlisted
+loopback), executes, and reads the rebuilt context. Observed:
+`open=opened success=False error='XML DOCTYPE/ENTITY declarations are not allowed'`
+and `[HARNESS] Feed reader failed: XML DOCTYPE/ENTITY declarations are not allowed`
+in `__past_actions__` / the tab, with `OBSERVE SESSION COMPLETE` still reached.
+Direct helper observation: entity feed returns the error dict; a normal RSS
+feed parses unchanged (`title='ok'`, one item, `truncated=False`); a 128 KB
+title yields `title_len=200, truncated=True`.
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0 (baseline EXIT=0); #210 block
+  observed above; `OBSERVE SESSION COMPLETE` present.
+- `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 22 passed (baseline 22 passed) — no new failures.
+
+Code fix, observation and this status flip are one commit on `build/test`.
 

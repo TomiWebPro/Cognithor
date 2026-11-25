@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import threading
@@ -25,6 +26,15 @@ _TITLE_CHARS = 200
 _LINK_CHARS = 500
 _PUBLISHED_CHARS = 120
 _INTERFACE_LINES = 50
+# Issue #210: cap the characters materialized while walking a feed's XML. The
+# wire cap bounds the download, not the strings itertext() builds afterwards.
+_MAX_EXPANDED_CHARS = 65536
+_XML_DECL_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _has_xml_declarations(xml_text: str) -> bool:
+    """True for DOCTYPE/ENTITY declarations, which ElementTree still expands."""
+    return bool(_XML_DECL_RE.search(xml_text or ""))
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -293,24 +303,51 @@ def _localname(tag: str) -> str:
     return tag.split("}", 1)[-1] if "}" in tag else tag
 
 
-def _text_of(node: Optional[ET.Element]) -> str:
+def _text_of(node: Optional[ET.Element], budget: Optional[dict] = None) -> str:
+    """Collect a node's text, never materializing more than the shared budget.
+
+    ``budget`` is threaded through every node walked for one parse so the sum
+    of all extracted text stays bounded even for entity-free giant feeds.
+    """
     if node is None:
         return ""
-    return "".join(node.itertext()).strip()
+    parts: list[str] = []
+    used = (budget or {}).get("used", 0)
+    for chunk in node.itertext():
+        if not chunk:
+            continue
+        remaining = _MAX_EXPANDED_CHARS - used
+        if remaining <= 0:
+            if budget is not None:
+                budget["truncated"] = True
+            break
+        if len(chunk) > remaining:
+            parts.append(chunk[:remaining])
+            used = _MAX_EXPANDED_CHARS
+            if budget is not None:
+                budget["used"] = used
+                budget["truncated"] = True
+            break
+        parts.append(chunk)
+        used += len(chunk)
+    if budget is not None:
+        budget["used"] = used
+    return "".join(parts).strip()
 
 
-def _child_text(parent: Optional[ET.Element], names: set[str]) -> str:
+def _child_text(parent: Optional[ET.Element], names: set[str],
+                budget: Optional[dict] = None) -> str:
     if parent is None:
         return ""
     for child in list(parent):
         if _localname(child.tag) in names:
-            text = _text_of(child)
+            text = _text_of(child, budget)
             if text:
                 return text
     return ""
 
 
-def _item_link(item: ET.Element) -> str:
+def _item_link(item: ET.Element, budget: Optional[dict] = None) -> str:
     for child in list(item):
         if _localname(child.tag) != "link":
             continue
@@ -318,7 +355,7 @@ def _item_link(item: ET.Element) -> str:
         if href:
             return href.strip()
         rel = (child.get("rel") or "alternate").lower()
-        text = _text_of(child)
+        text = _text_of(child, budget)
         if rel in ("alternate", "") and (text or href):
             return (text or href or "").strip()
     return ""
@@ -344,6 +381,11 @@ def _bound_field(text: str, limit: int) -> tuple[str, bool]:
 
 
 def parse_feed(xml_text: str, max_items: int) -> dict:
+    # Issue #210: reject declarations before ET.fromstring can expand them.
+    if _has_xml_declarations(xml_text):
+        return {"feed_title": "", "items": [], "item_count": 0, "truncated": True,
+                "error": "XML DOCTYPE/ENTITY declarations are not allowed"}
+    budget: dict = {"used": 0, "truncated": False}
     root = ET.fromstring(xml_text)
     root_name = _localname(root.tag)
     if root_name == "rss" or root_name == "rdf":
@@ -353,10 +395,10 @@ def parse_feed(xml_text: str, max_items: int) -> dict:
                 channel = child
                 break
         container = channel if channel is not None else root
-        raw_title = _child_text(container, {"title"})
+        raw_title = _child_text(container, {"title"}, budget)
         item_nodes = [c for c in list(container) if _localname(c.tag) == "item"]
     elif root_name == "feed":
-        raw_title = _child_text(root, {"title"})
+        raw_title = _child_text(root, {"title"}, budget)
         item_nodes = [c for c in list(root) if _localname(c.tag) == "entry"]
     else:
         return {"feed_title": "", "items": [], "item_count": 0, "truncated": True,
@@ -364,24 +406,26 @@ def parse_feed(xml_text: str, max_items: int) -> dict:
 
     title, title_trunc = _bound_field(raw_title, _TITLE_CHARS)
     items = []
-    truncated = len(item_nodes) > max_items or title_trunc
+    truncated = len(item_nodes) > max_items or title_trunc or budget["truncated"]
     for node in item_nodes[:max_items]:
-        raw_title, t_trunc = _truncate(_child_text(node, {"title"}), 200)
+        raw_title, t_trunc = _truncate(
+            _child_text(node, {"title"}, budget), 200)
         raw_summary, s_trunc = _truncate(
-            _child_text(node, {"description", "summary", "content"}), _SUMMARY_CHARS
+            _child_text(node, {"description", "summary", "content"}, budget),
+            _SUMMARY_CHARS,
         )
         published, p_trunc = _bound_field(
-            _child_text(node, {"pubDate", "published", "updated", "date"}),
+            _child_text(node, {"pubDate", "published", "updated", "date"}, budget),
             _PUBLISHED_CHARS,
         )
-        link, l_trunc = _bound_field(_item_link(node), _LINK_CHARS)
+        link, l_trunc = _bound_field(_item_link(node, budget), _LINK_CHARS)
         items.append({
             "title": raw_title,
             "link": link,
             "published": published,
             "summary": raw_summary,
         })
-        truncated = truncated or t_trunc or s_trunc or p_trunc or l_trunc
+        truncated = truncated or t_trunc or s_trunc or p_trunc or l_trunc or budget["truncated"]
 
     return {
         "feed_title": title,
@@ -440,6 +484,12 @@ def execute_feed_reader(
             raw = resp.read(max_bytes + 1)
             read_truncated = len(raw) > max_bytes
             body = _decode_body(raw[:max_bytes], resp.headers.get("Content-Type", ""))
+        if _has_xml_declarations(body):
+            return {
+                "success": False, "ok": False, "url": url, "final_url": final_url,
+                "error": "XML DOCTYPE/ENTITY declarations are not allowed",
+                "past_action_summary": f"Feed rejected for {url}: XML declarations not allowed",
+            }
         parsed = parse_feed(body, max_items)
         if parsed.get("error") and not parsed.get("items"):
             return {
