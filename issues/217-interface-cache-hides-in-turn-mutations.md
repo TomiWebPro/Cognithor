@@ -1,6 +1,6 @@
 # [P1] Per-turn interface cache hides in-turn mutations from the rebuilt/saved context
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24-issue-finder)
 - App/core paths:
@@ -47,4 +47,21 @@ Make the cache valid for exactly one context build, shared by both paths:
 3. Observe: simulator batch `[open note, edit_note]` emits a context tab with the **new** body; a production turn that records a past action / writes a diary entry ends with a saved context whose `__past_actions__` / `__diary__` tabs include that action.
 
 ## Builder notes
+Fixed on `build/test` (core-only, gate-owned `apps/_lib/` untouched). Made the
+per-turn interface cache (#018) valid for exactly one context build, shared by
+both dispatch paths: `get_agent_context()` now clears `_interface_cache` at the
+top of every build, so the runner's post-command saved snapshot (#085) and the
+simulator's per-command `_ctx()` (#081) always render current service state.
+Additionally, `refresh_interface()` never serves a cached render for system
+(`__*`) tabs, whose handlers read live state (note bodies, past actions, diary,
+clock) that the params-based render key cannot express — this keeps in-turn
+`edit_note` / `reset_note_lifetime` refreshes honest while preserving within-build
+reuse for ordinary app tabs. Added a #217 observation block to
+`tests/sim_observe.py`: a batch `[context, edit_note]` shows the old body in the
+pre-edit context and the new body in the post-edit context, and a production
+runner turn that edits a note saves the new body (pre-LLM prompt still shows
+the old one). Verification: `python3 tests/sim_observe.py` exit 0 (observed the
+#217 lines); `python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` = 22 passed, no new failures.
+Commit: `fix: #217 expire interface cache per context build`.
 

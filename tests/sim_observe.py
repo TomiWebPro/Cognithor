@@ -3681,6 +3681,67 @@ def main() -> int:
         print(f"### #085 saved-context marker lines: "
               f"{[ln.strip() for ln in _i85_after.splitlines() if 'I085_MARKER_TAB' in ln][:4]!r}")
 
+        # #217: the per-turn interface cache was valid for a whole turn, so a
+        # second context build after an in-turn mutation replayed pre-edit
+        # text. Observe both dispatch paths (simulator + production runner):
+        # a note edited inside one turn must show its CURRENT body in the
+        # context the human replays and in the runner's saved snapshot.
+        _i217_agent = services["agent_mgr"].create_agent(
+            name="i217-cache-freshness").agent_id
+        _i217_note = services["notes_manager"].create_note(
+            _i217_agent, title="I217Cache", content="I217_OLD_BODY")
+        _i217_results = dispatch(services, _i217_agent, [
+            {"command": "context"},
+            {"command": "edit_note", "note_id": _i217_note,
+             "content": "I217_NEW_BODY"},
+        ])
+        _i217_contexts = [r["content"] for r in _i217_results
+                          if r.get("type") == "context"]
+        print(f"### #217 stored body: "
+              f"{services['notes_manager'].get_note(_i217_note, _i217_agent)['content']!r}")
+        for _n, _ctx_text in enumerate(_i217_contexts):
+            print(f"### #217 simulator context[{_n}]: "
+                  f"old={'I217_OLD_BODY' in _ctx_text} "
+                  f"new={'I217_NEW_BODY' in _ctx_text}")
+
+        _i217_run_agent = services["agent_mgr"].create_agent(
+            name="i217-runner-cache").agent_id
+        _i217_run_note = services["notes_manager"].create_note(
+            _i217_run_agent, title="I217Runner", content="I217_RUN_OLD_BODY")
+
+        class _I217Endpoint:
+            def __init__(self):
+                self.last_content = None
+                self.tracker = self
+
+            def chat(self, messages, **kwargs):
+                self.last_content = messages[0].content
+                return ('{"command": "edit_note", "note_id": "%s", '
+                        '"content": "I217_RUN_NEW_BODY"}' % _i217_run_note), None
+
+            def record_run(self, **kwargs):
+                pass
+
+        _i217_ep = _I217Endpoint()
+        _i217_runner = AgentRunner(
+            app_tab_mgr=services["app_tab_mgr"], endpoint_mgr=_i217_ep,
+            agent_mgr=services["agent_mgr"],
+            past_actions_svc=services.get("past_actions_svc"),
+            notes_manager=services.get("notes_manager"),
+            diary_svc=services.get("diary_svc"),
+            alarm_svc=services.get("alarm_svc"),
+            agent_app_mgr=services.get("agent_app_mgr"),
+            time_svc=services.get("time_svc"))
+        _i217_runner.run(_i217_run_agent)
+        _i217_saved_row = services["svc"].query_one(
+            "SELECT last_context FROM agents WHERE agent_id = ?", (_i217_run_agent,))
+        _i217_saved = (_i217_saved_row["last_context"] if _i217_saved_row else "") or ""
+        print(f"### #217 runner prompt shows old body (expected True): "
+              f"{'I217_RUN_OLD_BODY' in (_i217_ep.last_content or '')}")
+        print(f"### #217 runner saved context: "
+              f"old={'I217_RUN_OLD_BODY' in _i217_saved} "
+              f"new={'I217_RUN_NEW_BODY' in _i217_saved}")
+
         # change_brief: deterministic offline change-review packet assembly
         import json as _fc_json
         # (open -> execute -> READ context). Joins diff + impact + tests + gates

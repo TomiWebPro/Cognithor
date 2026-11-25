@@ -957,7 +957,13 @@ class AppTabManager:
 
         render_key = self._interface_render_key(record)
         cached = self._interface_cache.get(tab_id)
-        if cached is not None and cached[0] == render_key:
+        # Issue #217: system tabs (notes, past actions, diary, time, alarms,
+        # ...) read live service state that `_interface_render_key` cannot
+        # express — their params stay identical while the body changes. Never
+        # serve a cached render for them, so an edit_note/diary/command refresh
+        # inside a turn shows the current world, not the pre-mutation text.
+        if (cached is not None and cached[0] == render_key
+                and not self._is_system_app(record.app_id)):
             # No input to generate_interface() changed since the last render
             # this turn. Reuse the text (issue #018): for ephemeral tabs it is
             # the in-memory derived render; for persistent tabs fall back to
@@ -1116,6 +1122,14 @@ class AppTabManager:
         show_time: bool = True,
         notes_manager=None,
     ) -> str:
+        # Issue #217: the per-turn render cache (#018) is valid for ONE context
+        # build only. Both dispatch paths call this method for every build —
+        # the runner's pre-LLM prompt and post-command saved snapshot (#085),
+        # and the simulator's per-command _ctx() (#081). Dropping the cache at
+        # each build keeps the within-build reuse while preventing a second
+        # build in the same turn from replaying pre-mutation text for tabs whose
+        # handlers read live service state (notes, diary, past actions, clock).
+        self._interface_cache.clear()
         self.ensure_persistent_tabs(agent_id, max_past_actions, show_context_window, agent_can_change_max_past_actions, show_notes, show_diary, show_time)
         if notes_manager is not None:
             self.sync_notes_tabs(agent_id, notes_manager)
