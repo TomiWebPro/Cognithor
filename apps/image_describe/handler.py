@@ -61,24 +61,46 @@ def _sanitize_text(value) -> str:
     return text.strip()
 
 
-def _run_bounded(fn, timeout_seconds: float):
-    """Run ``fn`` in a daemon worker and wait at most ``timeout_seconds``.
+# A timed-out worker is abandoned, not cancelled: it keeps the PIL image and
+# its file handle alive until it finishes. Left uncapped, repeated slow calls
+# grow threads and memory without limit (#234). Cap live workers per app and
+# release the slot in the worker's finally, so a saturated app reports "sandbox
+# busy" honestly instead of spawning another abandoned worker.
+_MAX_OUTSTANDING_WORKERS = 2
+_worker_lock = threading.Lock()
+_outstanding_workers = 0
 
-    Returns ``(value, False)`` on completion, or ``(None, True)`` if the worker
-    is still running when the budget expires. The worker is a daemon thread:
-    a pathological PIL resize is abandoned rather than allowed to block the
-    agent turn (or interpreter shutdown). Exceptions are re-raised on this
-    thread so callers keep their existing error handling (#154).
+
+class _SandboxBusy(Exception):
+    """Raised when every bounded worker slot is held by abandoned work."""
+
+
+def _run_bounded(fn, timeout_seconds: float):
+    """Run ``fn`` in a bounded daemon worker, wait at most ``timeout_seconds``.
+
+    Returns ``(value, False)`` on completion, ``(None, True)`` on timeout, and
+    raises ``_SandboxBusy`` when all slots are occupied (#234). Exceptions from
+    ``fn`` are re-raised here so callers keep their existing error handling
+    (#154). The worker always releases its slot in ``finally``.
     """
+    global _outstanding_workers
     if timeout_seconds <= 0:
         return None, True
+    with _worker_lock:
+        if _outstanding_workers >= _MAX_OUTSTANDING_WORKERS:
+            raise _SandboxBusy("sandbox busy")
+        _outstanding_workers += 1
     state: dict = {}
 
     def worker():
+        global _outstanding_workers
         try:
             state["value"] = fn()
         except Exception as exc:
             state["error"] = exc
+        finally:
+            with _worker_lock:
+                _outstanding_workers -= 1
 
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
@@ -88,6 +110,21 @@ def _run_bounded(fn, timeout_seconds: float):
     if "error" in state:
         raise state["error"]
     return state.get("value"), False
+
+
+def _image_busy_result(abs_path: str, width: int, height: int) -> dict:
+    """Observable, bounded result when all worker slots are occupied (#234)."""
+    return {
+        "success": False,
+        "error": "sandbox busy",
+        "path": abs_path,
+        "width": width,
+        "height": height,
+        "sandbox_busy": True,
+        "past_action_summary": (
+            f"Image describe busy on {os.path.basename(abs_path)} (worker slots full)"
+        ),
+    }
 
 
 def _image_timeout_result(abs_path: str, timeout_seconds: int, width: int, height: int) -> dict:
@@ -211,6 +248,8 @@ def execute_image_describe(
                         lambda: _ascii_thumbnail(img, thumbnail_width, max_chars),
                         remaining,
                     )
+                except _SandboxBusy:
+                    return _image_busy_result(abs_path, width, height)
                 except Exception:
                     rendered, timed_out = ("", 0, 0, True), False
                 if timed_out:

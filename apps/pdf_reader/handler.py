@@ -42,24 +42,47 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _run_bounded(fn, timeout_seconds: float):
-    """Run ``fn`` in a daemon worker and wait at most ``timeout_seconds``.
+# A timed-out worker is abandoned, not cancelled: it keeps its closure, the
+# PdfReader/PIL object graph and its file handle alive until it finishes. Left
+# uncapped, repeated slow calls grow threads and memory without limit (#234).
+# Cap the number of live workers per app and release the slot in the worker's
+# finally, so a saturated app reports "sandbox busy" honestly instead of
+# spawning yet another abandoned worker.
+_MAX_OUTSTANDING_WORKERS = 2
+_worker_lock = threading.Lock()
+_outstanding_workers = 0
 
-    Returns ``(value, False)`` on completion, or ``(None, True)`` if the worker
-    is still running when the budget expires. The worker is a daemon thread:
-    a pathological call is abandoned rather than allowed to block the agent
-    turn (or interpreter shutdown). Exceptions are re-raised on this thread so
-    callers keep their existing error handling (#154).
+
+class _SandboxBusy(Exception):
+    """Raised when every bounded worker slot is held by abandoned work."""
+
+
+def _run_bounded(fn, timeout_seconds: float):
+    """Run ``fn`` in a bounded daemon worker, wait at most ``timeout_seconds``.
+
+    Returns ``(value, False)`` on completion, ``(None, True)`` on timeout, and
+    raises ``_SandboxBusy`` when all slots are occupied (#234). Exceptions from
+    ``fn`` are re-raised here so callers keep their existing error handling
+    (#154). The worker always releases its slot in ``finally``.
     """
+    global _outstanding_workers
     if timeout_seconds <= 0:
         return None, True
+    with _worker_lock:
+        if _outstanding_workers >= _MAX_OUTSTANDING_WORKERS:
+            raise _SandboxBusy("sandbox busy")
+        _outstanding_workers += 1
     state: dict = {}
 
     def worker():
+        global _outstanding_workers
         try:
             state["value"] = fn()
         except Exception as exc:
             state["error"] = exc
+        finally:
+            with _worker_lock:
+                _outstanding_workers -= 1
 
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
@@ -69,6 +92,19 @@ def _run_bounded(fn, timeout_seconds: float):
     if "error" in state:
         raise state["error"]
     return state.get("value"), False
+
+
+def _pdf_busy_result(abs_path: str) -> dict:
+    """Observable, bounded result when all worker slots are occupied (#234)."""
+    return {
+        "success": False,
+        "error": "sandbox busy",
+        "path": abs_path,
+        "sandbox_busy": True,
+        "past_action_summary": (
+            f"PDF read busy on {os.path.basename(abs_path)} (worker slots full)"
+        ),
+    }
 
 
 def _pdf_timeout_result(abs_path: str, timeout_seconds: int, detail: str) -> dict:
@@ -156,6 +192,8 @@ def execute_pdf_reader(
         reader, timed_out = _run_bounded(
             lambda: PdfReader(abs_path), deadline - time.monotonic()
         )
+    except _SandboxBusy:
+        return _pdf_busy_result(abs_path)
     except Exception as e:
         return {"success": False, "error": f"Could not open PDF: {e}", "path": abs_path}
     if timed_out:
@@ -214,6 +252,8 @@ def execute_pdf_reader(
             raw, timed_out = _run_bounded(
                 lambda i=idx: reader.pages[i].extract_text(), remaining
             )
+        except _SandboxBusy:
+            return _pdf_busy_result(abs_path)
         except Exception as e:
             raw = f"[text extraction error on page {idx + 1}: {e}]"
             truncated = True

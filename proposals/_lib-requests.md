@@ -2957,3 +2957,39 @@ regardless of `strict_unknown`. Observed through `simulator._dispatch`: an
 unlisted app yields `Replay-safe: no` / `Permitted: no` and no silent
 `read_only` assumption; known apps and all success-path result shapes are
 unchanged.
+
+## REQUEST (new, filed 2026-11-25): `apps/_lib/workers.py::bounded_run` for issue #234
+
+`pdf_reader` and `image_describe` each carry a local copy of the same tiny
+"run a blocking C-extension call with a deadline and a hard cap on live
+workers" helper (issue #234). Both need the same mechanism, so this is a
+candidate for a gate-owned shared helper rather than two copies.
+
+Proposed API:
+
+```python
+# apps/_lib/workers.py  (gate-owned)
+class WorkerBusy(Exception):
+    """All bounded worker slots are occupied by abandoned work."""
+
+def bounded_run(fn, timeout_seconds, *, max_outstanding=2):
+    """Run ``fn`` in a daemon worker, wait at most ``timeout_seconds``.
+
+    Return ``(value, False)`` on completion, ``(None, True)`` on timeout, raise
+    ``WorkerBusy`` when ``max_outstanding`` workers are already live, and
+    always release the slot in the worker's ``finally``. Never truncate: the
+    caller decides how to surface a bounded/busy result."""
+```
+
+Gate lands the helper; then both handlers import it, delete their local
+`_MAX_OUTSTANDING_WORKERS`/`_worker_lock`/`_outstanding_workers`/`_SandboxBusy`
+/`_run_bounded` block and keep their existing result shapes and timeouts.
+
+### Local action this run (issue #234)
+
+No `apps/_lib/`, `core/`, `api_service/`, `endpoint/`, `README.md`,
+`BATCH-QUEUE.md` or `queues/` edit. Both apps now cap live deadline workers at
+2 per app and release the slot in the worker's `finally`; a saturated app
+returns an observable `{"success": false, "error": "sandbox busy",
+"sandbox_busy": true}` result instead of spawning an abandoned worker. Normal
+success-path results, caps, clamps and past-action summaries are unchanged.

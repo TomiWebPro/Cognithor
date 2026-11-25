@@ -1,6 +1,6 @@
 # [P1] Timeout workers are abandoned, not cancelled: every timed-out pdf_reader / image_describe call leaks a live daemon thread
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -78,4 +78,40 @@ App-shaped, media dept owns both app dirs; no core or `apps/_lib/` edits.
    timeout state honestly.
 
 ## Builder notes
+
+App-shaped fix (suggested fix #2), no `core/`, `api_service/`, `endpoint/`,
+`apps/_lib/`, `README.md`, `BATCH-QUEUE.md` or `queues/` edit.
+
+Both apps now cap *live* deadline workers instead of spawning one per call:
+`_run_bounded` acquires one of `_MAX_OUTSTANDING_WORKERS = 2` module-level
+slots before starting a daemon worker and releases it in the worker's
+`finally`. When both slots are held by abandoned (timed-out) work it raises
+`_SandboxBusy`, and each handler converts that into an honest, observable
+result — `{"success": false, "error": "sandbox busy", "sandbox_busy": true,
+"past_action_summary": ...}` — instead of growing threads/memory without
+limit. The deadline itself, byte/pixel caps, clamp behaviour, success-path
+result shapes and past-action summaries are unchanged. Per suggested fix #4,
+a gate-owned shared helper was requested in `proposals/_lib-requests.md`
+(`apps/_lib/workers.py::bounded_run`) rather than growing a third copy.
+
+Observation (observe, don't assert wording):
+- Direct `_run_bounded(lambda: time.sleep(3), 0.05)` x5 in a fresh process:
+  live threads went 1 → 2 → 3, then calls 3-5 reported BUSY with no new
+  worker; after the workers finished, threads returned to 1 and
+  `_outstanding_workers` to 0. Same result in both apps.
+- Real `execute_pdf_reader` with `PdfReader` slowed to 4 s and
+  `timeout_seconds=1`: calls 1-2 → `timeout_exceeded=True`, call 3 →
+  `error="sandbox busy", sandbox_busy=True`; after workers drained a normal
+  read returned `success=True, page_count=1`, text `hello pdf smoke`.
+
+Required verification:
+- `python3 tests/sim_observe.py` → EXIT=0 (baseline EXIT=0); output unchanged
+  apart from random ids/timestamps/temp paths; `OBSERVE SESSION COMPLETE`
+  present.
+- `python3 -m pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+  → 22 passed (baseline 22 passed) — no new failures.
+- Extra: `python3 -m pytest tests/test_apps_pdf_reader.py tests/test_apps_image_describe.py -q`
+  → 6 passed.
+
+Code fix + this status flip are one commit: `fix: 234 bound abandoned pdf/image deadline workers`.
 
