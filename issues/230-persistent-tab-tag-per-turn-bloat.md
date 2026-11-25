@@ -1,6 +1,6 @@
 # [P2] `(persistent tab)` tag re-emitted for every persistent section on every rebuilt context
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -69,4 +69,25 @@ frozen `api_service/`/`endpoint/` edits):
    `tests/test_core_command_set_parity.py` and `tests/sim_observe.py`.
 
 ## Builder notes
+Fixed on `build/test` (core-only P2 polish; no dept-owned app dirs, no
+`apps/_lib/`, no `api_service/`/`endpoint/` edits). This was the lowest-numbered
+open P2 still in scope: all eight originally listed candidates (052, 072, 084,
+147, 148, 149, 150, 151) were already `done` with fix commits and Builder notes,
+and the other open P2s (220 `api_service/`, 221/233 `apps/_lib/`) are outside this
+worktree's allowed paths.
+
+Removed the unconditional `if rec.is_persistent: text += "\n  (persistent tab)"`
+block from `_format_section` inside `AppTabManager.get_agent_context` in
+`core/app/app_manager.py`. Tab numbering, blank-line separators, the
+`__context_window__` fixed-point render and `_apply_context_budget` are unchanged;
+the CW section's own `_format_section` calls lost the tag too, so multi-pass CW
+renders no longer duplicate it. No shared helper needed (single assembler-local
+deletion), so no `proposals/_lib-requests.md` entry.
+
+Verified: `python3 tests/sim_observe.py` exit 0 — rebuilt contexts still list all
+persistent tabs with correct indices (`[tab 2] [Past Actions]`, `[tab 3] [Notes]`,
+`[tab 4] [Diary]`, `[tab 5] [Time]`); observed `(persistent tab)` occurrences went
+6 -> 0. `python3 -m pytest tests/test_core_command_set_parity.py
+tests/test_apps_file_search.py -q` -> 22 passed, unchanged from baseline (no new
+failures). Commit: `fix: 230 drop per-turn persistent-tab tag`.
 
