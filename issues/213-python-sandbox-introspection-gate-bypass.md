@@ -1,6 +1,6 @@
 # [P0] python_sandbox introspection gate is bypassable via operator.attrgetter — arbitrary host-file read
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -45,4 +45,40 @@ App-local, one session, no core edits:
 4. Observe (do not assert wording): in `python -m cli_service.server -s`, run the exact snippet above and confirm the rebuilt tab shows a structured sandbox rejection and **no** file content; then confirm a benign `print(sum(range(5)))` still returns `10`. `tests/sim_observe.py` must still exit 0.
 
 ## Builder notes
+Fixed newest-first on `build/test` (highest-numbered open issue fixable without
+touching forbidden paths — #236/#231/#227/#223/#219/#216/#214 all require
+`api_service/`/`endpoint/`/`apps/_lib/` edits and were skipped, not taken).
+App-local fix in `apps/python_sandbox/handler.py`; no core, `apps/_lib/`,
+dept-owned app, README.md, BATCH-QUEUE.md or `queues/` edit. Working tree was
+clean before this issue.
+
+1. `ast` gate: added `_BLOCKED_ATTR_CALLEES` (`attrgetter`/`itemgetter`/
+   `methodcaller` + the existing blocked names) and now reject calls whose
+   callee is an `ast.Attribute` in that set. Added `_DUNDER_STRING_RE` and
+   reject dunder-looking `ast.Constant` string literals (`"__globals__"`,
+   `"__builtins__"`, …) passed anywhere in the tree. These close both holes
+   that let the #099 gadget through (ast.Name-only callee check, dunder check
+   on attributes only).
+2. Removed `random` and `operator` from the child's `_ALLOWED` set and its
+   pre-import list, cutting the two modules the verified gadget relies on.
+3. Made containment unpatchable: `_LIB_PATHS` is now a `frozenset` and
+   `_under_lib` closes over the trusted `realpath`, `sep` and path set via
+   default arguments captured before the audit hook installs. The snippet can
+   no longer monkeypatch `os.path.realpath` to make every path look "under the
+   stdlib". Added a post-`exec` integrity check that fails the run with a
+   visible `[sandbox error]` if `__builtins__` is no longer `_SAFE` or
+   `os.path.realpath` was replaced.
+
+Observation (not wording assertions): drove the exact issue snippet through
+`execute_python(..., confirm=True)` — `success=False`, empty stdout, error
+`Blocked: dunder string '__builtins__' is not allowed`, and no `LEAK:` content;
+gadget variants (`operator.attrgetter(...)`, `import random`, `"".__class__`)
+are all rejected. Benign `print(sum(range(5)))` still returns `10`.
+`python3 tests/sim_observe.py` → exit 0 (READ full output: `### python_sandbox:
+open=opened ... success=True stdout='45'` and blocked import still fails cleanly,
+`OBSERVE SESSION COMPLETE`, no tracebacks). Baseline vs after:
+`pytest tests/test_core_command_set_parity.py tests/test_apps_file_search.py -q`
+= 22 passed before and after (plus `tests/test_apps_python_sandbox.py` = 25
+passed total) — no new failures. One commit:
+`fix: 213 python_sandbox introspection gate bypass`.
 

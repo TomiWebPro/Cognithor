@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import math
+import re
 import subprocess
 import sys
 from typing import Optional
@@ -34,6 +35,13 @@ _BLOCKED_CALL_NAMES = frozenset({
     "getattr", "setattr", "delattr",
     "eval", "exec", "compile", "__import__", "breakpoint",
 })
+# Attribute callees that turn a plain string into a real attribute lookup or
+# invoke an arbitrary callable (issue #213): the bypass used
+# operator.attrgetter to sidestep the ast.Name-only gate.
+_BLOCKED_ATTR_CALLEES = frozenset({"attrgetter", "itemgetter", "methodcaller"}) | _BLOCKED_CALL_NAMES
+# Dunder-looking *string literals* are the #213 gadget payload — the old gate
+# only inspected ast.Attribute nodes, so ag("__globals__") passed straight through.
+_DUNDER_STRING_RE = re.compile(r"^__.*__$")
 
 
 def _check_code_policy(code: str) -> Optional[str]:
@@ -62,6 +70,17 @@ def _check_code_policy(code: str) -> Optional[str]:
             if isinstance(func, ast.Name) and func.id in _BLOCKED_CALL_NAMES:
                 return (
                     f"Blocked: {func.id}(...) is not allowed "
+                    "in python_sandbox (introspection escape)"
+                )
+            if isinstance(func, ast.Attribute) and func.attr in _BLOCKED_ATTR_CALLEES:
+                return (
+                    f"Blocked: {func.attr}(...) is not allowed "
+                    "in python_sandbox (introspection escape)"
+                )
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if _DUNDER_STRING_RE.match(node.value):
+                return (
+                    f"Blocked: dunder string {node.value!r} is not allowed "
                     "in python_sandbox (introspection escape)"
                 )
     return None
@@ -105,8 +124,8 @@ _limit(getattr(resource, "RLIMIT_NPROC", None), 0, 0)
 
 _ALLOWED = {
     "math", "json", "re", "statistics", "itertools", "functools", "collections",
-    "datetime", "decimal", "fractions", "string", "textwrap", "random", "heapq",
-    "bisect", "operator", "copy",
+    "datetime", "decimal", "fractions", "string", "textwrap", "heapq",
+    "bisect", "copy",
 }
 _real_import = builtins.__import__
 def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
@@ -138,16 +157,20 @@ for _mod in sorted(_ALLOWED):
         pass
 
 import os as _os
-_LIB_PATHS = tuple(
+_LIB_PATHS = frozenset(
     _os.path.realpath(p) for p in sys.path if isinstance(p, str) and p
 )
-
-def _under_lib(path):
+# Snapshot the trusted realpath function, separator and path set into the
+# function's default arguments (issue #213). A snippet that reaches the real
+# builtins can no longer monkeypatch os.path.realpath to make every path look
+# "under the stdlib" — the containment decision reads only these frozen values.
+def _under_lib(path, _realpath=_os.path.realpath, _sep=_os.sep, _lib_paths=_LIB_PATHS):
     try:
-        rp = _os.path.realpath(path)
+        rp = _realpath(path)
     except Exception:
         return False
-    return any(rp == lp or rp.startswith(lp + _os.sep) for lp in _LIB_PATHS)
+    return any(rp == lp or rp.startswith(lp + _sep) for lp in _lib_paths)
+_realpath_snapshot = _os.path.realpath
 
 def _deny(event, args):
     if event == "open":
@@ -191,6 +214,11 @@ with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
     except BaseException as exc:
         failed = True
         buf.write("\n[sandbox error] %s: %s" % (type(exc).__name__, exc))
+# Post-exec integrity check (issue #213): if the snippet reached the real
+# builtins and mutated them or os.path.realpath, do not report a clean success.
+if ns.get("__builtins__") is not _SAFE or _os.path.realpath is not _realpath_snapshot:
+    failed = True
+    buf.write("\n[sandbox error] sandbox policy was modified during execution")
 sys.stdout.write(buf.getvalue())
 sys.stdout.flush()
 if failed:
