@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from urllib.parse import urlsplit, parse_qsl, urlencode, quote_plus
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
@@ -195,8 +196,10 @@ def _app_config_from(p, handler):
 # --------------------------------------------------------------------------- #
 # Shared internals: canonical-URL / coverage fetch evaluator + tokens
 # --------------------------------------------------------------------------- #
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _tokens(text):
-    return frozenset(t for t in _TOKEN_RE.findall(str(text or "").casefold())
+    folded = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return frozenset(t for t in _TOKEN_RE.findall(folded)
                      if len(t) > 1 and t not in _STOPWORDS)
 
 

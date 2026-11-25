@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import Optional
 
 from apps._lib.interface import build_interface
@@ -92,8 +93,10 @@ def _qkey(query: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(query)).strip().casefold()
 
 
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _tokens(text: str) -> list[str]:
-    return [t for t in _TOKEN.sub(" ", str(text).casefold()).split() if t]
+    folded = unicodedata.normalize("NFKC", str(text)).casefold()
+    return [t for t in _TOKEN.sub(" ", folded).split() if t]
 
 
 def _decode_list(raw, max_chars: int) -> list[str]:

@@ -84,6 +84,7 @@ def _cap(value, max_chars: int) -> str:
     return out
 
 
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
 def _fold(value) -> str:
     return unicodedata.normalize("NFKC", str(value or "")).casefold()
 

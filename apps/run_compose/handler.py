@@ -1,6 +1,6 @@
 """Compose a run without executing it: eight modes over one shared stdlib engine."""
 from __future__ import annotations
-import json, math, re, time
+import json, math, re, time, unicodedata
 from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
@@ -480,10 +480,13 @@ def _mode_capture(op, p, state, rows_cap, chars_cap) -> dict:
     tokens, gaps = (tokens[:rows_cap], gaps[:rows_cap]); save = {'op': 'save', 'name': name, 'title': title, 'steps': out_steps}
     known = list(dict.fromkeys((s['app_id'] for s in out_steps if s['app_id'])))[:rows_cap]; extra = {'recipe_steps': _json_line(out_steps, chars_cap * 10), 'next_params': _json_line(save, chars_cap * 12), 'rows': out_steps}
     return _result('capture', True, 'captured', counts={'steps': len(out_steps), 'tokens': len(tokens), 'gaps': len(gaps)}, rows=out_steps, extra=extra, truncated=len(steps_raw) > rows_cap or len(tokens) > rows_cap, state=state)
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
+def _word_fold(value):
+    return unicodedata.normalize("NFKC", str(value or '')).casefold()
 def _recipe_tokens(text: str) -> list:
-    return [t for t in _TOKEN_RE.findall((text or '').lower()) if t not in _STOP_RECIPE and len(t) > 1]
+    return [t for t in _TOKEN_RE.findall(_word_fold(text)) if t not in _STOP_RECIPE and len(t) > 1]
 def _catalog_tokens(text: str, stopwords: bool) -> list:
-    low = str(text or '').lower(); out = []
+    low = _word_fold(text); out = []
     for tok in _NON_ALNUM.split(low):
         if len(tok) >= 3 and (not stopwords or tok not in _STOP_CATALOG) and (tok not in out):
             out.append(tok)

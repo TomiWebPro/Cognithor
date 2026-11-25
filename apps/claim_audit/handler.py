@@ -18,6 +18,7 @@ import json
 import math
 import re
 import statistics
+import unicodedata
 from datetime import date
 from typing import Optional
 from urllib.parse import urlparse
@@ -167,7 +168,7 @@ def _compare(computed, claimed, tol, cmp="eq"):
 _STANCES = {"supported", "refuted", "uncertain"}
 _STATUS_ORDER = ("flipped", "escalated", "eroded", "stable", "new", "single")
 def _signature(text):
-    tokens = [t for t in _TOKEN.findall(str(text or "").casefold()) if t not in _STOPWORDS][:8]
+    tokens = [t for t in _TOKEN.findall(_word_fold(text)) if t not in _STOPWORDS][:8]
     return "sig:" + "_".join(sorted(tokens)) if tokens else "sig:_empty"
 def _entry_key(item):
     rid = item.get("id")
@@ -322,8 +323,11 @@ _CUE = {"limitation_search": "limitations drawbacks failure cases",
         "alternative_cause": "alternative explanation confounder"}
 def _qkey(q):
     return _NONALNUM.sub(" ", str(q)).strip().casefold()
+# #233: local stand-in for gate-owned apps/_lib/text.py::word_tokens
+def _word_fold(value):
+    return unicodedata.normalize("NFKC", str(value or "")).casefold()
 def _tokens(text):
-    return [t for t in _NONALNUM.sub(" ", str(text).casefold()).split() if t]
+    return [t for t in _NONALNUM.sub(" ", _word_fold(text)).split() if t]
 def _norm_stance(v):
     if v is None:
         return ""
