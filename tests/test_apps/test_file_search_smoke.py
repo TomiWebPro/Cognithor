@@ -1,0 +1,86 @@
+"""file_search smoke (tests/test_apps/): manifest + one full protocol loop.
+
+agent.md Testing rules: one smoke per app — manifest validity, then a real
+execute through the simulator path. This file adds the missing tests/test_apps/
+coverage and drives the loop a human drives in `python -m cli_service.server -s`:
+open -> execute -> observe the matches -> close.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import tempfile
+from pathlib import Path
+
+# Tests in this sub-directory need the shared helpers on sys.path explicitly.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest  # noqa: E402
+
+from app_check import (  # noqa: E402
+    check_manifest,
+    dispatch,
+    install_app,
+    make_services,
+    result_of,
+    stop_services,
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_root_logging():
+    """make_services attaches a DbLogHandler per call; drop handlers added by
+    this test so a later test cannot log into a deleted temp DB and recurse."""
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for handler in list(root.handlers):
+        if handler not in before:
+            root.removeHandler(handler)
+
+
+def test_manifest_valid() -> None:
+    assert check_manifest("file_search") == []
+
+
+def test_open_execute_observe_close() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        work = tmp / "work"
+        work.mkdir()
+        (work / "alpha.py").write_text("print('hi')", encoding="utf-8")
+        (work / "beta.txt").write_text("plain text", encoding="utf-8")
+        (work / "sub").mkdir()
+        (work / "sub" / "gamma.py").write_text("x = 1", encoding="utf-8")
+
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "file_search")
+
+            opened = result_of(dispatch(services, agent_id, {
+                "command": "open",
+                "app_id": "file_search",
+                "params": {"query": "*.py", "path": str(work)},
+            }), "open")
+            assert opened["status"] == "opened"
+            assert opened["app_id"] == "file_search"
+
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "file_search",
+                "action": {"query": "*.py", "path": str(work)},
+            }), "execute")
+            assert executed["success"] is True
+            assert executed["match_count"] == 2
+            assert sorted(m["name"] for m in executed["matches"]) == ["alpha.py", "gamma.py"]
+            assert all(m["type"] == "file" for m in executed["matches"])
+
+            # close is part of the protocol loop; observe the acknowledgement.
+            closed = result_of(dispatch(services, agent_id, {
+                "command": "close",
+                "tab_id": opened["tab_id"],
+            }), "close")
+            assert closed["status"] == "closed"
+        finally:
+            stop_services(services)
