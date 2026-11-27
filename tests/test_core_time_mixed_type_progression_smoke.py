@@ -63,7 +63,12 @@ def test_mixed_type_alarms_fire_in_steps_and_views_agree() -> None:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()  # drive boundaries explicitly
-            anchor = datetime.datetime.now(UTC).replace(microsecond=0)
+            # Do NOT floor the anchor: with ratio=2.0 the agent clock advances
+            # 2x real elapsed from the anchor, so a full fractional second
+            # (>= 2s of agent time) could otherwise make the first target
+            # already due at set_alarm time. Wide, anchor-relative targets
+            # keep both alarms pending until _advance_to drives each boundary.
+            anchor = datetime.datetime.now(UTC)
             services["time_svc"].set_config(
                 real_epoch=anchor.isoformat(),
                 agent_epoch=anchor.isoformat(),
@@ -71,9 +76,8 @@ def test_mixed_type_alarms_fire_in_steps_and_views_agree() -> None:
             )
             alarms = services["alarm_svc"]
 
-            agent_target = (anchor + datetime.timedelta(seconds=2)).isoformat()
-            real_target = (datetime.datetime.now(UTC)
-                           + datetime.timedelta(seconds=4)).isoformat()
+            agent_target = (anchor + datetime.timedelta(seconds=30)).isoformat()
+            real_target = (anchor + datetime.timedelta(seconds=60)).isoformat()
             agent_id = _set_alarm(services, aid, agent_target, message="agent-probe")
             real_id = _set_alarm(services, aid, real_target,
                                  time_type="real", message="real-probe")
