@@ -140,5 +140,6 @@ MANIFEST = {
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Steps JSON and per-value char cap (1-20000).", "required": False, "default": 4000},
         {"name": "max_waves", "type": "integer", "label": "Max Waves", "description": "Maximum waves emitted (1-60).", "required": False, "default": 30},
         {"name": "strict", "type": "boolean", "label": "Strict Shape", "description": "Unknown app/bad param force valid=false in shape mode.", "required": False, "default": True},
+        {"name": "stable", "type": "boolean", "label": "Stable Order", "description": "Keep equal steps in input order during the dependency sort.", "required": False, "default": True},
     ],
 }

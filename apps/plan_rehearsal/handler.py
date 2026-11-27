@@ -704,6 +704,14 @@ class PlanRehearsalHandler(AppHandler):
         max_steps = _clamp_int(params.get("max_steps"), _DEFAULT_MAX_STEPS, 1, _HARD_MAX_STEPS)
         max_rows = _clamp_int(params.get("max_rows"), _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
         max_chars = _clamp_int(params.get("max_chars"), _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
+        # Per-agent config supplies defaults; an explicit call value still wins.
+        cfg = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
+        if params.get("max_steps") is None:
+            max_steps = _clamp_int(cfg.get("max_steps"), _DEFAULT_MAX_STEPS, 1, _HARD_MAX_STEPS)
+        if params.get("max_rows") is None:
+            max_rows = _clamp_int(cfg.get("max_rows"), _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
+        if params.get("max_chars") is None:
+            max_chars = _clamp_int(cfg.get("max_chars"), _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
         opts = _decode(params.get("opts_json"), dict, {})
         if opts is None:
             return _fail(mode, agent_id, "opts_json must be a JSON object.")

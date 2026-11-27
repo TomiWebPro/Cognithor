@@ -59,7 +59,7 @@ class ListAppsHandler(AppHandler):
             shown += 1
         if total > shown:
             lines.append(
-                f"  (+{total - shown} more — execute list_apps for the full catalog)"
+                f'  (+{total - shown} more — execute __list_apps__ for the full catalog)'
             )
 
         return "\n".join(lines)

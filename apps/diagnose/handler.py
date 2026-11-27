@@ -20,7 +20,8 @@ _STATE_KEY, _HINT_CAP, _STATE_CAP, _INPUT_CAP = "diagnose_state", 1200, 6000, 20
 _DEF_ROWS, _DEF_CHARS, _DEF_TOPK = 30, 240, 5
 _INTERFACE_LINES = 50
 _STATE = {}
-_EMPTY_HINT = 'Not executed yet. Run execute with {"mode":"report","text":"..."}.'
+_EMPTY_HINT = ('Not executed yet. Run execute with {"mode":"report","text":"..."}. '
+               'Modes: report|explain|repro|cluster|causes|blame.')
 # ---- folded regex/table constants (stdlib re) ----
 _rx = {
     "passed_n": r"\b(\d+)\s+passed\b", "failed_n": r"\b(\d+)\s+failed\b",
@@ -960,6 +961,9 @@ class DiagnoseHandler(AppHandler):
         new_state = result.get("_state", {})
         _STATE[str(agent_id or "")] = dict(new_state)
         if tab_label:
+            # The tab is authoritative; do not also pay for the same state in
+            # every execute result. Tab-less/offline callers still get it.
+            result.pop("state_json", None)
             result["_update_tabs"] = [{"app_id": _APP_ID, "tab_label": tab_label,
                                        "params": {_STATE_KEY: new_state, "agent_id": agent_id}}]
         return result

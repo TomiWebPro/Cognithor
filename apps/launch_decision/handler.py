@@ -785,6 +785,12 @@ class LaunchDecisionHandler(AppHandler):
             return _fail(mode, op, agent_id, f"Unknown mode: {mode!r}.")
         max_rows = _clamp_int(params.get("max_rows"), _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
         max_chars = _clamp_int(params.get("max_chars"), _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
+        # Per-agent config supplies defaults; an explicit call value still wins.
+        cfg = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
+        if params.get("max_rows") is None:
+            max_rows = _clamp_int(cfg.get("max_rows"), _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
+        if params.get("max_chars") is None:
+            max_chars = _clamp_int(cfg.get("max_chars"), _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         try:
             if mode == "outcome":

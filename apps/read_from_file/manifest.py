@@ -85,4 +85,9 @@ MANIFEST = {
             "required": True,
         },
     ],
+    "config_schema": [
+        {"name": "fs_allow_roots", "type": "string", "label": "Allowed FS Roots",
+         "description": "Comma/newline-separated directories this app may read. Empty = workspace + temp.",
+         "required": False, "default": ""},
+    ],
 }

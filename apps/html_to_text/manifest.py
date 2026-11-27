@@ -57,4 +57,15 @@ MANIFEST = {
         {"name": "truncated", "type": "boolean", "description": "Whether text or links were capped.", "required": False},
         {"name": "error", "type": "string", "description": "Error when no HTML supplied.", "required": False},
     ],
+    "config_schema": [
+        {"name": "max_chars", "type": "integer", "label": "Max Chars",
+         "description": "Default output text cap (1-20000). A per-call max_chars wins.",
+         "required": False, "default": 6000},
+        {"name": "max_links", "type": "integer", "label": "Max Links",
+         "description": "Default link cap (0-200). A per-call max_links wins.",
+         "required": False, "default": 40},
+        {"name": "source_url", "type": "string", "label": "Source URL",
+         "description": "Optional base URL used to resolve relative links when the call omits source_url.",
+         "required": False, "default": ""},
+    ],
 }

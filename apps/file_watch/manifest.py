@@ -59,4 +59,12 @@ MANIFEST = {
             "required": True,
         },
     ],
+    "config_schema": [
+        {"name": "fs_allow_roots", "type": "string", "label": "Allowed FS Roots",
+         "description": "Comma/newline-separated directories this app may watch. Empty = workspace + temp.",
+         "required": False, "default": ""},
+        {"name": "max_scan_entries", "type": "integer", "label": "Max Scan Entries",
+         "description": "Hard cap on entries stat-ed per snapshot (1-2000, default 2000).",
+         "required": False, "default": 2000},
+    ],
 }

@@ -49,4 +49,12 @@ MANIFEST = {
             "required": True,
         },
     ],
+    "config_schema": [
+        {"name": "fs_allow_roots", "type": "string", "label": "Allowed FS Roots",
+         "description": "Comma/newline-separated directories this app may edit. Empty = workspace + temp.",
+         "required": False, "default": ""},
+        {"name": "max_file_bytes", "type": "integer", "label": "Max File Bytes",
+         "description": "Lower the 1 MiB per-edit file cap (cannot raise it).",
+         "required": False, "default": 1048576},
+    ],
 }

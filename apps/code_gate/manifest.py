@@ -83,5 +83,9 @@ MANIFEST = {
          "description": "Per message/snippet/reason char cap (1-1000).", "required": False, "default": 240},
         {"name": "severity_floor", "type": "string", "label": "Severity Floor",
          "description": "Only emit findings at or above low|medium|high|critical.", "required": False, "default": "low"},
+        {"name": "max_fix", "type": "integer", "label": "Max Fix Batch",
+         "description": "Fix backlog rows kept for the current batch (1-20).", "required": False, "default": 5},
+        {"name": "working_dir", "type": "string", "label": "Working Directory",
+         "description": "Default directory for relative paths (falls back to '.').", "required": False, "default": ""},
     ],
 }

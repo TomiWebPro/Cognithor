@@ -34,4 +34,12 @@ MANIFEST = {
         {"name": "truncated", "type": "boolean", "description": "Whether results were truncated", "required": False},
         {"name": "error", "type": "string", "description": "Error message when failed", "required": False},
     ],
+    "config_schema": [
+        {"name": "max_results", "type": "integer", "label": "Max Results",
+         "description": "Default result cap (1-10). A per-call max_results wins.",
+         "required": False, "default": 5},
+        {"name": "timeout_seconds", "type": "integer", "label": "Timeout (s)",
+         "description": "Default request timeout (1-30s). A per-call timeout_seconds wins.",
+         "required": False, "default": 10},
+    ],
 }
