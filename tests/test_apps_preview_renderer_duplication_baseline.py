@@ -1,0 +1,81 @@
+"""The row-preview render wrapper is copy-pasted across 15 apps (#245).
+
+VISION.md:34 names "missing shared helpers in apps/_lib/ that N apps
+reimplement" as the leverage lens. `apps/_lib/output.py` provides the
+`truncate_lines` / `truncate_text` primitives but no `preview_lines` wrapper,
+so each named `build_interface` success-lines closure reimplements the same
+cap -> indent -> truncation-marker step locally. The marker wording has already
+drifted (rows / preview / diff variants). This file observes that fact over the
+real handler sources and the shared helper module — no app/core edits, no
+wording snapshots, no simulations of the drift.
+
+Pinned as a KNOWN BASELINE: the shared helper is absent, every named app still
+carries its own truncation call, and the group's preview markers are not
+unified. When gate lands the shared `preview_lines` and migrates the call sites
+(per COORDINATION.md:19), these assertions flip.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+OUTPUT_LIB = ROOT / "apps" / "_lib" / "output.py"
+
+# The 15 call sites named in issues/245.
+NAMED_APPS = (
+    "api_diff", "call_site_audit", "change_impact", "code_grep", "code_outline",
+    "commit_message", "edit_plan", "html_to_text", "recipe_book", "repo_map",
+    "test_coverage_map", "test_scaffold", "test_selector", "text_diff",
+    "toolchain_probe",
+)
+
+# A local preview-marker line: `lines.append("  ... (rows truncated)")` (or an
+# f-string with counts). Structural shape only — the literal value is observed,
+# never asserted against an expected wording.
+MARKER_RE = re.compile(
+    r'lines\.append\(\s*f?"(\s{2,}\.\.\. [^"\n]*truncat[^"\n]*)"\s*\)'
+)
+
+
+def _handler_source(app_id: str) -> str:
+    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+
+
+def test_shared_preview_helper_is_absent_known_baseline() -> None:
+    """KNOWN BASELINE (#245): no shared preview wrapper exists in the lib.
+
+    The lower-level truncation primitives are present (control), so the missing
+    piece is exactly the cap -> indent -> marker wrapper the 15 apps duplicate.
+    """
+    src = OUTPUT_LIB.read_text(encoding="utf-8")
+    assert "def truncate_lines(" in src
+    assert "def truncate_text(" in src
+    assert "def preview_lines(" not in src
+
+
+def test_each_named_app_still_calls_truncation_locally_known_baseline() -> None:
+    """KNOWN BASELINE (#245): all 15 apps still own their truncation call.
+
+    After the shared `preview_lines` migration these local calls are replaced,
+    so this flips to absence — that is the signal the leverage fix landed.
+    """
+    for app_id in NAMED_APPS:
+        src = _handler_source(app_id)
+        assert "truncate_lines(" in src or "truncate_text(" in src, app_id
+
+
+def test_preview_markers_have_drifted_known_baseline() -> None:
+    """KNOWN BASELINE (#245): the copies' preview markers are not unified.
+
+    Only the *count* of distinct marker wordings is asserted (>=2), never any
+    particular wording. A shared helper with one canonical marker collapses the
+    set to a single value and flips this assertion.
+    """
+    markers = set()
+    for app_id in NAMED_APPS:
+        markers.update(MARKER_RE.findall(_handler_source(app_id)))
+    assert len(markers) >= 2
