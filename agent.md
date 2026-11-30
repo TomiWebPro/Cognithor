@@ -11,7 +11,7 @@ This project provides a backend API and CLI for creating an autonomous agent sys
 - **onboarding/** — Implemented via `cli_service/onboarding.py` (`cmd_init`: creates service DBs, seeds defaults) + `api_service/routers/onboarding_router.py` (passkey routes). No root `setup.py`.
 - **core/** — Fully implemented. Context window management (`AppTabManager`), configurable time progression (`TimeService`), rolling past-action history (`PastActionsService`), notes (temporal memory), diary (long-term memory), alarm system (`AlarmService`), background scheduler daemon (`AlarmScheduler`), and agent runner with alarm/wait/note/diary command parsing (`AgentRunner`).
 - **agents_service/** — Agent service layer (database, models). No `agents/` plugin dir; agent behavior lives in `core/agent/runner.py`.
-- **apps/** — 129 apps live (`list_directory`, `read_from_file`, `write_to_file`, `terminal`, … through `run_log`, `run_budget`): all manifests registered, all handlers implemented. `BATCH-QUEUE.md` is 132/132 complete (4 `answer_*` entries delivered via the consolidated `answer` app).
+- **apps/** — 74 apps live in `apps/*/manifest.py` (`agent_chat`, `list_directory`, `read_from_file`, … through `run_diagnose`, `write_to_file`): all manifests registered, all handlers implemented. `BATCH-QUEUE.md` tracks 86 completed capability entries; 13 of them were consolidated into the surviving `answer` (4 `answer_*`) and `run_diagnose` (9) apps, so capabilities ≠ directories. The README table is generated from manifests by `scripts/render_app_catalog.py`.
 
 ## How this harness differs (read before building)
 
@@ -43,4 +43,4 @@ Cognithor is NOT a message-history + native function-calling harness. Key facts:
 
 ## Next Steps
 
-All planned areas are implemented (apps 132/132 per `BATCH-QUEUE.md`, all handlers live). Remaining work is tracked in `issues/` (open P1/P2 tail: context-bloat hardening, shared-helper requests, simulator/runner polish).
+All planned areas are implemented (74 live app directories delivering all 86 entries in `BATCH-QUEUE.md`, all handlers live). Remaining work is tracked in `issues/` (open P1/P2 tail: context-bloat hardening, shared-helper requests, simulator/runner polish).
