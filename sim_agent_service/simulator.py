@@ -26,6 +26,14 @@ from core.agent.command_input import (
     clamp_max_past_actions,
     close_result as _close_result,
     command_result as _command_result,
+    context_observation,
+    apps_observation,
+    help_catalog,
+    help_observation,
+    hidden_context_tabs,
+    input_command_payload,
+    input_past_action,
+    tabs_observation,
     coerce_app_id as _coerce_app_id,
     coerce_time_value as _coerce_time_value,
     error_result,
@@ -42,8 +50,10 @@ from core.agent.command_input import (
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
     note_result as _note_result,
+    resolve_context_window,
     target_from_raw as _target_from_raw,
     past_actions_error,
+    service_unavailable_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
     unescape_input_quotes as _unescape_input_quotes,
 )
@@ -233,7 +243,7 @@ def _context_kwargs_from_agent(agent: Optional[object]) -> dict:
     return {
         "max_past_actions": clamp_max_past_actions(flag("max_past_actions", 15)),
         "show_context_window": flag("show_context_window", False),
-        "context_window": flag("context_window", 4096),
+        "context_window": resolve_context_window(flag("context_window", 4096)),
         "agent_can_change_max_past_actions": flag("agent_can_change_max_past_actions", False),
         "show_notes": flag("show_notes", True),
         "show_diary": flag("show_diary", True),
@@ -323,24 +333,14 @@ def _handle_input(
         **flags,
     )
 
-    combined = ctx + "\n\n" + content if ctx else content
-
     # Bounded observability marker (issue #096): let a human in the simulator
     # see *why* the context looks the way it does, without leaking any content
     # or adding tokens to the rebuilt context itself.
-    hidden_tabs = []
-    if not flags["show_notes"]:
-        hidden_tabs.append("__notes__")
-    if not flags["show_diary"]:
-        hidden_tabs.append("__diary__")
+    hidden_tabs = hidden_context_tabs(flags["show_notes"], flags["show_diary"])
 
-    return {
-        "status": "received",
-        "input": parsed,
-        "context": ctx,
-        "combined_payload": combined,
-        "hidden_tabs": hidden_tabs,
-    }
+    # Issue #317: the observation payload is shared with AgentRunner so the
+    # command-less `input` form cannot drift between the two dispatch paths.
+    return input_command_payload(content, parsed, ctx, hidden_tabs)
 
 
 # Bare-key quoting, shortcut-key objects and command aliases are shared with
@@ -398,6 +398,7 @@ def _dispatch(
     services: dict,
     agent_id: str,
     agent: Optional[object] = None,
+    alarm_notification: Optional[str] = None,
 ) -> list[dict]:
     results = []
     raw = raw.strip()
@@ -410,6 +411,23 @@ def _dispatch(
     past_actions_svc = services.get("past_actions_svc")
     notes_manager = services.get("notes_manager")
     diary_svc = services.get("diary_svc")
+
+    # Issue #363: resolve ONE authoritative agent record before any flags,
+    # permission checks, time advance, context persistence or command dispatch.
+    # The REPL caches the record it selected, so an external update used to be
+    # invisible and a deleted agent kept accepting commands. Production reloads
+    # every run and refuses a missing agent; mirror that and fail closed with no
+    # notes/tabs/past actions. The cached object is only a fallback for
+    # manager-less legacy callers.
+    mgr = services.get("agent_mgr")
+    if mgr is not None:
+        fresh_agent = mgr.get_agent(agent_id)
+        if fresh_agent is None:
+            results.append({"type": "error",
+                            "data": error_result(f"Agent not found: {agent_id}")})
+            return results
+        agent = fresh_agent
+
     # Issue #096: resolve flags through the shared helper so dispatch and the
     # plain-input path cannot drift when a visibility flag is added later.
     flags = _context_kwargs_from_agent(agent)
@@ -418,14 +436,10 @@ def _dispatch(
 
     # Issue #225: production AgentRunner.run() refuses the WHOLE turn for a
     # paused agent before advancing time, rebuilding context or handling any
-    # command. Mirror that gate here, resolving status fresh from the agent
-    # manager the way run() does, so a human rehearsing a paused agent cannot
-    # see a fabricated successful turn production would never perform.
-    mgr = services.get("agent_mgr")
-    turn_agent = mgr.get_agent(agent_id) if mgr else None
-    if turn_agent is None:
-        turn_agent = agent
-    if is_paused(turn_agent):
+    # command. Mirror that gate here with the freshly resolved record, so a
+    # human rehearsing a paused agent cannot see a fabricated successful turn
+    # production would never perform.
+    if is_paused(agent):
         err = error_result(paused_error(agent_id))
         results.append({"type": "error", "data": err})
         if past_actions_svc:
@@ -437,7 +451,11 @@ def _dispatch(
     # Issue #116: fire due alarms and build the ringing banner once per
     # dispatch (production AgentRunner does this once per run()), so every
     # context emitted in this batch mirrors what the model would actually see.
-    alarm_notification = collect_alarm_notification(alarm_svc, agent_id)
+    # Issue #484: a caller that already collected the banner for the startup
+    # panel passes it in, so the first dispatch does not consume the same due
+    # alarm a second time and downgrade the banner to the compact reminder.
+    if alarm_notification is None:
+        alarm_notification = collect_alarm_notification(alarm_svc, agent_id)
 
     def _ctx() -> str:
         # Mirror production AgentRunner: every context we emit during dispatch
@@ -536,8 +554,7 @@ def _dispatch(
                 alarm_notification=alarm_notification)
             results.append(handler_result)
             if past_actions_svc:
-                pa_record = {k: v for k, v in handler_result.items()
-                             if k not in ("context", "combined_payload")}
+                pa_record = input_past_action(handler_result)
                 past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(pa_record), time_svc=time_svc,
                 )
@@ -570,12 +587,7 @@ def _dispatch(
             # recording it duplicated the whole world into history on each
             # observation and compounded bloat across turns. Record only a
             # compact acknowledgement; the full text is still returned above.
-            _record_observation({
-                "command": "context",
-                "chars": len(content),
-                "lines": content.count("\n") + 1,
-                "compact": True,
-            })
+            _record_observation(context_observation(content))
         elif command in ("tabs",):
             tabs = services["app_tab_mgr"].list_open_apps(agent_id)
             data = [
@@ -586,7 +598,7 @@ def _dispatch(
             results.append({"type": "result", "command": "tabs", "data": data})
             if past_actions_svc:
                 past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"tabs": data}), time_svc=time_svc,
+                    agent_id, "assistant", json.dumps(tabs_observation(data)), time_svc=time_svc,
                 )
         elif command in ("apps",):
             apps = services["app_registry"].list_available_apps()
@@ -597,7 +609,7 @@ def _dispatch(
             results.append({"type": "result", "command": "apps", "data": data})
             if past_actions_svc:
                 past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"apps": data}), time_svc=time_svc,
+                    agent_id, "assistant", json.dumps(apps_observation(data)), time_svc=time_svc,
                 )
         elif command in ("execute", "run"):
             app_id = item.get("app_id", "")
@@ -741,7 +753,7 @@ def _dispatch(
                     results.append({"type": "context", "content": _ctx()})
         elif command in ("create_note",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 # Issue #118: mirror AgentRunner's str coercion of note
@@ -772,7 +784,7 @@ def _dispatch(
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("edit_note",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
@@ -809,7 +821,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("reset_note_lifetime",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
@@ -850,7 +862,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("delete_note",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
@@ -886,7 +898,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("write_diary",):
             if not diary_svc:
-                err = {"error": "Diary service not available"}
+                err = service_unavailable_error("diary")
                 results.append({"type": "error", "data": err})
             else:
                 # Issue #118: the runner str-coerces diary content and skips
@@ -910,7 +922,7 @@ def _dispatch(
                     results.append({"type": "context", "content": _ctx()})
         elif command in ("list_diary",):
             if not diary_svc:
-                err = {"error": "Diary service not available"}
+                err = service_unavailable_error("diary")
                 results.append({"type": "error", "data": err})
             else:
                 date = item.get("date")
@@ -929,7 +941,7 @@ def _dispatch(
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("set_alarm",):
             if not alarm_svc:
-                err = {"error": "Alarm service not available"}
+                err = service_unavailable_error("alarm")
                 results.append({"type": "error", "data": err})
             else:
                 alarm_time = item.get("time", "")
@@ -977,7 +989,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("acknowledge_alarm",):
             if not alarm_svc:
-                err = error_result("Alarm service not available")
+                err = service_unavailable_error("alarm")
                 results.append({"type": "error", "data": err})
                 if past_actions_svc:
                     past_actions_svc.record_action(
@@ -1078,29 +1090,7 @@ def _dispatch(
                 past_actions_svc.record_action(agent_id, "assistant", json.dumps(payload), time_svc=time_svc)
             results.append({"type": "context", "content": _ctx()})
         elif command in ("help",):
-            help_data = {
-                "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
-                "close": {"usage": '{"command": "close", "tab_id": "..."}', "description": "Close a non-persistent tab"},
-                "context": {"usage": '{"command": "context"}', "description": "Show current context window"},
-                "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
-                "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
-                "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
-                "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
-                "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
-                "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
-                "reset_note_lifetime": {"usage": '{"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}', "description": "Reset note lifetime (resets counter)"},
-                "delete_note": {"usage": '{"command": "delete_note", "note_id": "..."}', "description": "Delete a note and close its tab"},
-                "write_diary": {"usage": '{"command": "write_diary", "content": "..."}', "description": "Append to today's diary entry"},
-                "list_diary": {"usage": '{"command": "list_diary", "date": "YYYY-MM-DD"}', "description": "List diary entries (omit date for all)"},
-                "set_alarm": {"usage": '{"command": "set_alarm", "time": "<ISO datetime>", "message": "...", "time_type": "agent|real"}', "description": "Set an alarm"},
-                "acknowledge_alarm": {"usage": '{"command": "acknowledge_alarm", "alarm_id": "..."}', "description": "Acknowledge a ringing alarm"},
-                "wait": {"usage": '{"command": "wait", "duration": <seconds>}', "description": "Wait before next interaction"},
-                "wait_until": {"usage": '{"command": "wait_until", "time": "<ISO datetime>", "time_type": "agent|real"}', "description": "Wait until a specific time"},
-                "help": {"usage": '{"command": "help"}', "description": "Show this help"},
-                "quit": {"usage": '{"command": "quit"}', "description": "Exit simulator"},
-                "input": {"usage": '{"input": "..."} or plain text', "description": "Simulate agent receiving input"},
-                "batch": {"usage": '[{...}, {...}]', "description": "Multiple commands at once"},
-            }
+            help_data = help_catalog()
             results.append({"type": "help", "commands": help_data})
             if past_actions_svc:
                 # Issue #084: pair the user's `help` with an assistant action,
@@ -1109,7 +1099,7 @@ def _dispatch(
                 # past-actions tab on every later turn is pure context bloat.
                 past_actions_svc.record_action(
                     agent_id, "assistant",
-                    json.dumps({"command": "help", "command_count": len(help_data)}),
+                    json.dumps(help_observation(len(help_data))),
                     time_svc=time_svc,
                 )
         elif command in ("quit", "exit"):
@@ -1182,17 +1172,25 @@ def simulation_main() -> None:
             sys.exit(1)
 
     agent_id = agent.agent_id
+    # Issue #363: render the startup panel from the authoritative row, not the
+    # record captured before selection (it may have been updated externally).
+    agent = agent_mgr.get_agent(agent_id) or agent
     print()
     print(f"Selected: {agent.name} ({agent_id})")
     print()
 
     max_pa = clamp_max_past_actions(agent.max_past_actions if hasattr(agent, "max_past_actions") else 15)
     scw = agent.show_context_window if hasattr(agent, "show_context_window") else False
-    cw = agent.context_window if hasattr(agent, "context_window") else 4096
+    cw = resolve_context_window(
+        agent.context_window if hasattr(agent, "context_window") else 4096)
     acc = agent.agent_can_change_max_past_actions if hasattr(agent, "agent_can_change_max_past_actions") else False
     sn = agent.show_notes if hasattr(agent, "show_notes") else True
     sd = agent.show_diary if hasattr(agent, "show_diary") else True
     st = agent.show_time if hasattr(agent, "show_time") else True
+    # Issue #484: collect the due-alarm banner exactly once for the startup
+    # panel and reuse that same value for the first dispatched turn (production
+    # collects once per run). Later turns collect normally.
+    startup_alarm = collect_alarm_notification(services.get("alarm_svc"), agent_id)
     ctx = _context(
         agent_id, app_tab_mgr,
         max_past_actions=max_pa,
@@ -1204,7 +1202,7 @@ def simulation_main() -> None:
         show_time=st,
         notes_manager=services.get("notes_manager"),
         agent_mgr=services.get("agent_mgr"),
-        alarm_notification=collect_alarm_notification(services.get("alarm_svc"), agent_id),
+        alarm_notification=startup_alarm,
     )
     agent_info = _oj({
         "type": "session",
@@ -1219,6 +1217,11 @@ def simulation_main() -> None:
     )
     console.print(panel)
 
+    # Issue #484: reuse the banner already collected for the startup panel on
+    # the first dispatch only. When no alarm was due, pass None so the first
+    # turn still collects (an alarm may have become due meanwhile).
+    pending_alarm_banner = startup_alarm or None
+
     while True:
         try:
             raw = input("\n> ").strip()
@@ -1229,7 +1232,9 @@ def simulation_main() -> None:
         if not raw:
             continue
 
-        results = _dispatch(raw, services, agent_id, agent=agent)
+        results = _dispatch(raw, services, agent_id, agent=agent,
+                            alarm_notification=pending_alarm_banner)
+        pending_alarm_banner = None
 
         for r in results:
             if r.get("type") == "quit":

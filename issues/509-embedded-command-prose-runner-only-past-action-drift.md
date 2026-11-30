@@ -1,6 +1,6 @@
 # [P0] Embedded-command turns with surrounding prose persist a runner-only assistant past-action row; the simulator discards the prose
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -76,3 +76,32 @@ Core-local, unavoidable: both the splice that retains the prose and the recordin
 
 ## Builder notes
 
+Took the preferred contract (option 1, no simulator feature added). In
+`AgentRunner._handle_commands_in_order` a new `consumed_any` flag is set by the
+existing `if consumed:` splice; the returned response is then `""` whenever any
+command block was consumed, so the surrounding prose is discarded exactly as
+the simulator's `_extract_embedded_commands` branch does. Structured per-command
+past actions and the in-turn `command_results` are untouched. This also makes
+`result_only` True for marker turns, so `run()` writes no free-form
+`summary="response"` row and the API `response` no longer carries prose.
+
+Side effects observed and re-pinned in the baselines that previously asserted
+the buggy residual: `test_core_parity_embedded_shortcut_smoke.py` (prose no
+longer survives), `test_core_parity_input_edges.py` (mixed diary turn is now
+result-only), `test_core_json_array_batch_residue_drift_baseline.py` and
+`test_core_json_array_nonobject_element_drift_baseline.py` (array wrappers are
+dropped with the consumed command). #250's marker tests were updated for the
+result-only outcome; no marker or wording assertions were weakened.
+
+Evidence: the full `AgentRunner.run()` turn
+`Before-the-command {"command":"wait","duration":1} After-the-command` returns
+`response == ""` and `__past_actions__` holds exactly the same single
+`finished_waiting` row (same key set) as the simulator, with neither prose token
+present anywhere. A prose + `create_note` turn records no assistant row on the
+runner path, matching the simulator.
+
+Regression test: `tests/test_core_embedded_prose_past_action_parity_fix.py`
+(wait-prose full turn + note-prose no-row; `pytest -q` 28 passed together with
+all updated baselines).
+Commit: `fix: 509 discard embedded-command prose in runner response` (this
+commit; `git log --grep 'fix: 509'`).

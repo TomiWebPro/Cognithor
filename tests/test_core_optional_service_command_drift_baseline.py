@@ -80,15 +80,12 @@ def test_simulator_consumes_the_command_and_emits_an_error() -> None:
             stop_services(services)
 
 
-def test_runner_leaves_the_raw_command_when_the_service_is_absent() -> None:
-    """KNOWN BASELINE (#264): the folded guard drops the command silently.
+def test_runner_consumes_the_command_and_emits_the_shared_error() -> None:
+    """#264 fixed: the runner enters the branch and mirrors the sim error.
 
-    ``create_note`` is recognized, but ``and self.notes_manager is not None``
-    makes the whole branch skip. No error reaches ``visible_results`` and the
-    raw JSON block survives in the returned response, which ``run()`` records
-    as an assistant past action the simulator never writes. A fix that enters
-    the branch independently and emits the shared error must flip both asserts
-    to parity.
+    ``create_note`` stays recognized with ``notes_manager`` absent; the branch
+    now emits the shared ``Notes manager not available`` payload and consumes
+    the raw block, so no free-form command JSON survives into history.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -100,12 +97,11 @@ def test_runner_leaves_the_raw_command_when_the_service_is_absent() -> None:
             response, _wait, visible, result_only = \
                 runner._handle_commands_in_order(TURN, agent, aid)
 
-            # No bounded error is surfaced on the production path ...
-            assert not [r for r in visible if r.get("command") == "error"]
-            # ... and the raw command block is left behind as a free-form
-            # residual that ``run()`` persists into __past_actions__.
-            assert COMMAND in response
-            assert '"command"' in response
+            assert [r["data"]["error"] for r in visible
+                    if r.get("command") == "error"] == ["Notes manager not available"]
+            assert response.strip() == ""
+            assert COMMAND not in response
+            assert '"command"' not in response
             assert result_only is False
         finally:
             stop_services(services)

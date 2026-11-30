@@ -113,9 +113,12 @@ def test_embedded_shortcut_commands_leave_same_state() -> None:
                 [(FUTURE, "agent", "probe")], [("t", "c")], ["d"],
             )
             assert observed["run"][0] == expected
-            # The prose that surrounded the blocks survives command consumption.
-            assert "plan" in observed["run"][1]
-            assert "done" in observed["run"][1]
+            # #509: the simulator records no prose for embedded commands; the
+            # runner now discards the surrounding prose too.
+            assert observed["run"][1] == ""
+            rows = [r.content for r in
+                    services["past_actions_svc"].get_recent_actions(aid, 50)]
+            assert not any("plan" in c or "done" in c for c in rows)
         finally:
             stop_services(services)
 

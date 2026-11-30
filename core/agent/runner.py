@@ -9,12 +9,19 @@ from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     app_not_found_error,
+    apps_observation,
     clamp_max_past_actions,
     close_result,
     command_result,
+    context_observation,
     coerce_app_id,
     coerce_time_value,
     error_result,
+    help_catalog,
+    help_observation,
+    hidden_context_tabs,
+    input_command_payload,
+    input_past_action,
     is_positive_duration,
     is_paused,
     normalize_alarm_time,
@@ -26,7 +33,10 @@ from core.agent.command_input import (
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     paused_error,
+    resolve_context_window,
+    service_unavailable_error,
     strip_reserved_action_keys,
+    tabs_observation,
     target_from_raw,
     unescape_input_quotes,
 )
@@ -83,8 +93,9 @@ class AgentRunner:
             # The simulator's `getattr(agent, "context_window", 4096)` keeps 0,
             # so `or` here used to write 4096 into __context_window__ on this
             # path while the rehearsal wrote 0. Resolve on explicit None only.
-            context_window=(agent.context_window
-                            if agent.context_window is not None else 4096),
+            # Issue #361: that resolution now lives in one shared helper used by
+            # the simulator too, so a NULL cap cannot abort the rehearsal.
+            context_window=resolve_context_window(agent.context_window),
             agent_can_change_max_past_actions=agent.agent_can_change_max_past_actions,
             show_notes=getattr(agent, "show_notes", True),
             show_diary=getattr(agent, "show_diary", True),
@@ -477,6 +488,11 @@ class AgentRunner:
         # commands actually changed visible state (used to skip a redundant
         # post-command context rebuild/save on no-op responses).
         self._last_commands_mutated = False
+        # Issue #509: once a command block is consumed, the simulator's embedded
+        # path dispatches only the extracted command objects and never records
+        # the surrounding prose. Track whether anything was consumed so the same
+        # contract can be applied to the returned response below.
+        consumed_any = False
         # Issue #063: command outcomes that the simulator surfaces as explicit
         # result payloads must also be observable in the runner's returned
         # response/result, so a human stepping through sees the same data.
@@ -488,6 +504,11 @@ class AgentRunner:
             "write_diary", "list_diary",
             "set_alarm", "acknowledge_alarm", "wait", "wait_until",
             "execute", "run", "open_app", "close_tab", "open", "close",
+            # Issue #280: the shared SHORTCUTS table advertises these
+            # observation/REPL keys and normalize_item rewrites them to these
+            # canonical commands, so the runner must execute them too (the
+            # simulator already does).
+            "context", "tabs", "apps", "help", "quit", "exit",
         }
 
         i = 0
@@ -508,6 +529,25 @@ class AgentRunner:
             if isinstance(cmd_obj, dict):
                 cmd_obj = normalize_item(cmd_obj)
             command = normalize_command(str(cmd_obj.get("command", "")).lower())
+
+            if not command:
+                # Issue #317: a JSON object with no `command` field is the
+                # simulator's advertised "agent receives input" form. Observe
+                # it exactly as the shared builder does and consume the block so
+                # the raw object cannot be persisted as a free-form action.
+                item_text = _json.dumps(cmd_obj)
+                ctx = self._build_agent_context(
+                    agent_id, agent,
+                    clamp_max_past_actions(agent.max_past_actions or 15))
+                hidden = hidden_context_tabs(
+                    getattr(agent, "show_notes", True),
+                    getattr(agent, "show_diary", True))
+                payload = input_command_payload(item_text, cmd_obj, ctx, hidden)
+                visible_results.append({"command": "input", "data": payload})
+                self._record_command_outcome(agent_id, input_past_action(payload))
+                response, i = self._drop_command_block(response, brace_pos, end)
+                continue
+
             if command not in recognized:
                 i = end
                 continue
@@ -559,7 +599,15 @@ class AgentRunner:
                     {"status": "updated", "max_past_actions": new_val}})
                 consumed = True
 
-            elif command == "create_note" and self.notes_manager is not None:
+            elif command == "create_note":
+                # Issue #264: enter the recognized branch even when the service
+                # is absent and emit the simulator's bounded error, instead of
+                # dropping the command and persisting its raw JSON.
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 title = str(cmd_obj.get("title", "") or "")
                 content = str(cmd_obj.get("content", "") or "")
                 # Match simulator semantics: optional max_interactions with the
@@ -582,7 +630,12 @@ class AgentRunner:
                 visible_results.append({"command": "create_note", "data":
                     note_result("created", note_id)})
                 consumed = True
-            elif command == "edit_note" and self.notes_manager is not None:
+            elif command == "edit_note":
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 note_id = cmd_obj.get("note_id", "")
                 content = cmd_obj.get("content")
                 title = cmd_obj.get("title")
@@ -618,7 +671,12 @@ class AgentRunner:
                         visible_results.append({"command": "edit_note", "data":
                             note_result("updated", note_id)})
                 consumed = True
-            elif command == "reset_note_lifetime" and self.notes_manager is not None:
+            elif command == "reset_note_lifetime":
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 note_id = cmd_obj.get("note_id", "")
                 # Issue #192: same str() coercion as the simulator.
                 if note_id is not None:
@@ -652,7 +710,12 @@ class AgentRunner:
                         visible_results.append({"command": "reset_note_lifetime", "data":
                             note_result("extended", note_id, max_interactions=max_int)})
                 consumed = True
-            elif command == "delete_note" and self.notes_manager is not None:
+            elif command == "delete_note":
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 note_id = cmd_obj.get("note_id", "")
                 # Issue #192: same str() coercion as the simulator.
                 if note_id is not None:
@@ -690,7 +753,12 @@ class AgentRunner:
                         visible_results.append({"command": "delete_note", "data":
                             note_result("deleted", note_id)})
                 consumed = True
-            elif command == "write_diary" and self.diary_svc is not None:
+            elif command == "write_diary":
+                if self.diary_svc is None:
+                    err = service_unavailable_error("diary")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 content = cmd_obj.get("content")
                 if content is not None:
                     result = self.diary_svc.append_diary(
@@ -714,7 +782,12 @@ class AgentRunner:
                 else:
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
-            elif command == "list_diary" and self.diary_svc is not None:
+            elif command == "list_diary":
+                if self.diary_svc is None:
+                    err = service_unavailable_error("diary")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 date = cmd_obj.get("date")
                 # Issue #203: one bounded payload for both dispatch paths. The
                 # helper caps the entry count in SQL, keeps the #073 per-entry
@@ -740,7 +813,12 @@ class AgentRunner:
                 logger.info("Agent %s listed diary entries%s", agent_id, f" for {date}" if date else "")
                 consumed = True
 
-            elif command == "set_alarm" and self.alarm_svc is not None:
+            elif command == "set_alarm":
+                if self.alarm_svc is None:
+                    err = service_unavailable_error("alarm")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 alarm_time = cmd_obj.get("time")
                 if not alarm_time:
                     # Match simulator: time is required; emit an observable
@@ -782,7 +860,15 @@ class AgentRunner:
                             self._record_command_outcome(agent_id, err)
                             visible_results.append({"command": "error", "data": err})
                     consumed = True
-            elif command == "acknowledge_alarm" and self.alarm_svc is not None:
+            elif command == "acknowledge_alarm":
+                if self.alarm_svc is None:
+                    err = service_unavailable_error("alarm")
+                    # The simulator records this absence outcome as a past action
+                    # (its acknowledge_alarm branch), unlike the other services.
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 alarm_id = cmd_obj.get("alarm_id")
                 if alarm_id is None:
                     err = error_result("alarm_id required")
@@ -909,7 +995,50 @@ class AgentRunner:
                     visible_results.append(command_result("close", result_data))
                 consumed = True
 
+            elif command == "context":
+                # Issue #280: mirror the simulator's observation command. The
+                # full context is returned in-turn; only the compact #087 marker
+                # is persisted so repeated observation cannot duplicate the
+                # whole world into __past_actions__.
+                ctx = self._build_agent_context(
+                    agent_id, agent,
+                    clamp_max_past_actions(agent.max_past_actions or 15))
+                visible_results.append({"command": "context", "data": {"content": ctx}})
+                self._record_command_outcome(agent_id, context_observation(ctx))
+                consumed = True
+            elif command == "tabs":
+                tabs = [
+                    {"tab_id": t.id, "app_id": t.app_id, "tab_label": t.tab_label,
+                     "is_persistent": t.is_persistent}
+                    for t in self.app_tab_mgr.list_open_apps(agent_id)
+                ]
+                visible_results.append({"command": "tabs", "data": tabs})
+                self._record_command_outcome(agent_id, tabs_observation(tabs))
+                consumed = True
+            elif command == "apps":
+                registry = getattr(self.app_tab_mgr, "_app_registry", None)
+                apps = [
+                    {"app_id": a.app_id, "name": a.name,
+                     "description": a.description, "icon": a.icon}
+                    for a in (registry.list_available_apps() if registry else [])
+                ]
+                visible_results.append({"command": "apps", "data": apps})
+                self._record_command_outcome(agent_id, apps_observation(apps))
+                consumed = True
+            elif command == "help":
+                help_data = help_catalog()
+                visible_results.append({"command": "help", "data": help_data})
+                self._record_command_outcome(
+                    agent_id, help_observation(len(help_data)))
+                consumed = True
+            elif command in ("quit", "exit"):
+                # The simulator's quit is a REPL control signal; production has
+                # no session to exit. Consume the block (no durable state) so the
+                # raw shortcut never becomes an assistant past action (#280).
+                consumed = True
+
             if consumed:
+                consumed_any = True
                 self._last_commands_mutated = True
                 head = response[:brace_pos].rstrip()
                 if injected:
@@ -917,18 +1046,33 @@ class AgentRunner:
                 else:
                     replacement = head
                 response = (replacement + response[end:]).strip()
-                i = brace_pos
+                # Resume after the spliced replacement (which may contain the
+                # injected result JSON) so a command-less marker block can never
+                # be re-read as an `input` command on the next scan.
+                i = len(replacement)
                 continue
             i = end
 
         # Issue #063: a turn made only of injected command results must not also
         # be recorded as a free-form "response" row (issue #035) — the dedicated
         # past actions above already carry the observable payload.
-        residual = response
+        #
+        # Issue #250: the markers are internal plumbing, not agent text. Strip
+        # them from the RETURNED response (previously only a local `residual`
+        # copy was cleaned), so run() can never persist a `[write_diary result]`
+        # / `[list_diary result]` token into __past_actions__ the way the
+        # simulator never does.
+        #
+        # Issue #509: once any command block is consumed, the surrounding prose
+        # is dropped too. The simulator's embedded path dispatches only the
+        # extracted command objects and never writes the prose as an assistant
+        # row; keeping it here made production persist a runner-only
+        # `summary="response"` row (and return it to API callers).
+        cleaned = "" if consumed_any else response
         for marker in injected_markers:
-            residual = residual.replace(marker, "", 1)
-        result_only = bool(injected_markers) and not residual.strip()
-        return response, wait_seconds, visible_results, result_only
+            cleaned = cleaned.replace(marker, "", 1)
+        result_only = bool(injected_markers) and not cleaned.strip()
+        return cleaned, wait_seconds, visible_results, result_only
 
     def _find_note_tab(self, agent_id: str, note_id: str):
         import json as _json
