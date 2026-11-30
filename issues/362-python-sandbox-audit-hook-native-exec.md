@@ -1,6 +1,6 @@
 # [P0] `python_sandbox` can replace its audit hook and execute native binaries
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -95,3 +95,53 @@ concerns subprocess output buffering. None prevents native execution from an ord
 confirmed sandbox snippet.
 
 ## Builder notes
+
+Fixed in one commit on `p0/exec` (`fix: 362 enforce python_sandbox containment`).
+
+What changed (`apps/python_sandbox/handler.py`):
+- OS-enforced jail: when bubblewrap is available, the child is launched through
+  `bwrap` with a read-only minimal root (only the interpreter's libs/prefix and
+  executable — `/bin`, `/usr/bin` and host `/home`, `/etc`, repo/data are not
+  mounted), a tmpfs `/tmp`, `--unshare-all` (net/PID/IPC/UTS/user), `--cap-drop
+  ALL`, `--die-with-parent`, `--new-session`. A hook bypass can therefore no
+  longer exec host binaries, read host files, reach the network or write the
+  host. Support is probed once per process against the exact jail command and
+  cached; `result["isolation"]` reports `bwrap` or `audit-hook`, and the
+  audit-hook path remains as the fallback/defence in depth.
+- Removed `statistics` and `fractions` from `_ALLOWED` — both expose `sys`
+  (`statistics.sys._getframe(1)` was the reported escape). No other allowed
+  module carries `sys`.
+- AST gate: `_getframe`/`_current_frames` calls and the non-dunder frame/global
+  attribute family (`gi_frame`, `cr_frame`, `ag_frame`, `f_globals`,
+  `f_locals`, `f_builtins`, `f_back`, `f_code`, `tb_frame`, `co_*`, ...) are
+  refused before the child spawns.
+- Runner integrity check: snapshots the registered hook object, its
+  `__code__`/`__globals__`, `os.path.realpath` and the real builtins
+  (`open`/`__import__`/`exec`/`eval`/`compile`/`getattr`/`setattr`/`delattr`);
+  any change turns a would-be clean exit into a sandbox-policy failure. The
+  runner also drops `builtins`/`importlib`/`resource` from its globals before
+  user code runs.
+
+Evidence (observed, no real network/host writes):
+- `python3 -m pytest -q tests/test_apps_python_sandbox_native_exec_fix.py
+  tests/test_apps_python_sandbox.py` → 10 passed.
+  The issue's exact probe is rejected statically (`_getframe`), never reaches
+  `execute_python`'s child, and `statistics` import is denied at runtime;
+  calculator/JSON snippets still return 42 / `{"a": 1}`. The bwrap jail test
+  verifies host `/etc/passwd`, the repo tree and `/opt` writes are unreadable,
+  `/bin/echo` does not exist (no `os.execv`), while tmpfs `/tmp` is writable.
+- `execute_python` on the probe → `success=False`, `exit_code != 0`, stdout
+  contains no `sandbox-exec-ok`; `isolation='bwrap'` on this host.
+- The auditor pin
+  `tests/test_apps_python_sandbox_audit_hook_native_exec_baseline.py` asserts
+  the pre-fix structure and is expected to flip red under the repo's
+  KNOWN-BASELINE convention; the new regression file is the authoritative pin.
+
+Residual: if `bwrap` is absent or user namespaces are disabled, containment
+falls back to the in-process AST gate + audit hook + integrity check (the
+reported `statistics` route and frame/global gadgets are closed, but a future
+in-process escape would only be detected, not OS-contained). Deployments should
+install bubblewrap; `isolation` makes the active mode observable per execute.
+
+Commit: `fix: 362 enforce python_sandbox containment` (hash reported in the task
+summary).
