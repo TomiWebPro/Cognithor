@@ -41,11 +41,12 @@ def _lib_source() -> str:
     )
 
 
-def test_lib_still_has_only_the_original_four_modules_known_baseline() -> None:
-    """KNOWN BASELINE (#299): no new helper module has ever landed."""
+def test_lib_module_set_tracks_landed_shared_helpers() -> None:
+    """#299/#333: the shared network guard landed as `net_guard.py`."""
     names = sorted(p.name for p in LIB.glob("*.py"))
     assert names == [
-        "__init__.py", "fs.py", "interface.py", "output.py", "path_guard.py",
+        "__init__.py", "fs.py", "interface.py", "net_guard.py", "output.py",
+        "path_guard.py",
     ], names
     for promised in ("params.py", "text.py", "scan.py"):
         assert not (LIB / promised).exists(), promised

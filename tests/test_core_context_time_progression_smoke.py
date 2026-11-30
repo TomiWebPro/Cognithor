@@ -99,14 +99,6 @@ def test_fired_alarm_id_reaches_rebuilt_context() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "open #267/#298: the no-tiktoken CW path converges on a length heuristic "
-        "before the encoder is lazily loaded, so the stored used_tokens (42) "
-        "disagrees with the returned context token count (62)"
-    ),
-)
 def test_context_window_only_world_refreshes_budget_and_tokens() -> None:
     """With other tabs hidden, the CW tab is the sole section and stays exact."""
     with tempfile.TemporaryDirectory() as tmp:

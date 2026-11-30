@@ -11,11 +11,27 @@ root, unreadable manifest, symlink refusal) must never wipe a valid registry.
 
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 
+import pytest
+
 from app_check import make_services, stop_services
 from apps_service.database import AppRegistry
+from log_service import DbLogHandler
+
+
+@pytest.fixture(autouse=True)
+def _isolate_db_log_handlers():
+    """Detach accumulated root DbLogHandlers (shared harness artifact)."""
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers = [h for h in saved if not isinstance(h, DbLogHandler)]
+    try:
+        yield
+    finally:
+        root.handlers = saved
 
 _MANIFEST = (
     "MANIFEST = {{\n"

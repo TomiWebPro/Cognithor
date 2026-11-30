@@ -42,14 +42,15 @@ def _src(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def test_shared_path_guard_has_no_service_path_policy_known_baseline() -> None:
-    """KNOWN BASELINE (#483): containment only; data/ and .git/ stay allowed."""
+def test_shared_path_guard_now_owns_the_service_path_policy() -> None:
+    """#288: the shared guard exposes the service-path deny-list."""
     src = _src(GUARD)
     assert "def get_allowed_roots(" in src
     assert "def resolve_fs_path(" in src
     assert "tempfile.gettempdir()" in src  # default roots include CWD + temp
-    for token in ("deny_service_path", "service_path", "_DENIED_DIRS", ".git", "cognithor.db"):
-        assert token not in src, token
+    assert "def service_path_error(" in src
+    for token in ("cognithor.db", ".git", "apps", "core"):
+        assert token in src, token
 
 
 def test_deny_list_is_five_local_copies_not_a_shared_helper_known_baseline() -> None:

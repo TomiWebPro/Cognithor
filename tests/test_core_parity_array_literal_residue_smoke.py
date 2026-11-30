@@ -86,13 +86,11 @@ def test_simulator_array_literal_runs_every_item_with_no_residue() -> None:
             stop_services(services)
 
 
-def test_runner_array_literal_residue_is_observable() -> None:
-    """KNOWN BASELINE (#243): the runner leaves `[,]` as the leftover response.
+def test_runner_array_literal_residue_is_gone() -> None:
+    """#243/#509: the array punctuation is discarded like the simulator.
 
-    Both commands still execute on production, but the spliced response keeps
-    the array punctuation. Pinning that observable drift keeps the simulator
-    contract and the production behaviour side-by-side until a core fix makes
-    this residue disappear; a fixer should then flip this assertion to `not in`.
+    Both commands still execute on production, and the spliced response is now
+    empty instead of leaving ``[,]`` behind for the next turn.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
@@ -106,6 +104,7 @@ def test_runner_array_literal_residue_is_observable() -> None:
             assert all(w.get("status") == "finished_waiting" for w in waits)
 
             # The exact string the API caller receives as `response`.
-            assert response == "[,]"
+            assert response == ""
+            assert "[,]" not in response
         finally:
             stop_services(services)

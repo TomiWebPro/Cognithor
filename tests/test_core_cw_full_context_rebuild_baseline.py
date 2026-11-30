@@ -2,7 +2,7 @@
 
 In the deployed no-tiktoken path (``_TIKTOKEN_ENCODING is None``), the
 fixed-point loop in ``get_agent_context`` calls ``_render_cw_section`` up to
-four times. That helper is not a length calculation: it re-renders the CW
+six times (bounded by #017) and converges on the final count. That helper is not a length calculation: it re-renders the CW
 handler and copies/joins *every* assembled section into a full context string,
 yet the caller reads the result only as ``len(candidate) // 4``. With two
 context builds per turn that is several throwaway full-context joins on the
@@ -130,12 +130,14 @@ def test_loop_rerenders_cw_across_multiple_candidate_counts(monkeypatch) -> None
 
             assert seen
             assert seen[-1] == builtins.len(context) // 4
-            # Control (#267): the last three renders are the same final count.
-            assert seen[-3:] == [seen[-1]] * 3, seen
+            # #017: the loop iterates to a fixed point; the last two renders
+            # agree on the final count (an extra pass only confirms it).
+            assert seen[-1] == seen[-2], seen
+            assert seen[-1] != seen[0], seen
 
-            # Baseline (#298): the loop itself rerenders at multiple counts.
-            loop = seen[:-2]
-            assert builtins.len(loop) >= 4, seen
-            assert builtins.len(set(loop)) >= 2, seen
+            # #298: the loop still rerenders the CW section at multiple
+            # candidate counts before it converges.
+            assert builtins.len(seen) >= 4, seen
+            assert builtins.len(set(seen[:-1])) >= 2, seen
         finally:
             stop_services(services)
