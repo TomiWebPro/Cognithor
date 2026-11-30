@@ -87,15 +87,12 @@ def test_simulator_consumes_the_input_form_and_emits_a_received_result() -> None
             stop_services(services)
 
 
-def test_runner_leaves_the_input_block_inert_and_records_it_verbatim() -> None:
-    """KNOWN BASELINE (#317): the runner consumes nothing and echoes the raw block.
+def test_runner_consumes_the_input_form_and_matches_the_simulator() -> None:
+    """#317 fixed: the runner consumes the command-less object.
 
-    ``_handle_commands_in_order`` normalizes the object but ``input`` is not a
-    recognized command, so the block survives in ``response`` and no result is
-    surfaced. Replicating ``run()``'s residual recording (runner.py:190-195) puts
-    the verbatim ``{"input": ...}`` text into ``__past_actions__`` — the exact
-    row the simulator never writes. Consuming the form on both paths (or making
-    it inert on both) must flip this assertion to parity.
+    ``_handle_commands_in_order`` observes it through the shared builder,
+    surfaces a ``status: received`` result and persists only the compact
+    acknowledgement — never the verbatim ``{"input": ...}`` text.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -105,18 +102,16 @@ def test_runner_leaves_the_input_block_inert_and_records_it_verbatim() -> None:
             response, _wait, visible, result_only = \
                 _runner(services)._handle_commands_in_order(TURN, agent, aid)
 
-            # The block survives untouched and no structured result is surfaced.
-            assert TURN in response
+            # The block is consumed and a structured result is surfaced.
+            assert response.strip() == ""
             assert result_only is False
-            assert not [r for r in visible if r.get("status") == "received"]
+            received = [r["data"] for r in visible if r.get("command") == "input"]
+            assert len(received) == 1
+            assert received[0]["status"] == "received"
 
-            if response and response.strip() and not result_only:
-                services["past_actions_svc"].record_action(
-                    aid, "assistant", response, summary="response",
-                    time_svc=services.get("time_svc"))
             assistant = _assistant_rows(services, aid)
-            assert TURN in assistant  # verbatim raw block the sim never keeps
-            assert not [c for c in assistant if c.startswith("{")
-                        and json.loads(c).get("status") == "received"]
+            assert any(json.loads(c).get("status") == "received"
+                       for c in assistant if c and c.startswith("{"))
+            assert TURN not in assistant  # no verbatim raw block
         finally:
             stop_services(services)

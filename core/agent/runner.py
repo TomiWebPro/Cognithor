@@ -19,6 +19,9 @@ from core.agent.command_input import (
     error_result,
     help_catalog,
     help_observation,
+    hidden_context_tabs,
+    input_command_payload,
+    input_past_action,
     is_positive_duration,
     is_paused,
     normalize_alarm_time,
@@ -392,6 +395,25 @@ class AgentRunner:
             if isinstance(cmd_obj, dict):
                 cmd_obj = normalize_item(cmd_obj)
             command = normalize_command(str(cmd_obj.get("command", "")).lower())
+
+            if not command:
+                # Issue #317: a JSON object with no `command` field is the
+                # simulator's advertised "agent receives input" form. Observe
+                # it exactly as the shared builder does and consume the block so
+                # the raw object cannot be persisted as a free-form action.
+                item_text = _json.dumps(cmd_obj)
+                ctx = self._build_agent_context(
+                    agent_id, agent,
+                    clamp_max_past_actions(agent.max_past_actions or 15))
+                hidden = hidden_context_tabs(
+                    getattr(agent, "show_notes", True),
+                    getattr(agent, "show_diary", True))
+                payload = input_command_payload(item_text, cmd_obj, ctx, hidden)
+                visible_results.append({"command": "input", "data": payload})
+                self._record_command_outcome(agent_id, input_past_action(payload))
+                response, i = self._drop_command_block(response, brace_pos, end)
+                continue
+
             if command not in recognized:
                 i = end
                 continue
@@ -889,7 +911,10 @@ class AgentRunner:
                 else:
                     replacement = head
                 response = (replacement + response[end:]).strip()
-                i = brace_pos
+                # Resume after the spliced replacement (which may contain the
+                # injected result JSON) so a command-less marker block can never
+                # be re-read as an `input` command on the next scan.
+                i = len(replacement)
                 continue
             i = end
 

@@ -30,6 +30,9 @@ from core.agent.command_input import (
     apps_observation,
     help_catalog,
     help_observation,
+    hidden_context_tabs,
+    input_command_payload,
+    input_past_action,
     tabs_observation,
     coerce_app_id as _coerce_app_id,
     coerce_time_value as _coerce_time_value,
@@ -329,24 +332,14 @@ def _handle_input(
         **flags,
     )
 
-    combined = ctx + "\n\n" + content if ctx else content
-
     # Bounded observability marker (issue #096): let a human in the simulator
     # see *why* the context looks the way it does, without leaking any content
     # or adding tokens to the rebuilt context itself.
-    hidden_tabs = []
-    if not flags["show_notes"]:
-        hidden_tabs.append("__notes__")
-    if not flags["show_diary"]:
-        hidden_tabs.append("__diary__")
+    hidden_tabs = hidden_context_tabs(flags["show_notes"], flags["show_diary"])
 
-    return {
-        "status": "received",
-        "input": parsed,
-        "context": ctx,
-        "combined_payload": combined,
-        "hidden_tabs": hidden_tabs,
-    }
+    # Issue #317: the observation payload is shared with AgentRunner so the
+    # command-less `input` form cannot drift between the two dispatch paths.
+    return input_command_payload(content, parsed, ctx, hidden_tabs)
 
 
 # Bare-key quoting, shortcut-key objects and command aliases are shared with
@@ -542,8 +535,7 @@ def _dispatch(
                 alarm_notification=alarm_notification)
             results.append(handler_result)
             if past_actions_svc:
-                pa_record = {k: v for k, v in handler_result.items()
-                             if k not in ("context", "combined_payload")}
+                pa_record = input_past_action(handler_result)
                 past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(pa_record), time_svc=time_svc,
                 )

@@ -476,3 +476,48 @@ def apps_observation(data: list) -> dict:
 def help_observation(command_count: int) -> dict:
     """Compact persisted acknowledgement for a ``help`` observation (#084/#280)."""
     return {"command": "help", "command_count": command_count}
+
+
+# ---------------------------------------------------------------------------
+# Command-less ``input`` form (issue #317)
+# ---------------------------------------------------------------------------
+
+
+def hidden_context_tabs(show_notes: bool, show_diary: bool) -> list[str]:
+    """Persistent tabs hidden by the agent's visibility flags (#096)."""
+    hidden = []
+    if not show_notes:
+        hidden.append("__notes__")
+    if not show_diary:
+        hidden.append("__diary__")
+    return hidden
+
+
+def input_command_payload(content: str, parsed, context: str,
+                          hidden_tabs: list[str]) -> dict:
+    """The simulator's ``_handle_input`` observation, built in one place.
+
+    A JSON object with no ``command`` field is the advertised "simulate the
+    agent receiving input" form. Both dispatch paths must observe it
+    identically: the parsed input, the rebuilt context, the combined payload
+    and the bounded list of hidden persistent tabs (#317).
+    """
+    combined = context + "\n\n" + content if context else content
+    return {
+        "status": "received",
+        "input": parsed,
+        "context": context,
+        "combined_payload": combined,
+        "hidden_tabs": hidden_tabs,
+    }
+
+
+def input_past_action(payload: dict) -> dict:
+    """Compact persisted acknowledgement for the ``input`` form (#317).
+
+    Mirrors the simulator's historic projection: everything except the large
+    ``context`` / ``combined_payload`` fields, which are re-rendered by the
+    rebuilt context on their own.
+    """
+    return {k: v for k, v in payload.items()
+            if k not in ("context", "combined_payload")}
