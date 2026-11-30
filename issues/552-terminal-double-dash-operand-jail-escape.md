@@ -1,6 +1,6 @@
 # [P0] `cat -- -../..` operands skip the filesystem jail: read outside allowed roots under default `mode=safe`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -63,4 +63,40 @@ App-local, `apps/terminal/handler.py` only (no frozen-core or `apps/_lib/` edit)
 4. Verify by observation, not assertion (agent.md testing rule 1): in `python -m cli_service.server -s`, create `<root>/-../x` with `write_to_file`, then execute `{"command": "cat -- -../../../outside.txt"}` and READ the context — it must show the standard confinement error, not file contents. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+
+Fixed app-locally in `apps/terminal/handler.py` (dev-owned app; no core/`_lib`
+edit).
+
+- `_confined_argv()` now tracks the `--` end-of-options marker. Before the
+  marker, `-`-prefixed tokens stay flags (and bare `-` stays a stdin marker);
+  the `--` token itself is appended and flips `end_of_options`.
+- After the marker, **every** token is treated as a path operand even when it
+  starts with `-`: it is resolved relative to the confined cwd via
+  `resolve_fs_path(..., allow_missing_leaf=True)` and replaced by the absolute
+  real path. `cat`/`ls` therefore receive an in-jail absolute path, which cannot
+  be parsed as an option, and an escaping operand fails the shared containment
+  check with the usual `Filesystem confinement: ...` error.
+- Legitimate behavior is preserved: `ls -1` still passes its flag, `cat --
+  plain.txt` still reads, and `cat -- -dash.txt` reads a dash-named in-jail
+  file (as an operand, not a flag).
+- Collateral: updated the stale `_cap_output(result.stdout)` call in
+  `tests/test_apps_subprocess_output_buffered_before_cap_baseline.py` to the
+  current 2-arg signature (`max_chars=4000`), as noted in the handoff.
+
+Evidence (temp jail with an agent-creatable in-jail `-..` directory and a
+sibling secret): pre-fix `cat -- -../../../secret.txt` returned
+`success=true`, `stdout="TOPSECRET-OUTSIDE-JAIL"`, `sandbox=true`; post-fix the
+same call returns `success=false` with `Filesystem confinement: Path access
+denied ...` and empty stdout, while `cat ../../secret.txt` is denied the same
+way and `cat -- -dash.txt` (inside jail) still prints its contents.
+
+Tests: `tests/test_apps_terminal_dashdash_jail_fix.py` (new regression);
+`tests/test_apps_terminal.py` unchanged and passing. The other
+`tests/test_apps_terminal_*_baseline.py` failures are pre-existing at
+`c4f8a6b` (verified with a detached worktree: identical 18-failure set before
+and after this change).
+
+Commit: the single `fix: 552 ...` commit on `p0/secret` that contains this note
+(`git log -1 --format=%h -- issues/552-terminal-double-dash-operand-jail-escape.md`).
+
 

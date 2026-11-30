@@ -43,6 +43,13 @@ _GIT_SAFE_OVERRIDES = [
     "core.pager=cat",
     "core.sshCommand=",
     "core.askpass=",
+    # Issue #249: defense in depth for the signing family. A confirmed commit
+    # must never invoke a model-writable gpg.program even if the refusal gate
+    # is bypassed.
+    "commit.gpgsign=false",
+    "gpg.program=",
+    "gpg.format=openpgp",
+    "gpg.ssh.program=",
 ]
 _EXEC_CONFIG_KEYS = {
     "diff.external",
@@ -50,6 +57,8 @@ _EXEC_CONFIG_KEYS = {
     "core.sshcommand",
     "core.askpass",
     "credential.helper",
+    # Issue #249: gpg.format selects the signing backend (ssh -> gpg.ssh.program).
+    "gpg.format",
 }
 # Issue #228: a fixed key list misses per-driver execution keys selected by a
 # model-writable .gitattributes. These families execute commands too and cannot
@@ -58,11 +67,34 @@ _EXEC_CONFIG_PATTERNS = (
     re.compile(r"^diff\..+\.(textconv|command)$", re.IGNORECASE),
     re.compile(r"^filter\..+\.(clean|smudge|process)$", re.IGNORECASE),
 )
+# Issue #249: git keeps adding key families whose final component names an
+# external program or a filter action (gpg.program, gpg.ssh.program,
+# commit.gpgsign, diff.<driver>.command, ...). Match the final segment so the
+# next family cannot slip past a fixed list.
+_EXEC_CONFIG_SUFFIXES = frozenset({
+    "program",
+    "external",
+    "textconv",
+    "clean",
+    "smudge",
+    "process",
+    "command",
+    "gpgsign",
+})
 
 
 def _is_exec_config_key(name: str) -> bool:
-    """True for exact (#175) and patterned (#228) command-execution keys."""
-    return name in _EXEC_CONFIG_KEYS or any(p.match(name) for p in _EXEC_CONFIG_PATTERNS)
+    """True for exact, patterned, or execution-shaped config keys.
+
+    Covers #175 exact names, #228 driver patterns, and #249's final-segment
+    family (program/external/textconv/clean/smudge/process/command/gpgsign).
+    """
+    key = name.strip().lower()
+    if key in _EXEC_CONFIG_KEYS:
+        return True
+    if any(p.match(key) for p in _EXEC_CONFIG_PATTERNS):
+        return True
+    return key.rsplit(".", 1)[-1] in _EXEC_CONFIG_SUFFIXES
 
 
 def _coerce_int(value, default: int, lo: int, hi: int) -> int:

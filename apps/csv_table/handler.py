@@ -6,12 +6,46 @@ import re
 import signal
 import threading
 import time
+from pathlib import Path
 from typing import Optional
 
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_text, truncate_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+
+# Issue #338: local stand-in for the gate-owned apps/_lib/path_guard.py
+# service-path deny-list (#182). A CSV preview must not become an alternate
+# reader for the JWT signing-key store, even when fs_allow_roots includes it.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DENIED_DIRS = ("data", ".git")
+_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def _service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for service-owned paths (issue #182)."""
+    try:
+        real = os.path.realpath(resolved)
+        path = Path(real)
+        denied = False
+        for name in _DENIED_DIRS:
+            denied_dir = (_PROJECT_ROOT / name).resolve()
+            if path == denied_dir or denied_dir in path.parents:
+                denied = True
+                break
+        lc_name = path.name.lower()
+        if lc_name in _DENIED_FILE_NAMES or lc_name.endswith(_DENIED_SUFFIXES):
+            denied = True
+        if not denied:
+            return None
+    except Exception:
+        return None
+    return "Service configuration paths are not accessible to apps (issue #182)"
+
 
 _DEFAULT_HEAD = 10
 _HARD_HEAD = 100
@@ -194,6 +228,17 @@ def execute_csv_table(
         )
     except Exception as e:
         return path_error_result(e, file_path)
+
+    # Issue #338: deny service-owned files (the live JWT signing-key DB,
+    # endpoint config, key material) before opening/decoding any bytes.
+    service_error = _service_path_error(abs_path)
+    if service_error:
+        return {
+            "success": False,
+            "error": service_error,
+            "path": abs_path,
+            "past_action_summary": f"csv_table denied: {service_error}",
+        }
 
     try:
         with open(abs_path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:

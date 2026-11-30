@@ -309,13 +309,19 @@ def _confined_argv(
         return argv, None
 
     confined = [argv[0]]
+    end_of_options = False
     for arg in argv[1:]:
-        if arg.startswith("-") or arg == "-":
-            # Options/stdin markers are not paths; cat/ls treat them as flags.
+        if not end_of_options and (arg.startswith("-") or arg == "-"):
+            # Options/stdin markers are not paths before `--`; cat/ls treat
+            # them as flags. The `--` marker itself flips the rest to operands.
+            if arg == "--":
+                end_of_options = True
             confined.append(arg)
             continue
-        # Resolve relative arguments against the confined workspace, not the
-        # service process cwd, so config-driven roots stay authoritative.
+        # Issue #552: after `--`, GNU cat/ls treat every token as an operand,
+        # even one starting with `-`. Resolve it like any other path and hand
+        # the binary the absolute in-jail path, so a dash-prefixed operand can
+        # never be parsed as an option and cannot skip the jail.
         candidate = arg if os.path.isabs(arg) or arg.startswith("~") else os.path.join(cwd, arg)
         try:
             resolved = resolve_fs_path(
