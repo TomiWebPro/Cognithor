@@ -398,6 +398,7 @@ def _dispatch(
     services: dict,
     agent_id: str,
     agent: Optional[object] = None,
+    alarm_notification: Optional[str] = None,
 ) -> list[dict]:
     results = []
     raw = raw.strip()
@@ -450,7 +451,11 @@ def _dispatch(
     # Issue #116: fire due alarms and build the ringing banner once per
     # dispatch (production AgentRunner does this once per run()), so every
     # context emitted in this batch mirrors what the model would actually see.
-    alarm_notification = collect_alarm_notification(alarm_svc, agent_id)
+    # Issue #484: a caller that already collected the banner for the startup
+    # panel passes it in, so the first dispatch does not consume the same due
+    # alarm a second time and downgrade the banner to the compact reminder.
+    if alarm_notification is None:
+        alarm_notification = collect_alarm_notification(alarm_svc, agent_id)
 
     def _ctx() -> str:
         # Mirror production AgentRunner: every context we emit during dispatch
@@ -1182,6 +1187,10 @@ def simulation_main() -> None:
     sn = agent.show_notes if hasattr(agent, "show_notes") else True
     sd = agent.show_diary if hasattr(agent, "show_diary") else True
     st = agent.show_time if hasattr(agent, "show_time") else True
+    # Issue #484: collect the due-alarm banner exactly once for the startup
+    # panel and reuse that same value for the first dispatched turn (production
+    # collects once per run). Later turns collect normally.
+    startup_alarm = collect_alarm_notification(services.get("alarm_svc"), agent_id)
     ctx = _context(
         agent_id, app_tab_mgr,
         max_past_actions=max_pa,
@@ -1193,7 +1202,7 @@ def simulation_main() -> None:
         show_time=st,
         notes_manager=services.get("notes_manager"),
         agent_mgr=services.get("agent_mgr"),
-        alarm_notification=collect_alarm_notification(services.get("alarm_svc"), agent_id),
+        alarm_notification=startup_alarm,
     )
     agent_info = _oj({
         "type": "session",
@@ -1208,6 +1217,11 @@ def simulation_main() -> None:
     )
     console.print(panel)
 
+    # Issue #484: reuse the banner already collected for the startup panel on
+    # the first dispatch only. When no alarm was due, pass None so the first
+    # turn still collects (an alarm may have become due meanwhile).
+    pending_alarm_banner = startup_alarm or None
+
     while True:
         try:
             raw = input("\n> ").strip()
@@ -1218,7 +1232,9 @@ def simulation_main() -> None:
         if not raw:
             continue
 
-        results = _dispatch(raw, services, agent_id, agent=agent)
+        results = _dispatch(raw, services, agent_id, agent=agent,
+                            alarm_notification=pending_alarm_banner)
+        pending_alarm_banner = None
 
         for r in results:
             if r.get("type") == "quit":

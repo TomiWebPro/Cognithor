@@ -1,6 +1,6 @@
 # [P0] Simulator startup consumes due alarms before the first dispatch, downgrading the first turn's banner and saved context
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -93,3 +93,27 @@ initial banner (that would regress done #116):
 
 ## Builder notes
 
+Simulator-only change, as suggested. `_dispatch` gained
+`alarm_notification: Optional[str] = None`; when it is `None` the existing
+`collect_alarm_notification(alarm_svc, agent_id)` call runs unchanged, otherwise
+the supplied banner is reused. `simulation_main` now collects the banner once
+into `startup_alarm`, renders the startup panel with it, and passes
+`pending_alarm_banner = startup_alarm or None` to the **first** dispatch only,
+clearing it afterwards so later turns collect normally. When no alarm was due at
+startup the value is `None`, so an alarm that becomes due before the first
+command is still collected. `build_alarm_notification` /
+`collect_alarm_notification` remain the single shared source of truth and
+`_context`'s `alarm_notification=` wiring is unchanged.
+
+Evidence: with an already-due persisted alarm, the startup panel and the first
+dispatched `context` both carry the full `[Alarm Ringing!]` block with the
+message and no `[Alarms awaiting acknowledgement: …]` line; the saved
+`last_context` matches the runner control (`AgentRunner.run()` saved context).
+A later turn (no banner passed) collects on its own and shows the compact
+reminder, exactly like production's next run.
+
+Regression test: `tests/test_core_alarm_startup_banner_reuse_fix.py`
+(first-turn reuse + second-turn collect + runner control + default caller;
+`pytest -q` 6 passed with the updated baseline).
+Commit: `fix: 484 reuse the startup alarm banner in the first dispatch` (this
+commit; `git log --grep 'fix: 484'`).
