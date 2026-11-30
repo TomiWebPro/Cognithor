@@ -1,18 +1,15 @@
-"""Dead full-context render every turn in the deployed no-tiktoken CW path (#267).
+"""No dead full-context render in the no-tiktoken CW path (#267).
 
-In ``get_agent_context``'s no-tiktoken branch (``_TIKTOKEN_ENCODING is None`` —
-the deployed config), the fixed-point loop ends with
-``with_cw = _render_cw_section(used_tokens)``. That value is never read on this
-path: the tiktoken branch is mutually exclusive, and the returned context comes
-from the later ``refresh_interface()`` render. ``_render_cw_section`` is not a
-cheap length calculation — it calls the CW handler's ``generate_interface`` and
-copies/joins the whole assembled context — so every rebuild pays for one full
-render whose result is discarded.
+``get_agent_context``'s count loop renders the CW section for a candidate
+count, recounts the assembled context, and stops at the fixed point. The
+returned context comes from the later ``refresh_interface()`` render of that
+same finalized count. Issue #267's extra, never-read ``with_cw`` render is
+gone: the final count is rendered exactly twice — once to verify the fixed
+point, once for the returned context.
 
 These are observation smokes: structural facts only (how many times the CW
 renderer is invoked at each count, and the finalized count matching the
-returned context), never interface wording. The redundant render is pinned as a
-KNOWN BASELINE so deleting the dead assignment flips the assertion.
+returned context), never interface wording.
 """
 
 from __future__ import annotations
@@ -48,14 +45,13 @@ def _force_token_fallback(monkeypatch):
     monkeypatch.setattr(app_manager_mod, "_TIKTOKEN_AVAILABLE", False)
 
 
-def test_dead_final_render_is_invoked_once_more_than_needed(monkeypatch) -> None:
-    """KNOWN BASELINE (#267): the finalized count is rendered three times.
+def test_no_dead_final_render_remains(monkeypatch) -> None:
+    """#267 fixed: the finalized count is rendered exactly twice.
 
-    One render closes the fixed-point loop, the unused ``with_cw`` assignment
-    renders the same count again (dead work), and ``refresh_interface`` renders
-    it a third time for the returned context. Deleting the dead line leaves only
-    the loop render and the refresh render, so the last three invocations stop
-    being identical and this assertion flips.
+    One render closes the fixed-point loop (the candidate whose count equals
+    itself), and ``refresh_interface`` renders it again for the returned
+    context. The old unused ``with_cw`` assignment rendered it a third time;
+    that extra render is gone.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -86,11 +82,11 @@ def test_dead_final_render_is_invoked_once_more_than_needed(monkeypatch) -> None
             assert stored["used_tokens"] == len(context) // 4
             assert "[Context Window]" in context
 
-            # Baseline (#267): the dead assignment renders the fixed point a
-            # third time. A fix that removes it leaves only two trailing renders
-            # of the final count, flipping this assertion.
+            # #267 fixed: the final count appears twice (fixed-point probe +
+            # refresh); a third identical render would be the dead assignment.
             assert seen, "CW handler was never rendered"
             final = seen[-1]
-            assert seen[-3:] == [final, final, final], seen
+            assert seen[-2:] == [final, final], seen
+            assert seen.count(final) == 2, seen
         finally:
             stop_services(services)

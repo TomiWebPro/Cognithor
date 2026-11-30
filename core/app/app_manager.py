@@ -1214,32 +1214,22 @@ class AppTabManager:
                 return "\n".join(secs)
 
             # The CW tab's own rendered text is part of the assembled context, so
-            # the figure it displays should include itself (issue #017).
+            # the figure it displays must include itself (issue #017).
             #
-            # Issue #157: the old code encoded the whole assembled body twice per
-            # turn — once without the CW tab, then again with it. With the
-            # no-tiktoken fallback (the deployed config) the count is a pure
-            # function of total character length, so converge on the CW section's
-            # own tiny footprint instead of re-tokenizing ~24k chars: rendering
-            # the section through its handler is cheap and writes nothing, and
-            # the fixed point is exact because the final refresh uses the same
-            # count. With a real tiktoken encoder, keep the two-pass accounting —
-            # token counts are not additive, so a length-based shortcut there
-            # could break #017's "displayed == actual" guarantee.
-            if _TIKTOKEN_ENCODING is None:
-                used_tokens = 0
-                for _ in range(4):
-                    candidate = _render_cw_section(used_tokens)
-                    nxt = len(candidate) // 4 if candidate else len(context_without_cw) // 4
-                    if nxt == used_tokens:
-                        break
-                    used_tokens = nxt
-                with_cw = _render_cw_section(used_tokens)
-            else:
-                used_tokens = _count_tokens(context_without_cw)
-                with_cw = _render_cw_section(used_tokens)
-                if with_cw:
-                    used_tokens = _count_tokens(with_cw)
+            # Issue #157: converge on the CW section's own tiny footprint instead
+            # of re-encoding the whole body twice per turn. The reported value is
+            # the fixed point of "tokens of the assembled context rendered with
+            # this value". f(n) only changes when n's digit/comma width changes,
+            # so two or three bounded passes suffice; each pass is one real
+            # count, never an extra refresh_interfaces() sweep. Counting the
+            # pre-update render first is what makes the self-reference exact.
+            used_tokens = _count_tokens(context_without_cw)
+            for _ in range(6):
+                candidate = _render_cw_section(used_tokens)
+                nxt = _count_tokens(candidate) if candidate else _count_tokens(context_without_cw)
+                if nxt == used_tokens:
+                    break
+                used_tokens = nxt
 
             # Persist the finalized count and refresh the stored interface exactly
             # once so the displayed, stored and returned values agree.
