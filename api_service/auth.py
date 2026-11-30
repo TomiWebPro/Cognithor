@@ -104,3 +104,22 @@ async def get_current_user(
             raise superseded_exception
 
     return username
+
+
+async def require_admin(
+    current_user: str = Depends(get_current_user),
+    config_mgr: ApiConfigManager = Depends(_get_config_mgr),
+) -> str:
+    """Issue #339: global gateway mutations are operator/admin only.
+
+    The seeded ``admin`` account is the single administrator; accounts created
+    through ``POST /settings/users`` are ordinary users and cannot repoint,
+    delete or test shared providers.
+    """
+    if not config_mgr.is_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required",
+        )
+    return current_user
+

@@ -89,6 +89,17 @@ class ApiConfigManager:
         except Exception:
             pass
 
+        # Issue #339: provider administration (and other global surfaces) is
+        # reserved for the operator/admin account. Existing installs promote
+        # the seeded ``admin`` user; everyone else defaults to non-admin.
+        try:
+            self._svc.execute(
+                "ALTER TABLE api_users ADD COLUMN is_admin "
+                "INTEGER NOT NULL DEFAULT 0"
+            )
+        except Exception:
+            pass
+
     def _seed_defaults(self) -> None:
         for key, default_value in DEFAULT_CONFIG.items():
             existing = self._svc.query_one(
@@ -143,6 +154,25 @@ class ApiConfigManager:
                 flush=True,
             )
 
+        # Issue #339: the seeded operator account is the single admin. Promote
+        # it on every start so existing databases gain the flag by migration;
+        # as a lockout guard, if no admin exists at all, promote the oldest
+        # account instead.
+        self._svc.execute(
+            "UPDATE api_users SET is_admin = 1 WHERE username = ?", ("admin",)
+        )
+        if self._svc.query_one(
+            "SELECT id FROM api_users WHERE is_admin = 1 LIMIT 1"
+        ) is None:
+            oldest = self._svc.query_one(
+                "SELECT id FROM api_users ORDER BY id LIMIT 1"
+            )
+            if oldest is not None:
+                self._svc.execute(
+                    "UPDATE api_users SET is_admin = 1 WHERE id = ?",
+                    (oldest["id"],),
+                )
+
     def get_config(self, key: str, use_cache: bool = True) -> Optional[str]:
         if use_cache:
             cached = self._cache.get(f"config:{key}")
@@ -182,16 +212,25 @@ class ApiConfigManager:
             self._cache.set("config:all", result)
         return result
 
-    def create_user(self, username: str, password: str) -> bool:
+    def create_user(
+        self, username: str, password: str, is_admin: bool = False
+    ) -> bool:
         try:
             hashed = hash_password(password)
             self._svc.execute(
-                "INSERT INTO api_users (username, hashed_password) VALUES (?, ?)",
-                (username, hashed),
+                "INSERT INTO api_users (username, hashed_password, is_admin) "
+                "VALUES (?, ?, ?)",
+                (username, hashed, int(is_admin)),
             )
             return True
         except Exception:
             return False
+
+    def is_admin(self, username: str) -> bool:
+        row = self._svc.query_one(
+            "SELECT is_admin FROM api_users WHERE username = ?", (username,)
+        )
+        return bool(row["is_admin"]) if row is not None else False
 
     def verify_user(self, username: str, password: str) -> bool:
         row = self._svc.query_one(

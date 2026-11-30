@@ -138,12 +138,16 @@ def test_get_active_provider_selects_on_those_same_fields() -> None:
     assert "is_active = 1" in src  # fallback selection
 
 
-def test_both_test_routes_are_jwt_only_and_call_test_model() -> None:
-    """KNOWN BASELINE (#286): both routes call test_model with no admin/persist gate."""
+def test_both_test_routes_call_test_model_without_a_read_only_flag() -> None:
+    """KNOWN BASELINE (#286): an authorized probe still persists routing state.
+
+    #339 added the admin gate (``require_admin``) to these routes; that does
+    not fix #286 — the operator's health probe still writes active_models /
+    is_active because neither route has a read-only/persist flag.
+    """
     for fn in (route_test_provider, route_test_model):
         src = inspect.getsource(fn)
         assert "endpoint_mgr.test_model(" in src, fn.__name__
         assert "Depends(get_current_user)" in src, fn.__name__
-        # no explicit admin check and no read-only flag on either route
+        assert "require_admin" in src, fn.__name__  # #339 admin gate
         assert "persist" not in src, fn.__name__
-        assert "admin" not in src.lower(), fn.__name__

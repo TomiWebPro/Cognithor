@@ -194,6 +194,11 @@ Returns authenticated username. Encrypted response.
 ### Providers
 
 All provider endpoints require authentication and use encrypted payloads.
+Reads (`GET`) require any valid JWT and redact `api_key`. Provider mutations —
+`POST`/`PUT`/`DELETE` and both `POST /providers/{name}/test*` routes (they
+persist routing state) — require the admin account (`api_users.is_admin`, the
+seeded `admin` operator); ordinary users receive `403`. This prevents a
+low-privilege JWT from repointing the gateway and replaying a stored key.
 
 | Method | Path | Description |
 |---|---|---|
@@ -424,7 +429,7 @@ When toggling database encryption, all three databases (`cognithor.db`, `cognith
 | `GET` | `/settings` | Get all config key-values |
 | `PUT` | `/settings` | Update config key-value pairs |
 | `GET` | `/settings/users` | List users and creation dates |
-| `POST` | `/settings/users` | Create new user |
+| `POST` | `/settings/users` | Create new user (ordinary user; only the seeded `admin` is `is_admin`) |
 | `PUT` | `/settings/users/me/password` | Change own password (requires `old_password` + `new_password`) |
 
 ## Key Implementation Files
