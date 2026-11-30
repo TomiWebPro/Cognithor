@@ -20,12 +20,14 @@ fail-closed fix flips these assertions. No protected-path edits.
 from __future__ import annotations
 
 import inspect
+import logging
 import sqlite3
 from pathlib import Path
 
 import pytest
 
 from log_service import database as log_db_module
+from log_service import DbLogHandler
 from log_service.database import LogDatabase
 from endpoint.manager import EndpointManager
 from endpoint.providers import HttpProvider
@@ -33,6 +35,25 @@ from cli_service import onboarding
 
 SENTINEL = b"SQLCIPHER-ENCRYPTED-AUDIT-LOG-BASELINE-300"
 PLAINTEXT_MARKER = b"PLAINTEXT-SQLITE-AUDIT-LOG-BASELINE-300"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_db_log_handlers():
+    """Detach leaking root DbLogHandlers around each test.
+
+    Earlier modules in a combined run can leave a root ``DbLogHandler`` bound
+    to a closed/plaintext DB. Its emit path then raises (and re-enters logging)
+    while this test drives the plaintext-recovery branches, hiding the behavior
+    under test. Same isolation as tests/test_core_context_build_edges.py;
+    restore the original handlers afterwards so this module leaks nothing.
+    """
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers = [h for h in saved if not isinstance(h, DbLogHandler)]
+    try:
+        yield
+    finally:
+        root.handlers = saved
 
 
 class _RecordingSecureDbService:

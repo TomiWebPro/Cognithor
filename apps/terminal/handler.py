@@ -8,9 +8,15 @@ through the per-agent app config:
 * ``allowed_binaries``: replace the built-in safe allowlist
 * ``extra_binaries``: add binaries to the allowlist
 * ``allow_shell``: run through ``/bin/sh`` (pipes, redirection, chaining)
-* ``sandbox_filesystem``: confine cwd and cat/ls path arguments to roots
+* ``sandbox_filesystem``: confine path arguments to roots
 * ``working_dir``: default cwd for commands
 * ``max_output_chars`` / ``max_timeout_ms``: output and timeout caps
+
+Independent of the mode, every child gets a minimal environment (no host
+secrets), ``stdin`` is ``/dev/null`` (an allowlisted ``cat -`` can never read
+the operator's TTY), output is capped per stream and per rendered line, and the
+child runs in its own process group so a timeout or a backgrounded descendant
+is killed as a tree rather than left running.
 
 ``mode=unrestricted`` accepts any binary, enables a real shell by default and
 turns the path jail off. That is intentional: once arbitrary binaries (or a
@@ -23,6 +29,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import signal
 import subprocess
 from typing import Any, Optional
 
@@ -32,8 +39,6 @@ from apps._lib.path_guard import get_allowed_roots, resolve_fs_path
 
 # Default safe allowlist: read-only inspection binaries, no interpreters.
 DEFAULT_ALLOWED_BINARIES = frozenset({"echo", "ls", "pwd", "cat", "date", "whoami", "uname"})
-# Binaries whose arguments name filesystem paths (issue #070 filesystem jail).
-_FS_ARG_BINARIES = {"cat", "ls"}
 # Steer the agent to the dedicated app for a job instead of a raw command.
 _PREFERRED_APPS = {
     "cat": ("read_from_file", "read_from_file reads files with offset/max_chars paging"),
@@ -63,9 +68,43 @@ _DEFAULT_MAX_OUTPUT_CHARS = 4000
 _HARD_MAX_OUTPUT_CHARS = 200000
 _DEFAULT_TIMEOUT_MS = 30000
 _MAX_RENDER_LINES = 120
+# Issue #468: a single stdout line must not be re-paid in full on every context
+# rebuild. The stream cap bounds total chars; this bounds each rendered line.
+_RENDER_LINE_CHARS = 300
+_RENDER_LINE_MARKER = " ... [line truncated]"
+# Issue #431: the child gets a minimal environment, never the host os.environ.
+_TERMINAL_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM")
+# Issue #556: shells/interpreters/wrappers can execute arbitrary programs from
+# one argv token, so they cannot be confined by argument-level path inspection.
+_JAIL_INCOMPATIBLE_BINARIES = frozenset({
+    "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh",
+    "python", "python2", "python3", "perl", "ruby", "node", "nodejs",
+    "php", "lua", "tclsh", "busybox", "awk", "gawk", "mawk", "nawk",
+    "env", "xargs", "nice", "nohup", "timeout", "stdbuf", "sudo", "doas",
+})
+# Issue #454: binaries whose non-flag tokens may name filesystem paths. Every
+# path-like token is resolved through the shared guard; binaries outside this
+# set are denied when they carry a path-like token, so `extra_binaries` cannot
+# claim the jail while passing an operand straight through.
+_PATH_ARG_BINARIES = frozenset({
+    "cat", "ls", "head", "tail", "grep", "egrep", "fgrep", "sed", "find",
+    "awk", "gawk", "mawk", "wc", "sort", "uniq", "nl", "cut", "tr", "tee",
+    "stat", "file", "du", "xxd", "od", "strings", "diff", "cmp", "readlink",
+    "realpath", "basename", "dirname", "md5sum", "sha1sum", "sha256sum",
+    "base64", "gzip", "gunzip", "zcat", "less", "more", "jq", "yq",
+})
 # (command chars, argv entries, chars per argument)
 _SAFE_LIMITS = (1024, 32, 512)
 _OPEN_LIMITS = (16384, 256, 8192)
+
+
+def _child_env() -> dict[str, str]:
+    """Minimal child environment; host secrets stay out of the terminal (#431)."""
+    env = {key: os.environ[key] for key in _TERMINAL_ENV_KEYS if key in os.environ}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env.setdefault("LANG", "C.UTF-8")
+    return env
+
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -149,15 +188,22 @@ def build_policy(app_config: Optional[dict] = None) -> dict:
             allowed = frozenset(set(allowed) | set(extra))
 
     allow_shell = _as_bool(cfg.get("allow_shell"), mode == "unrestricted")
-    sandbox = _as_bool(cfg.get("sandbox_filesystem"), mode != "unrestricted")
+    sandbox_requested = _as_bool(cfg.get("sandbox_filesystem"), mode != "unrestricted")
 
     notes: list[str] = []
-    if allow_shell and sandbox:
-        sandbox = False
     if allow_shell:
         notes.append(
             "allow_shell=true runs through /bin/sh: the binary allowlist only "
             "checks the first token and the filesystem path sandbox is disabled"
+        )
+    # Issue #425: never report a jail that is not applied. A shell or
+    # unrestricted mode admits binaries whose file access cannot be confined by
+    # argument inspection, so the flag is forced off and reported truthfully.
+    sandbox = sandbox_requested and not allow_shell and allowed is not None
+    if sandbox_requested and not sandbox and not allow_shell:
+        notes.append(
+            "sandbox_filesystem=true cannot be enforced in mode=unrestricted: "
+            "the filesystem jail is off"
         )
 
     limits = _SAFE_LIMITS if mode == "safe" else _OPEN_LIMITS
@@ -250,11 +296,20 @@ def _validate_and_tokenize_command(
                 "Tune the app config (mode=extended/unrestricted, allowed_binaries "
                 "or extra_binaries) to allow more."
             )
-        if (
-            first == "date"
-            and policy["sandbox_filesystem"]
-            and _date_reads_file_operand(argv)
-        ):
+
+    # Issues #424/#556: both guards key on the basename, because an
+    # exact-path allowlist entry (`/usr/bin/date`, `/bin/bash`) must not skip
+    # them. Interpreters cannot be confined by inspection, and `date -f/-r`
+    # reads an arbitrary file, so both are refused while the jail is on.
+    if policy["sandbox_filesystem"]:
+        binary_name = os.path.basename(argv[0])
+        if binary_name in _JAIL_INCOMPATIBLE_BINARIES:
+            return None, (
+                f"Command '{binary_name}' is a shell, interpreter or wrapper and "
+                "cannot be confined while sandbox_filesystem=true. Use "
+                "mode=unrestricted (which reports the jail as off) for that."
+            )
+        if binary_name == "date" and _date_reads_file_operand(argv):
             return None, (
                 "Command 'date' with a file operand (-f/--file or -r/--reference) "
                 "is not allowed while the filesystem sandbox is on: it can read "
@@ -294,20 +349,36 @@ def _resolve_workspace(
     return resolved, None
 
 
+def _looks_like_path(token: str, cwd: str) -> bool:
+    """True when a non-option token can name a filesystem path."""
+    if not token or token in {"-", "--"}:
+        return False
+    if token.startswith(("/", "~", ".")):
+        return True
+    if "/" in token:
+        return os.path.exists(os.path.join(cwd, token))
+    return os.path.exists(os.path.join(cwd, token))
+
+
 def _confined_argv(
     argv: list[str],
     policy: dict,
     app_config: Optional[dict],
     cwd: str,
 ) -> tuple[Optional[list[str]], Optional[str]]:
-    """Confine filesystem-path arguments to allowed roots when the jail is on."""
-    if policy["allowed_binaries"] is None or not policy["sandbox_filesystem"]:
+    """Confine filesystem-path arguments to allowed roots when the jail is on.
+
+    Issue #454: confinement is no longer limited to ``cat``/``ls``. Every
+    path-like token of a known path-taking binary is resolved through the
+    shared guard; a binary outside that table is denied when it carries a
+    path-like token (the jail cannot truthfully be claimed for it), and a
+    path embedded in an option is refused outright.
+    """
+    if not policy["sandbox_filesystem"]:
         return argv, None
 
     binary_name = os.path.basename(argv[0])
-    if binary_name not in _FS_ARG_BINARIES:
-        return argv, None
-
+    path_binary = binary_name in _PATH_ARG_BINARIES
     confined = [argv[0]]
     end_of_options = False
     for arg in argv[1:]:
@@ -316,23 +387,45 @@ def _confined_argv(
             # them as flags. The `--` marker itself flips the rest to operands.
             if arg == "--":
                 end_of_options = True
+            elif "/" in arg or "~" in arg:
+                return None, (
+                    f"Filesystem confinement: option {arg!r} embeds a path, "
+                    "which the jail cannot resolve safely."
+                )
             confined.append(arg)
             continue
         # Issue #552: after `--`, GNU cat/ls treat every token as an operand,
         # even one starting with `-`. Resolve it like any other path and hand
         # the binary the absolute in-jail path, so a dash-prefixed operand can
         # never be parsed as an option and cannot skip the jail.
-        candidate = arg if os.path.isabs(arg) or arg.startswith("~") else os.path.join(cwd, arg)
-        try:
-            resolved = resolve_fs_path(
-                candidate,
-                app_config=app_config,
-                must_exist=False,
-                allow_missing_leaf=True,
-            )
-        except Exception as e:
-            return None, f"Filesystem confinement: {e}"
-        confined.append(resolved)
+        looks_path = end_of_options or _looks_like_path(arg, cwd)
+        if not path_binary and ("/" in arg or arg.startswith("~")):
+            # A scheme such as `file:///etc/passwd` is not an existing path
+            # relative to cwd, but the unconfined binary could still open it.
+            looks_path = True
+        if looks_path:
+            if not path_binary:
+                # An unknown binary with a path-like operand would escape the
+                # jail. Fail closed rather than return an unconfined argv
+                # while claiming sandbox=true (#454).
+                return None, (
+                    f"Filesystem confinement: the jail cannot inspect path "
+                    f"arguments for '{binary_name}'. Use a dedicated app, or "
+                    "mode=unrestricted."
+                )
+            candidate = arg if os.path.isabs(arg) or arg.startswith("~") else os.path.join(cwd, arg)
+            try:
+                resolved = resolve_fs_path(
+                    candidate,
+                    app_config=app_config,
+                    must_exist=False,
+                    allow_missing_leaf=True,
+                )
+            except Exception as e:
+                return None, f"Filesystem confinement: {e}"
+            confined.append(resolved)
+            continue
+        confined.append(arg)
     return confined, None
 
 
@@ -342,6 +435,13 @@ def _cap_output(s: str, max_chars: int) -> tuple[str, int, bool]:
     total = len(s)
     capped, truncated, _ = truncate_text(s, max_chars=max_chars, marker="\n... [truncated]")
     return capped, total, truncated
+
+
+def _cap_render_line(line: str) -> str:
+    """Bound one rendered line (issue #468)."""
+    if len(line) <= _RENDER_LINE_CHARS:
+        return line
+    return line[:_RENDER_LINE_CHARS] + _RENDER_LINE_MARKER
 
 
 def _error_result(
@@ -366,6 +466,24 @@ def _error_result(
         "policy_notes": policy["notes"],
         **_preferred_hint_fields(command),
     }
+
+
+def _kill_process_group(pgid: int, proc: Any) -> None:
+    """Kill every process in the child's session/group (issue #467).
+
+    ``subprocess.run(timeout=...)`` kills only the direct child, leaving
+    backgrounded descendants alive. The child is spawned with
+    ``start_new_session=True`` so its pid is the group id; killpg reaps the
+    whole tree. Missing groups (the normal case after a short command) are
+    ignored.
+    """
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
+            pass
 
 
 def execute_command(
@@ -411,23 +529,52 @@ def execute_command(
 
     try:
         timeout_seconds = timeout_ms / 1000.0
-        result = subprocess.run(
+        proc = subprocess.Popen(
             run_target,
             shell=policy["allow_shell"],
-            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_seconds,
             cwd=workspace,
+            env=_child_env(),
+            start_new_session=True,
         )
+        try:
+            pgid = os.getpgid(proc.pid)
+        except (ProcessLookupError, PermissionError, OSError):
+            pgid = proc.pid
+        try:
+            raw_stdout, raw_stderr = proc.communicate(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            _kill_process_group(pgid, proc)
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            result = _error_result(
+                command,
+                f"Command timed out after {timeout_ms}ms "
+                "(process group killed; no child left running)",
+                policy,
+                workspace,
+            )
+            result["timed_out"] = True
+            result["process_group_killed"] = True
+            return result
+        # Reap anything the direct child left behind in its group. A command
+        # that exits cleanly but backgrounds a watcher must not outlive the
+        # reported result.
+        _kill_process_group(pgid, proc)
         max_chars = policy["max_output_chars"]
-        stdout, stdout_chars, stdout_truncated = _cap_output(result.stdout or "", max_chars)
-        stderr, stderr_chars, stderr_truncated = _cap_output(result.stderr or "", max_chars)
+        stdout, stdout_chars, stdout_truncated = _cap_output(raw_stdout or "", max_chars)
+        stderr, stderr_chars, stderr_truncated = _cap_output(raw_stderr or "", max_chars)
         return {
             "success": True,
             "command": command,
             "stdout": stdout,
             "stderr": stderr,
-            "exit_code": result.returncode,
+            "exit_code": proc.returncode,
             "stdout_chars": stdout_chars,
             "stderr_chars": stderr_chars,
             "stdout_truncated": stdout_truncated,
@@ -439,10 +586,6 @@ def execute_command(
             "policy_notes": policy["notes"],
             **_preferred_hint_fields(command),
         }
-    except subprocess.TimeoutExpired:
-        return _error_result(
-            command, f"Command timed out after {timeout_ms}ms", policy, workspace
-        )
     except FileNotFoundError as e:
         return _error_result(command, f"Command not found: {e}", policy, workspace)
     except OSError as e:
@@ -505,7 +648,7 @@ def generate_terminal_interface(
             lines.append("")
             lines.append(f"  {name}:")
             for line in shown:
-                lines.append(f"    {line}")
+                lines.append(f"    {_cap_render_line(line)}")
             if len(stream_lines) > len(shown):
                 lines.append(f"    ... ({len(stream_lines) - len(shown)} more lines not shown)")
 
