@@ -20,9 +20,11 @@ class AlarmScheduler:
     agent-simulated time. When an alarm fires:
       - Marks it triggered in the DB
       - If the agent status is 'idle', sets it to 'active' (wakes it)
+      - Calls the optional ``on_alarm`` callback (issue #342) so a wake run
+        can be queued without blocking this loop
       - Logs the event
 
-    The AgentRunner picks up triggered alarms on its next run() call
+    The AgentRunner still picks up triggered alarms on its next run() call
     via AlarmService.get_triggered_alarms().
     """
 
@@ -32,11 +34,13 @@ class AlarmScheduler:
         time_svc: TimeService,
         agent_mgr: Optional = None,
         interval: float = 1.0,
+        on_alarm: Optional = None,
     ):
         self._svc = svc
         self._time_svc = time_svc
         self._agent_mgr = agent_mgr
         self._interval = interval
+        self._on_alarm = on_alarm
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
@@ -99,4 +103,22 @@ class AlarmScheduler:
                     logger.info(
                         "Woke agent %s from idle due to alarm %s",
                         agent_id, alarm_id,
+                    )
+
+            # Issue #342: hand the fired alarm to the wake-run outbox. The
+            # callback is enqueue-only and is wrapped so a queue/DB failure
+            # can never kill the scheduler loop or skip later alarms.
+            if self._on_alarm is not None:
+                try:
+                    self._on_alarm({
+                        "id": alarm_id,
+                        "agent_id": agent_id,
+                        "alarm_time": r["alarm_time"],
+                        "time_type": r["time_type"],
+                        "message": r["message"] or "",
+                    })
+                except Exception:
+                    logger.exception(
+                        "Alarm wake enqueue failed for alarm %s (agent %s)",
+                        alarm_id, agent_id,
                     )

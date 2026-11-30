@@ -85,19 +85,35 @@ def create_app(use_encryption: bool = False):
         app.state.diary_svc = DiaryService(svc=config_mgr._svc)
         app.state.time_svc = TimeService(svc=config_mgr._svc)
         app.state.alarm_svc = AlarmService(svc=config_mgr._svc, time_svc=app.state.time_svc)
+
+        # Issue #340: bounded in-process record of recent agent runs so the REST
+        # endpoints can report status/results for runs executed in a worker.
+        from api_service.agent_runs import AgentRunRegistry, run_alarm_wake
+        from api_service.alarm_wake import AlarmWakeQueue, AlarmWakeWorker
+        app.state.agent_run_registry = AgentRunRegistry()
+
+        # Issue #342: due alarms enqueue exactly one bounded wake run into a
+        # durable outbox; one worker executes it through the shared runner.
+        wake_queue = AlarmWakeQueue(svc=config_mgr._svc)
+        wake_worker = AlarmWakeWorker(
+            wake_queue, lambda item: run_alarm_wake(app.state, item))
+        app.state.alarm_wake_queue = wake_queue
+        app.state.alarm_wake_worker = wake_worker
+        wake_worker.start()
+
+        def _enqueue_wake(alarm: dict) -> None:
+            if wake_queue.enqueue(alarm):
+                wake_worker.notify()
+
         app.state.alarm_scheduler = AlarmScheduler(
             svc=config_mgr._svc,
             time_svc=app.state.time_svc,
             agent_mgr=app.state.agent_mgr,
+            on_alarm=_enqueue_wake,
         )
         app.state.alarm_scheduler.start()
         app_tab_mgr.register_handler("__diary__", DiaryHandler(app.state.diary_svc, app.state.time_svc))
         app_tab_mgr.register_handler("__time__", TimeHandler(app.state.time_svc, app.state.alarm_svc))
-
-        # Issue #340: bounded in-process record of recent agent runs so the REST
-        # endpoints can report status/results for runs executed in a worker.
-        from api_service.agent_runs import AgentRunRegistry
-        app.state.agent_run_registry = AgentRunRegistry()
 
         app.state.encryption_in_progress = False
 
@@ -114,6 +130,7 @@ def create_app(use_encryption: bool = False):
 
         if app.state.alarm_scheduler.is_running:
             app.state.alarm_scheduler.stop()
+        app.state.alarm_wake_worker.stop()
 
     app = FastAPI(
         title="Cognithor API",
