@@ -1,6 +1,6 @@
 # [P0] Simulator trusts a stale cached agent after external updates or deletion
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -80,3 +80,30 @@ simulator's cached record or deleted-agent fallback. #214 concerns API
 authorization, which remains a separate boundary.
 
 ## Builder notes
+
+`sim_agent_service/simulator.py` `_dispatch` now resolves the authoritative
+record first: when `agent_mgr` is present it calls `get_agent(agent_id)` and
+replaces the caller's cached object with that row (manager-less legacy callers
+keep the fallback). A missing row returns one bounded
+`{"type": "error", "data": {"error": "Agent not found: <id>"}}` **before** alarm
+collection, `advance_turn`, context persistence, past-action writes or command
+dispatch, so a deleted agent creates zero notes/tabs/past actions exactly like
+production's `ValueError`. Every downstream read (`_context_kwargs_from_agent`,
+`_handle_input`, `_ctx`, `max_pa`, `acc`, the in-turn `config` update) now uses
+that fresh local `agent`. The REPL also re-reads the selected row before
+rendering the startup panel.
+
+Evidence: after an external `show_diary=True -> False` update, a `context`
+dispatch with the REPL's old object hides `[Diary]` and the diary sentinel;
+after revoking `agent_can_change_max_past_actions`, the stale-object `config`
+command is rejected and the stored cap stays 15; after `delete_agent`, a
+`create_note` dispatch returns `Agent not found` and leaves zero notes, zero
+tabs and zero past actions. The old
+`test_core_simulator_stale_agent_cache_baseline.py` now asserts the fixed
+outcome.
+
+Regression test: `tests/test_core_simulator_fresh_agent_record_fix.py`
+(3 structural cases; `pytest -q` 10 passed / 1 pre-existing xfail with the
+updated baseline and paused-turn smokes).
+Commit: `fix: 363 dispatch from a freshly resolved agent record` (this commit;
+`git log --grep 'fix: 363'`).

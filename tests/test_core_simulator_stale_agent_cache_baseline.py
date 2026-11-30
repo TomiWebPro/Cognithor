@@ -120,15 +120,13 @@ def test_fresh_paths_reject_the_revoked_permission() -> None:
             stop_services(services)
 
 
-def test_stale_cached_agent_still_grants_the_revoked_permission() -> None:
-    """KNOWN BASELINE (#363): the cached record overrides the revocation.
+def test_stale_cached_agent_uses_the_fresh_record_after_fix() -> None:
+    """#363 fixed: the cached record is replaced by the authoritative one.
 
-    Drive the rejected ``config`` command first through the runner (fresh
-    record) — it refuses and leaves the cap untouched. Then drive the same
-    command through the simulator with the object a REPL cached before the
-    revocation: it reports ``updated`` and persists a new cap. A fix that
-    resolves flags from a fresh authoritative record (and fails closed for a
-    deleted one) must flip the stale-agent assertion to parity.
+    Drive the rejected ``config`` command through the runner (fresh record) —
+    it refuses and leaves the cap untouched. Then drive the same command
+    through the simulator with the object a REPL cached before the revocation:
+    it must now also report ``rejected`` and leave the stored cap unchanged.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid, stale, fresh = _setup_revoked(Path(tmp))
@@ -140,8 +138,8 @@ def test_stale_cached_agent_still_grants_the_revoked_permission() -> None:
 
             from sim_agent_service.simulator import _dispatch
             stale_results = _dispatch(CONFIG, services, aid, agent=stale)
-            assert _sim_config_kind(stale_results) == "updated"
-            # The stale record wrote a cap that the authoritative row revoked.
-            assert services["agent_mgr"].get_agent(aid).max_past_actions == 10
+            assert _sim_config_kind(stale_results) == "rejected"
+            # No stale write: the authoritative row still has the old cap.
+            assert services["agent_mgr"].get_agent(aid).max_past_actions == START_CAP
         finally:
             stop_services(services)

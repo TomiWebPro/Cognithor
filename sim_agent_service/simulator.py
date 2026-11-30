@@ -410,6 +410,23 @@ def _dispatch(
     past_actions_svc = services.get("past_actions_svc")
     notes_manager = services.get("notes_manager")
     diary_svc = services.get("diary_svc")
+
+    # Issue #363: resolve ONE authoritative agent record before any flags,
+    # permission checks, time advance, context persistence or command dispatch.
+    # The REPL caches the record it selected, so an external update used to be
+    # invisible and a deleted agent kept accepting commands. Production reloads
+    # every run and refuses a missing agent; mirror that and fail closed with no
+    # notes/tabs/past actions. The cached object is only a fallback for
+    # manager-less legacy callers.
+    mgr = services.get("agent_mgr")
+    if mgr is not None:
+        fresh_agent = mgr.get_agent(agent_id)
+        if fresh_agent is None:
+            results.append({"type": "error",
+                            "data": error_result(f"Agent not found: {agent_id}")})
+            return results
+        agent = fresh_agent
+
     # Issue #096: resolve flags through the shared helper so dispatch and the
     # plain-input path cannot drift when a visibility flag is added later.
     flags = _context_kwargs_from_agent(agent)
@@ -418,14 +435,10 @@ def _dispatch(
 
     # Issue #225: production AgentRunner.run() refuses the WHOLE turn for a
     # paused agent before advancing time, rebuilding context or handling any
-    # command. Mirror that gate here, resolving status fresh from the agent
-    # manager the way run() does, so a human rehearsing a paused agent cannot
-    # see a fabricated successful turn production would never perform.
-    mgr = services.get("agent_mgr")
-    turn_agent = mgr.get_agent(agent_id) if mgr else None
-    if turn_agent is None:
-        turn_agent = agent
-    if is_paused(turn_agent):
+    # command. Mirror that gate here with the freshly resolved record, so a
+    # human rehearsing a paused agent cannot see a fabricated successful turn
+    # production would never perform.
+    if is_paused(agent):
         err = error_result(paused_error(agent_id))
         results.append({"type": "error", "data": err})
         if past_actions_svc:
@@ -1154,6 +1167,9 @@ def simulation_main() -> None:
             sys.exit(1)
 
     agent_id = agent.agent_id
+    # Issue #363: render the startup panel from the authoritative row, not the
+    # record captured before selection (it may have been updated externally).
+    agent = agent_mgr.get_agent(agent_id) or agent
     print()
     print(f"Selected: {agent.name} ({agent_id})")
     print()
