@@ -1,33 +1,25 @@
-"""``allow_shell`` timeout leaves backgrounded children running past the deadline (#467).
+"""A terminal timeout (or a backgrounded child) must not orphan descendants (#467).
 
-Issue #467 was filed against an in-flight terminal rewrite whose
-``allow_shell=true`` path passes the raw command string straight to
-``subprocess.run(shell=True, timeout=...)`` with no ``start_new_session`` /
-``killpg``, so a ``sleep N &`` descendant survives the reported timeout while
-the result claims a clean stop. That rewrite is not in this tree: ``shell=False``
-is hard-coded, the fixed bare-name allowlist plus the metacharacter filter
-refuse ``&`` before any process starts, and no result or tab carries a
-``shell`` / ``policy_notes`` / ``sandbox`` field. The underlying timeout
-primitive is the same, though — ``execute_command`` still relies on
-``subprocess.run(timeout=...)`` alone, never creates or kills a process group,
-and its timeout result reports only a clean error with no indication that work
-may still be running.
+``subprocess.run(timeout=...)`` killed only the direct ``/bin/sh``; a
+backgrounded ``sleep`` survived past the reported deadline in the same process
+group. The handler now spawns with ``start_new_session=True``, captures the
+group id, and ``os.killpg``s the whole tree on timeout — and again after a
+successful call so a command that backgrounds a watcher cannot outlive its
+result.
 
-Observation smokes, no wording snapshots: structural facts (no session/group
-primitives, hard-coded ``shell=False``, no survivor warning) plus real handler
-calls showing the issue's background command is refused before spawn and a
-forced timeout yields a clean error in both the result and the rebuilt tab.
-Pinned as a KNOWN BASELINE so a group-kill fix flips these. No app/core edits.
+Observation smokes: a real shell call that backgrounds a sentinel child (READ
+the process table via its recorded pgid), plus a recording Popen stand-in that
+pins the group-kill call on the timeout branch. No wording snapshots.
 """
 
 from __future__ import annotations
 
 import inspect
+import os
 import subprocess
+import time
 
 import pytest
-
-from app_check import ROOT  # noqa: F401  -- puts ROOT on sys.path
 
 from apps.terminal import handler as terminal_handler
 
@@ -35,59 +27,128 @@ ISSUE_CONFIG = {"mode": "safe", "allow_shell": True, "max_timeout_ms": 200}
 BACKGROUND = "sleep 5 & echo started"
 
 
-def test_no_process_group_or_session_kill_known_baseline() -> None:
-    """KNOWN BASELINE (#467): the timeout uses subprocess.run(timeout=...) only."""
+def test_timeout_path_creates_and_kills_a_process_group() -> None:
+    """#467 fixed: the spawn is a new session and timeout kills the group."""
     src = inspect.getsource(terminal_handler.execute_command)
-    assert "subprocess.run(" in src
-    assert "shell=False" in src
+    assert "subprocess.Popen(" in src
+    assert "start_new_session=True" in src
+    assert "subprocess.run(" not in src
+    assert "_kill_process_group(pgid, proc)" in src
 
-    # No new session and no process-group kill anywhere in the execute path.
-    for primitive in ("start_new_session", "process_group", "killpg", "getpgid", "Popen"):
-        assert primitive not in src
-
-    # The module itself has no group-kill helper a fix could already be using.
-    module_src = (ROOT / "apps" / "terminal" / "handler.py").read_text(encoding="utf-8")
-    for primitive in ("start_new_session", "killpg", "getpgid", "os.killpg"):
-        assert primitive not in module_src
+    killer = inspect.getsource(terminal_handler._kill_process_group)
+    assert "os.killpg(pgid, signal.SIGKILL)" in killer
 
 
-def test_issue_background_command_is_refused_before_spawn_known_baseline() -> None:
-    """KNOWN BASELINE (#467): shell mode is absent; '&' is refused up front."""
-    result = terminal_handler.execute_command(BACKGROUND, timeout_ms=200, app_config=ISSUE_CONFIG)
+def test_background_command_descendant_is_killed_at_the_deadline(tmp_path) -> None:
+    """The issue's `sleep &` scenario leaves no process in the group."""
+    pidfile = tmp_path / "pgid.txt"
+    command = f"echo $$ > {pidfile}; sleep 30 &"
+    started = time.monotonic()
 
-    assert result["success"] is False
-    assert result["stdout"] == ""
-    assert "forbidden shell metacharacters" in result["error"]
-    # No claim about a shell mode or about surviving children.
-    assert "shell" not in result
-    assert "policy_notes" not in result
-    assert "sandbox" not in result
-
-
-def test_forced_timeout_reports_a_clean_stop_without_survivor_warning_known_baseline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """KNOWN BASELINE (#467): a TimeoutExpired yields only a clean error."""
-
-    def _raise_timeout(argv, **kwargs):
-        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 0.2))
-
-    monkeypatch.setattr(subprocess, "run", _raise_timeout)
-    result = terminal_handler.execute_command("echo hi", timeout_ms=200, app_config=ISSUE_CONFIG)
+    result = terminal_handler.execute_command(
+        command,
+        timeout_ms=200,
+        app_config={
+            "mode": "safe",
+            "allow_shell": True,
+            "max_timeout_ms": 200,
+            "working_dir": str(tmp_path),
+        },
+    )
+    elapsed = time.monotonic() - started
 
     assert result["success"] is False
     assert "timed out" in result["error"]
-    assert "200" in result["error"]  # the advertised deadline is reported
+    assert "200" in result["error"]
+    assert "process group killed" in result["error"]
+    assert result["timed_out"] is True
+    assert result["process_group_killed"] is True
+    assert elapsed < 5  # bounded by the deadline, not the 30s sleep
+
+    pgid = int(pidfile.read_text().strip())
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail(f"process group {pgid} still has live children after the timeout")
+
+
+def test_successful_call_does_not_leave_a_background_child() -> None:
+    """A command that exits cleanly still has its background group reaped."""
+    pidfile = "/tmp/cognithor_terminal_orphan_467.pid"
+    if os.path.exists(pidfile):
+        os.unlink(pidfile)
+    command = f"echo $$ > {pidfile}; sleep 30 >/dev/null 2>&1 & echo ok"
+
+    result = terminal_handler.execute_command(
+        command, timeout_ms=2000, app_config=ISSUE_CONFIG
+    )
+
+    assert result["success"] is True, result
+    assert "ok" in result["stdout"]
+    pgid = int(open(pidfile, encoding="utf-8").read().strip())
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.killpg(pgid, 9)
+        pytest.fail(f"background child of group {pgid} survived a successful call")
+
+
+def test_forced_timeout_reports_the_group_kill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A TimeoutExpired produces a timeout result that names the group kill."""
+    calls: dict = {}
+
+    class _FakePopen:
+        pid = 515151
+        returncode = -9
+        killed = False
+
+        def communicate(self, timeout=None):
+            if not self.killed:
+                raise subprocess.TimeoutExpired("cmd", timeout)
+            return "", ""
+
+        def kill(self) -> None:
+            self.killed = True
+
+    fake = _FakePopen()
+
+    def _popen(target, **kwargs):
+        calls["target"] = target
+        calls["kwargs"] = kwargs
+        return fake
+
+    def _killpg(pgid, sig):
+        calls["pgid"] = pgid
+        calls["signal"] = sig
+        fake.killed = True
+
+    monkeypatch.setattr(terminal_handler.subprocess, "Popen", _popen)
+    monkeypatch.setattr(terminal_handler.os, "getpgid", lambda pid: 777777)
+    monkeypatch.setattr(terminal_handler.os, "killpg", _killpg)
+
+    result = terminal_handler.execute_command("echo hi", timeout_ms=200, app_config=ISSUE_CONFIG)
+
+    assert calls["kwargs"]["start_new_session"] is True
+    assert calls["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert calls["kwargs"]["env"] is not None
+    assert calls["pgid"] == 777777
+    assert calls["signal"] == 9  # SIGKILL
+    assert result["success"] is False
+    assert "timed out" in result["error"]
+    assert result["timed_out"] is True
+    assert result["process_group_killed"] is True
     assert result["exit_code"] == -1
-    assert result["stdout"] == "" and result["stderr"] == ""
 
-    # Nothing in the result hints that descendants may still be alive.
-    for key in result:
-        assert "surviv" not in key and "child" not in key and "kill" not in key
-    assert "shell" not in result
-    assert "policy_notes" not in result
-
-    # What the human sees in the tab is the same clean policy line.
     rendered = terminal_handler.generate_terminal_interface(
         {
             "_last_command": "echo hi",
@@ -95,18 +156,15 @@ def test_forced_timeout_reports_a_clean_stop_without_survivor_warning_known_base
             "_last_workspace": result.get("workspace", ""),
         }
     )
-    assert "Policy:" in rendered
-    for word in ("surviv", "child", "kill", "still running"):
-        assert word not in rendered
+    assert "process group killed" in rendered
 
 
-def test_short_command_still_renders_normally_known_baseline() -> None:
-    """Control (#467): the allowlisted, non-shell path is unaffected."""
+def test_short_command_still_renders_normally() -> None:
+    """Control: the allowlisted, non-shell path is unaffected."""
     result = terminal_handler.execute_command("echo ok", timeout_ms=2000, app_config=ISSUE_CONFIG)
     assert result["success"] is True
     assert result["exit_code"] == 0
     assert "ok" in result["stdout"]
-    assert "shell" not in result
 
     rendered = terminal_handler.generate_terminal_interface(
         {

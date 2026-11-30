@@ -1,19 +1,15 @@
-"""Terminal children inherit the full host environment (#431).
+"""Terminal children must not inherit the host environment (#431).
 
-Issue #431 was filed against an in-flight terminal rewrite whose
-``allow_shell`` / ``mode=unrestricted`` paths skip the metacharacter guard and
-let ``$VAR`` reach ``/bin/sh``, so a sentinel (or ``COGNITHOR_DB_KEY`` /
-``COGNITHOR_<provider>_api_key``) lands in agent-visible stdout. That rewrite is
-not in this tree: the handler runs a bare-name allowlist with ``shell=False``
-and the metacharacter filter intact. The underlying boundary is still crossed,
-though — ``subprocess.run(...)`` has no ``env=`` argument, so every child gets
-the complete parent ``os.environ``.
+The handler used to spawn ``subprocess.Popen(..., env=None)``, so every child
+inherited ``os.environ`` — including ``COGNITHOR_DB_KEY`` and provider API keys
+— and both ``echo $VAR`` in shell mode and allowlisted env-printing binaries
+could replay them into the agent-visible tab. Every spawn now passes
+``env=_child_env()``: PATH/LANG/locale only, never a secret.
 
-Observation smokes, no wording snapshots: structural facts (no ``env=`` here,
-while both sibling subprocess apps scrub theirs) plus one real execute where a
-sentinel env var reaches stdout through the inherited ``PATH`` and is
-re-rendered into the tab interface. Pinned as a KNOWN BASELINE so an
-env-scrubbing fix flips these. No app, core or issue edits.
+Observation smokes, no wording snapshots: structural facts (``env=_child_env()``
+here, while both sibling subprocess apps scrub theirs) plus real executes where
+a sentinel env var cannot reach stdout in either direct or shell mode, and the
+rendered tab carries no sentinel.
 """
 
 from __future__ import annotations
@@ -29,13 +25,18 @@ from apps.terminal import handler as terminal_handler
 SENTINEL = "SENTINEL-SECRET-431"
 
 
-def test_execute_command_spawns_without_a_scrubbed_env_known_baseline() -> None:
-    """KNOWN BASELINE (#431): no env= here; the two sibling apps do pass one."""
+def test_execute_command_passes_a_scrubbed_env() -> None:
+    """#431 fixed: the spawn passes a minimal env; no os.environ copy."""
     src = inspect.getsource(terminal_handler.execute_command)
-    assert "subprocess.run(" in src
-    assert "shell=False" in src
-    assert re.search(r"\benv\s*=", src) is None
-    assert "env" not in inspect.signature(terminal_handler.execute_command).parameters
+    assert "subprocess.Popen(" in src
+    assert "env=_child_env()" in src
+    assert "os.environ" not in src
+    assert re.search(r"\benv\s*=\s*os\.environ", src) is None
+
+    env = terminal_handler._child_env()
+    assert "PATH" in env
+    assert "COGNITHOR_DB_KEY" not in env
+    assert not any(key.startswith("COGNITHOR_") for key in env)
 
     sandbox_src = (ROOT / "apps" / "python_sandbox" / "handler.py").read_text(encoding="utf-8")
     git_src = (ROOT / "apps" / "git" / "handler.py").read_text(encoding="utf-8")
@@ -43,10 +44,10 @@ def test_execute_command_spawns_without_a_scrubbed_env_known_baseline() -> None:
     assert "env=_GIT_ENV" in git_src
 
 
-def test_inherited_env_var_reaches_stdout_and_tab_render_known_baseline(
+def test_host_env_var_is_not_observable_through_an_allowlisted_binary(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """KNOWN BASELINE (#431): a host env var is observable to the agent."""
+    """A fake allowlisted binary cannot read the injected secret."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     fake_echo = bindir / "echo"
@@ -56,17 +57,17 @@ def test_inherited_env_var_reaches_stdout_and_tab_render_known_baseline(
     )
     fake_echo.chmod(0o755)
 
-    # subprocess.run(shell=False, env=None) uses the inherited os.environ both
-    # to resolve the bare binary name and inside the child, so this fake echo
-    # is the one that runs and it can read the injected secret.
+    # PATH is a non-secret knob and is preserved, so this fake echo is the one
+    # that runs; the secret itself is not in the child environment.
     monkeypatch.setenv("PATH", str(bindir))
     monkeypatch.setenv("COGNITHOR_AUDIT_SENTINEL", SENTINEL)
 
     result = terminal_handler.execute_command("echo hello")
-    assert result["success"] is True
-    assert "shell" not in result  # not the (absent) shell path from the issue
+    assert result["success"] is True, result
     assert result["exit_code"] == 0
-    assert SENTINEL in result["stdout"]
+    assert result["shell"] is False
+    assert SENTINEL not in result["stdout"]
+    assert result["stdout"].strip() == ""
 
     rendered = terminal_handler.generate_terminal_interface({
         "_last_command": "echo hello",
@@ -74,4 +75,16 @@ def test_inherited_env_var_reaches_stdout_and_tab_render_known_baseline(
         "_last_exit_code": result["exit_code"],
         "_last_stdout_chars": result["stdout_chars"],
     })
-    assert SENTINEL in rendered
+    assert SENTINEL not in rendered
+
+
+def test_shell_mode_cannot_expand_the_secret(monkeypatch) -> None:
+    """`echo $VAR` through /bin/sh sees the scrubbed env, not os.environ."""
+    monkeypatch.setenv("COGNITHOR_AUDIT_SENTINEL", SENTINEL)
+    cfg = {"mode": "safe", "allow_shell": True}
+
+    result = terminal_handler.execute_command("echo $COGNITHOR_AUDIT_SENTINEL", app_config=cfg)
+    assert result["success"] is True, result
+    assert result["shell"] is True
+    assert result["sandbox"] is False  # shell mode cannot claim a jail
+    assert SENTINEL not in result["stdout"]

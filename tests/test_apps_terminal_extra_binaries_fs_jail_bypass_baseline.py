@@ -1,69 +1,104 @@
-"""``extra_binaries`` file readers can escape the ``terminal`` jail while results still claim a sandbox (#454).
+"""``extra_binaries`` file readers must not escape the terminal jail (#454).
 
-Issue #454 was filed against an in-flight tunable-allowlist rewrite that merges
-operator-configured ``extra_binaries`` into the allowlist and runs
-``subprocess.run(argv, shell=False, cwd=workspace)`` without confining those
-binaries' path operands, while echoing ``"sandbox": policy["sandbox_filesystem"]``
-in the result and tab. That rewrite is NOT in this tree: no result or tab has a
-``sandbox`` field, there is no ``mode``/``extra_binaries``/``allowed_binaries``
-knob, the allowlist is a fixed ``ALLOWED_BINARIES`` set, and only ``cat`` and
-``ls`` (``_FS_ARG_BINARIES``) ever reach the shared path guard. The file-reading
-binaries named by the issue (``head``/``tail``/``grep``/``sed``/``find``) are
-not admittable at all, and ``date``'s file operands are refused separately
-(#238), so the reported bypass is unreachable here.
+The tunable allowlist merges ``extra_binaries`` into the allowed set while the
+result reports ``sandbox=true``. Confinement used to cover only ``cat``/``ls``,
+so ``head``/``tail``/``grep``/``sed``/``find`` passed path operands straight to
+the child. ``_PATH_ARG_BINARIES`` now covers those readers: every path-like
+token is resolved through the shared jail, an unknown binary carrying a
+path-like token is refused (fail closed), and an option that embeds a path is
+refused outright. The sandbox flag is therefore only ever claimed for a call
+whose file arguments were actually confined.
 
-Observation smokes, no wording snapshots: structural facts (the two-name
-confinement set; absence of the tunable knobs and sandbox claim) plus real
-handler calls showing an outside-root ``cat`` is confined, the issue's
-``head`` config still yields a rejection, and no result carries a sandbox flag.
-Pinned as a KNOWN BASELINE so a rewrite that introduces a falsified sandbox
-flag flips these. No app, core or issue edits.
+Observation smokes against temp roots and the real handler; no network.
 """
 
 from __future__ import annotations
 
-import inspect
+from pathlib import Path
 
 from apps.terminal import handler as terminal_handler
 
 ISSUE_CONFIG = {"mode": "extended", "extra_binaries": "head", "sandbox_filesystem": True}
 OUTSIDE_READ = "cat /etc/hostname"
+FILE_READERS = ("cat", "ls", "head", "tail", "grep", "sed", "find", "awk", "wc", "jq")
 
 
-def test_confinement_covers_only_two_binary_names_known_baseline() -> None:
-    """KNOWN BASELINE (#454): only cat/ls operands reach the shared path guard."""
-    assert terminal_handler._FS_ARG_BINARIES == {"cat", "ls"}
+def _jail(tmp_path: Path) -> dict:
+    jail = tmp_path / "jail"
+    jail.mkdir()
+    (jail / "inside.txt").write_text("inside\n", encoding="utf-8")
+    return {"fs_allow_roots": [str(jail)], "working_dir": str(jail)}
 
 
-def test_no_tunable_allowlist_or_sandbox_claim_known_baseline() -> None:
-    """KNOWN BASELINE (#454): the rewrite the issue describes is not in this tree."""
-    src = inspect.getsource(terminal_handler)
-    for knob in ("extra_binaries", "allowed_binaries", "sandbox_filesystem", "mode"):
-        assert knob not in src
-    assert '"sandbox"' not in src
-
-    # Even when the issue's config is supplied, no result carries a sandbox claim.
-    result = terminal_handler.execute_command("echo ok", app_config=ISSUE_CONFIG)
-    assert "sandbox" not in result
+def test_confinement_covers_the_path_taking_binaries() -> None:
+    """#454 fixed: the jail covers the file readers, not only cat/ls."""
+    for name in FILE_READERS:
+        assert name in terminal_handler._PATH_ARG_BINARIES, name
 
 
-def test_outside_root_cat_is_confined_known_baseline() -> None:
-    """KNOWN BASELINE (#454): the path guard still confines cat operands."""
+def test_outside_root_cat_is_confined(tmp_path: Path) -> None:
+    """The path guard still confines a default-allowlist ``cat`` operand."""
     result = terminal_handler.execute_command(OUTSIDE_READ)
     assert result["success"] is False
     assert result["stdout"] == ""
     assert "Filesystem confinement" in result["error"]
     assert "resolves outside allowed roots" in result["error"]
 
-    confined, err, _cwd = terminal_handler._confined_argv(["cat", "/etc/hostname"])
+    policy = terminal_handler.build_policy({})
+    confined, err = terminal_handler._confined_argv(
+        ["cat", "/etc/hostname"], policy, None, str(tmp_path)
+    )
     assert confined is None
     assert err is not None
 
 
-def test_issue_file_readers_are_not_admittable_known_baseline() -> None:
-    """KNOWN BASELINE (#454): the binaries the issue says escape the jail stay
-    off the allowlist even with its config, and date's file operands are refused.
-    """
+def test_extra_binaries_head_cannot_read_outside_the_jail(tmp_path: Path) -> None:
+    """The issue's exact config is refused before the child can read /etc."""
+    result = terminal_handler.execute_command(
+        "head -n 1 /etc/hostname", app_config=ISSUE_CONFIG
+    )
+    assert result["success"] is False
+    assert result["stdout"] == ""
+    assert "Filesystem confinement" in result["error"]
+    assert "resolves outside allowed roots" in result["error"]
+
+
+def test_extra_binaries_head_still_reads_a_jailed_file(tmp_path: Path) -> None:
+    """Control: a path inside the allowed root is resolved and read normally."""
+    cfg = {"mode": "extended", "extra_binaries": "head, grep, sed", **_jail(tmp_path)}
+    head = terminal_handler.execute_command("head -n 1 inside.txt", app_config=cfg)
+    assert head["success"] is True, head
+    assert head["stdout"] == "inside\n"
+    assert head["sandbox"] is True
+
+    sed = terminal_handler.execute_command("sed -n 1p inside.txt", app_config=cfg)
+    assert sed["success"] is True, sed
+    assert sed["stdout"] == "inside\n"
+
+
+def test_unknown_binary_with_a_path_operand_fails_closed(tmp_path: Path) -> None:
+    """A binary outside the confinement table cannot carry an unjailed path."""
+    cfg = {"mode": "extended", "extra_binaries": "curl", **_jail(tmp_path)}
+    for command in ("curl /etc/hostname", "curl file:///etc/passwd"):
+        result = terminal_handler.execute_command(command, app_config=cfg)
+        assert result["success"] is False, (command, result)
+        assert result["stdout"] == ""
+        assert "cannot inspect path arguments" in result["error"]
+
+
+def test_option_embedded_path_is_refused(tmp_path: Path) -> None:
+    """`--file=/etc/hostname` cannot smuggle a path past the option filter."""
+    cfg = {"mode": "extended", "extra_binaries": "grep", **_jail(tmp_path)}
+    result = terminal_handler.execute_command(
+        "grep --file=/etc/hostname inside.txt", app_config=cfg
+    )
+    assert result["success"] is False
+    assert result["stdout"] == ""
+    assert "embeds a path" in result["error"]
+
+
+def test_issue_file_readers_keep_the_jail_and_report_it() -> None:
+    """The issue's readers are either jailed or denied; no silent escape."""
     for command in (
         "head -n 1 /etc/hostname",
         "tail -n 1 /etc/hostname",
@@ -72,11 +107,10 @@ def test_issue_file_readers_are_not_admittable_known_baseline() -> None:
         "find /etc -name hostname",
     ):
         result = terminal_handler.execute_command(command, app_config=ISSUE_CONFIG)
-        assert result["success"] is False
+        assert result["success"] is False, (command, result)
         assert result["stdout"] == ""
-        assert "not allowed" in result["error"]
-        assert "sandbox" not in result
+        assert "not allowed" in result["error"] or "Filesystem confinement" in result["error"]
 
     date_result = terminal_handler.execute_command("date -f /etc/hostname")
     assert date_result["success"] is False
-    assert "not allowed" in date_result["error"]
+    assert "file operand" in date_result["error"]
