@@ -13,6 +13,7 @@ interface wording.
 from __future__ import annotations
 
 import json
+import logging
 import tempfile
 from pathlib import Path
 
@@ -20,8 +21,21 @@ import pytest
 
 from app_check import install_app, make_services, stop_services
 from core.app.app_manager import AppHandlerContext
+from log_service import DbLogHandler
 
 APP = "read_from_file"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_db_log_handlers():
+    """Detach accumulated root DbLogHandlers (harness artifact, see siblings)."""
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers = [h for h in saved if not isinstance(h, DbLogHandler)]
+    try:
+        yield
+    finally:
+        root.handlers = saved
 
 
 def test_list_open_tabs_cap_boundaries() -> None:
@@ -75,14 +89,13 @@ def test_duplicate_label_tabs_close_scope() -> None:
             stop_services(services)
 
 
-def test_nondict_update_tabs_spec_raises_without_mutating() -> None:
-    """A non-dict ``_update_tabs`` entry aborts the funnel and changes no tab state.
+def test_nondict_update_tabs_spec_is_skipped_without_mutating() -> None:
+    """A non-dict ``_update_tabs`` entry is skipped and changes no tab state.
 
-    This is a reported product bug (core/app/app_manager.py:915-923 calls
-    ``tab_spec.get(...)`` unguarded), not an endorsed contract: both execute
-    paths share this funnel, so the same malformed handler result raises
-    ``AttributeError`` in rehearsal and production alike. Pinned here so a
-    future hardening fix flips this into a clean-error assertion.
+    Hardened for issue #260: the funnel used to call ``tab_spec.get(...)``
+    unguarded and abort the turn with ``AttributeError`` on both dispatch
+    paths. Malformed entries are now logged and skipped, so the rest of the
+    batch still applies.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -92,8 +105,7 @@ def test_nondict_update_tabs_spec_raises_without_mutating() -> None:
             tab_id, _ = mgr.open_app(aid, APP, tab_label="keep", params={"path": "/tmp"})
             before = [(r.id, r.params) for r in mgr.list_open_apps(aid)]
 
-            with pytest.raises(AttributeError):
-                mgr.process_tab_operations({"_update_tabs": ["not-a-dict"]}, aid)
+            mgr.process_tab_operations({"_update_tabs": ["not-a-dict"]}, aid)
 
             assert [(r.id, r.params) for r in mgr.list_open_apps(aid)] == before
             assert mgr.get_open_app(tab_id, agent_id=aid) is not None
