@@ -50,6 +50,7 @@ from core.agent.command_input import (
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
     note_result as _note_result,
+    resolve_context_window,
     target_from_raw as _target_from_raw,
     past_actions_error,
     service_unavailable_error,
@@ -242,7 +243,7 @@ def _context_kwargs_from_agent(agent: Optional[object]) -> dict:
     return {
         "max_past_actions": clamp_max_past_actions(flag("max_past_actions", 15)),
         "show_context_window": flag("show_context_window", False),
-        "context_window": flag("context_window", 4096),
+        "context_window": resolve_context_window(flag("context_window", 4096)),
         "agent_can_change_max_past_actions": flag("agent_can_change_max_past_actions", False),
         "show_notes": flag("show_notes", True),
         "show_diary": flag("show_diary", True),
@@ -1159,7 +1160,8 @@ def simulation_main() -> None:
 
     max_pa = clamp_max_past_actions(agent.max_past_actions if hasattr(agent, "max_past_actions") else 15)
     scw = agent.show_context_window if hasattr(agent, "show_context_window") else False
-    cw = agent.context_window if hasattr(agent, "context_window") else 4096
+    cw = resolve_context_window(
+        agent.context_window if hasattr(agent, "context_window") else 4096)
     acc = agent.agent_can_change_max_past_actions if hasattr(agent, "agent_can_change_max_past_actions") else False
     sn = agent.show_notes if hasattr(agent, "show_notes") else True
     sd = agent.show_diary if hasattr(agent, "show_diary") else True

@@ -33,6 +33,7 @@ from core.agent.command_input import (
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     paused_error,
+    resolve_context_window,
     service_unavailable_error,
     strip_reserved_action_keys,
     tabs_observation,
@@ -92,8 +93,9 @@ class AgentRunner:
             # The simulator's `getattr(agent, "context_window", 4096)` keeps 0,
             # so `or` here used to write 4096 into __context_window__ on this
             # path while the rehearsal wrote 0. Resolve on explicit None only.
-            context_window=(agent.context_window
-                            if agent.context_window is not None else 4096),
+            # Issue #361: that resolution now lives in one shared helper used by
+            # the simulator too, so a NULL cap cannot abort the rehearsal.
+            context_window=resolve_context_window(agent.context_window),
             agent_can_change_max_past_actions=agent.agent_can_change_max_past_actions,
             show_notes=getattr(agent, "show_notes", True),
             show_diary=getattr(agent, "show_diary", True),

@@ -521,3 +521,14 @@ def input_past_action(payload: dict) -> dict:
     """
     return {k: v for k, v in payload.items()
             if k not in ("context", "combined_payload")}
+
+
+def resolve_context_window(value):
+    """Map only ``None`` to the 4096 default (issue #361).
+
+    The service layer accepts a NULL cap. Production resolved explicit ``None``
+    to 4096 while the simulator forwarded ``None`` into
+    ``ContextWindowHandler`` (``None > 0`` -> TypeError), aborting rehearsal.
+    An explicit ``0`` and positive caps pass through unchanged (#205).
+    """
+    return 4096 if value is None else value

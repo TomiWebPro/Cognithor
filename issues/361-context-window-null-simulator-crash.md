@@ -1,6 +1,6 @@
 # [P0] `context_window=None` crashes the simulator while production defaults to 4096
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -79,3 +79,25 @@ drift. Open #267 is redundant context-window rendering, and open #350 is the
 systemic xfail-baseline problem, not this concrete divergence.
 
 ## Builder notes
+
+Added the single resolver `resolve_context_window(value)` to
+`core/agent/command_input.py`: it maps only `None` to 4096 and preserves `0`
+and positive caps (#205 unchanged). It is now used by:
+- `AgentRunner._build_agent_context` (replacing the inline conditional),
+- `simulator._context_kwargs_from_agent` (replacing the raw `getattr` result),
+- the simulator startup flag collection
+  (`cw = resolve_context_window(getattr(agent, "context_window", 4096))`).
+
+Evidence: agents created with caps `None`, `0`, `300` and `4096` and
+`show_context_window=True` build successfully on both paths and persist the
+same `__context_window__.params.max_tokens` (`None` -> 4096, others unchanged);
+the simulator no longer raises `TypeError: '>' not supported ... 'NoneType'`.
+The existing NULL-cap xfail in
+`tests/test_core_parity_context_window_none_smoke.py` is now a strict passing
+test (marker removed).
+
+Regression test: `tests/test_core_context_window_null_cap_parity_fix.py`
+(resolver unit + 4 parity caps + startup flag read; `pytest -q` 15 passed with
+the updated baseline/smoke).
+Commit: `fix: 361 share one context_window None resolver` (this commit;
+`git log --grep 'fix: 361'`).
