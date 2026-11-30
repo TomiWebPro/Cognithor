@@ -1,6 +1,6 @@
 # [P0] API ignores the authenticated user — any JWT holder can read and poison every agent's state
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -55,4 +55,47 @@ API-layer fix (same frozen-core auth exception already used by #153/#198 — thi
 4. Verify by observation with the FastAPI test client: create users A and B plus one agent each; confirm B receives 404 on every `/agents/<A>/...` route and cannot inject a note into A, while A still reads/writes its own state. Confirm an existing agent with a default owner still works after migration.
 
 ## Builder notes
+
+Fixed in one code commit (`dd51ed0b8e42ca31c296f0d036a581aa973c58f5`,
+`fix: 214 bind agents to their authenticated owner so per-agent routes reject
+foreign JWTs`); the bookkeeping flip is the follow-up docs commit.
+
+Design: the app has a single admin/operator identity (the seeded `admin`
+account, see `api_service/database.py`). Agents now belong to the JWT `sub`
+that created them, and the admin operator keeps full visibility/access so the
+existing frontend flow and legacy (pre-ownership) agents keep working.
+
+- `agents_service/models.py` / `agents_service/database.py` — `AgentRecord.owner`
+  + nullable `agents.owner` column added by the existing ALTER-table migration
+  (existing rows stay NULL = admin-only); `create_agent(..., owner=...)` persists
+  it and `list_agents(owner=...)` can filter. Row scoping from #144/#145 is
+  untouched.
+- `api_service/auth.py` — `require_agent_owner(agent_mgr, agent_id, user,
+  config_mgr)` returns the record or raises the same `404` as an unknown agent
+  for a foreign owner; admin bypasses the owner comparison. `require_agent_scope`
+  is the shared FastAPI dependency used at router level: it resolves the agent
+  from `/agents/{agent_id}/...`, the `agent_id` query used by the bare-id note/
+  alarm routes, or the owning agent of `/tabs/{tab_id}/persist`.
+- `api_service/routers/{agents,notes,diary,alarms,apps}_router.py` — every
+  per-agent router installs `require_agent_scope`; `POST /agents` stores
+  `owner=current_user`; `GET /agents` and `GET /agents/runtime` list only the
+  caller's agents. Global registry routes on the same routers carry no agent
+  scope and are unchanged.
+- `api_service/api_documentation.md` — documents which routes are per-owner.
+
+Evidence (observed with a real FastAPI app + real routers + real
+`ApiConfigManager`/`AgentManager`/`NotesManager` on a temp DB, real JWTs):
+admin's agent `GET /agents/{id}` returned `last_context` to admin only; user B
+received `404` on `GET/PUT/DELETE /agents/{admin-agent}`, `/context`, `/runtime`,
+notes list/create and the bare-id note routes; the victim's note list still held
+exactly the operator's note after the injection attempt. B could create and use
+its own agent/notes, and `GET /agents` returned only B's agent for B while admin
+saw both. A legacy agent with `owner=NULL` was readable by admin and 404 for B.
+Structural guard: every route under `agents/{agent_id}` (plus `/notes/{note_id}`,
+`/alarms/{alarm_id}`, `/tabs/{tab_id}/persist`) carries `require_agent_scope`.
+
+Tests run: `python3 -m pytest -q tests/test_api_agent_ownership_fix.py
+tests/test_api_agent_ownership_ignored_baseline.py` → 11 passed; combined API
+subset `tests/test_api_*.py tests/test_provider_write_routes_echo_template_credentials_baseline.py`
+→ 191 passed. The #214 baseline file was flipped to pin the fixed contract.
 

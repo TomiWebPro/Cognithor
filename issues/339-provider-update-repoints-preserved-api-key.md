@@ -1,6 +1,6 @@
 # [P0] Any JWT can repoint a provider while preserving and replaying its API key
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -99,3 +99,40 @@ authenticated provider-update vector. Open #322 shows the same absent global
 authorization boundary on a different operation.
 
 ## Builder notes
+
+Fixed in one code commit (`969a48c2961e13f4abee951d41b3b0406a9772a3`,
+`fix: 339 admin-gate provider mutations so a low-privilege JWT cannot repoint a
+provider and replay its stored key`); the bookkeeping flip is the follow-up docs
+commit.
+
+Design (real admin role, not a hardcoded username check): the seeded `admin`
+operator is the single administrator. `api_users.is_admin` is added by the
+existing ALTER-table migration and promoted for `admin` on every start (lockout
+guard: if no admin exists, the oldest account is promoted). `POST
+/settings/users` still creates ordinary users (`is_admin=0`).
+
+- `api_service/database.py` — `is_admin` column + `ApiConfigManager.is_admin()`;
+  `create_user(..., is_admin=False)`.
+- `api_service/auth.py` — `require_admin` dependency (403 "Administrator
+  privileges required" for ordinary accounts).
+- `api_service/routers/providers_router.py` — route-level `Depends(require_admin)`
+  on `POST /providers`, `PUT /providers/{name}`, `DELETE /providers/{name}` and
+  both `POST /providers/{name}/test*` routes (they persist routing state, #286).
+  `GET` routes stay auth-only and keep `api_key` redacted. The existing
+  update body/key-preservation logic is unchanged for authorized operators.
+- `api_service/api_documentation.md` — documents the admin-only mutation surface.
+
+Evidence (real routes + real `Tracker`/`EndpointManager` on a temp DB, real
+JWTs, `TestClient`): low-privilege `PUT /providers/victim {"base_url":
+"https://attacker.invalid"}` → `403`, stored row still `https://original.invalid`
+with its key intact and no cached client; low-privilege `POST`/`DELETE`/`test` →
+`403` with no row created/deleted and no health path run; `GET` still returns the
+redacted provider. Admin `PUT` still succeeds (200) and only the operator's
+origin is stored. Key replay is structurally impossible from a foreign account
+because the mutating route is never reached.
+
+Tests run: `python3 -m pytest -q tests/test_api_provider_update_admin_only_fix.py
+tests/test_api_provider_update_repoints_preserved_key_baseline.py` → 8 passed;
+combined API subset `tests/test_api_*.py tests/test_provider_write_routes_echo_template_credentials_baseline.py`
+→ 191 passed. The #339 baseline plus the #286 `test`-route baseline and the
+#322 "no privilege signal" baseline were updated to the new contract.
