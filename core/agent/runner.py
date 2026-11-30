@@ -271,7 +271,134 @@ class AgentRunner:
             result["command_results"] = command_results
         if wait_seconds is not None:
             result["wait"] = wait_seconds
+        # Issue #341: the turn loop needs the per-turn token/cost numbers to
+        # enforce a bounded budget without reaching back into the tracker (the
+        # tracker row is already written by the `finally` above). Keep this
+        # additive so one-turn callers see exactly the old shape plus `usage`.
+        if usage is not None:
+            result["usage"] = {
+                "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+                "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+                "cost": getattr(usage, "cost", 0.0) or 0.0,
+                "model": getattr(usage, "model", "") or "",
+            }
         return result
+
+    def run_loop(
+        self,
+        agent_id: str,
+        system_prompt: str = "",
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        max_turns: int = 6,
+        max_seconds: float = 120.0,
+        max_total_tokens: Optional[int] = None,
+        max_consecutive_failures: int = 3,
+        should_cancel=None,
+    ) -> dict:
+        """Bounded observe -> think -> act loop (issue #341).
+
+        Each iteration is the existing one-turn ``run()`` primitive, so command
+        dispatch, past-action recording, tab operations and simulator parity are
+        unchanged. The *next* turn rebuilds context from the live tabs and the
+        compact past actions the previous turn just recorded (never a replayed
+        transcript), which is how app/tool output reaches the model.
+
+        Stop conditions (first one wins):
+          * a turn dispatches no commands -> the model produced its final answer
+          * ``max_turns`` reached
+          * ``max_seconds`` elapsed (checked between turns; the provider's own
+            HTTP timeout bounds a single call)
+          * accumulated input+output tokens exceed ``max_total_tokens``
+          * ``should_cancel()`` returns True
+          * ``max_consecutive_failures`` LLM/call failures in a row (the last
+            exception is re-raised so callers see the real cause)
+
+        Returns a run summary: ``status``, ``turns`` (per-turn ``run()``
+        results), ``turn_count``, ``final_response``, ``usage`` and
+        ``elapsed_seconds``.
+        """
+        started = time.monotonic()
+        max_turns = max(1, int(max_turns))
+        turns: list[dict] = []
+        status = "max_turns"
+        total_input = 0
+        total_output = 0
+        total_cost = 0.0
+        last_model = ""
+        consecutive_failures = 0
+        final_response = ""
+
+        while len(turns) < max_turns:
+            if should_cancel is not None and should_cancel():
+                status = "cancelled"
+                break
+            if (time.monotonic() - started) >= max_seconds:
+                status = "timeout"
+                break
+
+            try:
+                turn = self.run(
+                    agent_id,
+                    system_prompt=system_prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            except Exception:
+                consecutive_failures += 1
+                if consecutive_failures >= max(1, int(max_consecutive_failures)):
+                    raise
+                logger.exception(
+                    "Agent %s turn failed (%d consecutive); retrying",
+                    agent_id, consecutive_failures,
+                )
+                continue
+
+            consecutive_failures = 0
+            turns.append(turn)
+            final_response = turn.get("response", "") or ""
+
+            usage = turn.get("usage") or {}
+            turn_tokens = int(usage.get("input_tokens", 0) or 0) + int(
+                usage.get("output_tokens", 0) or 0)
+            total_input += int(usage.get("input_tokens", 0) or 0)
+            total_output += int(usage.get("output_tokens", 0) or 0)
+            total_cost += float(usage.get("cost", 0.0) or 0.0)
+            last_model = usage.get("model", last_model) or last_model
+
+            # A turn that dispatched nothing is the model's final answer: no
+            # tool result is pending, so another call would only burn tokens.
+            if not turn.get("command_results"):
+                status = "completed"
+                break
+            if max_total_tokens is not None and (total_input + total_output) >= int(max_total_tokens):
+                status = "budget"
+                break
+
+        return {
+            "status": status,
+            "turns": turns,
+            "turn_count": len(turns),
+            "final_response": final_response,
+            "usage": {
+                "input_tokens": total_input,
+                "output_tokens": total_output,
+                "cost": total_cost,
+                "model": last_model,
+            },
+            "elapsed_seconds": time.monotonic() - started,
+        }
+
+    def record_user_event(self, agent_id: str, content: str) -> None:
+        """Persist an externally submitted user goal/world event (issue #340).
+
+        The API entrypoint uses this instead of writing past actions itself so
+        the runner stays the single owner of world-event recording (and the
+        simulator/runner history shape stays uniform).
+        """
+        if self.past_actions_svc is not None:
+            self.past_actions_svc.record_action(
+                agent_id, "user", content, time_svc=self.time_svc)
 
     def _record_command_outcome(self, agent_id: str, payload: dict) -> None:
         """Persist a structured assistant past action for a consumed command.

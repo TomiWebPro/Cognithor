@@ -1,0 +1,207 @@
+"""Issue #341: ``AgentRunner`` can run a bounded multi-turn tool loop.
+
+The old ``run()`` did one context build, one model call, one dispatch pass and
+returned; app results only reached the model if an external caller started the
+next turn. ``run_loop()`` keeps that exact primitive as the per-turn unit and
+re-enters it while the previous turn dispatched commands, so the next prompt is
+rebuilt from the live tabs + compact past actions (no transcript replay).
+
+Fully offline: a scripted endpoint replaces ``EndpointManager.chat`` and the
+script asserts a later prompt actually contains the earlier tool output.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from app_check import make_services, stop_services
+from core.agent.runner import AgentRunner
+from endpoint.providers import UsageInfo
+from log_service import DbLogHandler
+
+
+@pytest.fixture(autouse=True)
+def _isolate_db_log_handlers():
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers = [h for h in saved if not isinstance(h, DbLogHandler)]
+    try:
+        yield
+    finally:
+        root.handlers = saved
+
+
+class _ScriptedEndpoint:
+    """Fake provider gateway: one scripted reply per ``chat()`` call."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.prompts: list[str] = []
+        self.tracker = self
+
+    def chat(self, messages, **kwargs):
+        prompt = messages[-1].content
+        self.prompts.append(prompt)
+        if not self.responses:
+            raise AssertionError("run_loop made an unexpected extra model call")
+        item = self.responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        if callable(item):
+            item = item(prompt)
+        return item, UsageInfo(
+            input_tokens=10, output_tokens=5, cost=0.001, model="fake-model")
+
+    def record_run(self, **kwargs):
+        pass
+
+
+def _runner(services: dict, endpoint) -> AgentRunner:
+    return AgentRunner(
+        app_tab_mgr=services["app_tab_mgr"],
+        endpoint_mgr=endpoint,
+        agent_mgr=services["agent_mgr"],
+        past_actions_svc=services["past_actions_svc"],
+        notes_manager=services["notes_manager"],
+        diary_svc=services["diary_svc"],
+        alarm_svc=services["alarm_svc"],
+        agent_app_mgr=services["agent_app_mgr"],
+        time_svc=services["time_svc"],
+    )
+
+
+def test_two_dependent_tool_calls_then_final_answer_stops_loop() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            def second_turn(prompt: str) -> str:
+                # The note the first turn created must be visible in the
+                # rebuilt context, otherwise the model cannot chain tools.
+                assert "alpha-note" in prompt
+                assert "first-tool-output" in prompt
+                return json.dumps(
+                    {"command": "write_diary", "content": "beta-diary-output"})
+
+            def third_turn(prompt: str) -> str:
+                assert "beta-diary-output" in prompt
+                return "All steps finished."
+
+            endpoint = _ScriptedEndpoint([
+                json.dumps({
+                    "command": "create_note",
+                    "title": "alpha-note",
+                    "content": "first-tool-output",
+                }),
+                second_turn,
+                third_turn,
+            ])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+
+            assert result["status"] == "completed"
+            assert result["turn_count"] == 3
+            assert len(endpoint.prompts) == 3
+            assert "finished" in result["final_response"]
+            assert result["turns"][0]["command_results"][0]["command"] == "create_note"
+            assert result["turns"][1]["command_results"][0]["command"] == "write_diary"
+            assert result["usage"]["input_tokens"] == 30
+        finally:
+            stop_services(services)
+
+
+def test_single_turn_run_is_unchanged_and_reports_usage() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint([
+                json.dumps({"command": "create_note", "title": "one", "content": "x"}),
+            ])
+            result = _runner(services, endpoint).run(aid)
+
+            assert len(endpoint.prompts) == 1
+            assert result["response"] == ""
+            assert result["command_results"][0]["command"] == "create_note"
+            assert result["usage"]["model"] == "fake-model"
+        finally:
+            stop_services(services)
+
+
+def test_turn_cap_stops_a_model_that_keeps_calling_tools() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            command = json.dumps(
+                {"command": "create_note", "title": "loop", "content": "x"})
+            endpoint = _ScriptedEndpoint([command, command, command, command])
+            result = _runner(services, endpoint).run_loop(
+                aid, max_turns=3, max_seconds=30)
+
+            assert result["status"] == "max_turns"
+            assert result["turn_count"] == 3
+            assert len(endpoint.prompts) == 3
+            assert len(services["notes_manager"].list_notes(aid)) == 3
+        finally:
+            stop_services(services)
+
+
+def test_no_command_turn_completes_immediately() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint(["The task is already complete."])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=5)
+
+            assert result["status"] == "completed"
+            assert result["turn_count"] == 1
+            assert len(endpoint.prompts) == 1
+        finally:
+            stop_services(services)
+
+
+def test_cancellation_and_token_budget_are_bounded_stop_conditions() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            command = json.dumps(
+                {"command": "create_note", "title": "c", "content": "x"})
+
+            cancel_endpoint = _ScriptedEndpoint([command, command, command])
+            cancelled = _runner(services, cancel_endpoint).run_loop(
+                aid, max_turns=5,
+                should_cancel=lambda: len(cancel_endpoint.prompts) >= 1)
+            assert cancelled["status"] == "cancelled"
+            assert cancelled["turn_count"] == 1
+
+            budget_endpoint = _ScriptedEndpoint([command, command, command])
+            budgeted = _runner(services, budget_endpoint).run_loop(
+                aid, max_turns=5, max_total_tokens=20)
+            assert budgeted["status"] == "budget"
+            assert budgeted["turn_count"] == 2
+        finally:
+            stop_services(services)
+
+
+def test_transient_failures_are_retried_up_to_the_consecutive_limit() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint([
+                RuntimeError("gateway down"),
+                RuntimeError("gateway down"),
+                "Recovered.",
+            ])
+            result = _runner(services, endpoint).run_loop(
+                aid, max_turns=3, max_consecutive_failures=3)
+            assert result["status"] == "completed"
+            assert result["turn_count"] == 1
+
+            failing = _ScriptedEndpoint([RuntimeError("a"), RuntimeError("b")])
+            with pytest.raises(RuntimeError, match="b"):
+                _runner(services, failing).run_loop(
+                    aid, max_turns=3, max_consecutive_failures=2)
+        finally:
+            stop_services(services)
