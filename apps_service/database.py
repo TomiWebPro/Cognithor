@@ -13,6 +13,7 @@ from secure_db_service import SecureDbService
 from secure_db_service.cache import TtlCache
 
 from .models import AppManifest, AppParameter, AppRecord, AgentAppRecord
+from .source_guard import source_file_import_error
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +231,13 @@ class AppRegistry:
                 continue
             manifest_path = entry / "manifest.py"
             if not manifest_path.exists():
+                continue
+            import_error = source_file_import_error(apps_path, entry, "manifest.py")
+            if import_error:
+                logger.warning(
+                    "Refusing to import manifest for app directory %r: %s",
+                    entry.name, import_error,
+                )
                 continue
             try:
                 spec = importlib.util.spec_from_file_location(

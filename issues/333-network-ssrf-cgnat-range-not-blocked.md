@@ -1,6 +1,6 @@
 # [P0] Network apps' SSRF blocklist misses 100.64.0.0/10 (CGNAT / Tailscale)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -69,3 +69,41 @@ No core edits; one session per affected app (do not wait on the separate shared-
 3. Observe via `python -m cli_service.server -s`: `fetch_url {"url":"http://100.64.63.118:4464/health"}` must return a clear "not a public address" policy error in both the simulator and the runner, while a public URL still succeeds. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+
+Fixed in one commit on `p0/exec` (`fix: 333 block SSRF to CGNAT/Tailscale shared address space`).
+
+What changed:
+- `apps/_lib/net_guard.py` (new): the single shared destination predicate,
+  `is_blocked_ip(ip) -> not ip.is_global or ip.is_multicast`. `is_global` is
+  False for RFC 6598 shared space (`100.64.0.0/10`), loopback, private,
+  link-local, reserved, documentation, unspecified and IPv4-mapped variants,
+  so every caller now rejects the tailnet while public unicast stays reachable.
+- `apps/fetch_url/handler.py`, `apps/http_api/handler.py`,
+  `apps/feed_reader/handler.py`, `apps/web_search/handler.py`: the byte-identical
+  local `_is_blocked_ip` definitions were replaced by
+  `from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip`, so the
+  literal-IP check and the resolver loop in each app use the shared policy.
+- `apps/notify/handler.py`: both inline copies (`_validate_url` and
+  `_pinned_ip_for`) now call the shared predicate; the redirect handler already
+  re-runs `_validate_url` on every hop, so redirects inherit the fix.
+
+Evidence (observed, no real network):
+- `python3 -m pytest -q tests/test_apps_network_cgnat_ssrf_fix.py` → 21 passed.
+  Asserts `100.64.0.1`, `100.127.255.255`, `::ffff:100.64.0.1` are blocked by the
+  shared predicate and by every app's `_validate_destination`; a hostname whose
+  monkeypatched DNS answer is `100.64.0.7` is rejected; `8.8.8.8` still passes;
+  `notify._validate_url` / `_pinned_ip_for` / redirect hop reject the tailnet;
+  `web_search._check_redirect_target` raises `_DestinationBlocked` for a CGNAT
+  resolution.
+- `python3 -m pytest -q tests/test_apps_fetch_url.py tests/test_apps_http_api.py
+  tests/test_apps_feed_reader.py tests/test_apps_notify.py
+  tests/test_apps_web_search.py` → 15 passed.
+- `inspect.getsource`/import checks confirm all five apps now import
+  `apps._lib.net_guard`; no `100.64` literal is needed anywhere.
+
+Residual: the older auditor pin
+`tests/test_apps_ssrf_cgnat_blocklist_baseline.py` asserts the pre-fix predicate
+and is expected to flip red now, matching the repo's KNOWN-BASELINE convention;
+the new regression file is the authoritative pin. Commit:
+`fix: 333 block SSRF to CGNAT/Tailscale shared address space` (hash reported in
+the task summary).

@@ -14,6 +14,7 @@ from typing import Optional
 
 from apps._lib.interface import app_header, join_lines, status_open
 from core.app.app_manager import AppHandler
+from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 
 _DEFAULT_TIMEOUT = 10
 _MAX_TIMEOUT = 30
@@ -95,17 +96,8 @@ def _effective_origin(url: str) -> tuple[str, str, int]:
     return scheme, host, port
 
 
-def _is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
-
-
+# Issue #333: destination policy lives in apps/_lib/net_guard.py so every
+# network app blocks the same ranges (including 100.64.0.0/10).
 _DNS_TIMEOUT_CAP = 5.0
 
 

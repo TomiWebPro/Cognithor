@@ -32,6 +32,7 @@ from apps._lib.interface import (
     status_open,
 )
 from apps._lib.output import truncate_text
+from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 from core.app.app_manager import AppHandler
 
 _DEFAULT_TIMEOUT = 5
@@ -114,8 +115,8 @@ def _validate_url(url: str, allow_private: bool, timeout_seconds: Optional[float
         return raw, f"Could not resolve webhook host: {host}"
     if not allow_private:
         for ip in literals:
-            if (ip.is_private or ip.is_loopback or ip.is_link_local
-                    or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
+            # Issue #333: shared policy also blocks 100.64.0.0/10 (CGNAT).
+            if _is_blocked_ip(ip):
                 return raw, f"Webhook host resolves to a non-public address: {host}"
     return raw, None
 
@@ -203,8 +204,8 @@ def _pinned_ip_for(url: str, allow_private: bool, timeout_seconds: Optional[floa
         return None, f"Could not resolve webhook host: {host}"
     if not allow_private:
         for ip in literals:
-            if (ip.is_private or ip.is_loopback or ip.is_link_local
-                    or ip.is_multicast or ip.is_reserved or ip.is_unspecified):
+            # Issue #333: shared policy also blocks 100.64.0.0/10 (CGNAT).
+            if _is_blocked_ip(ip):
                 return None, f"Webhook host resolves to a non-public address: {host}"
     return str(literals[0]), None
 

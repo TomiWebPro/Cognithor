@@ -13,6 +13,7 @@ from typing import Optional
 
 from secure_db_service import SecureDbService
 from apps_service import AppRegistry, AppRecord, AgentAppManager
+from apps_service.source_guard import source_file_import_error
 
 logger = logging.getLogger(__name__)
 
@@ -474,6 +475,18 @@ class AppTabManager:
 
             handler_path = entry / "handler.py"
             if not handler_path.exists():
+                continue
+
+            # Issue #288: never exec_module a symlink-redirected or out-of-root
+            # source. The write-side deny-list (apps/_lib/path_guard.py) stops
+            # apps from planting `apps/<id>/handler.py`; this is the matching
+            # import-boundary check for anything planted before that shipped.
+            import_error = source_file_import_error(apps_path, entry, "handler.py")
+            if import_error:
+                logger.warning(
+                    "Refusing to import handler for app directory %r: %s",
+                    app_id, import_error,
+                )
                 continue
 
             try:
@@ -945,13 +958,40 @@ class AppTabManager:
             except ValueError as e:
                 logger.warning("Rejected app-emitted _open_tabs request: %s", e)
         for tab_spec in result.get("_update_tabs", []):
+            # Issue #260: app-emitted update specs are untrusted model-influenced
+            # data, exactly like the execute/open funnels (#107/#146). Validate
+            # the entry here so one malformed spec cannot abort the batch, and
+            # pass only a dict to update_tab_params.
+            if not isinstance(tab_spec, dict):
+                logger.warning(
+                    "Rejected app-emitted _update_tabs request: entry is not an object"
+                )
+                continue
+            params = tab_spec.get("params", {})
+            if not isinstance(params, dict):
+                logger.warning(
+                    "Rejected app-emitted _update_tabs request: params is not an object"
+                )
+                continue
             existing = self._find_tab_by_app_and_label(
                 agent_id,
                 tab_spec.get("app_id", ""),
                 tab_spec.get("tab_label"),
             )
             if existing is not None:
-                self.update_tab_params(existing.id, tab_spec.get("params", {}), agent_id=agent_id)
+                # Defence in depth: update_tab_params drops the same harness
+                # keys; re-stamp the trusted acting agent_id afterwards so a
+                # legacy row or a forged key can never win. Only the harness
+                # keys are removed here — app-owned underscore state such as
+                # terminal's `_last_stdout` is part of the composition contract.
+                from core.agent.command_input import RESERVED_ACTION_KEYS
+
+                safe_params = {
+                    key: value for key, value in params.items()
+                    if not (isinstance(key, str) and key in RESERVED_ACTION_KEYS)
+                }
+                safe_params["agent_id"] = agent_id
+                self.update_tab_params(existing.id, safe_params, agent_id=agent_id)
                 self.refresh_interface(existing.id, agent_id=agent_id)
 
     def refresh_interface(self, tab_id: str, agent_id: Optional[str] = None) -> Optional[str]:
@@ -1332,9 +1372,21 @@ class AppTabManager:
                 old_params = json.loads(existing["params"])
             except (json.JSONDecodeError, TypeError):
                 pass
+        # Issue #260: every caller of this mutator (app-emitted `_update_tabs`,
+        # runner/simulator helpers, system-tab bookkeeping) gets the same
+        # harness-key filter that open_app applies. `dict(params)` keeps the
+        # existing pair-list contract and still raises the same TypeError/
+        # ValueError for scalar garbage, which the _update_tabs funnel now
+        # rejects before calling this method.
+        from core.agent.command_input import RESERVED_ACTION_KEYS
+
+        incoming = {
+            key: value for key, value in dict(params).items()
+            if not (isinstance(key, str) and key in RESERVED_ACTION_KEYS)
+        }
         merged = {}
         merged.update(old_params)
-        merged.update(params)
+        merged.update(incoming)
         persisted = _json_persist_safe(merged)
         if persisted == _json_persist_safe(old_params):
             # The merge is a no-op versus what is already stored: skip the
