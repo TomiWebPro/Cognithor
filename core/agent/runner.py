@@ -26,6 +26,7 @@ from core.agent.command_input import (
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     paused_error,
+    service_unavailable_error,
     strip_reserved_action_keys,
     target_from_raw,
     unescape_input_quotes,
@@ -432,7 +433,15 @@ class AgentRunner:
                     {"status": "updated", "max_past_actions": new_val}})
                 consumed = True
 
-            elif command == "create_note" and self.notes_manager is not None:
+            elif command == "create_note":
+                # Issue #264: enter the recognized branch even when the service
+                # is absent and emit the simulator's bounded error, instead of
+                # dropping the command and persisting its raw JSON.
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 title = str(cmd_obj.get("title", "") or "")
                 content = str(cmd_obj.get("content", "") or "")
                 # Match simulator semantics: optional max_interactions with the
@@ -455,7 +464,12 @@ class AgentRunner:
                 visible_results.append({"command": "create_note", "data":
                     note_result("created", note_id)})
                 consumed = True
-            elif command == "edit_note" and self.notes_manager is not None:
+            elif command == "edit_note":
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 note_id = cmd_obj.get("note_id", "")
                 content = cmd_obj.get("content")
                 title = cmd_obj.get("title")
@@ -491,7 +505,12 @@ class AgentRunner:
                         visible_results.append({"command": "edit_note", "data":
                             note_result("updated", note_id)})
                 consumed = True
-            elif command == "reset_note_lifetime" and self.notes_manager is not None:
+            elif command == "reset_note_lifetime":
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 note_id = cmd_obj.get("note_id", "")
                 # Issue #192: same str() coercion as the simulator.
                 if note_id is not None:
@@ -525,7 +544,12 @@ class AgentRunner:
                         visible_results.append({"command": "reset_note_lifetime", "data":
                             note_result("extended", note_id, max_interactions=max_int)})
                 consumed = True
-            elif command == "delete_note" and self.notes_manager is not None:
+            elif command == "delete_note":
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 note_id = cmd_obj.get("note_id", "")
                 # Issue #192: same str() coercion as the simulator.
                 if note_id is not None:
@@ -563,7 +587,12 @@ class AgentRunner:
                         visible_results.append({"command": "delete_note", "data":
                             note_result("deleted", note_id)})
                 consumed = True
-            elif command == "write_diary" and self.diary_svc is not None:
+            elif command == "write_diary":
+                if self.diary_svc is None:
+                    err = service_unavailable_error("diary")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 content = cmd_obj.get("content")
                 if content is not None:
                     result = self.diary_svc.append_diary(
@@ -587,7 +616,12 @@ class AgentRunner:
                 else:
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
-            elif command == "list_diary" and self.diary_svc is not None:
+            elif command == "list_diary":
+                if self.diary_svc is None:
+                    err = service_unavailable_error("diary")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 date = cmd_obj.get("date")
                 # Issue #203: one bounded payload for both dispatch paths. The
                 # helper caps the entry count in SQL, keeps the #073 per-entry
@@ -613,7 +647,12 @@ class AgentRunner:
                 logger.info("Agent %s listed diary entries%s", agent_id, f" for {date}" if date else "")
                 consumed = True
 
-            elif command == "set_alarm" and self.alarm_svc is not None:
+            elif command == "set_alarm":
+                if self.alarm_svc is None:
+                    err = service_unavailable_error("alarm")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 alarm_time = cmd_obj.get("time")
                 if not alarm_time:
                     # Match simulator: time is required; emit an observable
@@ -655,7 +694,15 @@ class AgentRunner:
                             self._record_command_outcome(agent_id, err)
                             visible_results.append({"command": "error", "data": err})
                     consumed = True
-            elif command == "acknowledge_alarm" and self.alarm_svc is not None:
+            elif command == "acknowledge_alarm":
+                if self.alarm_svc is None:
+                    err = service_unavailable_error("alarm")
+                    # The simulator records this absence outcome as a past action
+                    # (its acknowledge_alarm branch), unlike the other services.
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
                 alarm_id = cmd_obj.get("alarm_id")
                 if alarm_id is None:
                     err = error_result("alarm_id required")

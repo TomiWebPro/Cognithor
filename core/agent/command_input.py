@@ -352,6 +352,25 @@ def error_result(error: str, **extra) -> dict:
     return data
 
 
+SERVICE_UNAVAILABLE_ERRORS = {
+    "notes": "Notes manager not available",
+    "diary": "Diary service not available",
+    "alarm": "Alarm service not available",
+}
+
+
+def service_unavailable_error(service: str) -> dict:
+    """Bounded error payload for a recognized command whose service is absent (#264).
+
+    The simulator already emitted these exact strings while the production
+    runner folded ``and self.<svc> is not None`` into its branch conditions, so
+    the command was silently dropped and its raw JSON persisted as a free-form
+    past action. Sharing the payload here means the runner's new explicit
+    absence branches cannot drift from the simulator's existing ones.
+    """
+    return error_result(SERVICE_UNAVAILABLE_ERRORS[service])
+
+
 def app_not_found_error(app_id) -> dict:
     """Bounded ``data`` for an unknown app (issue #229).
 

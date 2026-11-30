@@ -44,6 +44,7 @@ from core.agent.command_input import (
     note_result as _note_result,
     target_from_raw as _target_from_raw,
     past_actions_error,
+    service_unavailable_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
     unescape_input_quotes as _unescape_input_quotes,
 )
@@ -741,7 +742,7 @@ def _dispatch(
                     results.append({"type": "context", "content": _ctx()})
         elif command in ("create_note",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 # Issue #118: mirror AgentRunner's str coercion of note
@@ -772,7 +773,7 @@ def _dispatch(
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("edit_note",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
@@ -809,7 +810,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("reset_note_lifetime",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
@@ -850,7 +851,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("delete_note",):
             if not notes_manager:
-                err = {"error": "Notes manager not available"}
+                err = service_unavailable_error("notes")
                 results.append({"type": "error", "data": err})
             else:
                 note_id = item.get("note_id", "")
@@ -886,7 +887,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("write_diary",):
             if not diary_svc:
-                err = {"error": "Diary service not available"}
+                err = service_unavailable_error("diary")
                 results.append({"type": "error", "data": err})
             else:
                 # Issue #118: the runner str-coerces diary content and skips
@@ -910,7 +911,7 @@ def _dispatch(
                     results.append({"type": "context", "content": _ctx()})
         elif command in ("list_diary",):
             if not diary_svc:
-                err = {"error": "Diary service not available"}
+                err = service_unavailable_error("diary")
                 results.append({"type": "error", "data": err})
             else:
                 date = item.get("date")
@@ -929,7 +930,7 @@ def _dispatch(
                 results.append({"type": "context", "content": _ctx()})
         elif command in ("set_alarm",):
             if not alarm_svc:
-                err = {"error": "Alarm service not available"}
+                err = service_unavailable_error("alarm")
                 results.append({"type": "error", "data": err})
             else:
                 alarm_time = item.get("time", "")
@@ -977,7 +978,7 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx()})
         elif command in ("acknowledge_alarm",):
             if not alarm_svc:
-                err = error_result("Alarm service not available")
+                err = service_unavailable_error("alarm")
                 results.append({"type": "error", "data": err})
                 if past_actions_svc:
                     past_actions_svc.record_action(

@@ -1,6 +1,6 @@
 # [P0] Runner silently drops 8 recognized commands when an optional service is absent; simulator emits explicit errors
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -73,3 +73,28 @@ Core-local, no app-dir changes:
 
 ## Builder notes
 
+Fixed in `core/agent/runner.py` and shared via `core/agent/command_input.py`.
+All eight branches (`create_note`, `edit_note`, `reset_note_lifetime`,
+`delete_note`, `write_diary`, `list_diary`, `set_alarm`, `acknowledge_alarm`)
+now enter on the command name alone; when the service is absent they emit the
+shared `service_unavailable_error("notes"|"diary"|"alarm")` payload, append it
+to `visible_results` and consume the block through `_drop_command_block`, so no
+raw JSON survives in `response`. `SERVICE_UNAVAILABLE_ERRORS` +
+`service_unavailable_error()` live in `command_input.py` and the simulator's
+eight absence branches now call the same helper, so the strings cannot drift.
+Past-action parity is preserved exactly: notes/diary/set_alarm absence records
+no assistant row (as the simulator does), `acknowledge_alarm` records the
+bounded error row (as the simulator does).
+
+Evidence: driving all eight commands through the simulator with the service
+removed and through a runner constructed with `notes_manager=None,
+diary_svc=None, alarm_svc=None` produces the identical
+`Notes manager not available` / `Diary service not available` /
+`Alarm service not available` error and an empty runner response. The old
+`test_core_optional_service_command_drift_baseline.py` now asserts the fixed
+result.
+
+Regression test: `tests/test_core_service_unavailable_command_parity_fix.py`
+(8 parametrized cases; `pytest -q` 10 passed with the updated baseline).
+Commit: `fix: 264 enter recognized branches when optional services are absent`
+(this commit; `git log --grep 'fix: 264'`).
