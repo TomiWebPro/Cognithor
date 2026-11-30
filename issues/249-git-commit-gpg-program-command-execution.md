@@ -1,6 +1,6 @@
 # [P0] `git commit` executes a model-writable `gpg.program` via `commit.gpgsign` — command execution bypass of the #175/#228 config denylist
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -91,4 +91,33 @@ App-shaped, one session, dev dept owns `apps/git/` — no core or `_lib` edits.
    error, while normal commits and `diff`/`log` still work.
 
 ## Builder notes
+
+Fixed app-locally in `apps/git/handler.py` (dev-owned app, no core/`_lib` edit).
+
+- `_is_exec_config_key()` now refuses by shape as well as by name: the exact
+  list gained `gpg.format`, and any key whose final segment is one of
+  `program`, `external`, `textconv`, `clean`, `smudge`, `process`, `command`,
+  `gpgsign` is execution-capable. All #175/#228 shapes stay refused;
+  `status.showStash` / `user.name` stay allowed.
+- Defense in depth: `_GIT_SAFE_OVERRIDES` now pins
+  `commit.gpgsign=false`, `gpg.program=`, `gpg.format=openpgp`,
+  `gpg.ssh.program=`, so the commit sink cannot invoke a model-writable
+  signing program even if the refusal gate is bypassed.
+- The observable `Refusing git in '<repo>': repository config sets execution
+  key '<name>'...` error shape and the commit result shape are unchanged.
+
+Evidence (temp repo, fake `gpg.program` that touches a marker): pre-fix
+`execute_git(operation="commit", confirm=true)` ran the program and created the
+marker; post-fix it returns `success=false` with
+`Refusing git ... 'commit.gpgsign'`, the marker does not exist, and an ordinary
+commit after removing the signing config still succeeds.
+
+Tests: `tests/test_apps_git_gpg_program_exec_fix.py` (new regression);
+`tests/test_apps_git_gpg_program_exec_baseline.py` flipped from known-baseline
+to fixed expectations; `tests/test_apps_git.py` unchanged and passing.
+`python3 -m pytest -q tests/test_apps_git.py tests/test_apps_git_gpg_program_exec_baseline.py tests/test_apps_git_gpg_program_exec_fix.py` -> 10 passed.
+
+Commit: the single `fix: 249 ...` commit on `p0/secret` that contains this note
+(`git log -1 --format=%h -- issues/249-git-commit-gpg-program-command-execution.md`).
+
 
