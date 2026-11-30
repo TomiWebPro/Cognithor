@@ -54,7 +54,7 @@ def test_control_full_child_output_is_materialised_before_capping() -> None:
     )
     assert len(result.stdout) >= 50_000  # no OS-level byte bound
 
-    capped, total, truncated = terminal_handler._cap_output(result.stdout)
+    capped, total, truncated = terminal_handler._cap_output(result.stdout, 4000)
     assert total == len(result.stdout)
     assert truncated is True
     assert len(capped) < len(result.stdout)
