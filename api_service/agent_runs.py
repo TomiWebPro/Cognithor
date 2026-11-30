@@ -14,6 +14,7 @@ gateway.
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 from collections import OrderedDict
@@ -21,7 +22,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from core.agent.command_input import is_paused
 from core.agent.runner import AgentRunner
+from core.time.alarm_service import build_alarm_notification
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TURNS = 6
 MAX_TURNS_CAP = 12
@@ -31,6 +36,13 @@ MAX_GOAL_CHARS = 4000
 MAX_SYSTEM_PROMPT_CHARS = 2000
 MAX_TOKENS_CAP = 8192
 MAX_STORED_RUNS = 100
+
+# Issue #342: an alarm wake run is a bounded *reaction*, not a new workload.
+# Keep the turn/time/token budget small so a runaway model cannot park the
+# single wake worker (or spend unbounded money) on one reminder.
+ALARM_WAKE_MAX_TURNS = 3
+ALARM_WAKE_MAX_SECONDS = 60.0
+ALARM_WAKE_MAX_TOTAL_TOKENS = 4096
 
 
 def build_agent_runner(state) -> AgentRunner:
@@ -55,6 +67,87 @@ def build_agent_runner(state) -> AgentRunner:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def provider_available(endpoint_mgr) -> bool:
+    """Best-effort "is a provider configured" probe (issue #342).
+
+    The real ``EndpointManager`` exposes a tracker; when it reports no active
+    and no registered provider, an alarm wake must record a soft skip instead
+    of calling ``chat`` (which would raise "No provider configured"). Custom
+    gateways that cannot be introspected are given the benefit of the doubt —
+    their own ``chat`` error is then handled by the worker's fail-soft path.
+    """
+    if endpoint_mgr is None:
+        return False
+    tracker = getattr(endpoint_mgr, "tracker", None)
+    get_active = getattr(tracker, "get_active_provider", None)
+    list_providers = getattr(tracker, "list_providers", None)
+    if get_active is None or list_providers is None:
+        return True
+    try:
+        if get_active() is not None:
+            return True
+        return bool(list_providers())
+    except Exception:
+        logger.exception("Failed to inspect configured providers")
+        return False
+
+
+def alarm_wake_goal(item) -> str:
+    """The user/world event recorded for an alarm-triggered run."""
+    return (
+        f"Alarm {item.alarm_id} rang at {item.alarm_time}: "
+        f"{item.message or '(no message)'}"
+    )
+
+
+def alarm_wake_prompt(item) -> str:
+    """The ringing-alarm banner the wake run's model sees (issue #342).
+
+    Built with the shared #076/#301 banner builder so the wake prompt has the
+    same shape as a turn that observes a freshly fired alarm. It is prompt
+    text only: the alarm row's triggered state and the tab-rendered banner
+    semantics are untouched.
+    """
+    banner = build_alarm_notification(
+        [{"id": item.alarm_id, "message": item.message}], [])
+    return (
+        banner
+        + "\nA scheduled alarm just fired. Decide what to do about it now, "
+          "act if needed, then acknowledge it."
+    )
+
+
+def run_alarm_wake(state, item) -> dict:
+    """Execute one queued alarm wake through the shared production runner.
+
+    Soft outcomes (paused/absent agent, no provider) return
+    ``{"status": "skipped", "reason": ...}`` so the queue records why nothing
+    ran. Real failures propagate; the wake worker logs and records them
+    without touching the scheduler loop.
+    """
+    agent_mgr = getattr(state, "agent_mgr", None)
+    if agent_mgr is None:
+        return {"status": "skipped", "reason": "agent manager unavailable"}
+    agent = agent_mgr.get_agent(item.agent_id)
+    if agent is None:
+        return {"status": "skipped", "reason": "agent not found"}
+    if is_paused(agent):
+        return {"status": "skipped", "reason": "agent paused"}
+    endpoint_mgr = getattr(state, "endpoint_mgr", None)
+    if not provider_available(endpoint_mgr):
+        return {"status": "skipped", "reason": "no provider"}
+
+    runner = build_agent_runner(state)
+    runner.record_user_event(item.agent_id, alarm_wake_goal(item))
+    return runner.run_loop(
+        item.agent_id,
+        system_prompt=alarm_wake_prompt(item),
+        max_turns=ALARM_WAKE_MAX_TURNS,
+        max_seconds=ALARM_WAKE_MAX_SECONDS,
+        max_total_tokens=ALARM_WAKE_MAX_TOTAL_TOKENS,
+    )
 
 
 @dataclass
