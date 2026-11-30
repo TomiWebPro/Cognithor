@@ -84,8 +84,8 @@ def test_simulator_list_diary_turn_has_no_marker() -> None:
             stop_services(services)
 
 
-def test_runner_returns_list_marker_that_run_would_persist_known_baseline() -> None:
-    """KNOWN BASELINE (#250): the runner's returned response keeps the marker."""
+def test_runner_returns_a_clean_list_response_after_fix() -> None:
+    """#250 fixed: the returned response carries no internal marker."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -98,26 +98,25 @@ def test_runner_returns_list_marker_that_run_would_persist_known_baseline() -> N
 
             assert sum(1 for r in visible if r.get("command") == "list_diary") == 1
             assert result_only is False
-            assert MARKER in response
+            assert MARKER not in response
 
             # The exact step run() takes when result_only is False.
             services["past_actions_svc"].record_action(
                 aid, "assistant", response, summary="response",
                 time_svc=services.get("time_svc"))
             marked = [r for r in _assistant_rows(services, aid) if MARKER in r]
-            assert len(marked) == 1
-            assert "Let me check the diary." in marked[0]
+            assert marked == []
+            assert "Let me check the diary." in response
         finally:
             stop_services(services)
 
 
-def test_both_injection_sites_and_local_only_strip_known_baseline() -> None:
-    """KNOWN BASELINE (#250): the source scopes both markers to a local strip."""
+def test_both_injection_sites_strip_the_returned_response() -> None:
+    """#250 fixed: both diary families clean the marker before returning."""
     src = RUNNER.read_text(encoding="utf-8")
     assert ('"' + WRITER_MARKER + ' "') in src
     assert ('"' + MARKER + ' "') in src
-    # The marker is removed only from the local `residual` copy, not from
-    # `response`, which is what run() later records verbatim.
-    assert "residual = response" in src
-    assert 'residual.replace(marker, "", 1)' in src
-    assert "result_only = bool(injected_markers) and not residual.strip()" in src
+    # The strip is applied to the returned value, not only a local copy.
+    assert "cleaned = response" in src
+    assert 'cleaned.replace(marker, "", 1)' in src
+    assert "return cleaned, wait_seconds, visible_results, result_only" in src

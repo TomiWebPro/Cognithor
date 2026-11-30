@@ -797,11 +797,17 @@ class AgentRunner:
         # Issue #063: a turn made only of injected command results must not also
         # be recorded as a free-form "response" row (issue #035) — the dedicated
         # past actions above already carry the observable payload.
-        residual = response
+        #
+        # Issue #250: the markers are internal plumbing, not agent text. Strip
+        # them from the RETURNED response (previously only a local `residual`
+        # copy was cleaned), so run() can never persist a `[write_diary result]`
+        # / `[list_diary result]` token into __past_actions__ the way the
+        # simulator never does.
+        cleaned = response
         for marker in injected_markers:
-            residual = residual.replace(marker, "", 1)
-        result_only = bool(injected_markers) and not residual.strip()
-        return response, wait_seconds, visible_results, result_only
+            cleaned = cleaned.replace(marker, "", 1)
+        result_only = bool(injected_markers) and not cleaned.strip()
+        return cleaned, wait_seconds, visible_results, result_only
 
     def _find_note_tab(self, agent_id: str, note_id: str):
         import json as _json

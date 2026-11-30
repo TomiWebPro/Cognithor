@@ -1,6 +1,6 @@
 # [P0] Production persists an internal `[write_diary result]` / `[list_diary result]` marker into an extra past-action row; the simulator records only the clean result
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -85,3 +85,24 @@ Core-local, unavoidable: the marker injection and the recording both live in
 
 ## Builder notes
 
+Fixed in `core/agent/runner.py` (`AgentRunner._handle_commands_in_order`). The
+marker strip now runs on the value that is actually returned: the loop replaces
+each entry of `injected_markers` in a `cleaned = response` copy and
+`return cleaned, ...`; `result_only` is computed from the same cleaned text. The
+structured `__diary__` past action and the in-turn `{"command": "write_diary"/
+"list_diary", "data": ...}` payloads are unchanged (no regression to
+#063/#164/#204).
+
+Evidence: with `Here is what I did. {"command":"write_diary","content":
+"MARKER-SEED"} done.` a full `AgentRunner.run()` turn now returns a response
+with no `[write_diary result]` token and `__past_actions__` holds exactly one
+clean `{"type": "diary"}` row (same key set as the simulator's row);
+`list_diary` behaves identically. Previously both paths were reproduced
+divergent through `tests/test_core_parity_diary_marker_past_action_smoke.py`
+and `tests/test_core_diary_result_marker_baseline.py`, which now assert the
+fixed outcome.
+
+Regression test: `tests/test_core_parity_diary_marker_returned_fix.py`
+(`pytest -q` 4 passed together with the two updated files).
+Commit: `fix: 250 strip diary result markers from returned response` (this
+commit; `git log --grep 'fix: 250'`).
