@@ -359,6 +359,11 @@ class AgentRunner:
         # commands actually changed visible state (used to skip a redundant
         # post-command context rebuild/save on no-op responses).
         self._last_commands_mutated = False
+        # Issue #509: once a command block is consumed, the simulator's embedded
+        # path dispatches only the extracted command objects and never records
+        # the surrounding prose. Track whether anything was consumed so the same
+        # contract can be applied to the returned response below.
+        consumed_any = False
         # Issue #063: command outcomes that the simulator surfaces as explicit
         # result payloads must also be observable in the runner's returned
         # response/result, so a human stepping through sees the same data.
@@ -904,6 +909,7 @@ class AgentRunner:
                 consumed = True
 
             if consumed:
+                consumed_any = True
                 self._last_commands_mutated = True
                 head = response[:brace_pos].rstrip()
                 if injected:
@@ -927,7 +933,13 @@ class AgentRunner:
         # copy was cleaned), so run() can never persist a `[write_diary result]`
         # / `[list_diary result]` token into __past_actions__ the way the
         # simulator never does.
-        cleaned = response
+        #
+        # Issue #509: once any command block is consumed, the surrounding prose
+        # is dropped too. The simulator's embedded path dispatches only the
+        # extracted command objects and never writes the prose as an assistant
+        # row; keeping it here made production persist a runner-only
+        # `summary="response"` row (and return it to API callers).
+        cleaned = "" if consumed_any else response
         for marker in injected_markers:
             cleaned = cleaned.replace(marker, "", 1)
         result_only = bool(injected_markers) and not cleaned.strip()

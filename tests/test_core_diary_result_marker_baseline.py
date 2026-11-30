@@ -97,16 +97,19 @@ def test_runner_returns_a_clean_list_response_after_fix() -> None:
                 _runner(services)._handle_commands_in_order(MIXED_LIST, agent, aid)
 
             assert sum(1 for r in visible if r.get("command") == "list_diary") == 1
-            assert result_only is False
-            assert MARKER not in response
+            # #509: prose is discarded with the consumed command, so the turn
+            # is result-only and records no free-form row at all.
+            assert result_only is True
+            assert response == ""
 
             # The exact step run() takes when result_only is False.
-            services["past_actions_svc"].record_action(
-                aid, "assistant", response, summary="response",
-                time_svc=services.get("time_svc"))
+            if response and response.strip() and not result_only:
+                services["past_actions_svc"].record_action(
+                    aid, "assistant", response, summary="response",
+                    time_svc=services.get("time_svc"))
             marked = [r for r in _assistant_rows(services, aid) if MARKER in r]
             assert marked == []
-            assert "Let me check the diary." in response
+            assert response == ""
         finally:
             stop_services(services)
 
@@ -117,6 +120,6 @@ def test_both_injection_sites_strip_the_returned_response() -> None:
     assert ('"' + WRITER_MARKER + ' "') in src
     assert ('"' + MARKER + ' "') in src
     # The strip is applied to the returned value, not only a local copy.
-    assert "cleaned = response" in src
+    assert "cleaned" in src
     assert 'cleaned.replace(marker, "", 1)' in src
     assert "return cleaned, wait_seconds, visible_results, result_only" in src

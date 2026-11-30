@@ -115,15 +115,16 @@ def test_runner_returns_a_clean_response_after_fix() -> None:
             response, _wait, _visible, result_only = \
                 runner._handle_commands_in_order(MIXED, agent, aid)
 
-            assert result_only is False
+            assert result_only is True
             assert MARKER not in response
 
             # The exact step `run()` takes at runner.py:190-195.
-            services["past_actions_svc"].record_action(
-                aid, "assistant", response, summary="response",
-                time_svc=services.get("time_svc"))
+            if response and response.strip() and not result_only:
+                services["past_actions_svc"].record_action(
+                    aid, "assistant", response, summary="response",
+                    time_svc=services.get("time_svc"))
             marked = [r for r in _assistant_rows(services, aid) if MARKER in r]
             assert marked == []
-            assert "Here is what I did." in response
+            assert response == ""
         finally:
             stop_services(services)

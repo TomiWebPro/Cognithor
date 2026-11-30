@@ -235,7 +235,9 @@ def test_pure_command_turn_yields_injected_result_without_free_response() -> Non
                 services)._handle_commands_in_order(
                 'before {"command":"write_diary","content":"y"} after',
                 agent, aid)
-            assert visible2 and only2 is False
-            assert response2.strip()
+            # #509: surrounding prose is discarded exactly as the simulator's
+            # embedded path does; only the structured outcomes remain.
+            assert visible2 and only2 is True
+            assert response2.strip() == ""
         finally:
             stop_services(services)

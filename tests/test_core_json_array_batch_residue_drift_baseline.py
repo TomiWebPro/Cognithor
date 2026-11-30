@@ -95,8 +95,10 @@ def test_runner_keeps_array_punctuation_as_residual_known_baseline() -> None:
 
             # Both recognized commands reach the same bounded outcome.
             assert sum(1 for r in visible if r.get("command") == "wait") == 2
-            # ...but the array wrapper is not consumed on this path.
-            assert RESIDUE in resp
+            # #509: the consumed turn drops the array wrapper too, matching the
+            # simulator's embedded path (no free-form residual row).
+            assert RESIDUE not in resp
+            assert resp.strip() == ""
             assert not result_only
         finally:
             stop_services(services)
