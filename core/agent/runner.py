@@ -9,12 +9,16 @@ from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     app_not_found_error,
+    apps_observation,
     clamp_max_past_actions,
     close_result,
     command_result,
+    context_observation,
     coerce_app_id,
     coerce_time_value,
     error_result,
+    help_catalog,
+    help_observation,
     is_positive_duration,
     is_paused,
     normalize_alarm_time,
@@ -28,6 +32,7 @@ from core.agent.command_input import (
     paused_error,
     service_unavailable_error,
     strip_reserved_action_keys,
+    tabs_observation,
     target_from_raw,
     unescape_input_quotes,
 )
@@ -362,6 +367,11 @@ class AgentRunner:
             "write_diary", "list_diary",
             "set_alarm", "acknowledge_alarm", "wait", "wait_until",
             "execute", "run", "open_app", "close_tab", "open", "close",
+            # Issue #280: the shared SHORTCUTS table advertises these
+            # observation/REPL keys and normalize_item rewrites them to these
+            # canonical commands, so the runner must execute them too (the
+            # simulator already does).
+            "context", "tabs", "apps", "help", "quit", "exit",
         }
 
         i = 0
@@ -827,6 +837,48 @@ class AgentRunner:
                 result_data = self._do_close_tab(cmd_obj, agent_id)
                 if result_data is not None:
                     visible_results.append(command_result("close", result_data))
+                consumed = True
+
+            elif command == "context":
+                # Issue #280: mirror the simulator's observation command. The
+                # full context is returned in-turn; only the compact #087 marker
+                # is persisted so repeated observation cannot duplicate the
+                # whole world into __past_actions__.
+                ctx = self._build_agent_context(
+                    agent_id, agent,
+                    clamp_max_past_actions(agent.max_past_actions or 15))
+                visible_results.append({"command": "context", "data": {"content": ctx}})
+                self._record_command_outcome(agent_id, context_observation(ctx))
+                consumed = True
+            elif command == "tabs":
+                tabs = [
+                    {"tab_id": t.id, "app_id": t.app_id, "tab_label": t.tab_label,
+                     "is_persistent": t.is_persistent}
+                    for t in self.app_tab_mgr.list_open_apps(agent_id)
+                ]
+                visible_results.append({"command": "tabs", "data": tabs})
+                self._record_command_outcome(agent_id, tabs_observation(tabs))
+                consumed = True
+            elif command == "apps":
+                registry = getattr(self.app_tab_mgr, "_app_registry", None)
+                apps = [
+                    {"app_id": a.app_id, "name": a.name,
+                     "description": a.description, "icon": a.icon}
+                    for a in (registry.list_available_apps() if registry else [])
+                ]
+                visible_results.append({"command": "apps", "data": apps})
+                self._record_command_outcome(agent_id, apps_observation(apps))
+                consumed = True
+            elif command == "help":
+                help_data = help_catalog()
+                visible_results.append({"command": "help", "data": help_data})
+                self._record_command_outcome(
+                    agent_id, help_observation(len(help_data)))
+                consumed = True
+            elif command in ("quit", "exit"):
+                # The simulator's quit is a REPL control signal; production has
+                # no session to exit. Consume the block (no durable state) so the
+                # raw shortcut never becomes an assistant past action (#280).
                 consumed = True
 
             if consumed:

@@ -412,3 +412,67 @@ def command_result(command: str, data: dict, app_id=None) -> dict:
     if app_id is not None:
         entry["app_id"] = app_id
     return entry
+
+
+# ---------------------------------------------------------------------------
+# Observation command payloads (issue #280)
+#
+# ``SHORTCUTS`` advertises ``list_tabs``/``list_apps``/``context``/``help`` on
+# both dispatch paths, and ``normalize_item`` rewrites them to canonical
+# commands. The simulator executed them; the runner's ``recognized`` set did not
+# include them, so the raw JSON leaked into __past_actions__. The builders below
+# are shared so the in-turn result and the compact persisted acknowledgement
+# cannot re-diverge.
+# ---------------------------------------------------------------------------
+
+
+def help_catalog() -> dict:
+    """The single command catalog rendered by both ``help`` implementations."""
+    return {
+        "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
+        "close": {"usage": '{"command": "close", "tab_id": "..."}', "description": "Close a non-persistent tab"},
+        "context": {"usage": '{"command": "context"}', "description": "Show current context window"},
+        "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
+        "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
+        "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
+        "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
+        "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
+        "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
+        "reset_note_lifetime": {"usage": '{"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}', "description": "Reset note lifetime (resets counter)"},
+        "delete_note": {"usage": '{"command": "delete_note", "note_id": "..."}', "description": "Delete a note and close its tab"},
+        "write_diary": {"usage": '{"command": "write_diary", "content": "..."}', "description": "Append to today's diary entry"},
+        "list_diary": {"usage": '{"command": "list_diary", "date": "YYYY-MM-DD"}', "description": "List diary entries (omit date for all)"},
+        "set_alarm": {"usage": '{"command": "set_alarm", "time": "<ISO datetime>", "message": "...", "time_type": "agent|real"}', "description": "Set an alarm"},
+        "acknowledge_alarm": {"usage": '{"command": "acknowledge_alarm", "alarm_id": "..."}', "description": "Acknowledge a ringing alarm"},
+        "wait": {"usage": '{"command": "wait", "duration": <seconds>}', "description": "Wait before next interaction"},
+        "wait_until": {"usage": '{"command": "wait_until", "time": "<ISO datetime>", "time_type": "agent|real"}', "description": "Wait until a specific time"},
+        "help": {"usage": '{"command": "help"}', "description": "Show this help"},
+        "quit": {"usage": '{"command": "quit"}', "description": "Exit simulator"},
+        "input": {"usage": '{"input": "..."} or plain text', "description": "Simulate agent receiving input"},
+        "batch": {"usage": '[{...}, {...}]', "description": "Multiple commands at once"},
+    }
+
+
+def context_observation(content: str) -> dict:
+    """Compact persisted acknowledgement for a ``context`` observation (#087/#280)."""
+    return {
+        "command": "context",
+        "chars": len(content),
+        "lines": content.count("\n") + 1,
+        "compact": True,
+    }
+
+
+def tabs_observation(data: list) -> dict:
+    """Compact persisted acknowledgement for a ``tabs`` observation (#280)."""
+    return {"tabs": data}
+
+
+def apps_observation(data: list) -> dict:
+    """Compact persisted acknowledgement for an ``apps`` observation (#280)."""
+    return {"apps": data}
+
+
+def help_observation(command_count: int) -> dict:
+    """Compact persisted acknowledgement for a ``help`` observation (#084/#280)."""
+    return {"command": "help", "command_count": command_count}

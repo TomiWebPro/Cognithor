@@ -26,6 +26,11 @@ from core.agent.command_input import (
     clamp_max_past_actions,
     close_result as _close_result,
     command_result as _command_result,
+    context_observation,
+    apps_observation,
+    help_catalog,
+    help_observation,
+    tabs_observation,
     coerce_app_id as _coerce_app_id,
     coerce_time_value as _coerce_time_value,
     error_result,
@@ -571,12 +576,7 @@ def _dispatch(
             # recording it duplicated the whole world into history on each
             # observation and compounded bloat across turns. Record only a
             # compact acknowledgement; the full text is still returned above.
-            _record_observation({
-                "command": "context",
-                "chars": len(content),
-                "lines": content.count("\n") + 1,
-                "compact": True,
-            })
+            _record_observation(context_observation(content))
         elif command in ("tabs",):
             tabs = services["app_tab_mgr"].list_open_apps(agent_id)
             data = [
@@ -587,7 +587,7 @@ def _dispatch(
             results.append({"type": "result", "command": "tabs", "data": data})
             if past_actions_svc:
                 past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"tabs": data}), time_svc=time_svc,
+                    agent_id, "assistant", json.dumps(tabs_observation(data)), time_svc=time_svc,
                 )
         elif command in ("apps",):
             apps = services["app_registry"].list_available_apps()
@@ -598,7 +598,7 @@ def _dispatch(
             results.append({"type": "result", "command": "apps", "data": data})
             if past_actions_svc:
                 past_actions_svc.record_action(
-                    agent_id, "assistant", json.dumps({"apps": data}), time_svc=time_svc,
+                    agent_id, "assistant", json.dumps(apps_observation(data)), time_svc=time_svc,
                 )
         elif command in ("execute", "run"):
             app_id = item.get("app_id", "")
@@ -1079,29 +1079,7 @@ def _dispatch(
                 past_actions_svc.record_action(agent_id, "assistant", json.dumps(payload), time_svc=time_svc)
             results.append({"type": "context", "content": _ctx()})
         elif command in ("help",):
-            help_data = {
-                "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
-                "close": {"usage": '{"command": "close", "tab_id": "..."}', "description": "Close a non-persistent tab"},
-                "context": {"usage": '{"command": "context"}', "description": "Show current context window"},
-                "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
-                "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
-                "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
-                "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
-                "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
-                "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
-                "reset_note_lifetime": {"usage": '{"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}', "description": "Reset note lifetime (resets counter)"},
-                "delete_note": {"usage": '{"command": "delete_note", "note_id": "..."}', "description": "Delete a note and close its tab"},
-                "write_diary": {"usage": '{"command": "write_diary", "content": "..."}', "description": "Append to today's diary entry"},
-                "list_diary": {"usage": '{"command": "list_diary", "date": "YYYY-MM-DD"}', "description": "List diary entries (omit date for all)"},
-                "set_alarm": {"usage": '{"command": "set_alarm", "time": "<ISO datetime>", "message": "...", "time_type": "agent|real"}', "description": "Set an alarm"},
-                "acknowledge_alarm": {"usage": '{"command": "acknowledge_alarm", "alarm_id": "..."}', "description": "Acknowledge a ringing alarm"},
-                "wait": {"usage": '{"command": "wait", "duration": <seconds>}', "description": "Wait before next interaction"},
-                "wait_until": {"usage": '{"command": "wait_until", "time": "<ISO datetime>", "time_type": "agent|real"}', "description": "Wait until a specific time"},
-                "help": {"usage": '{"command": "help"}', "description": "Show this help"},
-                "quit": {"usage": '{"command": "quit"}', "description": "Exit simulator"},
-                "input": {"usage": '{"input": "..."} or plain text', "description": "Simulate agent receiving input"},
-                "batch": {"usage": '[{...}, {...}]', "description": "Multiple commands at once"},
-            }
+            help_data = help_catalog()
             results.append({"type": "help", "commands": help_data})
             if past_actions_svc:
                 # Issue #084: pair the user's `help` with an assistant action,
@@ -1110,7 +1088,7 @@ def _dispatch(
                 # past-actions tab on every later turn is pure context bloat.
                 past_actions_svc.record_action(
                     agent_id, "assistant",
-                    json.dumps({"command": "help", "command_count": len(help_data)}),
+                    json.dumps(help_observation(len(help_data))),
                     time_svc=time_svc,
                 )
         elif command in ("quit", "exit"):
