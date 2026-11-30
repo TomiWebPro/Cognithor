@@ -1,6 +1,6 @@
 # [P2] App discovery never removes registry rows for deleted app directories
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -24,3 +24,23 @@ Make discovery a reconciliation pass: mark missing apps unavailable or remove th
 Non-duplication: #330 prevents manufacturing phantom registrations; #261 fixes emitted handoffs. Neither prunes stale rows after deletion.
 
 ## Builder notes
+
+- `AppRegistry.scan_apps_directory` is now a reconciliation pass. After a
+  successful scan it drops rows whose `directory` points inside the scanned
+  `apps/` root and no longer exists (`_reconcile_missing_apps`), logs each
+  removal, and exposes the result as
+  `registry.last_reconciliation = {"removed": [...], "skipped": false}`.
+- Safety guards so a failed scan never wipes a valid registry:
+  - missing/unreadable apps root → early return with `skipped=True`, nothing
+    removed;
+  - a directory that still exists but whose `manifest.py` raises or is refused
+    by `source_file_import_error` keeps its row (temporary failure);
+  - rows registered from another root (custom/external apps, `directory=None`)
+    are never candidates.
+- Existing rows also refresh their stored `directory` via
+  `update_app(..., directory=...)`, so moved checkouts self-heal.
+- Regression test: `tests/test_apps_registry_reconcile_deleted_apps.py`
+  (deleted dir pruned; missing root keeps rows; broken manifest kept until the
+  directory is gone; outside-root rows untouched) → 4 passed.
+- Verified `python3 -c "import api_service.main"` still imports (startup scan
+  uses the same path).
