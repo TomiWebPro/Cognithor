@@ -218,8 +218,12 @@ class AppRecordStore:
 class AppHandlerContext:
     """Lightweight context passed to every app handler for controlled service access."""
     def __init__(self, agent_app_mgr: Optional[AgentAppManager] = None,
-                 app_tab_mgr: Optional["AppTabManager"] = None):
+                 app_tab_mgr: Optional["AppTabManager"] = None,
+                 agent_mgr: Optional[object] = None):
         self._agent_app_mgr = agent_app_mgr
+        # World-control handle for the creator_mode app only (see world_*
+        # delegates below). None in unit contexts without a full stack.
+        self._agent_mgr = agent_mgr
         # Issue #163: the authoritative read path for an app's own tab state.
         # Handlers must never reach into ``_agent_app_mgr._svc`` with hardcoded
         # SQL against the frozen ``agent_open_apps`` table; they call this

@@ -1,27 +1,183 @@
+"""Terminal app with a per-agent tunable execution policy.
+
+The default (``mode=safe``) keeps the hardened v1 behavior: a read-only
+allowlist, no shell, and a filesystem jail. Operators can tune the policy
+through the per-agent app config:
+
+* ``mode``: ``safe`` | ``extended`` | ``unrestricted``
+* ``allowed_binaries``: replace the built-in safe allowlist
+* ``extra_binaries``: add binaries to the allowlist
+* ``allow_shell``: run through ``/bin/sh`` (pipes, redirection, chaining)
+* ``sandbox_filesystem``: confine cwd and cat/ls path arguments to roots
+* ``working_dir``: default cwd for commands
+* ``max_output_chars`` / ``max_timeout_ms``: output and timeout caps
+
+``mode=unrestricted`` accepts any binary, enables a real shell by default and
+turns the path jail off. That is intentional: once arbitrary binaries (or a
+shell) are allowed, argument-level path inspection can no longer be enforced —
+an interpreter or shell can read any path itself. The effective policy is
+reported in every result instead of pretending to sandbox it.
+"""
 from __future__ import annotations
 
 import os
 import re
 import shlex
 import subprocess
-from typing import Optional
+from typing import Any, Optional
 
 from core.app.app_manager import AppHandler
 from apps._lib.output import truncate_text
 from apps._lib.path_guard import get_allowed_roots, resolve_fs_path
 
-# Minimal safe allowlist policy: bare binaries only, no general-purpose interpreters.
-ALLOWED_BINARIES = {"echo", "ls", "pwd", "cat", "date", "whoami", "uname"}
+# Default safe allowlist: read-only inspection binaries, no interpreters.
+DEFAULT_ALLOWED_BINARIES = frozenset({"echo", "ls", "pwd", "cat", "date", "whoami", "uname"})
 # Binaries whose arguments name filesystem paths (issue #070 filesystem jail).
 _FS_ARG_BINARIES = {"cat", "ls"}
+# Steer the agent to the dedicated app for a job instead of a raw command.
+_PREFERRED_APPS = {
+    "cat": ("read_from_file", "read_from_file reads files with offset/max_chars paging"),
+    "head": ("read_from_file", "read_from_file reads a bounded window with paging"),
+    "tail": ("read_from_file", "read_from_file reads a bounded window with paging"),
+    "ls": ("list_directory", "list_directory lists a directory with metadata and paging"),
+    "find": ("file_search", "file_search finds files/directories by name pattern"),
+    "grep": ("code_grep", "code_grep searches file contents by literal/regex"),
+    "git": ("git", "the git app runs status/diff/log read-only and scoped commits"),
+    "diff": ("text_diff", "text_diff diffs two texts or files"),
+    "python3": ("python_sandbox", "python_sandbox runs short Python snippets under a sandbox"),
+    "sed": ("edit_file", "edit_file makes targeted string replacements"),
+}
+_PREFER_LINES = (
+    "  Prefer dedicated apps: read_from_file (cat/head/tail), list_directory (ls),",
+    "  file_search (find), code_grep (grep), git (git), text_diff (diff),",
+    "  python_sandbox (python3), edit_file (sed). Use terminal for system",
+    "  inspection the dedicated apps do not cover (date, whoami, uname, pwd, echo).",
+)
+
 # Disallow shell metacharacters / chaining / redirection / subshells / newlines.
 _FORBIDDEN_CHARS = re.compile(r"[;|&><`$(){}\\]|\n|\r")
-_MAX_TIMEOUT_MS = 60000
-_MAX_OUTPUT_CHARS = 4000
+_MODES = {"safe", "extended", "unrestricted"}
+_DEFAULT_MAX_TIMEOUT_MS = 60000
+_HARD_MAX_TIMEOUT_MS = 600000
+_DEFAULT_MAX_OUTPUT_CHARS = 4000
+_HARD_MAX_OUTPUT_CHARS = 200000
+_DEFAULT_TIMEOUT_MS = 30000
 _MAX_RENDER_LINES = 120
-_MAX_COMMAND_CHARS = 1024
-_MAX_ARGS = 32
-_MAX_ARG_CHARS = 512
+# (command chars, argv entries, chars per argument)
+_SAFE_LIMITS = (1024, 32, 512)
+_OPEN_LIMITS = (16384, 256, 8192)
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in {"1", "true", "yes", "on", "enable", "enabled"}:
+            return True
+        if s in {"0", "false", "no", "off", "disable", "disabled"}:
+            return False
+    return default
+
+
+def _bounded_int(value: Any, default: int, low: int, high: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(low, min(high, n))
+
+
+def _split_names(value: Any) -> list[str]:
+    """Accept a comma/space string or a list of names."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [p for p in re.split(r"[,\s]+", value.strip()) if p]
+    if isinstance(value, (list, tuple, set)):
+        out: list[str] = []
+        for item in value:
+            s = str(item).strip()
+            if s:
+                out.append(s)
+        return out
+    s = str(value).strip()
+    return [s] if s else []
+
+
+def _preferred_hint_fields(command: str) -> dict:
+    """Return a soft steering hint toward the dedicated app for this binary."""
+    try:
+        argv = shlex.split(command or "")
+    except ValueError:
+        return {}
+    if not argv:
+        return {}
+    spec = _PREFERRED_APPS.get(os.path.basename(argv[0]))
+    if spec is None:
+        return {}
+    app_id, why = spec
+    return {
+        "preferred_app": app_id,
+        "hint": f"Prefer the '{app_id}' app over this command: {why}.",
+    }
+
+
+def build_policy(app_config: Optional[dict] = None) -> dict:
+    """Resolve the effective terminal policy from per-agent app config.
+
+    ``mode`` supplies the preset; every knob can still be overridden
+    explicitly. Invalid values fall back to the safe defaults.
+    """
+    cfg = app_config if isinstance(app_config, dict) else {}
+    mode_raw = cfg.get("mode", cfg.get("execution_mode", "safe"))
+    mode = str(mode_raw).strip().lower() if mode_raw is not None else "safe"
+    if mode not in _MODES:
+        mode = "safe"
+
+    explicit = _split_names(cfg.get("allowed_binaries"))
+    extra = _split_names(cfg.get("extra_binaries"))
+
+    allowed: Optional[frozenset[str]]
+    if mode == "unrestricted":
+        allowed = None
+    else:
+        allowed = frozenset(explicit) if explicit else DEFAULT_ALLOWED_BINARIES
+        if extra:
+            allowed = frozenset(set(allowed) | set(extra))
+
+    allow_shell = _as_bool(cfg.get("allow_shell"), mode == "unrestricted")
+    sandbox = _as_bool(cfg.get("sandbox_filesystem"), mode != "unrestricted")
+
+    notes: list[str] = []
+    if allow_shell and sandbox:
+        sandbox = False
+    if allow_shell:
+        notes.append(
+            "allow_shell=true runs through /bin/sh: the binary allowlist only "
+            "checks the first token and the filesystem path sandbox is disabled"
+        )
+
+    limits = _SAFE_LIMITS if mode == "safe" else _OPEN_LIMITS
+    return {
+        "mode": mode,
+        "allowed_binaries": allowed,
+        "allow_shell": allow_shell,
+        "sandbox_filesystem": sandbox,
+        "working_dir": str(cfg.get("working_dir") or "").strip(),
+        "max_output_chars": _bounded_int(
+            cfg.get("max_output_chars"), _DEFAULT_MAX_OUTPUT_CHARS, 1, _HARD_MAX_OUTPUT_CHARS
+        ),
+        "max_timeout_ms": _bounded_int(
+            cfg.get("max_timeout_ms"), _DEFAULT_MAX_TIMEOUT_MS, 1, _HARD_MAX_TIMEOUT_MS
+        ),
+        "max_command_chars": limits[0],
+        "max_args": limits[1],
+        "max_arg_chars": limits[2],
+        "notes": notes,
+    }
 
 
 def _date_reads_file_operand(argv: list[str]) -> bool:
@@ -51,59 +207,108 @@ def _date_reads_file_operand(argv: list[str]) -> bool:
     return False
 
 
-def _validate_and_tokenize_command(command: str) -> tuple[Optional[list[str]], Optional[str]]:
-    if not command or not command.strip():
+def _validate_and_tokenize_command(
+    command: str, policy: dict
+) -> tuple[Optional[list[str]], Optional[str]]:
+    if not command or not str(command).strip():
         return None, "Command is empty."
-    if len(command) > _MAX_COMMAND_CHARS:
-        return None, f"Command is too long (max {_MAX_COMMAND_CHARS} characters)."
-    if _FORBIDDEN_CHARS.search(command):
-        return None, "Command contains forbidden shell metacharacters or newlines (policy: allowlist only, no chaining/redirection)."
+    if len(command) > policy["max_command_chars"]:
+        return None, (
+            f"Command is too long (max {policy['max_command_chars']} characters "
+            f"in {policy['mode']} mode)."
+        )
+    if not policy["allow_shell"] and _FORBIDDEN_CHARS.search(command):
+        return None, (
+            "Command contains forbidden shell metacharacters or newlines "
+            "(enable allow_shell or mode=unrestricted to use pipes/redirection)."
+        )
     try:
         argv = shlex.split(command)
     except ValueError as e:
         return None, f"Command could not be safely tokenized: {e}"
     if not argv:
         return None, "Command is empty."
-    if len(argv) > _MAX_ARGS:
-        return None, f"Too many arguments (max {_MAX_ARGS})."
+    if len(argv) > policy["max_args"]:
+        return None, f"Too many arguments (max {policy['max_args']})."
     for arg in argv:
-        if len(arg) > _MAX_ARG_CHARS:
-            return None, f"Argument too long (max {_MAX_ARG_CHARS} characters)."
-    first = argv[0]
-    if "/" in first or first.startswith("."):
-        return None, "Command must use an allowed binary name without path prefixes."
-    if first not in ALLOWED_BINARIES:
-        return None, (
-            f"Command '{first}' is not allowed. Allowed binaries: {', '.join(sorted(ALLOWED_BINARIES))}."
-        )
-    if first == "date" and _date_reads_file_operand(argv):
-        return None, (
-            "Command 'date' with a file operand (-f/--file or -r/--reference) is not allowed: "
-            "it can read arbitrary host files outside the filesystem jail."
-        )
+        if len(arg) > policy["max_arg_chars"]:
+            return None, f"Argument too long (max {policy['max_arg_chars']} characters)."
+
+    allowed = policy["allowed_binaries"]
+    if allowed is not None:
+        first = argv[0]
+        if "/" in first or first.startswith("."):
+            if first not in allowed:
+                return None, (
+                    "Command must use an allowed binary name without path "
+                    "prefixes (or allowlist the exact path), e.g. 'ls' not '/bin/ls'."
+                )
+        if first not in allowed:
+            return None, (
+                f"Command '{first}' is not allowed in {policy['mode']} mode. "
+                f"Allowed binaries: {', '.join(sorted(allowed))}. "
+                "Tune the app config (mode=extended/unrestricted, allowed_binaries "
+                "or extra_binaries) to allow more."
+            )
+        if (
+            first == "date"
+            and policy["sandbox_filesystem"]
+            and _date_reads_file_operand(argv)
+        ):
+            return None, (
+                "Command 'date' with a file operand (-f/--file or -r/--reference) "
+                "is not allowed while the filesystem sandbox is on: it can read "
+                "arbitrary host files outside the jail."
+            )
     return argv, None
+
+
+def _resolve_workspace(
+    policy: dict, app_config: Optional[dict]
+) -> tuple[Optional[str], Optional[str]]:
+    """Resolve the child cwd under the effective policy."""
+    raw = policy["working_dir"]
+    if policy["sandbox_filesystem"]:
+        roots = get_allowed_roots(app_config)
+        base = next((r for r in roots if os.path.isdir(r)), None)
+        if not raw:
+            if base is None:
+                return None, "No allowed workspace root exists."
+            return base, None
+        candidate = raw if os.path.isabs(raw) or raw.startswith("~") else os.path.join(
+            base or os.getcwd(), raw
+        )
+        try:
+            resolved = resolve_fs_path(
+                candidate,
+                app_config=app_config,
+                must_exist=True,
+                expect="dir",
+            )
+        except Exception as e:
+            return None, f"Workspace confinement: {e}"
+        return resolved, None
+
+    candidate = os.path.expanduser(raw) if raw else os.getcwd()
+    resolved = os.path.realpath(os.path.abspath(candidate))
+    return resolved, None
 
 
 def _confined_argv(
     argv: list[str],
-    app_config: Optional[dict] = None,
-) -> tuple[Optional[list[str]], Optional[str], str]:
-    """Confine filesystem-path arguments and the child cwd to allowed roots.
+    policy: dict,
+    app_config: Optional[dict],
+    cwd: str,
+) -> tuple[Optional[list[str]], Optional[str]]:
+    """Confine filesystem-path arguments to allowed roots when the jail is on."""
+    if policy["allowed_binaries"] is None or not policy["sandbox_filesystem"]:
+        return argv, None
 
-    The workspace is the first existing allowed root (per-agent config
-    ``fs_allow_roots``/``allowed_roots``, else the process cwd + temp dir).
-    Path arguments to file/inspection binaries are resolved through the shared
-    ``path_guard`` so absolute paths, traversal and symlink escapes outside the
-    workspace are rejected with a clear, observable policy error.
-    """
-    roots = get_allowed_roots(app_config)
-    cwd = next((r for r in roots if os.path.isdir(r)), os.getcwd())
+    binary_name = os.path.basename(argv[0])
+    if binary_name not in _FS_ARG_BINARIES:
+        return argv, None
 
-    binary = argv[0]
-    if binary not in _FS_ARG_BINARIES:
-        return argv, None, cwd
-
-    confined = [binary]
+    confined = [argv[0]]
     for arg in argv[1:]:
         if arg.startswith("-") or arg == "-":
             # Options/stdin markers are not paths; cat/ls treat them as flags.
@@ -120,71 +325,97 @@ def _confined_argv(
                 allow_missing_leaf=True,
             )
         except Exception as e:
-            return None, f"Filesystem confinement: {e}", cwd
+            return None, f"Filesystem confinement: {e}"
         confined.append(resolved)
-    return confined, None, cwd
+    return confined, None
 
 
-def _cap_output(s: str) -> tuple[str, int, bool]:
+def _cap_output(s: str, max_chars: int) -> tuple[str, int, bool]:
     if not s:
         return "", 0, False
     total = len(s)
-    capped, truncated, _ = truncate_text(s, max_chars=_MAX_OUTPUT_CHARS, marker="\n... [truncated]")
+    capped, truncated, _ = truncate_text(s, max_chars=max_chars, marker="\n... [truncated]")
     return capped, total, truncated
 
 
-def execute_command(command: str, timeout_ms: int = 30000, app_config: Optional[dict] = None) -> dict:
-    # Cap timeout
-    if timeout_ms is None:
-        timeout_ms = 30000
-    try:
-        timeout_ms = int(timeout_ms)
-    except Exception:
-        timeout_ms = 30000
-    if timeout_ms < 1:
-        timeout_ms = 1
-    if timeout_ms > _MAX_TIMEOUT_MS:
-        timeout_ms = _MAX_TIMEOUT_MS
+def _error_result(
+    command: str,
+    error: str,
+    policy: dict,
+    workspace: Optional[str] = None,
+) -> dict:
+    return {
+        "success": False,
+        "command": command,
+        "error": error,
+        "stdout": "",
+        "stderr": "",
+        "exit_code": -1,
+        "stdout_chars": 0,
+        "stderr_chars": 0,
+        "workspace": workspace or "",
+        "mode": policy["mode"],
+        "shell": policy["allow_shell"],
+        "sandbox": policy["sandbox_filesystem"],
+        "policy_notes": policy["notes"],
+        **_preferred_hint_fields(command),
+    }
 
-    argv, err = _validate_and_tokenize_command(command)
-    if err:
-        return {
-            "success": False,
-            "command": command,
-            "error": err,
-            "stdout": "",
-            "stderr": "",
-            "exit_code": -1,
-            "stdout_chars": 0,
-            "stderr_chars": 0,
-        }
 
-    argv, err, cwd = _confined_argv(argv, app_config=app_config)
-    if err:
-        return {
-            "success": False,
-            "command": command,
-            "error": err,
-            "stdout": "",
-            "stderr": "",
-            "exit_code": -1,
-            "stdout_chars": 0,
-            "stderr_chars": 0,
-            "workspace": cwd,
-        }
+def execute_command(
+    command: str,
+    timeout_ms: int = _DEFAULT_TIMEOUT_MS,
+    app_config: Optional[dict] = None,
+) -> dict:
+    command = "" if command is None else str(command)
+    policy = build_policy(app_config)
+
+    timeout_ms = _bounded_int(
+        timeout_ms, _DEFAULT_TIMEOUT_MS, 1, policy["max_timeout_ms"]
+    )
+
+    if len(command) > policy["max_command_chars"]:
+        return _error_result(
+            command,
+            f"Command is too long (max {policy['max_command_chars']} characters "
+            f"in {policy['mode']} mode).",
+            policy,
+        )
+
+    workspace, workspace_error = _resolve_workspace(policy, app_config)
+    if workspace_error:
+        return _error_result(command, workspace_error, policy)
+
+    if policy["allow_shell"]:
+        argv: Optional[list[str]] = None
+        run_target: Any = command
+    else:
+        argv, err = _validate_and_tokenize_command(command, policy)
+        if err:
+            return _error_result(command, err, policy, workspace)
+        argv, err = _confined_argv(argv, policy, app_config, workspace)
+        if err:
+            return _error_result(command, err, policy, workspace)
+        run_target = argv
+
+    if not os.path.isdir(workspace):
+        return _error_result(
+            command, f"Working directory does not exist: {workspace}", policy, workspace
+        )
 
     try:
         timeout_seconds = timeout_ms / 1000.0
         result = subprocess.run(
-            argv,
-            shell=False,
+            run_target,
+            shell=policy["allow_shell"],
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
-            cwd=cwd,
+            cwd=workspace,
         )
-        stdout, stdout_chars, stdout_truncated = _cap_output(result.stdout or "")
-        stderr, stderr_chars, stderr_truncated = _cap_output(result.stderr or "")
+        max_chars = policy["max_output_chars"]
+        stdout, stdout_chars, stdout_truncated = _cap_output(result.stdout or "", max_chars)
+        stderr, stderr_chars, stderr_truncated = _cap_output(result.stderr or "", max_chars)
         return {
             "success": True,
             "command": command,
@@ -195,41 +426,21 @@ def execute_command(command: str, timeout_ms: int = 30000, app_config: Optional[
             "stderr_chars": stderr_chars,
             "stdout_truncated": stdout_truncated,
             "stderr_truncated": stderr_truncated,
-            "workspace": cwd,
+            "workspace": workspace,
+            "mode": policy["mode"],
+            "shell": policy["allow_shell"],
+            "sandbox": policy["sandbox_filesystem"],
+            "policy_notes": policy["notes"],
+            **_preferred_hint_fields(command),
         }
     except subprocess.TimeoutExpired:
-        return {
-            "success": False,
-            "command": command,
-            "error": f"Command timed out after {timeout_ms}ms",
-            "stdout": "",
-            "stderr": "",
-            "exit_code": -1,
-            "stdout_chars": 0,
-            "stderr_chars": 0,
-        }
+        return _error_result(
+            command, f"Command timed out after {timeout_ms}ms", policy, workspace
+        )
     except FileNotFoundError as e:
-        return {
-            "success": False,
-            "command": command,
-            "error": f"Shell not found: {e}",
-            "stdout": "",
-            "stderr": "",
-            "exit_code": -1,
-            "stdout_chars": 0,
-            "stderr_chars": 0,
-        }
+        return _error_result(command, f"Command not found: {e}", policy, workspace)
     except OSError as e:
-        return {
-            "success": False,
-            "command": command,
-            "error": str(e),
-            "stdout": "",
-            "stderr": "",
-            "exit_code": -1,
-            "stdout_chars": 0,
-            "stderr_chars": 0,
-        }
+        return _error_result(command, str(e), policy, workspace)
 
 
 def generate_terminal_interface(
@@ -251,11 +462,25 @@ def generate_terminal_interface(
     stderr_chars = params.get("_last_stderr_chars")
     error = params.get("_last_error") or ""
     workspace = params.get("_last_workspace")
+    mode = params.get("_last_mode")
+    shell = params.get("_last_shell")
+    sandbox = params.get("_last_sandbox")
+    hint = params.get("_last_hint") or ""
 
     if command is not None:
         lines.append(f"  $ {command}")
+        if mode:
+            flags = []
+            if shell:
+                flags.append("shell")
+            if sandbox is False:
+                flags.append("no fs jail")
+            suffix = f" ({', '.join(flags)})" if flags else ""
+            lines.append(f"  Mode: {mode}{suffix}")
         if workspace:
             lines.append(f"  Workspace: {workspace}")
+        if hint:
+            lines.append(f"  {hint}")
         if error:
             lines.append(f"  Policy: {error}")
         if exit_code is not None:
@@ -282,6 +507,9 @@ def generate_terminal_interface(
         _render_stream("stderr", stderr)
     else:
         lines.append("  No command executed yet. Run a command to see output here.")
+        lines.append("  Policy is tunable per agent: mode safe | extended | unrestricted.")
+        lines.append("")
+        lines.extend(_PREFER_LINES)
 
     return "\n".join(lines)
 
@@ -296,10 +524,10 @@ class TerminalHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         command = params.get("command", "")
-        timeout = params.get("timeout", 30000)
+        timeout = params.get("timeout", _DEFAULT_TIMEOUT_MS)
         result = execute_command(
             command,
-            timeout_ms=int(timeout),
+            timeout_ms=timeout,
             app_config=params.get("_app_config"),
         )
 
@@ -315,6 +543,10 @@ class TerminalHandler(AppHandler):
                 "_last_stderr_chars": result.get("stderr_chars", 0),
                 "_last_error": result.get("error", ""),
                 "_last_workspace": result.get("workspace", ""),
+                "_last_mode": result.get("mode", "safe"),
+                "_last_shell": result.get("shell", False),
+                "_last_sandbox": result.get("sandbox", True),
+                "_last_hint": result.get("hint", ""),
             },
         }
         if tab_label:
@@ -322,8 +554,9 @@ class TerminalHandler(AppHandler):
         result["_update_tabs"] = [update_spec]
 
         result["past_action_summary"] = (
-            f"terminal `{command}` -> exit {result.get('exit_code')} "
-            f"(stdout {result.get('stdout_chars', 0)} chars, stderr {result.get('stderr_chars', 0)} chars)"
+            f"terminal[{result.get('mode', 'safe')}] `{command}` -> exit "
+            f"{result.get('exit_code')} (stdout {result.get('stdout_chars', 0)} "
+            f"chars, stderr {result.get('stderr_chars', 0)} chars)"
         )
         return result
 
@@ -331,8 +564,9 @@ class TerminalHandler(AppHandler):
         if result.get("success"):
             cmd = params.get("command", "")
             code = result.get("exit_code")
+            mode = result.get("mode", "safe")
             return (
-                f"Executed `{cmd}` (exit {code}, "
+                f"Executed `{cmd}` in {mode} mode (exit {code}, "
                 f"stdout {result.get('stdout_chars', 0)} chars, stderr {result.get('stderr_chars', 0)} chars)"
             )
         if result.get("error"):
