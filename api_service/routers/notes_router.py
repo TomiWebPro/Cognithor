@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from agents_service import AgentManager
 from core import NotesManager
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_agent_scope
 
-router = APIRouter(tags=["notes"])
+router = APIRouter(tags=["notes"], dependencies=[Depends(require_agent_scope)])
 
 
 def _get_notes_manager(request: Request) -> NotesManager:

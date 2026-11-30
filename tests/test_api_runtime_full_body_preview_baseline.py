@@ -34,6 +34,13 @@ def _agent(aid=AGENT_A):
     return SimpleNamespace(agent_id=aid, context_window=4096)
 
 
+class _Config:
+    """The operator identity sees every agent (issue #214 scoping)."""
+
+    def is_admin(self, username):
+        return True
+
+
 class _Diary:
     """Recording stand-in for DiaryService at the router boundary."""
 
@@ -144,7 +151,12 @@ def test_list_agents_runtime_batch_loads_full_bodies_for_all_agents():
     req = _request(diary=diary, notes=svc_notes)
 
     result = asyncio.run(
-        agents_router.list_agents_runtime(agent_mgr=mgr, request=req)
+        agents_router.list_agents_runtime(
+            agent_mgr=mgr,
+            request=req,
+            config_mgr=_Config(),
+            current_user="tester",
+        )
     )
 
     assert [r["agent"]["agent_id"] for r in result] == [AGENT_A, AGENT_B]

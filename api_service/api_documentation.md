@@ -194,6 +194,11 @@ Returns authenticated username. Encrypted response.
 ### Providers
 
 All provider endpoints require authentication and use encrypted payloads.
+Reads (`GET`) require any valid JWT and redact `api_key`. Provider mutations —
+`POST`/`PUT`/`DELETE` and both `POST /providers/{name}/test*` routes (they
+persist routing state) — require the admin account (`api_users.is_admin`, the
+seeded `admin` operator); ordinary users receive `403`. This prevents a
+low-privilege JWT from repointing the gateway and replaying a stored key.
 
 | Method | Path | Description |
 |---|---|---|
@@ -208,6 +213,14 @@ All provider endpoints require authentication and use encrypted payloads.
 ### Agents
 
 All agent endpoints require authentication and use encrypted payloads. Each agent is identified by a unique 6-character alphanumeric ID (`agent_id`). Models are linked via `model_ref` in the format `provider::model_name` (e.g. `openai::gpt-4o`).
+
+Agents are owned by the JWT user that created them (`agents.owner`). Every
+per-agent route — agents, notes, diary, alarms, apps and tab persistence —
+returns the same `404` for a foreign agent as for an unknown one, so another
+account cannot read the agent's rebuilt context or inject memory. The admin
+operator keeps access to every agent, including legacy rows created before
+ownership existed. `GET /agents` and `GET /agents/runtime` list only the
+caller's agents (admin: all).
 
 | Method | Path | Description |
 |---|---|---|
@@ -498,7 +511,7 @@ When toggling database encryption, all three databases (`cognithor.db`, `cognith
 | `GET` | `/settings` | Get all config key-values |
 | `PUT` | `/settings` | Update config key-value pairs |
 | `GET` | `/settings/users` | List users and creation dates |
-| `POST` | `/settings/users` | Create new user |
+| `POST` | `/settings/users` | Create new user (ordinary user; only the seeded `admin` is `is_admin`) |
 | `PUT` | `/settings/users/me/password` | Change own password (requires `old_password` + `new_password`) |
 
 ## Key Implementation Files

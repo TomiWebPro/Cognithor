@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from agents_service import AgentManager
 from core import AlarmService
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_agent_scope
 
-router = APIRouter(tags=["alarms"])
+router = APIRouter(tags=["alarms"], dependencies=[Depends(require_agent_scope)])
 
 
 def _get_alarm_svc(request: Request) -> AlarmService:

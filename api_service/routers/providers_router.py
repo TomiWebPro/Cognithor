@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from endpoint import EndpointManager, ProviderRecord
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_admin
 
 router = APIRouter(tags=["providers"])
 
@@ -44,7 +44,7 @@ async def get_provider(
     return _redact_provider(record)
 
 
-@router.post("/providers")
+@router.post("/providers", dependencies=[Depends(require_admin)])
 async def create_provider(
     payload: dict,
     endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
@@ -81,7 +81,7 @@ async def create_provider(
     return _redact_provider(record)
 
 
-@router.put("/providers/{name}")
+@router.put("/providers/{name}", dependencies=[Depends(require_admin)])
 async def update_provider(
     name: str,
     payload: dict,
@@ -123,7 +123,7 @@ async def update_provider(
     return _redact_provider(record)
 
 
-@router.delete("/providers/{name}")
+@router.delete("/providers/{name}", dependencies=[Depends(require_admin)])
 async def delete_provider(
     name: str,
     endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
@@ -134,7 +134,7 @@ async def delete_provider(
     return {"deleted": True}
 
 
-@router.post("/providers/{name}/test")
+@router.post("/providers/{name}/test", dependencies=[Depends(require_admin)])
 async def test_provider(
     name: str,
     payload: dict,
@@ -174,7 +174,7 @@ async def test_provider(
         }
 
 
-@router.post("/providers/{name}/test-model/{model}")
+@router.post("/providers/{name}/test-model/{model}", dependencies=[Depends(require_admin)])
 async def test_model(
     name: str,
     model: str,

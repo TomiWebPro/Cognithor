@@ -18,9 +18,11 @@ from ..agent_runs import (
     AgentRunRegistry,
     build_agent_runner,
 )
-from ..auth import get_current_user
+from ..auth import get_current_user, require_agent_scope
+from ..database import ApiConfigManager
+from ..dependencies import get_config_mgr
 
-router = APIRouter(tags=["agents"])
+router = APIRouter(tags=["agents"], dependencies=[Depends(require_agent_scope)])
 
 
 def _get_agent_mgr(request: Request) -> AgentManager:
@@ -30,9 +32,12 @@ def _get_agent_mgr(request: Request) -> AgentManager:
 @router.get("/agents")
 async def list_agents(
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
-    _: str = Depends(get_current_user),
+    config_mgr: ApiConfigManager = Depends(get_config_mgr),
+    current_user: str = Depends(get_current_user),
 ):
     agents = agent_mgr.list_agents()
+    if not config_mgr.is_admin(current_user):
+        agents = [a for a in agents if a.owner == current_user]
     return [vars(a) for a in agents]
 
 
@@ -40,9 +45,12 @@ async def list_agents(
 async def list_agents_runtime(
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
     request: Request = None,
-    _: str = Depends(get_current_user),
+    config_mgr: ApiConfigManager = Depends(get_config_mgr),
+    current_user: str = Depends(get_current_user),
 ):
     agents = agent_mgr.list_agents()
+    if not config_mgr.is_admin(current_user):
+        agents = [a for a in agents if a.owner == current_user]
     if not agents:
         return []
     agent_ids = [a.agent_id for a in agents]
@@ -389,7 +397,7 @@ async def get_agent(
 async def create_agent(
     payload: dict,
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
-    _: str = Depends(get_current_user),
+    current_user: str = Depends(get_current_user),
 ):
     name = payload.get("name")
     if not name:
@@ -416,6 +424,7 @@ async def create_agent(
         max_past_actions=max_past_actions,
         agent_can_change_max_past_actions=agent_can_change,
         show_time=show_time,
+        owner=current_user,
     )
     return vars(record)
 
