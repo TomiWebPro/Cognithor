@@ -94,6 +94,11 @@ def create_app(use_encryption: bool = False):
         app_tab_mgr.register_handler("__diary__", DiaryHandler(app.state.diary_svc, app.state.time_svc))
         app_tab_mgr.register_handler("__time__", TimeHandler(app.state.time_svc, app.state.alarm_svc))
 
+        # Issue #340: bounded in-process record of recent agent runs so the REST
+        # endpoints can report status/results for runs executed in a worker.
+        from api_service.agent_runs import AgentRunRegistry
+        app.state.agent_run_registry = AgentRunRegistry()
+
         app.state.encryption_in_progress = False
 
         degraded = []
