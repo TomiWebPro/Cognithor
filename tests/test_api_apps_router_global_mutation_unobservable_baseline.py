@@ -1,0 +1,134 @@
+"""Global app-registry DELETE/PUT are cause-less, non-durable world mutations (#492).
+
+``DELETE /apps/{app_id}`` hard-deletes a row shared by every agent and
+``PUT /apps/{app_id}`` overwrites its operator-managed flags, yet
+``api_service/routers/apps_router.py`` writes no past-action cause row and the
+simulator exposes no command that can produce (or even report) the transition.
+Worse, both startup paths call ``AppRegistry.scan_apps_directory``, which
+unconditionally re-registers deleted rows and forces ``is_available=True`` —
+so the next boot silently reverts the operator's world again. A human rehearsing
+in ``python -m cli_service.server -s`` cannot step into either transition.
+
+These are KNOWN BASELINE observation smokes (agent.md rule 1: observe, don't
+assert wording): pin the absent cause writer, the hard DELETE and the flag
+overwrite, then observe one app vanish from the world with no cause and reappear
+after a rescan. The frozen ``api_service`` exception is used exactly as in
+#310/#319/#320/#332/#486/#489 — no code under it (or under ``apps_service`` /
+``core`` / ``sim_agent_service``) is edited and no issue Status is flipped.
+Landing a durable, observable command flips these pins.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import logging
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from api_service.routers import apps_router
+from app_check import ROOT, dispatch, install_app, make_services, stop_services
+from log_service import DbLogHandler
+
+
+@pytest.fixture(autouse=True)
+def _isolate_db_log_handlers():
+    """Detach accumulated root DbLogHandlers (shared harness artifact)."""
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers = [h for h in saved if not isinstance(h, DbLogHandler)]
+    try:
+        yield
+    finally:
+        root.handlers = saved
+
+
+def _context_content(results: list[dict]) -> str:
+    for r in results:
+        if r.get("type") == "context" and isinstance(r.get("content"), str):
+            return r["content"]
+    raise AssertionError(f"no context observation in {results!r}")
+
+
+def test_global_registry_delete_put_write_no_cause_row_known_baseline() -> None:
+    """KNOWN BASELINE (#492): the two routes persist, nothing is recorded."""
+    delete_src = inspect.getsource(apps_router.unregister_app)
+    put_src = inspect.getsource(apps_router.update_app)
+    assert "app_registry.unregister_app(app_id)" in delete_src
+    for token in ("record_action", "past_actions_svc", "record_past_action"):
+        assert token not in delete_src, token
+        assert token not in put_src, token
+    for flag in ("is_available", "requires_confirmation", "timeout_seconds"):
+        assert flag in put_src, flag
+
+    db_src = (Path(ROOT) / "apps_service" / "database.py").read_text(encoding="utf-8")
+    assert 'DELETE FROM apps WHERE app_id = ?' in db_src  # hard delete
+
+
+def test_startup_scan_overwrites_operator_managed_flags_known_baseline() -> None:
+    """KNOWN BASELINE (#492): scan re-registers deleted rows and resets flags."""
+    db_src = (Path(ROOT) / "apps_service" / "database.py").read_text(encoding="utf-8")
+    i = db_src.index("def scan_apps_directory(")
+    scan = db_src[i:db_src.rindex("return registered", i)]
+    assert "is_available=True" in scan  # an operator's False is reverted
+    assert "requires_confirmation=manifest.requires_confirmation" in scan
+    assert "timeout_seconds=manifest.timeout_seconds" in scan
+    assert "self.register_app(manifest" in scan  # deleted rows reappear
+
+
+def test_deleted_app_vanishes_with_no_cause_then_revives_on_rescan_known_baseline() -> None:
+    """KNOWN BASELINE (#492): world changes, cause absent, change non-durable."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            services["alarm_scheduler"].stop()
+            past = services["past_actions_svc"]
+            registry = services["app_registry"]
+            install_app(services, aid, "list_directory")
+
+            # Prime one observation so its own record is not counted as a cause.
+            dispatch(services, aid, {"command": "context"})
+            before = past.count_actions(aid)
+
+            assert registry.unregister_app("list_directory") is True
+            assert past.count_actions(aid) == before  # no cause row for the flip
+
+            opened = dispatch(services, aid, {
+                "command": "open_app", "app_id": "list_directory",
+            })
+            assert "not found" in json.dumps(opened[0]["data"])
+            world = _context_content(dispatch(services, aid, {"command": "context"}))
+            assert 'open_app:"list_directory"' not in world  # affordance gone
+
+            registry.scan_apps_directory(str(ROOT / "apps"))
+            revived = registry.get_app("list_directory")
+            assert revived is not None and revived.is_available is True
+            world = _context_content(dispatch(services, aid, {"command": "context"}))
+            assert 'open_app:"list_directory"' in world  # silently back
+        finally:
+            stop_services(services)
+
+
+def test_simulator_has_no_registry_mutation_command_known_baseline() -> None:
+    """KNOWN BASELINE (#492): apps is read-only; no replayable registry edit."""
+    sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
+    help_line = next(line for line in sim_src.splitlines() if '"apps": {' in line)
+    assert '"command": "apps"' in help_line  # no mutation arguments
+    for token in ("unregister_app", "delete_app", "update_app("):
+        assert token not in help_line, token
+    i = sim_src.index('command in ("apps",)')
+    assert "list_available_apps()" in sim_src[i:i + 300]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            services["alarm_scheduler"].stop()
+            observed = dispatch(services, aid, {
+                "command": "apps", "op": "delete", "app_id": "list_directory",
+            })
+            assert len([r for r in observed if r.get("command") == "apps"]) == 1
+            assert services["app_registry"].get_app("list_directory") is not None
+        finally:
+            stop_services(services)
