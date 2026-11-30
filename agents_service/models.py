@@ -17,6 +17,7 @@ class AgentRecord:
     id: Optional[int] = None
     agent_id: str = ""
     name: str = ""
+    owner: Optional[str] = None
     context_window: int = 4096
     model_ref: Optional[str] = None
     backup_model_ref: Optional[str] = None

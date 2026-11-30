@@ -36,15 +36,22 @@ class _AlarmSvc:
         return {aid: list(ALARMS) for aid in agent_ids}
 
 
+class _Config:
+    """The operator identity sees every agent (issue #214 scoping)."""
+
+    def is_admin(self, username):
+        return True
+
+
 def _request_with_alarm_svc():
     """A request whose state has the REAL attribute name (alarm_svc) only."""
-    state = types.SimpleNamespace(alarm_svc=_AlarmSvc())
+    state = types.SimpleNamespace(alarm_svc=_AlarmSvc(), config_mgr=_Config())
     return types.SimpleNamespace(app=types.SimpleNamespace(state=state))
 
 
 def _request_with_legacy_attr():
     """A request using the name the buggy lookups currently read."""
-    state = types.SimpleNamespace(alarm_service=_AlarmSvc())
+    state = types.SimpleNamespace(alarm_service=_AlarmSvc(), config_mgr=_Config())
     return types.SimpleNamespace(app=types.SimpleNamespace(state=state))
 
 
@@ -66,7 +73,12 @@ def test_single_agent_runtime_ignores_the_registered_alarm_svc() -> None:
 def test_list_agents_runtime_ignores_the_registered_alarm_svc() -> None:
     """KNOWN BASELINE (#314): /agents/runtime reports zero real alarms too."""
     out = asyncio.run(
-        agents_router.list_agents_runtime(_AgentMgr(), _request_with_alarm_svc(), None)
+        agents_router.list_agents_runtime(
+            _AgentMgr(),
+            _request_with_alarm_svc(),
+            config_mgr=_Config(),
+            current_user="tester",
+        )
     )
     assert len(out) == 1
     assert out[0]["alarms"] == []

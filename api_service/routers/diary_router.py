@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from agents_service import AgentManager
 from core import DiaryService
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_agent_scope
 
-router = APIRouter(tags=["diary"])
+router = APIRouter(tags=["diary"], dependencies=[Depends(require_agent_scope)])
 
 
 def _get_diary_svc(request: Request) -> DiaryService:

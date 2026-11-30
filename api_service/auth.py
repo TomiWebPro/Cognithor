@@ -6,6 +6,8 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 
+from agents_service import AgentManager, AgentRecord
+
 from .database import ApiConfigManager
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
@@ -123,3 +125,54 @@ async def require_admin(
         )
     return current_user
 
+
+def require_agent_owner(
+    agent_mgr: AgentManager,
+    agent_id: str,
+    current_user: str,
+    config_mgr: ApiConfigManager,
+) -> AgentRecord:
+    """Issue #214: return ``agent_id`` only if the caller owns it.
+
+    The single admin/operator keeps access to every agent (including legacy
+    rows with no owner), so the existing frontend flow is unchanged. Any other
+    user gets the same 404 as an unknown agent, which avoids leaking whether a
+    foreign agent exists. Call this before reading or mutating agent state on
+    every per-agent route; row-level scoping (#144/#145) still applies too.
+    """
+    agent = agent_mgr.get_agent(agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if not config_mgr.is_admin(current_user) and agent.owner != current_user:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return agent
+
+
+async def require_agent_scope(
+    request: Request,
+    current_user: str = Depends(get_current_user),
+    config_mgr: ApiConfigManager = Depends(_get_config_mgr),
+) -> None:
+    """Router-level guard for every per-agent route (issue #214).
+
+    Resolves the agent from the route path (``/agents/{agent_id}/...``), the
+    ``agent_id`` query parameter used by the bare-id routes, or the owning
+    agent of ``/tabs/{tab_id}/...`` and delegates to ``require_agent_owner``.
+    Global routes mounted on the same routers carry no agent scope and pass
+    through unchanged.
+    """
+    agent_mgr: AgentManager | None = getattr(request.app.state, "agent_mgr", None)
+    if agent_mgr is None:
+        return
+
+    agent_id = request.path_params.get("agent_id") or request.query_params.get("agent_id")
+    if not agent_id:
+        tab_id = request.path_params.get("tab_id")
+        if tab_id:
+            tab_mgr = getattr(request.app.state, "app_tab_mgr", None)
+            tab = tab_mgr.get_open_app(tab_id) if tab_mgr is not None else None
+            agent_id = tab.agent_id if tab is not None else None
+    if not agent_id:
+        return
+
+    require_agent_owner(agent_mgr, agent_id, current_user, config_mgr)
