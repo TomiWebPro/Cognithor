@@ -1,38 +1,40 @@
-"""python_sandbox's in-process audit hook is a mutable boundary (#362).
+"""Post-fix regression pins for #362: the python_sandbox hook is not the boundary.
 
-The manifest promises "no os/sys/subprocess/network imports" and "no forking",
-but the containment boundary is a plain Python function (``_deny``) living
-inside the very interpreter that runs model code (``apps/python_sandbox/
-handler.py:175-206``). The allowed/pre-imported ``statistics`` module exposes
-the real ``sys`` (``handler.py:125-159``), so frame introspection reaches the
-trusted runner globals; aliasing ``setattr``/``getattr`` through real builtins
-and building the dunder string at runtime walks straight past the parent-side
-AST gate (``handler.py:47-86``). Replacing ``_deny.__code__`` then neutralizes
-the audit hook before ``os.execv``; the post-execution integrity check only
-compares ``__builtins__`` and ``os.path.realpath`` (``handler.py:217-221``),
-not the hook, and ``confirm=True`` spawns the child with the service UID
-(``handler.py:323-343``).
+The issue's probe reached the trusted runner globals through
+``statistics.sys._getframe(1)``, aliased ``setattr``/``getattr``, swapped
+``_deny.__code__`` and then called ``os.execv``. This file keeps the original
+observation points but asserts the shipped controls:
 
-Observation smokes, no native execution: structural checks pin where the AST
-gate stops, that ``statistics``/real ``sys`` is reachable and pre-imported
-before the hook installs, that the integrity check ignores ``_deny.__code__``,
-and that a model-controlled ``confirm`` launches a normal subprocess with no
-privilege drop. The issue's harmless probe is only PARSED by the real
-``_check_code_policy`` — never exec'd. Pinned as a KNOWN BASELINE so an
-OS-enforced sandbox (or a real hook-integrity check) flips these. No app edits.
+* the parent AST gate rejects the hook-replacement probe and frame/global
+  introspection attribute names;
+* the child no longer allows modules that expose ``sys`` (``statistics`` and
+  ``fractions`` are gone) and still pre-imports the allowed set before the hook;
+* the post-exec integrity check snapshots the live hook object/code/globals and
+  the sensitive builtins;
+* where bubblewrap is available the child runs in an OS jail (namespaces, no
+  host binaries, tmpfs-only writes); otherwise the audit-hook fallback is
+  reported explicitly.
+
+No real network and no host writes: probes are parsed only, the runtime check
+imports a denied module, and the jail probe just prints.
 """
 
 from __future__ import annotations
 
 import inspect
+import shutil
 from pathlib import Path
 
 from app_check import ROOT
 
 from apps.python_sandbox.handler import (
+    _BLOCKED_ATTR_NAMES,
     _BLOCKED_CALL_NAMES,
     _RUNNER,
+    _bwrap_command,
+    _bwrap_supported,
     _check_code_policy,
+    execute_python,
 )
 
 _HANDLER_SRC = (Path(ROOT) / "apps" / "python_sandbox" / "handler.py").read_text(
@@ -63,10 +65,7 @@ statistics.sys.modules["os"].execv(
 
 
 def test_ast_gate_rejects_only_literal_dunder_forms_control() -> None:
-    """Control (#362): the gate is real for the direct, literal forms — a
-    dunder attribute, a named introspection call, and a literal dunder string
-    are each refused before the child is spawned.
-    """
+    """Control (#362): the direct, literal forms are still refused."""
     assert _check_code_policy("x = ().__class__") is not None
     assert _check_code_policy("getattr(x, 'y')") is not None
     assert _check_code_policy("x = '__globals__'") is not None
@@ -74,60 +73,79 @@ def test_ast_gate_rejects_only_literal_dunder_forms_control() -> None:
     assert "setattr" in _BLOCKED_CALL_NAMES
 
 
-def test_ast_gate_passes_the_hook_replacement_probe_known_baseline() -> None:
-    """KNOWN BASELINE (#362): the runtime-built dunder strings and aliased
-    setattr/getattr of the audit-hook bypass produce no static policy error.
+def test_ast_gate_rejects_the_hook_replacement_probe_fixed() -> None:
+    """The runtime-built dunder strings cannot hide the probe's real gadgets:
+    ``_getframe`` is a blocked callee and ``f_globals`` a blocked attribute.
     """
-    assert _check_code_policy(BYPASS_PROBE) is None
+    error = _check_code_policy(BYPASS_PROBE)
+    assert error is not None
+    assert "introspection escape" in error
+    assert "_getframe" in _BLOCKED_CALL_NAMES
+    assert "f_globals" in _BLOCKED_ATTR_NAMES
     gate_src = inspect.getsource(_check_code_policy)
-    # The gate inspects only ast.Attribute dunders, ast.Name blocked calls and
-    # literal-string dunders — none of which the probe uses.
-    assert "isinstance(node, ast.Attribute)" in gate_src
-    assert 'attr.startswith("__") and attr.endswith("__")' in gate_src
-    assert "isinstance(node, ast.Call)" in gate_src
-    assert "_DUNDER_STRING_RE.match(node.value)" in gate_src
+    assert "if attr in _BLOCKED_ATTR_NAMES:" in gate_src
+    assert "frame introspection" in gate_src
 
 
-def test_statistics_exposes_real_sys_and_is_preimported_known_baseline() -> None:
-    """KNOWN BASELINE (#362): ``statistics`` is an allowed module, every
-    allowed module is imported before the audit hook installs, and the trusted
-    runner itself loads real ``os`` — so the probe's ``statistics.sys`` and
-    ``sys.modules["os"]`` are genuine host objects.
+def test_allowed_modules_expose_no_sys_and_are_preimported_fixed() -> None:
+    """`statistics`/`fractions` are gone from the allowed set; allowed modules
+    are still pre-imported before the audit hook installs, and a runtime
+    ``import statistics`` is denied by the child.
     """
-    assert '"statistics"' in _RUNNER
-    assert "import os as _os" in _RUNNER
+    assert '"statistics"' not in _RUNNER
+    assert '"fractions"' not in _RUNNER
     preimport = _RUNNER.index("importlib.import_module(_mod)")
     hook = _RUNNER.index("sys.addaudithook(_deny)")
     assert preimport < hook
-    assert "no os/sys/subprocess/network imports" in _MANIFEST_SRC
 
-
-def test_integrity_check_ignores_the_hook_code_known_baseline() -> None:
-    """KNOWN BASELINE (#362): the only post-exec integrity check compares the
-    builtins dict and realpath; the mutable ``_deny`` function's code is never
-    snapshotted or verified, so replacing it reports a clean success.
-    """
-    assert (
-        'if ns.get("__builtins__") is not _SAFE '
-        'or _os.path.realpath is not _realpath_snapshot:' in _RUNNER
+    result = execute_python(
+        "import statistics\nprint(statistics.mean([1, 2]))", confirm=True
     )
-    assert "def _deny(event, args):" in _RUNNER
-    assert "sys.addaudithook(_deny)" in _RUNNER
-    assert "_deny.__code__" not in _RUNNER
-    assert "_realpath_snapshot" in _RUNNER  # realpath IS frozen; the hook is not
+    assert result["success"] is False
+    assert "not allowed" in result["stdout"]
+    assert result["isolation"] in {"bwrap", "audit-hook"}
 
 
-def test_confirm_true_launches_native_child_with_no_privilege_drop_known_baseline() -> None:
-    """KNOWN BASELINE (#362): a model-supplied ``confirm`` value is the only
-    gate before a normal ``subprocess.run`` of the service's own interpreter;
-    there is no OS-enforced sandbox, user drop, or namespace/seccomp policy.
+def test_integrity_check_snapshots_hook_code_and_globals_fixed() -> None:
+    """The post-exec check freezes the hook object, its code and globals (plus
+    the sensitive builtins) instead of trusting ``_deny`` to stay intact.
     """
-    assert "if not _as_bool(confirm):" in _HANDLER_SRC
-    assert "subprocess.run(" in _HANDLER_SRC
-    assert 'sys.executable, "-I", "-S", "-B", "-c", _RUNNER' in _HANDLER_SRC
-    for privilege_boundary in (
-        "preexec_fn", "setuid", "setgid", "unshare", "seccomp",
-        "landlock", "sudo", "user=", "runuser",
+    for pin in (
+        "_hook_obj = _deny",
+        "_hook_code = _deny.__code__",
+        "_hook_globals = _deny.__globals__",
+        "_deny is not _hook_obj",
+        "_hook_obj.__code__ is not _hook_code",
+        "_hook_obj.__globals__ is not _hook_globals",
+        "_builtins_snapshot",
     ):
-        assert privilege_boundary not in _HANDLER_SRC
-    assert "no forking" in _MANIFEST_SRC
+        assert pin in _RUNNER, pin
+    assert 'ns.get("__builtins__") is not _SAFE' in _RUNNER
+    assert "_realpath_snapshot" in _RUNNER
+
+
+def test_bwrap_wraps_child_in_the_os_jail_fixed() -> None:
+    """Where bubblewrap is available the child is launched with namespaces,
+    dropped capabilities and a tmpfs /tmp; the result reports which boundary ran.
+    """
+    assert "if _bwrap_supported():" in _HANDLER_SRC
+    assert "cmd = _bwrap_command(inner)" in _HANDLER_SRC
+    assert 'isolation = "bwrap"' in _HANDLER_SRC
+
+    wrapped = _bwrap_command(["probe"])
+    if shutil.which("bwrap"):
+        assert wrapped[0] == shutil.which("bwrap")
+        for flag in ("--unshare-all", "--cap-drop", "ALL", "--tmpfs", "/tmp",
+                     "--die-with-parent"):
+            assert flag in wrapped, flag
+        assert "--bind" not in wrapped and "--dev-bind" not in wrapped
+    else:
+        assert wrapped == ["probe"]
+
+    result = execute_python("print('jail-ok')", confirm=True)
+    assert result["success"] is True
+    assert result["stdout"].strip() == "jail-ok"
+    expected = "bwrap" if _bwrap_supported() else "audit-hook"
+    assert result["isolation"] == expected
+    # The manifest's import promise is enforced at runtime, not just documented.
+    assert "no os/sys/subprocess/network imports" in _MANIFEST_SRC
