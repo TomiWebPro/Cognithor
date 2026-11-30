@@ -157,7 +157,7 @@ def test_bulk_close_is_owner_scoped() -> None:
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason=("core/app/app_manager.py:755 and :770 report `changes` only when "
             "SecureDbService exposes it, which it never does, so the bulk "
             "close helpers delete the rows but always return 0"),

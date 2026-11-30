@@ -89,7 +89,6 @@ def _has_error(outcomes: list[dict]) -> bool:
     return any("error" in o for o in outcomes)
 
 
-@pytest.mark.xfail(reason="known drift #139: non-string alarm_id crashes the simulator but coerces cleanly in the runner", strict=False)
 def test_acknowledge_nonstring_id_does_not_crash_simulator() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -151,7 +150,7 @@ def test_acknowledge_unknown_id_same_error_state() -> None:
     ("delete_note", {}),
     ("reset_note_lifetime", {"max_interactions": 4}),
 ])
-@pytest.mark.xfail(reason="known drift #147: runner silently no-ops unknown note ids while simulator records an error", strict=False)
+@pytest.mark.xfail(reason="known drift #147: runner silently no-ops unknown note ids while simulator records an error", strict=True)
 def test_unknown_note_id_records_error_on_both_paths(command: str, extra: dict) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -169,7 +168,7 @@ def test_unknown_note_id_records_error_on_both_paths(command: str, extra: dict) 
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #147: runner silently no-ops an empty note id while simulator records an error", strict=False)
+@pytest.mark.xfail(reason="known drift #147: runner silently no-ops an empty note id while simulator records an error", strict=True)
 def test_empty_note_id_records_error_on_both_paths() -> None:
     """The empty-id variant is the same contract as an unknown id."""
     with tempfile.TemporaryDirectory() as tmp:

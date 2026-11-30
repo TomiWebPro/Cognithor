@@ -1,0 +1,4 @@
+# Development/test tooling on top of requirements.txt.
+#   pip install -r requirements.txt -r requirements-dev.txt
+# Keep the pytest pin aligned with the version CI and contributors run.
+pytest==9.1.1

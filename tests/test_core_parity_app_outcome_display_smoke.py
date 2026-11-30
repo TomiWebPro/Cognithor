@@ -112,12 +112,6 @@ def test_structured_alarm_outcome_same_shape_on_both_paths() -> None:
 
 
 @pytest.mark.parametrize("_name,payload", APP_CASES, ids=[n for n, _ in APP_CASES])
-@pytest.mark.xfail(
-    strict=False,
-    reason=("known drift #178: runner stores a short `summary` for app command "
-            "outcomes while the simulator stores the full structured payload, "
-            "so __past_actions__ renders different information on each path"),
-)
 def test_app_command_outcome_same_shape_on_both_paths(_name: str, payload: dict) -> None:
     """An app command's recorded outcome must render the same on both paths."""
     with tempfile.TemporaryDirectory() as tmp:

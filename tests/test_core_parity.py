@@ -202,7 +202,7 @@ def test_set_alarm_message_nonstring_survives_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #155: simulator omits the assistant past action for set_alarm with missing time", strict=False)
+@pytest.mark.xfail(reason="known drift #155: simulator omits the assistant past action for set_alarm with missing time", strict=True)
 def test_set_alarm_missing_time_records_same_past_action() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -284,7 +284,6 @@ def test_write_diary_nonstr_content_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator appends an empty diary entry when content is absent; runner skips it", strict=False)
 def test_write_diary_missing_content_same_state() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -299,7 +298,6 @@ def test_write_diary_missing_content_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: non-string create_note values crash the simulator but are coerced by the runner", strict=False)
 def test_create_note_nonstr_values_survive_both_paths() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -318,7 +316,6 @@ def test_create_note_nonstr_values_survive_both_paths() -> None:
 
 
 @pytest.mark.parametrize("raw, expected", [(None, 10), (7.9, 7)])
-@pytest.mark.xfail(reason="known drift #137: simulator passes raw max_interactions where runner int-coerces (fallback 10)", strict=False)
 def test_create_note_max_interactions_coerced_same_state(raw, expected) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -364,7 +361,6 @@ def test_reset_note_lifetime_missing_max_interactions_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator stores raw falsy title/content where runner str-coerces to empty", strict=False)
 def test_create_note_falsy_values_same_state() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -408,7 +404,6 @@ def test_edit_note_title_only_noop_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator forwards raw non-string edit_note content where runner str-coerces", strict=False)
 def test_edit_note_nonstr_content_same_state() -> None:
     """#118 reaches edit_note too: non-string content must coerce identically."""
     with tempfile.TemporaryDirectory() as tmp:

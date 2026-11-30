@@ -70,7 +70,6 @@ def _assistant_rows(services: dict, agent_id: str) -> list:
             if r.role == "assistant"]
 
 
-@pytest.mark.xfail(reason="known drift #138: simulator closes all duplicate note tabs, runner only the first", strict=False)
 def test_delete_note_closes_all_duplicate_tabs_both_paths() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -167,7 +166,6 @@ def test_embedded_close_alias_closes_tab_in_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #164: runner tags diary past actions with app_id, simulator does not", strict=False)
 def test_diary_past_actions_carry_same_provenance_both_paths() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))

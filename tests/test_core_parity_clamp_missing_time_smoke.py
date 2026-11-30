@@ -205,7 +205,6 @@ def test_past_time_same_assistant_outcome(payload: dict) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #155: simulator omits the assistant past action for set_alarm with missing time", strict=False)
 def test_set_alarm_missing_time_same_assistant_outcome() -> None:
     """Missing set_alarm time should record the same outcome on both paths."""
     with tempfile.TemporaryDirectory() as tmp:

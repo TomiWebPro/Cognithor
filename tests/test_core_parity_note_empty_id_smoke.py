@@ -99,7 +99,6 @@ def test_empty_note_id_leaves_note_state_unchanged(command: str) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="open drift: simulator surfaces an error result for an empty note_id, runner consumes it silently", strict=False)
 @pytest.mark.parametrize("command", [
     "edit_note", "reset_note_lifetime", "delete_note",
 ])

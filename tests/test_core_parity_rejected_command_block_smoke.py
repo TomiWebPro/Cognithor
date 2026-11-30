@@ -8,7 +8,7 @@ the simulator consumes the submitted block while the runner leaves it in its
 returned response. On a full ``AgentRunner.run`` that leftover becomes an extra
 free-form assistant past action the simulator never records.
 
-The drift test is xfail (strict=False) so a core fix flips it to XPASS; the
+The drift test is xfail (strict=True) so a core fix flips it to XPASS; the
 passing test confirms neither path mutates domain state for those rejections.
 Observations are response containment and stored row counts — never wording.
 """
@@ -71,11 +71,6 @@ def _drive(services: dict, aid: str, path: str, raw: str):
     return response
 
 
-@pytest.mark.xfail(
-    reason="P0 drift: runner leaves rejected command JSON in its response "
-           "(core/agent/runner.py:494-499, 329-342, 377-436); simulator consumes it",
-    strict=False,
-)
 @pytest.mark.parametrize("payload", REJECTED, ids=lambda p: p["command"])
 def test_rejected_command_block_consumed_on_both_paths(payload: dict) -> None:
     """The same rejected command must not survive in one path's response."""

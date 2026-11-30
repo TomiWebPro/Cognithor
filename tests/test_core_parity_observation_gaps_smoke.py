@@ -159,7 +159,7 @@ def test_leading_slash_commands_leave_same_domain_state(command: str) -> None:
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason=("known drift #110: simulator records an extra assistant "
             "'Unknown command' past action for slash-prefixed names while "
             "AgentRunner consumes the block silently"),

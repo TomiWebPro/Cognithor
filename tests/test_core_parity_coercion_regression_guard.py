@@ -5,7 +5,7 @@ driven through ``_dispatch`` and through ``AgentRunner._handle_commands_in_order
 must leave the same observable state. The coercion drifts (#118 bool/container
 content, missing content, non-string note values, and #137 max_interactions)
 were fixed on the sim side, but the only guards for them are still marked
-``xfail(strict=False)`` in sibling files. A regression of those fixes turns an
+``xfail(strict=True)`` in sibling files. A regression of those fixes turns an
 XPASS into an XFAIL, which does NOT fail the suite — so the fixes are not
 actually protected. These smokes assert the shared behaviour with no xfail
 marker, so a future divergence fails loudly.
