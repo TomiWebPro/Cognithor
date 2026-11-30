@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import difflib
 import os
+from pathlib import Path
 from typing import Optional
 
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
 _APP_ID = "text_diff"
@@ -17,6 +18,38 @@ _MAX_DIFF_LINES = 400
 _RESULT_MAX_CHARS = 12_000
 _INTERFACE_MAX_LINES = 50
 _INTERFACE_MAX_CHARS = 4_000
+
+# Issue #469: local stand-in for the gate-owned apps/_lib/path_guard.py
+# service-path deny-list (#182). Diffing must not become an alternate reader
+# for the JWT signing-key store, even when fs_allow_roots includes it.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DENIED_DIRS = ("data", ".git")
+_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def _service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for service-owned paths (issue #182)."""
+    try:
+        real = os.path.realpath(resolved)
+        path = Path(real)
+        denied = False
+        for name in _DENIED_DIRS:
+            denied_dir = (_PROJECT_ROOT / name).resolve()
+            if path == denied_dir or denied_dir in path.parents:
+                denied = True
+                break
+        lc_name = path.name.lower()
+        if lc_name in _DENIED_FILE_NAMES or lc_name.endswith(_DENIED_SUFFIXES):
+            denied = True
+        if not denied:
+            return None
+    except Exception:
+        return None
+    return "Service configuration paths are not accessible to apps (issue #182)"
 
 
 def _coerce_int(value, default: int, lo: int, hi: int) -> int:
@@ -69,6 +102,11 @@ def _read_side(inline, path, app_config: dict, side: str):
         base = str(app_config.get("working_dir") or ".").strip() or "."
         candidate = raw_path if os.path.isabs(raw_path) else os.path.join(base, raw_path)
         resolved = resolve_fs_path(candidate, app_config=app_config, default=base, expect="file")
+        # Issue #469: deny service-owned files before any byte is read, so the
+        # live JWT signing key cannot be shifted into the result window.
+        service_error = _service_path_error(resolved)
+        if service_error:
+            raise PathAccessError(service_error)
         # Issue #224: stream only the cap + 1 chars. The declared 200k cap used
         # to be applied *after* fh.read(), so a huge file was fully decoded and
         # allocated before being thrown away. Peak memory is now O(cap+chunk)

@@ -1,6 +1,6 @@
 # [P0] `text_diff` reads raw service-DB bytes and discloses the live JWT signing secret
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -62,3 +62,34 @@ App-shaped, one session; no `core/` or `apps/_lib/` edit.
 Not a duplicate of open #338: that issue's repro, priority, and guard are `csv_table`-specific and it lists `text_diff` only as a suggested companion fix site; if #338 is closed with a csv_table-only patch this path stays open (the same disjoint-app companion pattern as #209/#282 and #252/#255). Not #182 (fixed only `sqlite_query`/`read_from_file`), #224 (bounds read *memory*, not which files may be read), #443 (tab replay of diff text, not secret disclosure), or #318 (OS file permissions). No open issue is dedicated to `text_diff` disclosing the JWT signing key.
 
 ## Builder notes
+
+Fixed app-locally in `apps/text_diff/handler.py` (no core/`_lib` edit, per the
+issue's "no `_lib` edit" instruction).
+
+- Added the same #182 service-path stand-in used by `read_from_file`
+  (`_service_path_error`, `_PROJECT_ROOT`, denied `data`/`.git` dirs and
+  config/key filenames/suffixes).
+- `_read_side()` calls it immediately after `resolve_fs_path()` and raises
+  `PathAccessError` before `open()`; `execute_text_diff()` catches that through
+  the existing error path and returns `success=false` with
+  `error="Service configuration paths are not accessible to apps (issue #182)"`.
+  No bytes are read, so neither the result, the past action, nor a labeled
+  tab can replay the signing key.
+- The check runs on the resolved real path, so a symlink alias is denied even
+  when the allow-listed root contains it.
+
+Evidence (temp root, sentinel `cognithor.db`, secret at line 100): the pre-fix
+inline-alignment exploit (`a = first 99 lines`, `b_path = db`) returned the
+sentinel in `result["diff"]`; post-fix the same call returns `success=false`
+with the policy error and the sentinel is absent from the whole result. An
+ordinary two-file diff still renders `-b`/`+c`.
+
+Tests: `tests/test_apps_text_diff_service_db_secret_fix.py` (new regression);
+`tests/test_apps_text_diff_service_db_secret_disclosure_baseline.py` flipped
+from known-baseline to fixed expectations (guard present and ordered before
+`open()`; `_read_side` raises; aligned diff denied); `tests/test_apps_text_diff.py`
+unchanged and passing.
+
+Commit: the single `fix: 469 ...` commit on `p0/secret` that contains this note
+(`git log -1 --format=%h -- issues/469-text-diff-service-db-jwt-secret-disclosure.md`).
+
