@@ -15,6 +15,108 @@ The MIT-0 base license grants standard permissions, including the rights to use,
 
 See the [LICENSE](./LICENSE) file for full terms. The original Cognithor project is fully open source.
 
+## Quickstart
+
+Verified from this checkout with Python 3.11+ (CI uses 3.12). The backend is a
+plain Python service; a frontend (separate repository) talks to it over HTTP.
+
+### Prerequisites
+
+- Linux or macOS with Python 3.11 or newer (`python3 --version`)
+- git
+- On Debian/Ubuntu, two runtime/system libraries: `libsqlcipher-dev` is needed
+  only to build the optional encrypted-SQLite driver, `libzbar0` for image
+  metadata:
+
+  ```bash
+  sudo apt-get install -y build-essential libsqlcipher-dev libzbar0
+  ```
+
+### 1. Install
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install -r requirements-dev.txt   # only needed to run the test suite
+```
+
+Runtime pins live in `requirements.txt`; `pyproject.toml` reads the same file,
+so tests and the installed package cannot drift apart.
+
+### 2. Initialize the databases
+
+```bash
+python3 -m cli_service.onboarding init --no-encrypt
+```
+
+This creates `data/cognithor.db` (agents, providers, apps) and
+`data/cognithor_logs.db` (structured logs), seeds the default providers, and
+creates the `admin` user. **The generated admin password is printed once** —
+store it before continuing. Use `python3 -m cli_service.onboarding status` to
+inspect what exists. Drop `--no-encrypt` to use SQLCipher (requires
+`pysqlcipher3` and `libsqlcipher-dev`).
+
+### 3. Start the API
+
+```bash
+python3 -m cli_service.server --no-encrypt
+```
+
+It binds `api_host:api_port` from the database config (default
+`0.0.0.0:4464`). Confirm it is running:
+
+```bash
+curl -s http://127.0.0.1:4464/health
+# {"status":"healthy","timestamp":"...","version":"0.1.0"}
+```
+
+`/token` accepts `{"username": "admin", "password": "<from step 2>"}` and
+returns the JWT used by the APIs.
+
+### 4. Create an agent
+
+The simulator (and any agent run) needs at least one agent. Use the management
+CLI:
+
+```bash
+python3 -m cli_service.server -i --no-encrypt
+```
+
+Choose **Agent Management → Create agent**, give it a name, accept the context
+window / past-actions defaults, then **Back to main menu → Quit**. The same
+agent can also be created by the frontend once the API is up.
+
+### 5. Start the simulator
+
+```bash
+python3 -m cli_service.server -s
+```
+
+Select the agent by number; the panel shows the exact context the agent will
+see. Type `quit` (or Ctrl+D) to leave. This is the human-simulation contract:
+what the simulator shows is what production renders.
+
+### 6. Connect the frontend
+
+Point the frontend at the API base URL, for example `http://127.0.0.1:4464`
+(the port is the backend's `api_port` setting; change it from the CLI's
+**Connection Info** menu). Authenticate with `POST /token`, then send the
+returned token as `Authorization: Bearer <token>`.
+
+### 7. Tests
+
+```bash
+python3 -m pytest tests/test_apps_registry_reconcile_deleted_apps.py
+python3 tests/sim_observe.py
+```
+
+`python3 -m pytest` (the config in `pyproject.toml` limits it to `tests/`) is
+what CI runs; the second command replays a full simulator session and prints
+what the agent sees. CI also checks the catalog below and imports the API
+(`.github/workflows/ci.yml`).
+
 ## Apps
 
 | Icon | App ID | Name | Version | Description |

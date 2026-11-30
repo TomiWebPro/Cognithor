@@ -1,0 +1,63 @@
+# Cognithor backend packaging + test configuration.
+# Runtime pins stay in requirements.txt (single source of truth); the project
+# metadata reads them dynamically so a release cannot drift from the lockfile.
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cognithor"
+version = "0.1.0"
+description = "Backend API and CLI for a local-first autonomous agent system"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "LicenseRef-MIT-0-GURAv1"
+license-files = ["LICENSE"]
+authors = [{ name = "Cognithor" }]
+keywords = ["agents", "llm", "local-first", "fastapi"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Framework :: FastAPI",
+    "Operating System :: POSIX :: Linux",
+]
+dynamic = ["dependencies"]
+
+[project.scripts]
+cognithor = "cli_service.server:main"
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+# Top-level service packages only: tests/, scripts/, data/ and audits/ are not
+# part of the wheel.
+[tool.setuptools.packages.find]
+include = [
+    "agents_service*",
+    "api_service*",
+    "apps*",
+    "apps_service*",
+    "cli_service*",
+    "core*",
+    "endpoint*",
+    "log_service*",
+    "secure_db_service*",
+    "sim_agent_service*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Fast by default: no coverage, no reruns, no parallelism. `-ra` prints a short
+# summary of skips/xfails so unexpected passes (xfail_strict) stay visible.
+addopts = "-ra"
+# An xfail marker that starts passing is a fixed bug or a stale baseline, never
+# silent noise (#350). Every marker must stay strict.
+xfail_strict = true
+filterwarnings = [
+    # Narrow, module-anchored ignores for third-party deprecation noise; our
+    # own warnings are never muted.
+    "ignore::DeprecationWarning:cryptography",
+    "ignore::DeprecationWarning:jose",
+    "ignore::DeprecationWarning:pkg_resources",
+]
