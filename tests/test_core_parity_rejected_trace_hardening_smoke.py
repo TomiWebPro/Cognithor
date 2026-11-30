@@ -5,7 +5,7 @@ rehearsed in ``_dispatch`` and executed by ``AgentRunner.run`` must rebuild the
 same world. The four owned inputs' rejection branches (missing time, missing
 note fields, slash-inert names, note/diary coercion) used to leave the raw
 command block in the production response and add an extra free-form assistant
-row; older tests pin that drift with ``xfail(strict=False)``, which now XPASSes
+row; older tests pin that drift with ``xfail(strict=True)``, which now XPASSes
 and therefore no longer protects the fix.
 
 This file observes the *stored assistant trace* — the past actions a human sees

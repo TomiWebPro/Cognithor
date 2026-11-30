@@ -92,12 +92,6 @@ def test_nonzero_cap_stored_budget_same(cap: int) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=("runner.py:69 turns an explicit context_window=0 into 4096 via "
-            "`or`, while simulator.py:223 keeps 0, so the stored "
-            "__context_window__ budget diverges between the two paths"),
-)
 def test_zero_cap_stored_budget_same() -> None:
     """An explicit zero cap must stay zero on both paths."""
     with tempfile.TemporaryDirectory() as tmp:

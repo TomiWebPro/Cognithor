@@ -14,7 +14,7 @@ This file pins the boundary between them. The chronological *rejection* in
 sorts in the future but whose instant is already past). A second test records a
 still-open product bug: a future instant written with a negative offset is
 accepted, then fired immediately because its local text sorts before ``now``.
-That assertion is ``xfail(strict=False)`` so a fix flips it to XPASS; it is
+That assertion is ``xfail(strict=True)`` so a fix flips it to XPASS; it is
 reported, not fixed, by this testing job.
 
 Observations are stored rows / pending-triggered partitions — never banner
@@ -80,7 +80,7 @@ def test_set_alarm_rejects_past_instant_with_future_sorting_offset(pinned_servic
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason="product bug: check_alarms compares stored ISO text, so a future "
            "instant with a negative offset fires immediately (alarm_service.py:79-85)",
 )

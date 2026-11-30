@@ -1,6 +1,6 @@
 """Smoke: strict parity for the residual alarm-time + note/diary coercion edges.
 
-Older parity guards for these cases are ``xfail(strict=False)``, so a regression
+Older parity guards for these cases are ``xfail(strict=True)``, so a regression
 would only turn them into XFAIL instead of failing the suite. This file replays
 the same commands through ``sim_agent_service._dispatch`` and
 ``AgentRunner._handle_commands_in_order`` and compares the *state* each leaves:

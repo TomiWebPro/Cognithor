@@ -1,6 +1,6 @@
 """Smoke: unmarked parity guards for already-fixed runner/simulator drift edges.
 
-Several older parity tests still carry ``xfail(strict=False)`` markers for
+Several older parity tests still carry ``xfail(strict=True)`` markers for
 #155/#118/#137/#165 even though the source on this branch is fixed; those
 markers now silently XPASS and no longer protect the human-simulation loop.
 This file re-drives the same inputs as plain, unmarked guards, plus two

@@ -59,7 +59,7 @@ def test_tab_id_exhaustion_fails_loudly(monkeypatch) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="product bug: process_tab_operations catches only ValueError, so a non-dict _open_tabs entry raises AttributeError and aborts the batch", strict=False)
+@pytest.mark.xfail(reason="product bug: process_tab_operations catches only ValueError, so a non-dict _open_tabs entry raises AttributeError and aborts the batch", strict=True)
 @pytest.mark.parametrize("bad_spec", ["bad", None, 42, ["x"]])
 def test_nondict_open_tab_spec_does_not_abort_batch(bad_spec) -> None:
     """A non-dict entry should be skipped like a malformed dict, not crash."""
@@ -80,7 +80,7 @@ def test_nondict_open_tab_spec_does_not_abort_batch(bad_spec) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="product bug: sync_notes_tabs / _increment_note_counts call json.loads on __note__ params unguarded, so corrupt params crash get_agent_context on every turn", strict=False)
+@pytest.mark.xfail(reason="product bug: sync_notes_tabs / _increment_note_counts call json.loads on __note__ params unguarded, so corrupt params crash get_agent_context on every turn", strict=True)
 def test_corrupt_note_tab_params_survive_turn_boundary() -> None:
     """A corrupt __note__ params blob must not break context rebuild."""
     with tempfile.TemporaryDirectory() as tmp:

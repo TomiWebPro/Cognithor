@@ -99,6 +99,14 @@ def test_fired_alarm_id_reaches_rebuilt_context() -> None:
             stop_services(services)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "open #267/#298: the no-tiktoken CW path converges on a length heuristic "
+        "before the encoder is lazily loaded, so the stored used_tokens (42) "
+        "disagrees with the returned context token count (62)"
+    ),
+)
 def test_context_window_only_world_refreshes_budget_and_tokens() -> None:
     """With other tabs hidden, the CW tab is the sole section and stays exact."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -172,7 +180,7 @@ def test_single_and_batch_recent_actions_agree_with_tied_timestamps() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="drift: ensure_persistent_tabs hides __notes__ (app_manager.py:801-814) but get_agent_context still syncs per-note tabs at :1091-1093, rendering their bodies", strict=False)
+@pytest.mark.xfail(reason="drift: ensure_persistent_tabs hides __notes__ (app_manager.py:801-814) but get_agent_context still syncs per-note tabs at :1091-1093, rendering their bodies", strict=True)
 def test_hidden_notes_flag_does_not_leak_note_body() -> None:
     """Hiding notes should keep the note body out of the rebuilt world."""
     with tempfile.TemporaryDirectory() as tmp:

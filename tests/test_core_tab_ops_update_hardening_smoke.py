@@ -116,7 +116,6 @@ def test_app_emitted_open_tabs_strips_forged_params() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="drift: process_tab_operations app_manager.py:922 forwards raw params to update_tab_params, whose blind merge at :1293 overwrites the trusted agent_id and persists _app_config", strict=False)
 def test_app_emitted_update_tabs_strips_forged_params() -> None:
     """The _update_tabs funnel should apply the same harness-key guard as open."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -139,7 +138,6 @@ def test_app_emitted_update_tabs_strips_forged_params() -> None:
 
 
 @pytest.mark.parametrize("bad_params", [None, "bad", 7], ids=["none", "str", "int"])
-@pytest.mark.xfail(reason="drift: _update_tabs loop app_manager.py:915-923 has no error boundary; merged.update(None) at :1293 raises and aborts the remaining valid updates", strict=False)
 def test_malformed_update_tabs_does_not_abort_the_batch(bad_params) -> None:
     """A malformed update entry must not stop a later valid update in the batch."""
     with tempfile.TemporaryDirectory() as tmp:

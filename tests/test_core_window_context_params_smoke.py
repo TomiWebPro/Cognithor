@@ -62,7 +62,7 @@ def test_integer_context_params_build_context() -> None:
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason=("product bug: a non-numeric used_tokens/max_tokens on the "
             "__context_window__ tab reaches arithmetic at "
             "core/context_window/handler.py:18-19 and aborts get_agent_context"),

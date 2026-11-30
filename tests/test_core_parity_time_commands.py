@@ -86,7 +86,6 @@ def _both_paths(services: dict, prefix: str, payload: dict) -> dict:
     return observed
 
 
-@pytest.mark.xfail(reason="known drift #165: empty wait_until time records a different error outcome in each path", strict=False)
 def test_wait_until_empty_time_same_outcome() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))

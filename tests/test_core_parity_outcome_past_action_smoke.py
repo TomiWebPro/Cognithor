@@ -3,7 +3,7 @@
 agent.md (Testing rules) makes the simulator the contract: driving the same
 command through ``_dispatch`` and through ``AgentRunner._handle_commands_in_order``
 must leave the same observable state. Older files pinned these outcome shapes
-only under stale ``xfail(strict=False)`` guards (which do not fail a suite when
+only under stale ``xfail(strict=True)`` guards (which do not fail a suite when
 they XPASS), so the fixes are not actually protected. This file closes the
 gaps for: a clamped ``set_alarm`` message, the exact missing-time error
 payload, note commands (which must record *no* assistant action), and diary

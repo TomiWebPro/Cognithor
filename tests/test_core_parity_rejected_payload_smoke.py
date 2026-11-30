@@ -147,7 +147,7 @@ def test_missing_time_same_past_action_and_domain_state(payload: dict) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="drift: simulator.py:911/1008 emit an in-turn error result for missing time; runner.py:549/630 only record the outcome", strict=False)
+@pytest.mark.xfail(reason="drift: simulator.py:911/1008 emit an in-turn error result for missing time; runner.py:549/630 only record the outcome", strict=True)
 @pytest.mark.parametrize("payload", MISSING_TIME, ids=[
     "set-omitted", "set-empty", "until-omitted", "until-empty",
     "until-zero", "until-false", "until-list", "until-dict",
@@ -217,7 +217,7 @@ def test_leading_slash_commands_leave_domain_state_unchanged(payload: dict) -> N
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="drift #110: simulator.py:1079-1085 emits an unknown-command error + assistant past action; runner.py:341-344 consumes neither", strict=False)
+@pytest.mark.xfail(reason="drift #110: simulator.py:1079-1085 emits an unknown-command error + assistant past action; runner.py:341-344 consumes neither", strict=True)
 @pytest.mark.parametrize("payload", SLASH, ids=["set_alarm", "open", "wait"])
 def test_leading_slash_commands_same_in_turn_and_past_action_trace(payload: dict) -> None:
     """The human should see the same outcome for a slash-prefixed command."""

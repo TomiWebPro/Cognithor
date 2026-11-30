@@ -106,7 +106,7 @@ def test_invalid_time_same_stored_error_state() -> None:
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason=("simulator.py:964 labels the invalid-time result with "
             "command='set_alarm' while runner.py:642 (and every other sim error "
             "branch) uses command='error', so the in-turn result label diverges"),

@@ -78,7 +78,6 @@ def _note_bound(services: dict, note_id: str, agent_id: str):
     return row["max_interactions"] if row is not None else None
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator binds raw bool content (SQLite TEXT -> '1'/'0'); runner str-coerces to 'True'/'False'", strict=False)
 @pytest.mark.parametrize("content", [True, False])
 def test_write_diary_bool_content_same_stored_entry(content) -> None:
     """Boolean diary content must store the same value on both paths."""
@@ -95,7 +94,6 @@ def test_write_diary_bool_content_same_stored_entry(content) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator binds raw bool edit content ('0'); runner str-coerces to 'False'", strict=False)
 def test_edit_note_bool_content_same_stored_value() -> None:
     """Boolean edit_note content must store the same note body on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -115,7 +113,6 @@ def test_edit_note_bool_content_same_stored_value() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: raw dict/list/null content crashes the simulator's SQLite bind while the runner coerces / no-ops", strict=False)
 @pytest.mark.parametrize("content", [{"a": 1}, ["x"], None])
 def test_write_diary_nonstring_content_same_outcome(content) -> None:
     """A non-string content must produce the same crash/no-crash + entry state."""
@@ -132,7 +129,6 @@ def test_write_diary_nonstring_content_same_outcome(content) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #137: simulator stores raw non-numeric max_interactions; runner int-coerces with a fallback", strict=False)
 @pytest.mark.parametrize("bound", ["abc", []])
 def test_reset_note_lifetime_nonnumeric_same_stored_bound(bound) -> None:
     """A non-numeric lifetime bound must leave the same stored bound on both paths."""
