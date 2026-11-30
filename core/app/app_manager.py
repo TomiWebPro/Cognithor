@@ -13,6 +13,7 @@ from typing import Optional
 
 from secure_db_service import SecureDbService
 from apps_service import AppRegistry, AppRecord, AgentAppManager
+from apps_service.source_guard import source_file_import_error
 
 logger = logging.getLogger(__name__)
 
@@ -474,6 +475,18 @@ class AppTabManager:
 
             handler_path = entry / "handler.py"
             if not handler_path.exists():
+                continue
+
+            # Issue #288: never exec_module a symlink-redirected or out-of-root
+            # source. The write-side deny-list (apps/_lib/path_guard.py) stops
+            # apps from planting `apps/<id>/handler.py`; this is the matching
+            # import-boundary check for anything planted before that shipped.
+            import_error = source_file_import_error(apps_path, entry, "handler.py")
+            if import_error:
+                logger.warning(
+                    "Refusing to import handler for app directory %r: %s",
+                    app_id, import_error,
+                )
                 continue
 
             try:

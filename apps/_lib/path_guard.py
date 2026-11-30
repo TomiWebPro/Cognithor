@@ -6,11 +6,69 @@ Symlink escapes are rejected by resolving real paths.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, Iterable, Optional
 
 
 class PathAccessError(ValueError):
     """Raised when a path is outside allowed filesystem roots."""
+
+
+# Issue #288: the extension directory the harness imports/executes lives under
+# the same default jail root (the process CWD).  A model with an ordinary file
+# app could therefore plant `apps/<id>/handler.py` and have it exec_module'd
+# in-process on the next scan.  This deny-list is checked by every writing app
+# on the fully resolved path and is independent of `app_config`, so no
+# `fs_allow_roots` / `allowed_roots` value can override it.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+_SERVICE_SOURCE_DIRS = (
+    "apps",
+    "core",
+    "endpoint",
+    "api_service",
+    "apps_service",
+    "cli_service",
+    "sim_agent_service",
+    "secure_db_service",
+    "log_service",
+    "agents_service",
+)
+_SERVICE_CONFIG_DIRS = ("data", ".git")
+_SERVICE_DENIED_FILE_NAMES = frozenset({
+    "endpoint_config.json", "cognithor.db", "cognithor_logs.db",
+    ".env", ".git-credentials", ".netrc", "id_rsa", "id_ed25519",
+})
+_SERVICE_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+SERVICE_WRITE_DENIED = (
+    "Service source and configuration paths are not writable by apps "
+    "(issues #231/#288)"
+)
+
+
+def service_path_error(resolved: str) -> Optional[str]:
+    """Return an observable policy error for a service-owned path.
+
+    Denies the imported source tree (`apps/`, `core/`, services), root-level
+    ``.py`` files, the service DB directory, ``.git/`` and credential/key-style
+    file names.  Callers must pass the realpath returned by
+    :func:`resolve_fs_path`; evaluating this before the containment check would
+    let a symlinked alias hide the real target.
+    """
+    try:
+        path = Path(os.path.realpath(resolved))
+    except Exception:
+        return None
+    if path.parent == _PROJECT_ROOT and path.suffix == ".py":
+        return SERVICE_WRITE_DENIED
+    for name in _SERVICE_SOURCE_DIRS + _SERVICE_CONFIG_DIRS:
+        denied_dir = (_PROJECT_ROOT / name).resolve()
+        if path == denied_dir or denied_dir in path.parents:
+            return SERVICE_WRITE_DENIED
+    lc_name = path.name.lower()
+    if lc_name in _SERVICE_DENIED_FILE_NAMES or lc_name.endswith(_SERVICE_DENIED_SUFFIXES):
+        return SERVICE_WRITE_DENIED
+    return None
 
 
 def _split_roots(value: Any) -> list[str]:
