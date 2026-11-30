@@ -1,9 +1,23 @@
 from __future__ import annotations
 
+import secure_db_service.service as _secure_db_service
 from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 
 from agents_service import AgentManager
+from core.agent.command_input import is_paused, paused_error
 
+from ..agent_runs import (
+    DEFAULT_MAX_TURNS,
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_GOAL_CHARS,
+    MAX_SYSTEM_PROMPT_CHARS,
+    MAX_TIMEOUT_SECONDS,
+    MAX_TOKENS_CAP,
+    MAX_TURNS_CAP,
+    AgentRunRegistry,
+    build_agent_runner,
+)
 from ..auth import get_current_user
 
 router = APIRouter(tags=["agents"])
@@ -117,6 +131,179 @@ async def get_agent_context(
         "context": existing.last_context or "",
         "last_updated": existing.last_context_updated_at,
     }
+
+
+def _run_registry(request: Request) -> AgentRunRegistry:
+    registry = getattr(request.app.state, "agent_run_registry", None)
+    if registry is None:
+        registry = AgentRunRegistry()
+        request.app.state.agent_run_registry = registry
+    return registry
+
+
+def _bounded_int(payload: dict, key: str, default: int, minimum: int, maximum: int) -> int:
+    raw = payload.get(key, default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail=f"'{key}' must be an integer")
+    return max(minimum, min(maximum, value))
+
+
+def _bounded_float(payload: dict, key: str, default: float, minimum: float, maximum: float) -> float:
+    raw = payload.get(key, default)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail=f"'{key}' must be a number")
+    return max(minimum, min(maximum, value))
+
+
+def _run_options(payload: dict) -> dict:
+    """Validate + clamp the bounded run options (issue #340)."""
+    goal = payload.get("goal")
+    if not isinstance(goal, str) or not goal.strip():
+        raise HTTPException(status_code=422, detail="Field 'goal' is required")
+    goal = goal.strip()[:MAX_GOAL_CHARS]
+
+    system_prompt = payload.get("system_prompt", "")
+    if system_prompt is None:
+        system_prompt = ""
+    if not isinstance(system_prompt, str):
+        raise HTTPException(status_code=422, detail="'system_prompt' must be a string")
+    system_prompt = system_prompt[:MAX_SYSTEM_PROMPT_CHARS]
+
+    max_tokens = None
+    if payload.get("max_tokens") is not None:
+        max_tokens = _bounded_int(payload, "max_tokens", 1024, 1, MAX_TOKENS_CAP)
+
+    return {
+        "goal": goal,
+        "system_prompt": system_prompt,
+        "temperature": _bounded_float(payload, "temperature", 0.7, 0.0, 2.0),
+        "max_tokens": max_tokens,
+        "max_turns": _bounded_int(payload, "max_turns", DEFAULT_MAX_TURNS, 1, MAX_TURNS_CAP),
+        "max_seconds": _bounded_float(
+            payload, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS,
+            1.0, MAX_TIMEOUT_SECONDS),
+    }
+
+
+def _run_goal_in_worker(
+    runner,
+    agent_id: str,
+    options: dict,
+    should_cancel,
+) -> dict:
+    """Execute the blocking turn loop outside the event loop.
+
+    ``run_in_threadpool`` copies the request context, including the connection
+    the DB middleware pinned to the event-loop thread. SQLite connections are
+    thread-bound, so drop that copied handle before the runner opens its own
+    per-operation connections in this worker thread. The goal past action is
+    written here too: writing it on the request connection first would leave an
+    uncommitted write transaction that blocks the worker's own writes.
+    """
+    token = _secure_db_service._request_cnx.set(None)
+    try:
+        runner.record_user_event(agent_id, options["goal"])
+        return runner.run_loop(
+            agent_id,
+            system_prompt=options["system_prompt"],
+            temperature=options["temperature"],
+            max_tokens=options["max_tokens"],
+            max_turns=options["max_turns"],
+            max_seconds=options["max_seconds"],
+            should_cancel=should_cancel,
+        )
+    finally:
+        _secure_db_service._request_cnx.reset(token)
+
+
+@router.post("/agents/{agent_id}/runs")
+async def create_agent_run(
+    agent_id: str,
+    payload: dict,
+    request: Request,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Run one bounded agent goal synchronously and return the run record."""
+    existing = agent_mgr.get_agent(agent_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if is_paused(existing):
+        raise HTTPException(status_code=409, detail=paused_error(agent_id))
+
+    options = _run_options(payload)
+    registry = _run_registry(request)
+    run = registry.create(agent_id=agent_id, goal=options["goal"])
+
+    try:
+        runner = build_agent_runner(request.app.state)
+        summary = await run_in_threadpool(
+            _run_goal_in_worker,
+            runner,
+            agent_id,
+            options,
+            lambda: registry.is_cancelled(run.run_id),
+        )
+    except Exception as exc:
+        registry.finish(
+            run.run_id, "failed",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Agent run failed: {type(exc).__name__}: {exc}",
+        )
+
+    finished = registry.finish(
+        run.run_id, summary.get("status", "completed"), summary=summary)
+    if finished is None:  # registry full/evicted while the run executed
+        payload = {
+            "run_id": run.run_id,
+            "agent_id": agent_id,
+            "goal": options["goal"],
+            "status": summary.get("status", "completed"),
+            "error": None,
+        }
+        payload.update({k: v for k, v in summary.items() if k != "status"})
+        return payload
+    return finished.as_dict()
+
+
+@router.get("/agents/{agent_id}/runs/{run_id}")
+async def get_agent_run(
+    agent_id: str,
+    run_id: str,
+    request: Request,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    _: str = Depends(get_current_user),
+):
+    if agent_mgr.get_agent(agent_id) is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    run = _run_registry(request).get(run_id, agent_id=agent_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return run.as_dict()
+
+
+@router.post("/agents/{agent_id}/runs/{run_id}/cancel")
+async def cancel_agent_run(
+    agent_id: str,
+    run_id: str,
+    request: Request,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    _: str = Depends(get_current_user),
+):
+    if agent_mgr.get_agent(agent_id) is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    run = _run_registry(request).request_cancel(run_id, agent_id=agent_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return run.as_dict()
+
 
 
 def _build_runtime(agent, agent_mgr: AgentManager, request: Request) -> dict:
