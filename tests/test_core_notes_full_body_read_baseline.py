@@ -1,0 +1,134 @@
+"""``__note__`` tabs re-read each note's full unbounded body to render a 1.2 KB head (#466).
+
+``NotesManager.get_note`` (``core/notes/notes_handler.py:78-86``) is a bare
+``SELECT * FROM agent_notes`` with no column projection, and
+``NoteTabHandler.generate_interface`` (``:231-291``) calls it on every rebuild,
+copies the whole ``content`` column, splits it and keeps only 12 lines / 1200
+chars. ``__note__`` is a system tab excluded from the per-turn render cache, so
+``refresh_interface`` never serves a cached render; the runner builds context
+twice per turn. The render cap (#113/#199) bounds only the *output* — the full
+body is still fetched and split every time.
+
+Observation smokes, no real DB/network and no wording snapshots: structural
+facts (``SELECT *``, the full-column copy, the absent meta-only helper) plus
+functional stand-ins showing every render fetches the whole 20 KB body while at
+most a bounded head reaches the interface. Pinned as a KNOWN BASELINE (agent.md:
+observe, don't assert) so a projected, SQL-side preview read flips these facts.
+No core/app edits.
+"""
+
+from __future__ import annotations
+
+import inspect
+
+from app_check import ROOT  # noqa: F401  -- puts ROOT on sys.path
+
+from core.notes.notes_handler import NoteTabHandler, NotesManager
+
+AGENT = "agent-466"
+NOTE_ID = "n466"
+AFTER_CUT = "ANCHOR-ONLY-IN-THE-FULL-BODY"
+# One very long first line: the 1200-char preview cut lands before the anchor,
+# so the marker is fetched from the DB but never reaches the rendered head.
+BIG = "X" * 20000 + AFTER_CUT
+ROW = {
+    "id": NOTE_ID,
+    "agent_id": AGENT,
+    "title": "i466",
+    "content": BIG,
+    "max_interactions": 10,
+    "interaction_count": 0,
+    "created_at": "2000-01-02T00:00:00+00:00",
+    "updated_at": "2000-01-02T00:00:00+00:00",
+}
+
+
+class _RecordingDb:
+    """Recording stand-in for SecureDbService.query_one."""
+
+    def __init__(self) -> None:
+        self.queries: list[tuple[str, tuple]] = []
+
+    def query_one(self, sql: str, params: tuple = ()) -> dict:
+        self.queries.append((sql, tuple(params)))
+        return dict(ROW)
+
+
+class _RecordingManager:
+    """Stand-in for NotesManager.get_note that records every render fetch."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.db = _RecordingDb()
+
+    def get_note(self, note_id: str, agent_id: str | None = None) -> dict:
+        self.calls.append((note_id, agent_id))
+        return self.db.query_one(
+            "SELECT * FROM agent_notes WHERE id = ?",
+            (note_id,) if agent_id is None else (note_id, agent_id),
+        )
+
+
+def test_get_note_selects_star_and_materializes_the_full_body_known_baseline() -> None:
+    """KNOWN BASELINE (#466): SELECT * copies the whole 20 KB body, no substr."""
+    db = _RecordingDb()
+    mgr = NotesManager.__new__(NotesManager)
+    mgr._svc = db  # type: ignore[assignment]
+
+    row = mgr.get_note(NOTE_ID, AGENT)
+
+    sql, params = db.queries[0]
+    assert "SELECT * FROM agent_notes" in sql
+    assert "substr" not in sql and "instr" not in sql  # no SQL-side projection
+    assert params == (NOTE_ID, AGENT)
+    assert row["content"] == BIG  # the entire body was fetched, not a head
+    assert len(row["content"]) > 1200
+
+
+def test_renderer_uses_full_fetch_and_no_preview_helper_known_baseline() -> None:
+    """KNOWN BASELINE (#466): generate_interface -> get_note, capped only in Python."""
+    src = inspect.getsource(NoteTabHandler.generate_interface)
+    assert "self._notes_manager.get_note(" in src
+    assert 'content = row["content"]' in src
+    assert 'content.split("\\n")' in src
+    assert "_NOTE_TAB_MAX_LINES" in src and "_NOTE_TAB_MAX_CHARS" in src
+    assert not hasattr(NotesManager, "get_note_preview")
+
+
+def test_every_render_fetches_full_body_but_shows_only_the_head_known_baseline() -> None:
+    """KNOWN BASELINE (#466): two rebuilds fetch 20 KB; <=1200 chars are shown."""
+    mgr = _RecordingManager()
+    handler = NoteTabHandler(mgr)  # type: ignore[arg-type]
+    params = {"note_id": NOTE_ID, "agent_id": AGENT}
+
+    rendered1 = handler.generate_interface(params)
+    rendered2 = handler.generate_interface(params)
+
+    # The full record is requested again on every rebuild, not fetched once.
+    assert mgr.calls == [(NOTE_ID, AGENT), (NOTE_ID, AGENT)]
+    assert len(mgr.db.queries) == 2
+
+    # The body is fetched in full each time, but only the bounded head renders.
+    assert "note truncated" in rendered1
+    assert "20000" in rendered1 or "20028" in rendered1  # total char count surfaced
+    assert AFTER_CUT not in rendered1
+    assert rendered1 == rendered2  # same bounded interface across turns
+
+    body_lines = [ln for ln in rendered1.splitlines() if ln.startswith("  ") and "X" in ln]
+    joined = "\n".join(body_lines)
+    assert len(joined) <= 1200 + 8  # a few chars for the "  " line prefixes
+
+
+def test_short_note_is_not_truncated_and_renders_losslessly_known_baseline() -> None:
+    """KNOWN BASELINE (#466): a short body renders in full with no marker."""
+    short = dict(ROW, content="line one\nline two")
+
+    class _ShortManager:
+        def get_note(self, note_id: str, agent_id: str | None = None) -> dict:
+            return dict(short)
+
+    rendered = NoteTabHandler(_ShortManager()).generate_interface(  # type: ignore[arg-type]
+        {"note_id": NOTE_ID, "agent_id": AGENT}
+    )
+    assert "line one" in rendered and "line two" in rendered
+    assert "note truncated" not in rendered
