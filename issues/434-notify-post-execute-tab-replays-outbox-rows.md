@@ -1,6 +1,6 @@
 # [P2] notify post-execute tab replays up to 50 outbox rows every turn (~1,550 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -68,4 +68,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    the execute result still carries all rows and a later `list` still works.
 
 ## Builder notes
+post-execute tab replays 3 outbox rows + outbox_count. batch-e1 65668e6.
 

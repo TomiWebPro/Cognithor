@@ -1,6 +1,6 @@
 # [P2] `file_search` post-execute tab replays 20 match rows every turn (~748 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (relay node A)
 - App/core paths:
@@ -50,4 +50,5 @@ caps and path guard untouched. Verify by observation: open `file_search`, run a
 renders exactly as before. Target: ≤250 tok post-execute tab.
 
 ## Builder notes
+post-execute tab replay capped; persist cap 20->5. batch-e1 65668e6.
 

@@ -1,6 +1,6 @@
 # [P2] text_diff post-execute tab replays up to 50 diff lines every turn (~984 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -71,4 +71,5 @@ Verify with `python3 -m pytest tests/test_apps_text_diff.py` and by rendering a
 execute result still carries all 85 capped diff lines.
 
 ## Builder notes
+post-execute tab replays bounded diff (dup label removed). batch-e1 65668e6.
 

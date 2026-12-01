@@ -1,6 +1,6 @@
 # [P2] run_compose writes state_json three times on every labeled execute (top-level result + two copies in tab params)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -64,4 +64,5 @@ Keep the single `params.state_json` write so `_state_from` still transplants the
 Verify by observation, not assertion (`agent.md:27-42`): execute on an open labeled tab in `python -m cli_service.server -s` and read the returned result with your own eyes — no top-level `state_json`, one copy in tab params; then execute tab-less and confirm `state_json` is still present. Run `python3 -m pytest tests/test_apps_run_compose.py -q`.
 
 ## Builder notes
+single authoritative state_json copy in tab params, excluded from stored. batch-e1 65668e6.
 

@@ -1,6 +1,6 @@
 # [P2] http_api post-execute tab replays the full response body every turn (~1,215 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -84,4 +84,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    stays small on later turns. Run `python3 -m pytest tests/test_apps_http_api.py -q`.
 
 ## Builder notes
+post-execute tab bounded to 1200ch/8 lines. batch-e1 65668e6.
 
