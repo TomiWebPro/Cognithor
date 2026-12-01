@@ -69,6 +69,14 @@ def _check_config_encryption(svc) -> Optional[bool]:
 
 
 def detect_db_encryption() -> bool:
+    """Decide encryption from the DB's actual format first (#459).
+
+    The stored ``database_encryption_enabled`` flag is only a hint: a forged
+    flag (written through the old generic settings writer, or a stale
+    non-canonical value) must never override what the file on disk actually
+    is. On a flag/format mismatch we log a warning and let the format win so
+    the API can still boot.
+    """
     if not DB_PATH.exists():
         return CIPHER_AVAILABLE
 
@@ -77,17 +85,15 @@ def detect_db_encryption() -> bool:
 
     tried_plain = False
     tried_encrypted = False
+    plain_ok = False
+    encrypted_ok = False
 
     try:
         conn = sqlite3.connect(str(DB_PATH))
         conn.execute("SELECT name FROM sqlite_master LIMIT 1")
         conn.close()
         tried_plain = True
-        svc = SecureDbService(db_path=DB_PATH, use_encryption=False)
-        result = _check_config_encryption(svc)
-        if result is not None:
-            return result
-        return False
+        plain_ok = True
     except sqlite3.DatabaseError:
         pass
 
@@ -95,35 +101,59 @@ def detect_db_encryption() -> bool:
         svc = SecureDbService(db_path=DB_PATH, use_encryption=True)
         svc.query_one("SELECT 1")
         tried_encrypted = True
-        result = _check_config_encryption(svc)
-        if result is not None:
-            return result
-        return True
+        encrypted_ok = True
     except Exception:
         pass
 
-    try:
+    if plain_ok and not encrypted_ok:
+        actual = False
+    elif encrypted_ok and not plain_ok:
+        actual = True
+    elif plain_ok and encrypted_ok:
+        # Ambiguous (e.g. empty file opens both ways): fall back to the flag,
+        # then to the driver default.
         svc = SecureDbService(db_path=DB_PATH, use_encryption=False)
-        svc.query_one("SELECT 1")
-        tried_plain = True
         result = _check_config_encryption(svc)
-        if result is not None:
-            return result
-        return False
+        return result if result is not None else False
+    else:
+        try:
+            svc = SecureDbService(db_path=DB_PATH, use_encryption=False)
+            svc.query_one("SELECT 1")
+            tried_plain = True
+        except Exception:
+            pass
+        if tried_plain or tried_encrypted:
+            return tried_encrypted
+        console.print(Panel(
+            Text(f"File: {DB_PATH}\n\nCannot open as plain or encrypted database.\nServer will start in degraded mode.", style="yellow"),
+            title="[bold red]Database Cannot Be Opened[/bold red]",
+            box=rich_box.HEAVY,
+            border_style="red",
+            padding=(1, 2),
+        ))
+        return PYSQLCIPHER_AVAILABLE
+
+    # Format is unambiguous — compare against the flag hint.
+    try:
+        svc = SecureDbService(db_path=DB_PATH, use_encryption=actual)
+        flag = _check_config_encryption(svc)
     except Exception:
-        pass
-
-    if tried_plain or tried_encrypted:
-        return tried_encrypted
-
-    console.print(Panel(
-        Text(f"File: {DB_PATH}\n\nCannot open as plain or encrypted database.\nServer will start in degraded mode.", style="yellow"),
-        title="[bold red]Database Cannot Be Opened[/bold red]",
-        box=rich_box.HEAVY,
-        border_style="red",
-        padding=(1, 2),
-    ))
-    return PYSQLCIPHER_AVAILABLE
+        flag = None
+    if flag is not None and flag != actual:
+        console.print(Panel(
+            Text(
+                f"File: {DB_PATH}\n\nStored database_encryption_enabled={str(flag).lower()} "
+                f"contradicts the on-disk format "
+                f"({'encrypted' if actual else 'plain-text'}). "
+                f"Trusting the on-disk format.",
+                style="yellow",
+            ),
+            title="[bold yellow]Encryption Flag Mismatch[/bold yellow]",
+            box=rich_box.HEAVY,
+            border_style="yellow",
+            padding=(1, 2),
+        ))
+    return actual
 
 
 def _recovery_prompt(degraded_services: list[tuple[str, str]]) -> None:

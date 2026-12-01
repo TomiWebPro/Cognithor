@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
+from typing import Optional
+
 import secure_db_service.service as _secure_db_service
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from agents_service import AgentManager
@@ -21,6 +25,7 @@ from ..agent_runs import (
 from ..auth import get_current_user, require_agent_scope
 from ..database import ApiConfigManager
 from ..dependencies import get_config_mgr
+from ..run_events import RunEventLog
 
 router = APIRouter(tags=["agents"], dependencies=[Depends(require_agent_scope)])
 
@@ -149,6 +154,15 @@ def _run_registry(request: Request) -> AgentRunRegistry:
     return registry
 
 
+def _event_log(request: Request) -> RunEventLog:
+    """The shared live run-event log (issue #355), lazily attached."""
+    log = getattr(request.app.state, "agent_run_event_log", None)
+    if log is None:
+        log = RunEventLog()
+        request.app.state.agent_run_event_log = log
+    return log
+
+
 def _bounded_int(payload: dict, key: str, default: int, minimum: int, maximum: int) -> int:
     raw = payload.get(key, default)
     try:
@@ -202,6 +216,8 @@ def _run_goal_in_worker(
     agent_id: str,
     options: dict,
     should_cancel,
+    run_id: Optional[str] = None,
+    event_log=None,
 ) -> dict:
     """Execute the blocking turn loop outside the event loop.
 
@@ -211,10 +227,16 @@ def _run_goal_in_worker(
     per-operation connections in this worker thread. The goal past action is
     written here too: writing it on the request connection first would leave an
     uncommitted write transaction that blocks the worker's own writes.
+
+    Issue #355: when a run id + event log are given, the runner emits the
+    live event lane (run/turn/inference/tool markers) into the log.
     """
     token = _secure_db_service._request_cnx.set(None)
     try:
         runner.record_user_event(agent_id, options["goal"])
+        if run_id is not None and event_log is not None:
+            runner.event_sink = lambda rid, etype, data: event_log.append(
+                rid, agent_id, etype, data)
         return runner.run_loop(
             agent_id,
             system_prompt=options["system_prompt"],
@@ -223,6 +245,7 @@ def _run_goal_in_worker(
             max_turns=options["max_turns"],
             max_seconds=options["max_seconds"],
             should_cancel=should_cancel,
+            run_id=run_id,
         )
     finally:
         _secure_db_service._request_cnx.reset(token)
@@ -246,6 +269,7 @@ async def create_agent_run(
     options = _run_options(payload)
     registry = _run_registry(request)
     run = registry.create(agent_id=agent_id, goal=options["goal"])
+    event_log = _event_log(request)
 
     try:
         runner = build_agent_runner(request.app.state)
@@ -255,6 +279,8 @@ async def create_agent_run(
             agent_id,
             options,
             lambda: registry.is_cancelled(run.run_id),
+            run.run_id,
+            event_log,
         )
     except Exception as exc:
         registry.finish(
@@ -295,6 +321,46 @@ async def get_agent_run(
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return run.as_dict()
+
+
+@router.get("/agents/{agent_id}/runs/{run_id}/events")
+async def stream_agent_run_events(
+    agent_id: str,
+    run_id: str,
+    request: Request,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    _: str = Depends(get_current_user),
+    after_seq: int = 0,
+    limit: int = 200,
+):
+    """Replay the live run-event lane as SSE (issue #355).
+
+    Versioned schema (``v``), monotonically increasing ``seq`` per event for
+    ordering, ``after_seq`` replay for reconnects, ``limit`` backpressure.
+    Secrets are redacted at log time; the payload never carries provider
+    credentials or hidden chain-of-thought (only buffered, observable facts).
+    Cross-agent reads 404 via the run record's own ownership check.
+    """
+    if agent_mgr.get_agent(agent_id) is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    if _run_registry(request).get(run_id, agent_id=agent_id) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    try:
+        after = max(0, int(after_seq))
+    except (TypeError, ValueError):
+        after = 0
+    events = _event_log(request).read(run_id, agent_id, after, limit)
+
+    def _generate():
+        for event in events:
+            yield (f"id: {event['seq']}\nevent: {event['type']}\n"
+                   f"data: {json.dumps(event)}\n\n")
+
+    return StreamingResponse(
+        _generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/agents/{agent_id}/runs/{run_id}/cancel")

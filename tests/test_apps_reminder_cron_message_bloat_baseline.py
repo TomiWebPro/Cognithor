@@ -10,8 +10,8 @@ reading the rebuilt tabs cannot tell which copy is authoritative.
 
 These are observation smokes: structural facts only (message presence, section
 length and the absence/presence of a truncation marker), never rendered ids,
-timestamps or wording. The bloat is pinned as a KNOWN BASELINE so a fix that
-caps both message sites to the ``__time__`` preview flips these assertions.
+timestamps or wording. The fix caps both message sites to the ``__time__``
+preview; these assertions pin the capped behavior.
 """
 
 from __future__ import annotations
@@ -58,8 +58,8 @@ def _section(context: str, marker: str) -> str:
     raise AssertionError(f"no tab section containing {marker!r} in context")
 
 
-def test_reminder_tab_renders_the_uncapped_message_while_time_caps_it() -> None:
-    """KNOWN BASELINE (#266): full message in reminder tab, 80-char copy in __time__."""
+def test_reminder_tab_renders_a_bounded_preview() -> None:
+    """FIXED (#266): the app tab previews like __time__; storage keeps all."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -75,7 +75,8 @@ def test_reminder_tab_renders_the_uncapped_message_while_time_caps_it() -> None:
             set_result = next(r["data"] for r in set_results
                               if r.get("command") == "execute")
             assert set_result["success"] is True
-            # set() stores the full 300-char string; the bloat is in the render.
+            # set() still stores the full 300-char string; only the render
+            # is bounded.
             assert set_result["message"] == LONG_MESSAGE
 
             # A list on the labeled tab stores the reminder rows into its params,
@@ -90,10 +91,10 @@ def test_reminder_tab_renders_the_uncapped_message_while_time_caps_it() -> None:
             reminder_tab = _section(context, "[reminder] (Longs)")
             time_tab = _section(context, "[Time]")
 
-            # The app tab carries the whole uncapped message, with no preview
-            # marker; the authoritative __time__ tab holds only the capped copy.
-            assert LONG_MESSAGE in reminder_tab
-            assert "chars)" not in reminder_tab
+            # The app tab now carries the same 80-char preview as __time__,
+            # with a hidden-length marker; the uncapped copy is gone.
+            assert LONG_MESSAGE not in reminder_tab
+            assert "chars)" in reminder_tab
 
             pending = [line for line in time_tab.splitlines()
                        if "[reminder]" in line and " | " in line]
@@ -106,13 +107,13 @@ def test_reminder_tab_renders_the_uncapped_message_while_time_caps_it() -> None:
             stop_services(services)
 
 
-def test_cron_job_fired_message_is_rendered_uncapped() -> None:
-    """KNOWN BASELINE (#266): a fired job's full message lands in the tab.
+def test_cron_job_fired_message_is_rendered_capped() -> None:
+    """FIXED (#266): a fired job's message renders as a bounded preview.
 
     Drive the same ``generate_cron_job_interface`` path the simulator uses by
     opening a tab whose params hold a fired result (what execute's _update_tabs
     stores), then read the rebuilt interface. Structural only: the whole long
-    message is present and the interface grows with it, with no cap marker.
+    message is absent and the bounded preview with its marker is present.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -134,10 +135,9 @@ def test_cron_job_fired_message_is_rendered_uncapped() -> None:
                     tab_id, agent_id=aid) or ""
 
             assert SHORT_MESSAGE in interfaces["brief"]
-            assert LONG_MESSAGE in interfaces["long"]
-            assert "chars)" not in interfaces["long"]
-            # The long message makes a materially bigger interface: there is no
-            # character cap, only a line-count bound.
-            assert len(interfaces["long"]) > len(interfaces["brief"]) + 200
+            assert LONG_MESSAGE not in interfaces["long"]
+            assert "chars)" in interfaces["long"]
+            # The capped render no longer grows with the stored message.
+            assert len(interfaces["long"]) < len(LONG_MESSAGE)
         finally:
             stop_services(services)

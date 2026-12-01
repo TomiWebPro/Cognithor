@@ -10,6 +10,7 @@ import sys
 from typing import Optional
 
 from apps._lib.output import truncate_lines
+from apps._lib.interface import action_summary
 from core.app.app_manager import AppHandler
 
 _APP_ID = "python_sandbox"
@@ -605,8 +606,4 @@ class PythonSandboxHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"python_sandbox failed: {result.get('error', 'unknown error')}"
-        return f"python_sandbox exited {result.get('exit_code')}"
+        return action_summary(result, "python_sandbox", f"python_sandbox exited {result.get('exit_code')}")

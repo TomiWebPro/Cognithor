@@ -13,7 +13,7 @@ import re
 from collections import Counter
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -311,7 +311,7 @@ def execute_commit_message(params: dict, cfg: Optional[dict] = None) -> dict:
     body_cap = len(body_rows) > max_body_lines
     body = body_rows[:max_body_lines]
 
-    footer = "" if secret_ok else "Review before commit: secret_scan reported findings"
+    footer = "" if secret_ok else "Review before commit: code_scan reported findings"
     head = f"{ctype}({scope}): {subject}" if scope else f"{ctype}: {subject}"
     parts = [head]
     if body:
@@ -383,7 +383,7 @@ def generate_commit_message_interface(
             lines.append("  (no changed files)")
         if r.get("truncated"):
             lines.append("  (capped: diff/files/body)")
-        lines.append("  Verify: re-run secret_scan / git before committing.")
+        lines.append("  Verify: re-run code_scan / git before committing.")
         return lines
 
     text = build_interface(
@@ -420,11 +420,7 @@ class CommitMessageHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"commit_message failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "commit_message", (
             f"commit_message: ready={result.get('ready')} type={result.get('type')} "
             f"files={len(result.get('files_changed', []))}"
-        )
+        ))

@@ -9,11 +9,10 @@ writes the *entire* ``matches`` list (up to ~60 KB) into
 ``agent_open_apps.params.result`` with no size shaping. Because state is tabs
 and not a transcript (agent.md rule 1), both costs recur on every turn.
 
-Observation smokes: structural facts only (long snippet survives verbatim,
-interface length grows with model-controlled snippet width at a fixed line
-count, and execute stores every match), never wording. The uncapped render and
-unshaped persistence are pinned as KNOWN BASELINEs so a fix that adds a
-character budget / stores only the rendered subset flips these assertions.
+Observation smokes: structural facts only (long snippet capped with a marker,
+interface length bounded at a fixed line count, and execute stores only the
+rendered subset plus counts), never wording. These assertions pin the fixed
+(#278) behavior: a character budget on the render and shaped persistence.
 """
 
 from __future__ import annotations
@@ -61,7 +60,7 @@ def _result(snippet: str) -> dict:
 
 
 def test_long_snippets_render_uncapped_at_a_fixed_line_count() -> None:
-    """KNOWN BASELINE (#278): ~15 KB of model-sized snippets per rebuild."""
+    """FIXED (#278): rendered snippets stay under a fixed character budget."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -77,17 +76,18 @@ def test_long_snippets_render_uncapped_at_a_fixed_line_count() -> None:
                 )
                 interfaces[label] = mgr.refresh_interface(tab_id, agent_id=aid) or ""
 
-            # Both results have 30 matches, so both hit the same 50-line cap.
-            # With no character budget the long snippets survive in full and
-            # the interface grows by well over 10 KB.
-            assert LONG_SNIPPET in interfaces["long"]
-            assert len(interfaces["long"]) > len(interfaces["short"]) + 10000
+            # Both results have 30 matches. The long snippets are capped per
+            # line with a hidden-length marker, so the interface no longer
+            # grows with the model-controlled snippet width.
+            assert LONG_SNIPPET not in interfaces["long"]
+            assert "chars)" in interfaces["long"]
+            assert len(interfaces["long"]) <= 8000 + 200
         finally:
             stop_services(services)
 
 
 def test_execute_persists_the_full_matches_list() -> None:
-    """KNOWN BASELINE (#278): the whole result is written into tab params."""
+    """FIXED (#278): only the rendered subset of matches is persisted."""
     from apps.memory_search.handler import MemorySearchHandler
 
     class _FakeCtx:
@@ -108,7 +108,8 @@ def test_execute_persists_the_full_matches_list() -> None:
 
     assert result["success"] is True
     stored = result["_update_tabs"][0]["params"]["result"]
-    # No shaping: every match, with its full snippet, is persisted verbatim.
-    assert len(stored["matches"]) == 30
-    assert sum(len(m["snippet"]) for m in stored["matches"]) > 15000
-    assert len(json.dumps(result["_update_tabs"])) > 15000
+    # Shaped persistence: the rendered subset plus counts, not the full list.
+    assert len(stored["matches"]) == 25
+    assert stored["match_count"] == 30
+    assert stored["truncated"] is True
+    assert len(json.dumps(result["_update_tabs"])) < 15000

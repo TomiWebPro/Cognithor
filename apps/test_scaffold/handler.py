@@ -14,7 +14,7 @@ import keyword
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -389,11 +389,7 @@ class TestScaffoldHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"test_scaffold failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "test_scaffold", (
             f"test_scaffold: symbols={result.get('symbol_count', 0)} "
             f"cases={result.get('case_count', 0)} fw={result.get('framework', '')}"
-        )
+        ))

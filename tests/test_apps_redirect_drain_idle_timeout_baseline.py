@@ -68,25 +68,27 @@ def _call_override(monkeypatch, handler, events: list) -> _Req:
     return req
 
 
-def test_four_overrides_drain_by_bytes_only_known_baseline() -> None:
-    """KNOWN BASELINE (#471): no deadline check inside the 3xx drain."""
+def test_four_overrides_drain_with_deadline_checked_chunks() -> None:
+    """REGRESSION (#471): the 3xx drain is chunked against the per-call
+    deadline — no single bulk read guarded by the idle socket timeout only."""
     for cls in REDIRECTORS:
         src = inspect.getsource(cls.http_error_302)
-        assert "fp.read(self.max_bytes + 1)" in src
-        assert "while" not in src  # no chunked, deadline-checked loop
-        read_at = src.index("fp.read(")
-        deadline_at = src.index("deadline - time.monotonic()")
-        assert read_at < deadline_at  # deadline consulted only after the drain
+        assert "_read_bounded(fp, self.max_bytes, self.deadline)" in src
+        assert "fp.read(self.max_bytes + 1)" not in src
         assert "req.timeout = max(0.0," in src
 
 
 def test_byte_cap_and_close_still_present_control() -> None:
-    """Control (#471): #208's byte cap and finally-close survive."""
+    """Control (#471): #208's byte cap and finally-close survive via _read_bounded."""
     for cls in REDIRECTORS:
         src = inspect.getsource(cls.http_error_302)
-        assert "self.max_bytes + 1" in src
+        assert "_read_bounded" in src
         assert "finally:" in src
         assert "fp.close()" in src
+    for mod in ("apps.http_api.handler", "apps.feed_reader.handler",
+                "apps.notify.handler", "apps.web_search.handler"):
+        src = __import__(mod, fromlist=["_read_bounded"]).__dict__["_read_bounded"]
+        assert "max_bytes + 1" in inspect.getsource(src)
 
 
 @pytest.mark.parametrize(
@@ -110,18 +112,20 @@ def test_byte_cap_and_close_still_present_control() -> None:
         ),
     ],
 )
-def test_drain_is_one_bulk_read_then_timeout_stamp_known_baseline(
+def test_drain_is_chunked_reads_then_timeout_stamp(
     monkeypatch, factory
 ) -> None:
-    """KNOWN BASELINE (#471): one capped read, then the remaining budget."""
+    """REGRESSION (#471): chunked capped reads, close, then remaining budget."""
     events: list = []
     handler = factory()
     _call_override(monkeypatch, handler, events)
 
-    assert [e for e in events if e[0] == "read"] == [("read", handler.max_bytes + 1)]
-    assert events[1] == ("close",)
-    assert events[2][0] == "super"
-    stamped = events[2][1]
+    reads = [e for e in events if e[0] == "read"]
+    assert len(reads) >= 2  # chunked, not one bulk read
+    assert all(n <= 8192 for _, n in reads)
+    assert events[len(reads)] == ("close",)
+    assert events[len(reads) + 1][0] == "super"
+    stamped = events[len(reads) + 1][1]
     assert isinstance(stamped, float)
     assert 0 < stamped <= 5
 
@@ -132,4 +136,4 @@ def test_no_deadline_leaves_the_socket_timeout_untouched_control(monkeypatch) ->
     handler = HttpApiRedirect(max_bytes=64, deadline=None)
     req = _call_override(monkeypatch, handler, events)
     assert req.timeout == "unset"
-    assert events[2] == ("super", "unset")
+    assert events[len([e for e in events if e[0] == "read"]) + 1] == ("super", "unset")

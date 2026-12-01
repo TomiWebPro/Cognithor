@@ -112,9 +112,8 @@ def test_leading_slash_same_domain_state(payload: dict) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #110 revert: simulator records an 'Unknown command' assistant past action for slash-prefixed names; runner records none", strict=True)
 def test_leading_slash_same_recorded_outcome() -> None:
-    """The observable past-action trace should agree for a slash-prefixed name."""
+    """Parity (#580): the same Unknown-command error row on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:

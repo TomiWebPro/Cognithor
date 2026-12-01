@@ -1,6 +1,6 @@
 # [P2] `max_url_chars` is advertised as a URL cap but never applied to the URL in source_rank / search_pool
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -76,3 +76,4 @@ One session, app-shaped, no core edit:
    `tests/test_apps_source_rank.py -q` and `tests/test_apps_search_pool.py -q`.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

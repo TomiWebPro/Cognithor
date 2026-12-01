@@ -871,6 +871,10 @@ class AnswerHandler(AppHandler):
         _STATE[key] = dict(new_state)
 
         if tab_label:
+            # Tab is authoritative; tab-less/offline callers still get the registry.
+            for _k in ("fix", "outline", "claims", "draft", "sources", "sections",
+                       "issues", "gaps", "goals", "uncovered"):
+                result.pop(_k, None)
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,
                 "tab_label": tab_label,

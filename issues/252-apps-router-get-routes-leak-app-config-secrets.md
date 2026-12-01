@@ -1,6 +1,6 @@
 # [P1] `GET /agents/{id}/apps*` returns raw app config — live http_api/notify bearer tokens to any JWT holder
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -94,4 +94,5 @@ this is an auth/serialization surface, not an app capability). One session:
    outbound call must still send the real stored credential.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

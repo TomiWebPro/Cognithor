@@ -1,6 +1,6 @@
 # [P2] Shared `truncate_text()` returns ~19 chars more than `max_chars` on every capped field
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -81,4 +81,5 @@ session:
    corruption).
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

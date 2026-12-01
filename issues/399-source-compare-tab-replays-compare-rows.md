@@ -1,6 +1,6 @@
 # [P2] source_compare post-execute tab replays up to 27 compare rows every turn (~1.3k tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -70,4 +70,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    `python3 -m pytest tests/test_apps_source_compare.py -q`.
 
 ## Builder notes
+post-execute tab replays top 3 comparison rows. batch-e1 65668e6.
 

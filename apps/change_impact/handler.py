@@ -19,7 +19,7 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -702,12 +702,8 @@ class ChangeImpactHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"change_impact failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "change_impact", (
             f"change_impact: target={result.get('target', '')} "
             f"risk={result.get('risk', 'low')} refs={result.get('ref_count', 0)} "
             f"importers={result.get('importer_count', 0)} tests={result.get('test_count', 0)}"
-        )
+        ))

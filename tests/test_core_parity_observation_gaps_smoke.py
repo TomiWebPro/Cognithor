@@ -158,15 +158,9 @@ def test_leading_slash_commands_leave_same_domain_state(command: str) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=("known drift #110: simulator records an extra assistant "
-            "'Unknown command' past action for slash-prefixed names while "
-            "AgentRunner consumes the block silently"),
-)
 @pytest.mark.parametrize("command", ["/set_alarm", "/create_note"])
 def test_leading_slash_same_assistant_trace(command: str) -> None:
-    """A human should see the same past-action trace on both paths."""
+    """Parity (#580): both paths record the same Unknown-command error row."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:

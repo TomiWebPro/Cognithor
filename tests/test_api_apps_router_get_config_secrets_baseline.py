@@ -107,11 +107,11 @@ def _get_outputs() -> list[dict]:
     ]
 
 
-def test_no_agent_app_redaction_helper_exists_yet() -> None:
-    """KNOWN BASELINE (#252): no shared redactor; all four routes use vars()."""
-    assert not hasattr(apps_router, "_redact_agent_app")
+def test_agent_app_redaction_helper_exists() -> None:
+    """REGRESSION (#252): one shared redactor; all four GET routes use it."""
+    assert hasattr(apps_router, "_redact_agent_app")
     for fn in GET_ROUTES:
-        assert "vars(" in inspect.getsource(fn)
+        assert "_redact_agent_app" in inspect.getsource(fn)
 
 
 def test_get_routes_discard_the_jwt_identity() -> None:
@@ -124,12 +124,12 @@ def test_get_routes_discard_the_jwt_identity() -> None:
         assert "current_user" not in params
 
 
-def test_any_jwt_holder_reads_live_tokens_from_all_get_routes() -> None:
-    """KNOWN BASELINE (#252): raw config — both sentinels — on all four echoes."""
+def test_no_live_tokens_in_any_get_route_response() -> None:
+    """REGRESSION (#252): config redacted — neither sentinel — on all four echoes."""
     for out in _get_outputs():
-        assert out["config"] == RAW_CONFIG
-        assert HTTP_TOKEN in out["config"]
-        assert NOTIFY_TOKEN in out["config"]
+        assert out["config"] == "[redacted]"
+        assert HTTP_TOKEN not in str(out)
+        assert NOTIFY_TOKEN not in str(out)
 
 
 def test_control_benign_record_fields_still_returned() -> None:

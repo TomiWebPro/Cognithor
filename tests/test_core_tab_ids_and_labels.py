@@ -69,8 +69,10 @@ def test_open_app_assigns_distinct_tab_ids() -> None:
             stop_services(services)
 
 
-def test_nonstring_tab_label_is_persisted_as_text() -> None:
-    """A model-supplied numeric tab_label is stored as a string label."""
+def test_nonstring_tab_label_is_coerced_to_empty() -> None:
+    """Parity (#485): a model-supplied non-string tab_label opens with a
+    coerced empty label instead of reaching the SQLite bind and aborting
+    the turn with ProgrammingError. None (omitted) still stores as NULL."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -83,7 +85,7 @@ def test_nonstring_tab_label_is_persisted_as_text() -> None:
                 t.tab_label for t in services["app_tab_mgr"].list_open_apps(agent_id)
                 if t.id == opened["tab_id"]
             )
-            assert label == "123"
+            assert label == ""
         finally:
             stop_services(services)
 

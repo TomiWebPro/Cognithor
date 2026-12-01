@@ -1,6 +1,6 @@
 # [P2] `code_outline` post-execute tab replays up to 40 symbol/import/importer rows every turn (~898 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -43,4 +43,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
 Verify with `python3 -m pytest tests/test_apps_code_outline.py` and by rendering a 60-symbol tab: it should be ~226 tok with an omission marker, while the execute result still carries all 60 capped symbol rows.
 
 ## Builder notes
+post-execute tab replays 8 structure rows + lever hint. batch-e1 65668e6.
 

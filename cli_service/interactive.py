@@ -130,6 +130,7 @@ def _init_services(use_encryption: bool = False) -> None:
         svc=svc,
         time_svc=CONFIG["time_svc"],
         agent_mgr=CONFIG["agent_mgr"],
+        past_actions_svc=CONFIG.get("past_actions_svc"),
     )
     alarm_scheduler.start()
     CONFIG["alarm_scheduler"] = alarm_scheduler

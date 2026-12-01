@@ -225,16 +225,21 @@ def _row(row_id, kind, a_snip, b_snip, sim, reason):
 
 
 def _hint(row: dict) -> str:
-    """Ready-to-paste evidence_matrix.add_evidence params for a contradiction."""
+    """Ready-to-paste evidence_synth matrix params for a contradiction."""
     if not row:
         return ""
     sketch = {
-        "app_id": "evidence_matrix",
-        "op": "add_evidence",
+        "app_id": "evidence_synth",
+        "mode": "matrix",
         "question": _clean_str(row.get("a_snippet"), 120),
-        "claim": _clean_str(row.get("b_snippet"), 120),
-        "source": "source_compare",
-        "stance": "contradicts",
+        "claims_json": json.dumps([{
+            "text": _clean_str(row.get("a_snippet"), 120),
+            "evidence": [{
+                "claim": _clean_str(row.get("b_snippet"), 120),
+                "source": "source_compare",
+                "stance": "contradicts",
+            }],
+        }], ensure_ascii=False),
     }
     return json.dumps(sketch, ensure_ascii=False)
 
@@ -468,7 +473,10 @@ def generate_source_compare_interface(params: dict, tab_label=None) -> str:
         rv = res.get("last") or {}
         if res.get("error"):
             lines.append(f"  Error: {res['error']}")
-        for i, row in enumerate(rv.get("rows", [])[:_ROW_LINES], 1):
+        rows = rv.get("rows", []) or []
+        contra = [r for r in rows if str(r.get("kind", "")).lower() != "agree"]
+        top = (contra + [r for r in rows if r not in contra])[:3]
+        for i, row in enumerate(top, 1):
             a = _clean_str(row.get("a_snippet"), 90) or "-"
             b = _clean_str(row.get("b_snippet"), 90) or "-"
             lines.append(
@@ -477,8 +485,10 @@ def generate_source_compare_interface(params: dict, tab_label=None) -> str:
             )
             lines.append(f"      A: {a}")
             lines.append(f"      B: {b}")
+        if len(rows) > len(top):
+            lines.append(f"  {len(rows) - len(top)} more rows in execute result")
         if rv.get("compare_hint"):
-            lines.append("  Next: feed the contradict row into evidence_matrix/claim_extract")
+            lines.append("  Next: feed the contradict row into evidence_synth (matrix mode)")
         return lines
 
     rendered = build_interface(

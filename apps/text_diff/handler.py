@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -230,23 +230,15 @@ def generate_text_diff_interface(
 
     def success_lines(res: dict):
         lines = [
-            f"  {res.get('a_label', 'before')} -> {res.get('b_label', 'after')}",
             f"  Changed: {res.get('changed')}  (+{res.get('lines_added', 0)}/-{res.get('lines_removed', 0)}, "
             f"{res.get('hunk_count', 0)} hunk(s))",
         ]
         if res.get("truncated"):
             lines.append("  (input/output truncated)")
-        diff = res.get("diff") or ""
-        shown, out_trunc, total_lines, total_chars = truncate_lines(
-            diff, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS
-        )
-        lines.append("")
-        if shown.strip():
-            lines.extend("  " + line for line in shown.splitlines())
+        if (res.get("diff") or "").strip():
+            lines.append("  ... (full diff in execute result; re-run text_diff to refresh)")
         else:
             lines.append("  (no changes)")
-        if out_trunc:
-            lines.append(f"  ... (diff truncated: {total_lines} lines, {total_chars} chars)")
         return lines
 
     return build_interface(
@@ -292,11 +284,7 @@ class TextDiffHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"text_diff failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "text_diff", (
             f"text_diff: +{result.get('lines_added', 0)}/-{result.get('lines_removed', 0)} "
             f"({'changed' if result.get('changed') else 'unchanged'})"
-        )
+        ))

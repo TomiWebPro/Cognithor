@@ -1798,8 +1798,8 @@ def main() -> int:
             services, agent_id,
             {"command": "execute", "app_id": "launch_decision", "tab_label": "Decide",
              "action": {"mode": "score", "results_json": _ld_json.dumps({
-                 "test_report": {"ok": True}, "secret_scan": {"ok": False},
-                 "diff_review": {"ready": True},
+                 "diagnose": {"ok": True}, "code_scan": {"ok": False},
+                 "code_gate": {"ready": True},
                  "diff_stats": {"subject": "feat: launch gate", "diff_text": "--- a/x\n+++ b/x\n"}})}})
             if r.get("command") == "execute")
         print(f"### launch_decision score: success={_ld_score.get('success')} "
@@ -1935,13 +1935,13 @@ def main() -> int:
             or "regression_proven" in line or "Verified:" in line or "Next:" in line
         ) or "(no regression_proof lines found)", 12)
         # Hand-off: fold change_scorecard_params into launch_decision score mode
-        # (change_scorecard is now the `score` lens of the survivor).
+        # (change_scorecard is now the `score` lens of the survivor). The hint
+        # is already a paste-ready launch_decision envelope (#261).
         _rp_gate_payload = _rp_json.loads(_rp_main["change_scorecard_params"])
         _rp_cs = next(r["data"] for r in dispatch(
             services, agent_id,
             {"command": "execute", "app_id": "launch_decision",
-             "action": {"mode": "score",
-                        "results_json": _rp_json.dumps(_rp_gate_payload.get("results", {}))}})
+             "action": _rp_gate_payload})
             if r.get("command") == "execute")
         print(f"### regression_proof -> launch_decision/score: success={_rp_cs.get('success')} "
               f"ready={_rp_cs.get('ready')} gates={_rp_cs.get('counts', {}).get('gates')}")
@@ -3379,7 +3379,12 @@ def main() -> int:
         print(f"### repo_map caps: success={_rm_caps.get('success')} "
               f"modules={_rm_caps.get('module_count')} dirs={_rm_caps.get('dir_count')} "
               f"truncated={_rm_caps.get('truncated')}")
-        _rm_seed = _rm_map["state_json"]
+        # Tab-authoritative state (batch-e1): labeled results no longer echo
+        # state_json, so read the seed back from the tab's stored params.
+        _rm_tabs_now = services["app_tab_mgr"].list_open_apps(agent_id)
+        _rm_rec = next((t for t in _rm_tabs_now if (t.tab_label or "") == "Map"), None)
+        _rm_seed = (_obs_json.loads(_rm_rec.params) if _rm_rec and _rm_rec.params else {}).get(
+            "state_json", _rm_map.get("state_json"))
         _rm_restore = _rm_exec({"state_json": _rm_seed})
         print(f"### repo_map state restore: success={_rm_restore.get('success')} "
               f"modules={_rm_restore.get('module_count')} "

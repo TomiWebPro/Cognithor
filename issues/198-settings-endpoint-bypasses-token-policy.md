@@ -1,6 +1,6 @@
 # [P1] `PUT /settings` bypasses JWT expiry and algorithm policy enforced by `/settings/security`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -72,4 +72,5 @@ acknowledged by #108/#152/#153/#182/#194 applies.
    Keep the #153 redaction and #194 revocation behavior unchanged.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 (leave empty; builder fills in what it did + commit)

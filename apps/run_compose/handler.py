@@ -174,13 +174,12 @@ def _field(rec, name: str, default=None):
     except Exception:
         return getattr(rec, name, default)
 def _live_tabs(ctx, agent_id: str, limit: int=40) -> list:
+    # Issue #273: use only the sanctioned ctx.list_open_tabs accessor. The old
+    # silent fallback to ctx._agent_app_mgr.list_open_apps was dead (no such
+    # method exists) and swallowed transient errors as "no tabs".
     if not agent_id or ctx is None:
         return []
-    try:
-        raw = ctx.list_open_tabs(agent_id, max_tabs=limit) or []
-    except Exception:
-        try: raw = ctx._agent_app_mgr.list_open_apps(agent_id) or []
-        except Exception: raw = []
+    raw = ctx.list_open_tabs(agent_id, max_tabs=limit) or []
     out = []
     for tab in raw[:limit]:
         params = _parse_obj(_field(tab, 'params')) or {}; out.append({'app_id': _clean(_field(tab, 'app_id'), 64), 'tab_label': _clean(_field(tab, 'tab_label'), 80) or None, 'params': params})
@@ -797,7 +796,9 @@ class RunComposeHandler(AppHandler):
         p = params if isinstance(params, dict) else {}; agent_id = _clean(p.get('agent_id'), 64)
         tab_label = p.get('_tab_label') or p.get('tab_label'); result = execute_run_compose(p, self)
         if tab_label and result.get('success'):
-            stored = {k: v for k, v in result.items() if not k.startswith('_')}; result['_update_tabs'] = [{'app_id': _APP_ID, 'tab_label': tab_label, 'params': {'result': stored, 'state_json': result.get('state_json', ''), 'agent_id': agent_id}}]
+            # Tab is authoritative: exactly one state_json copy, in tab params.
+            sj = result.pop('state_json', '')
+            stored = {k: v for k, v in result.items() if not k.startswith('_') and k != 'state_json'}; result['_update_tabs'] = [{'app_id': _APP_ID, 'tab_label': tab_label, 'params': {'result': stored, 'state_json': sj, 'agent_id': agent_id}}]
         return result
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         return result.get('past_action_summary') or f"run_compose: {result.get('mode', '?')}"

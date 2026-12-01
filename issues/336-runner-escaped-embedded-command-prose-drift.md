@@ -1,6 +1,6 @@
 # [P1] Runner executes escaped-quote commands embedded in prose; simulator's embedded extractor rejects them (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -60,4 +60,5 @@ Non-duplication: done #232 covers the **whole-input** form `{\"command\": ...}`,
 Make the simulator's embedded path consume the same normalized text as the runner. Minimal change: at `simulator.py:480`, call `_extract_embedded_commands(clean)` (already unescaped and `fix_json_keys`-ed) instead of `_extract_embedded_commands(raw)`; confirm `_parse_json_block`'s own `fix_keys` does not double-apply harmfully. Alternatively add `unescape_input_quotes` inside `_extract_embedded_commands` under the runner's exact guard (`_block_parses(raw)` false, `_block_parses(unescaped)` true). Do **not** remove the runner guard — #232 deliberately added it to protect escaped quotes *inside* a JSON string value from `#067/#111`. Verify by observation: feed the same prose string to `python -m cli_service.server -s` and to a `_handle_commands_in_order` trace; both must produce the same `wait` outcome and the same past-action rows, and the plain and whole-input escaped forms from #232 must still match.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

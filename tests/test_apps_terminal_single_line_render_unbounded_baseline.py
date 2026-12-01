@@ -59,7 +59,9 @@ def test_render_bounds_each_line_width() -> None:
     assert terminal_handler._RENDER_LINE_CHARS == 300
 
     src = inspect.getsource(terminal_handler.generate_terminal_interface)
-    assert "stream_lines[:_MAX_RENDER_LINES]" in src
+    # Batch-e1 tightened the stream preview to 8 lines (stricter than the
+    # original _MAX_RENDER_LINES slice); the width cap still applies per line.
+    assert "stream_lines[:8]" in src
     assert "_cap_render_line(line)" in src
     assert "line truncated" in terminal_handler._RENDER_LINE_MARKER
 

@@ -15,7 +15,7 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -469,11 +469,7 @@ class CallSiteAuditHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"call_site_audit failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "call_site_audit", (
             f"call_site_audit: {result.get('func', '')} safe={str(result.get('safe')).lower()} "
             f"calls={result.get('call_count', 0)} unsafe={result.get('unsafe_count', 0)}"
-        )
+        ))

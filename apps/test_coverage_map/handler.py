@@ -16,7 +16,7 @@ import json
 import os
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -608,12 +608,8 @@ class TestCoverageMapHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"test_coverage_map failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "test_coverage_map", (
             f"test_coverage_map: coverage={result.get('coverage_pct', 0)}% "
             f"untested={result.get('untested_count', 0)} "
             f"tests={result.get('test_files', 0)}"
-        )
+        ))

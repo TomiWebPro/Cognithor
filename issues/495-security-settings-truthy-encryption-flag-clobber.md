@@ -1,6 +1,6 @@
 # [P1] `PUT /settings/security` persists non-canonical truthy values, bricking startup and falsifying the encryption flag
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -59,3 +59,4 @@ VISION.md:8 advertises "security is JWT + AES-256-GCM + optional SQLCipher" and 
 4. Observe, don't assert (agent.md rule 1): with a FastAPI test client on an encrypted DB, call `PUT /settings/security {"database_encryption_enabled":"yes"}` and confirm 400 (or, if accepted, that `api_config` holds `"true"`); verify `GET /settings` and `GET /settings/security` agree, then restart and watch `/health` boot. Repeat with `"true "` and with a plaintext DB. Check the DB header/driver, not just the banner text.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

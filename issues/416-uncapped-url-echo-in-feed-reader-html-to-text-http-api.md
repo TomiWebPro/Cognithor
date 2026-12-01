@@ -1,6 +1,6 @@
 # [P2] Uncapped request/source URL echoes re-rendered every turn in feed_reader, html_to_text and http_api
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -71,3 +71,4 @@ exists):
    to confirm no regression.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

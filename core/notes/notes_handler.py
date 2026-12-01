@@ -18,6 +18,21 @@ logger = logging.getLogger(__name__)
 _NOTE_TAB_MAX_LINES = 12
 _NOTE_TAB_MAX_CHARS = 1200
 
+# Issues #251/#258: the model-controlled title is rendered verbatim in the
+# __note__ header on every rebuild (the tab-label cap #242 does not cover it),
+# and max_interactions has no ceiling (immortal notes). Bound both here so
+# storage written before the dispatch-path caps cannot bypass them.
+_NOTE_TITLE_MAX_CHARS = 120
+_NOTE_TITLE_SUFFIX = "... [truncated]"
+_NOTE_LIFETIME_CAP = 1000
+
+
+def _truncate_note_title(title) -> str:
+    text = str(title or "")
+    if len(text) <= _NOTE_TITLE_MAX_CHARS:
+        return text
+    return text[:_NOTE_TITLE_MAX_CHARS - len(_NOTE_TITLE_SUFFIX)] + _NOTE_TITLE_SUFFIX
+
 
 class NotesManager:
     def __init__(self, svc: SecureDbService):
@@ -61,6 +76,14 @@ class NotesManager:
         content: str = "",
         max_interactions: int = 10,
     ) -> str:
+        # Issues #251/#258: clamp at the storage choke point too, so rows
+        # written via the API router or older sessions cannot bypass the
+        # dispatch-path input caps.
+        title = _truncate_note_title(title)
+        try:
+            max_interactions = min(int(max_interactions), _NOTE_LIFETIME_CAP)
+        except (TypeError, ValueError):
+            max_interactions = 10
         note_id = self._generate_note_id()
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self._svc.execute(
@@ -113,6 +136,8 @@ class NotesManager:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         scope = " AND agent_id = ?" if agent_id is not None else ""
         extra = (agent_id,) if agent_id is not None else ()
+        # Issue #251: bound stored titles at the storage choke point too.
+        title = _truncate_note_title(title) if title is not None else None
         if title is not None:
             self._svc.execute(
                 "UPDATE agent_notes SET content = ?, title = ?, updated_at = ? WHERE id = ?" + scope,
@@ -137,6 +162,11 @@ class NotesManager:
         self, note_id: str, max_interactions: int,
         agent_id: Optional[str] = None,
     ) -> None:
+        # Issue #258: clamp the ceiling at the storage choke point too.
+        try:
+            max_interactions = min(int(max_interactions), _NOTE_LIFETIME_CAP)
+        except (TypeError, ValueError):
+            return
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if agent_id is None:
             self._svc.execute(
@@ -247,7 +277,7 @@ class NoteTabHandler(AppHandler):
         if row is None:
             return "[Note]\n  Status: Open\n\n  (this note has been removed)"
 
-        title = row["title"] or "untitled"
+        title = _truncate_note_title(row["title"]) or "untitled"
         content = row["content"] or "(empty)"
         max_int = int(row["max_interactions"] or 10)
         count = int(row["interaction_count"] or 0)

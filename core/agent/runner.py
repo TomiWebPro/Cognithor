@@ -10,9 +10,11 @@ from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     app_not_found_error,
     apps_observation,
+    array_element_error,
     clamp_max_past_actions,
     close_result,
     command_result,
+    coerce_tab_label,
     context_observation,
     coerce_app_id,
     coerce_time_value,
@@ -29,19 +31,27 @@ from core.agent.command_input import (
     normalize_item,
     normalize_time_type,
     note_result,
+    NOTE_MAX_INTERACTIONS_CAP,
+    clamp_note_lifetime,
     open_result,
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     paused_error,
+    RECOGNIZED_COMMANDS,
     resolve_context_window,
     service_unavailable_error,
     strip_reserved_action_keys,
     tabs_observation,
     target_from_raw,
+    truncate_note_title,
     unescape_input_quotes,
+    unknown_command_error,
 )
 from core.past_action.past_actions import PastActionsService
-from core.time.alarm_service import collect_alarm_notification
+from core.time.alarm_service import (
+    collect_alarm_notification_with_ids,
+    render_alarm_notification,
+)
 from endpoint import EndpointManager, Message
 from apps_service import AgentAppManager
 
@@ -72,10 +82,30 @@ class AgentRunner:
         self.alarm_svc = alarm_svc
         self.agent_app_mgr = agent_app_mgr
         self.time_svc = time_svc
+        # Issue #355: live run-event lane. The API worker sets event_sink (a
+        # ``(run_id, event_type, data)`` callable) and event_run_id before a
+        # run; simulator/offline use leaves both None and stays silent.
+        self.event_sink = None
+        self.event_run_id = None
         # Issue #085: set by _handle_commands_in_order when a response command
         # actually changed visible state, so run() can skip a redundant
         # post-command context rebuild on a pure no-op response.
         self._last_commands_mutated = False
+
+    def emit_event(self, event_type: str, data: Optional[dict] = None) -> None:
+        """Append one live run event, best-effort (issue #355).
+
+        Never raises: observation must not break the turn. Only the buffered,
+        provider-exposed facts are emitted — no chain-of-thought is fabricated.
+        """
+        sink = getattr(self, "event_sink", None)
+        run_id = getattr(self, "event_run_id", None)
+        if sink is None or run_id is None:
+            return
+        try:
+            sink(run_id, event_type, data or {})
+        except Exception:
+            logger.exception("Run event emission failed for run %s", run_id)
 
     def _build_agent_context(self, agent_id: str, agent, max_pa: int) -> str:
         """Rebuild the tab-world context with one canonical flag set.
@@ -143,10 +173,15 @@ class AgentRunner:
             # with a single bounded reminder line instead, and leave acknowledgement
             # / persistence semantics untouched. #116: the banner builder is shared
             # with the simulator so the two context paths cannot drift.
-            alarm_notification = collect_alarm_notification(self.alarm_svc, agent_id)
+            # Issue #248: keep the fresh ids so the end-of-turn rebuild below
+            # re-renders from current DB state instead of re-prepending a stale
+            # banner for an alarm acknowledged mid-turn.
+            alarm_notification, alarm_fresh_ids = collect_alarm_notification_with_ids(
+                self.alarm_svc, agent_id)
 
             max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
-            self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager)
+            self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager,
+                                          show_notes=getattr(agent, "show_notes", True))
             ctx = self._build_agent_context(agent_id, agent, max_pa)
             # Issue #082: persist the *delivered* turn context, not the pre-alarm
             # snapshot. The [Alarm Ringing!] banner is prepended below before the
@@ -183,19 +218,69 @@ class AgentRunner:
                     logger.error("Failed to parse model_ref '%s', falling back to default provider", agent.model_ref, exc_info=True)
 
             t_chat_start = time.perf_counter()
-            response, usage = self.endpoint_mgr.chat(
-                messages=messages,
-                provider=provider,
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                context=agent_id,
-            )
+            # Issue #355: live lane — the buffered provider call is the only
+            # inference fact we can honestly observe (no fabricated deltas).
+            self.emit_event("inference_started",
+                            {"provider": provider, "model": model})
+            # Issue #343: the stored backup_model_ref was advisory-only — a
+            # primary-provider failure aborted the turn even though a fallback
+            # exists. Retry once against the backup reference; the run stats
+            # and returned usage record which provider/model actually served
+            # the turn. Both-provider failure still fails the turn (#083).
+            fallback_used = False
+            try:
+                response, usage = self.endpoint_mgr.chat(
+                    messages=messages,
+                    provider=provider,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    context=agent_id,
+                )
+            except Exception:
+                backup_ref = getattr(agent, "backup_model_ref", None)
+                if not backup_ref:
+                    raise
+                try:
+                    backup_provider, backup_model = parse_model_ref(backup_ref)
+                except Exception:
+                    logger.error(
+                        "Failed to parse backup_model_ref '%s'; aborting turn",
+                        backup_ref, exc_info=True)
+                    raise
+                logger.warning(
+                    "Primary provider failed for agent %s; retrying with backup '%s'",
+                    agent_id, backup_ref)
+                response, usage = self.endpoint_mgr.chat(
+                    messages=messages,
+                    provider=backup_provider,
+                    model=backup_model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    context=agent_id,
+                )
+                provider, model, fallback_used = backup_provider, backup_model, True
             t_chat_end = time.perf_counter()
+            # Issue #355: buffered usage is the honest inference fact.
+            self.emit_event("inference_finished", {
+                "provider": provider,
+                "model": getattr(usage, "model", model) or "",
+                "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+                "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+                "fallback_used": fallback_used,
+            })
 
             t_handle_start = time.perf_counter()
             response, wait_seconds, command_results, result_only = self._handle_commands_in_order(
                 response, agent, agent_id)
+            # Issue #355: one tool event per consumed command result.
+            for entry in command_results or []:
+                data = entry.get("data") if isinstance(entry, dict) else None
+                self.emit_event("tool_finished", {
+                    "command": entry.get("command") if isinstance(entry, dict) else None,
+                    "app_id": entry.get("app_id") if isinstance(entry, dict) else None,
+                    "ok": not (isinstance(data, dict) and "error" in data),
+                })
 
             # Issue #170: `config max_past_actions` updates the agent mid-turn,
             # but `max_pa` was captured before the LLM call. The simulator
@@ -230,8 +315,13 @@ class AgentRunner:
             # #082 alarm-decoration on the saved copy (it is what the agent saw)
             # without touching the already-sent prompt, and skip the rebuild
             # only when nothing in the turn could have mutated the context.
+            # Issue #248: re-render the banner from current DB state — an
+            # in-turn acknowledge_alarm deleted the row, so the pre-captured
+            # string would be a stale banner for a cleared alarm.
             if (self.agent_mgr and
                     (self._last_commands_mutated or self.past_actions_svc is not None)):
+                alarm_notification = render_alarm_notification(
+                    self.alarm_svc, agent_id, alarm_fresh_ids)
                 final_ctx = self._build_agent_context(agent_id, agent, max_pa)
                 if alarm_notification:
                     final_ctx = (alarm_notification + "\n\n" + final_ctx
@@ -242,6 +332,8 @@ class AgentRunner:
             status = "completed"
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
+            # Issue #355: failures are observable on the live lane too.
+            self.emit_event("error", {"error": error})
             # A failed call still consumed wall-clock time: close the open
             # timers so the failed run row reports the real duration.
             now = time.perf_counter()
@@ -292,6 +384,9 @@ class AgentRunner:
                 "output_tokens": getattr(usage, "output_tokens", 0) or 0,
                 "cost": getattr(usage, "cost", 0.0) or 0.0,
                 "model": getattr(usage, "model", "") or "",
+                # Issue #343: which reference actually served the turn.
+                "provider": provider,
+                "fallback_used": fallback_used,
             }
         return result
 
@@ -306,6 +401,7 @@ class AgentRunner:
         max_total_tokens: Optional[int] = None,
         max_consecutive_failures: int = 3,
         should_cancel=None,
+        run_id: Optional[str] = None,
     ) -> dict:
         """Bounded observe -> think -> act loop (issue #341).
 
@@ -339,15 +435,23 @@ class AgentRunner:
         last_model = ""
         consecutive_failures = 0
         final_response = ""
+        # Issue #355: scope the live lane to this loop when a run id is given.
+        previous_run_id = self.event_run_id
+        if run_id is not None:
+            self.event_run_id = run_id
+        self.emit_event("run_started", {"max_turns": max_turns})
 
         while len(turns) < max_turns:
             if should_cancel is not None and should_cancel():
                 status = "cancelled"
+                self.emit_event("cancelled", {})
                 break
             if (time.monotonic() - started) >= max_seconds:
                 status = "timeout"
                 break
 
+            turn_index = len(turns) + 1
+            self.emit_event("turn_started", {"turn": turn_index})
             try:
                 turn = self.run(
                     agent_id,
@@ -356,8 +460,11 @@ class AgentRunner:
                     max_tokens=max_tokens,
                 )
             except Exception:
+                self.emit_event("turn_ended", {"turn": turn_index, "ok": False})
                 consecutive_failures += 1
                 if consecutive_failures >= max(1, int(max_consecutive_failures)):
+                    self.emit_event("run_ended", {"status": "failed"})
+                    self.event_run_id = previous_run_id
                     raise
                 logger.exception(
                     "Agent %s turn failed (%d consecutive); retrying",
@@ -368,6 +475,8 @@ class AgentRunner:
             consecutive_failures = 0
             turns.append(turn)
             final_response = turn.get("response", "") or ""
+            self.emit_event("turn_ended", {"turn": turn_index, "ok": True,
+                                          "commands": len(turn.get("command_results") or [])})
 
             usage = turn.get("usage") or {}
             turn_tokens = int(usage.get("input_tokens", 0) or 0) + int(
@@ -386,7 +495,7 @@ class AgentRunner:
                 status = "budget"
                 break
 
-        return {
+        summary = {
             "status": status,
             "turns": turns,
             "turn_count": len(turns),
@@ -399,6 +508,11 @@ class AgentRunner:
             },
             "elapsed_seconds": time.monotonic() - started,
         }
+        # Issue #355: terminal live-lane marker, then release the lane.
+        self.emit_event("run_ended", {"status": summary["status"],
+                                      "turn_count": summary["turn_count"]})
+        self.event_run_id = previous_run_id
+        return summary
 
     def record_user_event(self, agent_id: str, content: str) -> None:
         """Persist an externally submitted user goal/world event (issue #340).
@@ -488,6 +602,10 @@ class AgentRunner:
         # commands actually changed visible state (used to skip a redundant
         # post-command context rebuild/save on no-op responses).
         self._last_commands_mutated = False
+        # Issue #275: a handler exception must emit the same in-turn context
+        # row the simulator emits. _do_execute signals that path via this
+        # flag; the execute branch below consumes it.
+        self._last_execute_handler_exception = False
         # Issue #509: once a command block is consumed, the simulator's embedded
         # path dispatches only the extracted command objects and never records
         # the surrounding prose. Track whether anything was consumed so the same
@@ -498,18 +616,47 @@ class AgentRunner:
         # response/result, so a human stepping through sees the same data.
         visible_results: list[dict] = []
         injected_markers: list[str] = []
-        recognized = {
-            "config",
-            "create_note", "edit_note", "reset_note_lifetime", "delete_note",
-            "write_diary", "list_diary",
-            "set_alarm", "acknowledge_alarm", "wait", "wait_until",
-            "execute", "run", "open_app", "close_tab", "open", "close",
-            # Issue #280: the shared SHORTCUTS table advertises these
-            # observation/REPL keys and normalize_item rewrites them to these
-            # canonical commands, so the runner must execute them too (the
-            # simulator already does).
-            "context", "tabs", "apps", "help", "quit", "exit",
-        }
+        # Issue #243/#439: the simulator accepts a whole-input JSON array as
+        # one batch submission and dispatches every element, leaving no
+        # wrapper text behind. The brace scan below would splice each object
+        # out while keeping the array punctuation, so the residual became
+        # the literal "[,]" (or "[, 5]") and run() persisted it as a junk
+        # free-form assistant past action. Detect the array form up front:
+        # dict elements run through this same method recursively (the
+        # identical recognized-command path, including the #580 rejection),
+        # non-object elements are consumed with the shared bounded error
+        # the simulator records, and the whole array counts as consumed so
+        # no punctuation or scalar text survives in the residual.
+        stripped = response.strip() if isinstance(response, str) else ""
+        if stripped.startswith("["):
+            try:
+                _array = _json.loads(stripped)
+            except ValueError:
+                _array = None
+            if isinstance(_array, list):
+                for _element in _array:
+                    if isinstance(_element, dict):
+                        (_sub_response, _sub_wait, _sub_visible,
+                         _sub_only) = self._handle_commands_in_order(
+                            _json.dumps(_element), agent, agent_id)
+                        if _sub_wait is not None:
+                            wait_seconds = _sub_wait
+                        visible_results.extend(_sub_visible)
+                    else:
+                        # Issue #439: consume the scalar with the same
+                        # assistant outcome row the simulator records. Like
+                        # the simulator, there is no in-turn error result for
+                        # the scalar — it goes to history only — so the whole
+                        # array still counts as consumed with no residual.
+                        _err = array_element_error(_element)
+                        self._record_command_outcome(agent_id, _err)
+                consumed_any = True
+                self._last_commands_mutated = True
+                return "", wait_seconds, visible_results, False
+        # Issue #579/#580: one shared set with the simulator's embedded
+        # extractor (core.agent.command_input), so the accepted input set
+        # cannot drift again.
+        recognized = RECOGNIZED_COMMANDS
 
         i = 0
         while i < len(response):
@@ -549,7 +696,17 @@ class AgentRunner:
                 continue
 
             if command not in recognized:
-                i = end
+                # Issue #580: a present-but-unrecognized command name is an
+                # observable rejection, not silent prose. Consume the block
+                # (so run() cannot persist it as a free-form response row),
+                # surface the shared Unknown-command error in-turn and record
+                # the same assistant past action as the simulator. Slash-
+                # prefixed names stay inert here — as the same unknown error
+                # the simulator emits — rather than aliasing on one path.
+                err = unknown_command_error(command)
+                self._record_command_outcome(agent_id, err)
+                visible_results.append({"command": "error", "data": err})
+                response, i = self._drop_command_block(response, brace_pos, end)
                 continue
 
             consumed = False
@@ -608,15 +765,13 @@ class AgentRunner:
                     visible_results.append({"command": "error", "data": err})
                     response, i = self._drop_command_block(response, brace_pos, end)
                     continue
-                title = str(cmd_obj.get("title", "") or "")
-                content = str(cmd_obj.get("content", "") or "")
                 # Match simulator semantics: optional max_interactions with the
-                # notes-manager default (10) when absent or not an int (#029).
-                max_int = cmd_obj.get("max_interactions", 10)
-                try:
-                    max_int = int(max_int)
-                except (TypeError, ValueError):
-                    max_int = 10
+                # notes-manager default (10) when absent or not an int (#029),
+                # clamped to a sane ceiling so notes cannot be made immortal
+                # (#258). Titles are bounded like tab labels (#251).
+                title = truncate_note_title(cmd_obj.get("title", ""))
+                content = str(cmd_obj.get("content", "") or "")
+                max_int = clamp_note_lifetime(cmd_obj.get("max_interactions", 10))
                 note_id = self.notes_manager.create_note(
                     agent_id, title=title, content=content, max_interactions=max_int
                 )
@@ -663,7 +818,9 @@ class AgentRunner:
                         err = error_result(f"Note '{note_id}' not found")
                         visible_results.append({"command": "error", "data": err})
                     else:
-                        self.notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
+                        # Issue #251: bound the stored title like tab labels.
+                        stored_title = truncate_note_title(title) if title is not None else None
+                        self.notes_manager.update_note(note_id, content=str(content), title=stored_title, agent_id=agent_id)
                         tab = self._find_note_tab(agent_id, note_id)
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
@@ -684,7 +841,9 @@ class AgentRunner:
                 max_int = cmd_obj.get("max_interactions")
                 if max_int is not None:
                     try:
-                        max_int = int(max_int)
+                        # Issue #258: clamp the ceiling so a lifetime cannot be
+                        # made immortal; invalid values stay a no-op (#112).
+                        max_int = min(int(max_int), NOTE_MAX_INTERACTIONS_CAP)
                     except (TypeError, ValueError):
                         max_int = None
                 if max_int is None:
@@ -972,17 +1131,27 @@ class AgentRunner:
                     consumed = True
 
             elif command in ("execute", "run"):
-                result_data = self._do_execute(cmd_obj, agent_id)
-                if result_data is not None:
-                    # Issue #239: a denial/no-handler error dict must be
-                    # observable in-turn just like the simulator's error result,
-                    # while a normal handler result keeps the "execute" label.
-                    # Issue #229: the simulator also stamps a top-level app_id on
-                    # execute results; share that wrapper so production observers
-                    # can attribute a command_result to its app.
-                    label = "error" if "error" in result_data else "execute"
+                outcome = self._do_execute(cmd_obj, agent_id)
+                if outcome is not None:
+                    # Issue #418: the label travels out of _do_execute — a
+                    # handler-produced error dict stays "execute" (as in the
+                    # simulator), while dispatch denials read as "error".
+                    # Issue #229: the simulator also stamps a top-level app_id
+                    # on execute results; share that wrapper so production
+                    # observers can attribute a command_result to its app.
+                    label, result_data = outcome
                     visible_results.append(command_result(
                         label, result_data, app_id=cmd_obj.get("app_id", "")))
+                    # Issue #275: the simulator emits a refreshed-context row
+                    # after a handler fault; mirror it here (same shape as the
+                    # runner's own in-turn context rows, no alarm banner).
+                    if self._last_execute_handler_exception:
+                        self._last_execute_handler_exception = False
+                        ctx = self._build_agent_context(
+                            agent_id, agent,
+                            clamp_max_past_actions(agent.max_past_actions or 15))
+                        visible_results.append(
+                            {"command": "context", "data": {"content": ctx}})
                 consumed = True
             elif command in ("open_app", "open"):
                 result_data = self._do_open_app(cmd_obj, agent_id)
@@ -1089,8 +1258,17 @@ class AgentRunner:
         # quoted bare keys here, so opt in to that behavior explicitly.
         return _parse_json_block_shared(text, start, fix_keys=True)
 
-    def _do_execute(self, cmd: dict, agent_id: str) -> Optional[dict]:
+    def _do_execute(self, cmd: dict, agent_id: str) -> Optional[tuple]:
+        # Issue #418: the caller must stamp handler-produced results with
+        # "execute" while dispatch-level denials read as "error" (issue
+        # #239). Re-deriving the label from the payload at the call site
+        # mislabels a handler that legitimately returns an error dict, so
+        # the label travels out of here explicitly: ("error", err) for
+        # denials, ("execute", handler_result) for real handler results.
         app_id = cmd.get("app_id", "")
+        # Issue #485: share the open path's coercion so a non-string id
+        # takes the bounded denial path instead of AttributeError.
+        app_id = coerce_app_id(app_id)
         action = cmd.get("action", cmd.get("params", {}))
         if not isinstance(action, dict):
             action = {}
@@ -1103,7 +1281,7 @@ class AgentRunner:
         if tab_label:
             action["_tab_label"] = tab_label
 
-        if self.agent_app_mgr is not None and not app_id.startswith("__"):
+        if self.agent_app_mgr is not None and (app_id is None or not app_id.startswith("__")):
             record = self.agent_app_mgr.get_agent_app(agent_id, app_id)
             if record is None or not record.is_enabled:
                 logger.warning("Agent %s tried to execute uninstalled/disabled app '%s'", agent_id, app_id)
@@ -1117,7 +1295,7 @@ class AgentRunner:
                 # Issue #239: return the bounded error dict so the caller can
                 # surface it in command_results (the simulator emits the same
                 # error on its in-turn channel).
-                return err
+                return "error", err
             if record.config:
                 try:
                     config = json.loads(record.config)
@@ -1135,7 +1313,7 @@ class AgentRunner:
                     app_id=app_id,
                     time_svc=self.time_svc,
                 )
-            return err
+            return "error", err
 
         try:
             result = handler.execute(action)
@@ -1170,7 +1348,38 @@ class AgentRunner:
             )
             # The simulator emits a result payload for the handler-exception
             # path too (the bounded error dict), so mirror it (issue #180).
-            return result
+            # Issue #275: flag the exception path so the caller appends the
+            # same in-turn context row the simulator emits after the fault.
+            self._last_execute_handler_exception = True
+            return "error", result
+        # Issue #582: a buggy/third-party handler may return a non-dict
+        # (None, list, str) instead of raising. process_tab_operations and
+        # result.get(...) below assume a dict, so without this guard one bad
+        # return aborts the whole turn with AttributeError on both paths
+        # (the #047 handler-exception isolation only covers raises). Convert
+        # to the same bounded observable error shape, skip tab operations
+        # from a result that was never produced, and keep the turn alive.
+        if not isinstance(result, dict):
+            err_msg = f"handler returned non-dict result: {type(result).__name__}"
+            logger.warning(
+                "Handler for app '%s' returned non-dict result (agent %s)",
+                app_id, agent_id,
+            )
+            result = {
+                "success": False,
+                "error": err_msg,
+                "app_id": app_id,
+            }
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(result),
+                    app_id=app_id,
+                    summary="execute_handler_exception",
+                    time_svc=self.time_svc,
+                )
+            # Same in-turn refresh contract as the handler-exception path.
+            self._last_execute_handler_exception = True
+            return "error", result
         self.app_tab_mgr.process_tab_operations(result, agent_id)
         if self.past_actions_svc is not None:
             # Issue #169: honor the app's documented get_action_summary() hook in
@@ -1201,7 +1410,9 @@ class AgentRunner:
         logger.info("Agent %s executed app '%s'", agent_id, app_id)
         # Issue #180: the full result is the ``data`` the simulator surfaces in
         # its execute result payload; return it for command_results parity.
-        return result
+        # Issue #418: handler-produced results (even error-keyed ones) carry
+        # the "execute" label; only dispatch denials read as "error".
+        return "execute", result
 
     def _do_open_app(self, cmd: dict, agent_id: str) -> Optional[dict]:
         # Issue #211: same shared target resolution as the simulator, so a
@@ -1219,6 +1430,10 @@ class AgentRunner:
             return err
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
+        # Issue #485: share the simulator's label coercion so a non-string
+        # cannot reach the SQLite bind in open_app (both paths catch only
+        # ValueError there). A coerced "" opens with an empty label.
+        tab_label = coerce_tab_label(tab_label)
         # Issue #146: model-supplied open params are untrusted exactly like the
         # execute action dict hardened in #107. Strip harness-owned keys, then
         # stamp the TRUSTED acting agent_id so a forged agent_id / _app_config

@@ -1,6 +1,6 @@
 # [P2] `list_directory` post-execute tab replays 50 padded entry rows every turn (~1,059 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -55,4 +55,5 @@ guard untouched. Verify by observation: open `list_directory`, execute on a
 set renders exactly as before. Target: ≤200 tok post-execute tab.
 
 ## Builder notes
+post-execute tab replays 5 rows; tab params compacted with entries_omitted. batch-e1 65668e6.
 

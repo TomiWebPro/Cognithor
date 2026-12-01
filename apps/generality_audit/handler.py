@@ -5,7 +5,7 @@ of evidence rows {id, text, population?} and claim rows {id?, text, evidence:[id
 is kept per agent; op=audit matches a fixed table of quantifier cues in each
 claim against a fixed table of population/scope cues in its cited evidence and
 classifies scoped|overgeneralized|unknown, emitting capped rows with rewrite
-hints, counts, a dirty flag and a ready-to-paste answer_draft fix sketch. The
+hints, counts, a dirty flag and a ready-to-paste answer fix sketch. The
 state and last audit are echoed to this app's own tab via _update_tabs under
 the same _tab_label so they survive the per-turn context rebuild (the
 temporal_audit / claim_cluster tab-authoritative pattern — issue #115; no
@@ -407,11 +407,11 @@ def _audit(evidence: list[dict], claims: list[dict], scope_mode: str,
     rewrite_params = ""
     if rewrites:
         sketch = {
-            "app_id": "answer_draft",
+            "app_id": "answer",
             "action": {
-                "op": "init",
+                "stage": "draft",
                 "title": "Scope-corrected claims",
-                "claims": [{"text": r} for r in rewrites[:max_rows]],
+                "claims_json": json.dumps([{"text": r} for r in rewrites[:max_rows]], ensure_ascii=False),
             },
         }
         rewrite_params, tr = _cap_ex(

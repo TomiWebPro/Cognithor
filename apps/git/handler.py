@@ -8,6 +8,7 @@ import threading
 from typing import Any, Optional
 
 from apps._lib.output import truncate_lines
+from apps._lib.interface import action_summary
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -474,7 +475,7 @@ def generate_git_interface(
         ]
         shown, truncated, total_lines, total_chars = truncate_lines(
             res.get("stdout") or "",
-            max_lines=_INTERFACE_MAX_LINES,
+            max_lines=8,
             max_chars=_INTERFACE_MAX_CHARS,
         )
         lines.append("")
@@ -484,7 +485,7 @@ def generate_git_interface(
         else:
             lines.append("  (no output)")
         if truncated:
-            lines.append(f"  ... (output truncated: {total_lines} lines, {total_chars} chars)")
+            lines.append(f"  ... ({total_lines - 8 if total_lines > 8 else 0} more lines in execute result — narrow the diff with paths, or lower log limit)")
         err = res.get("stderr") or ""
         if err.strip():
             lines.append("  stderr:")
@@ -534,8 +535,4 @@ class GitHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"git failed: {result.get('error', 'unknown error')}"
-        return f"git {result.get('operation', params.get('operation', '?'))} -> exit {result.get('exit_code')}"
+        return action_summary(result, "git", lambda: f"git {result.get('operation', params.get('operation', '?'))} -> exit {result.get('exit_code')}")

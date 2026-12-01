@@ -1,6 +1,6 @@
 # [P1] `feed_reader` / `http_api` failed executes never persist to labeled tabs — stale success world survives
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -59,4 +59,5 @@ In both handlers, emit `_update_tabs` for **every** labeled outcome, not just su
 3. Verify by observation, not assertion (`agent.md` rule 1): in `python -m cli_service.server -s`, open a labeled tab, execute a success, then force a failure (empty URL / blocked destination) and read the rebuilt context — it must show `Error: ...` and no stale rows, on every turn. Repeat for both apps; confirm the no-label case and the execute return are unchanged.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

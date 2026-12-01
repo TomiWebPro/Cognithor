@@ -1,6 +1,6 @@
 # [P1] Frontend release configuration blocks Android, iOS, macOS, and web deployment
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -27,3 +27,4 @@ A local-first, cross-platform agent world is only useful if users can install an
 5. Add platform build smoke tests to CI.
 
 ## Builder notes
+Done: Android INTERNET + usesCleartextTraffic=false + applicationId + optional key.properties signing; iOS ATS local-networking + Bonjour; macOS network.client + camera entitlements; QR decoder split io/stub via conditional export; flutter build web verified. Cognithorin 7ea4205.

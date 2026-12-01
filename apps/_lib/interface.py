@@ -28,6 +28,24 @@ def error_line(result: Optional[dict]) -> str:
     return f"  Error: {err}"
 
 
+def action_summary(result: dict, app_id: str, success) -> str:
+    """Shared ``get_action_summary`` prologue (issue #279).
+
+    Dozens of app handlers opened their override with the same two checks —
+    honour an app-supplied ``past_action_summary``, then emit the standard
+    ``<app> failed: ...`` line — differing only in the trailing success
+    string. Factoring the prologue here keeps the human-visible
+    ``__past_actions__`` wording consistent and makes the next app's
+    override a one-liner. ``success`` is the app-specific success line;
+    callers pass their exact string so rendered summaries are unchanged.
+    """
+    if result.get("past_action_summary"):
+        return result["past_action_summary"]
+    if not result.get("success"):
+        return f"{app_id} failed: {result.get('error', 'unknown error')}"
+    return success() if callable(success) else success
+
+
 def join_lines(lines: Iterable[str]) -> str:
     return "\n".join(lines)
 

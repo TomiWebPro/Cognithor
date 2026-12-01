@@ -1,6 +1,6 @@
 # [P1] `HttpProvider.chat` applies unguarded `int()`/`float()` to provider-supplied usage fields — one non-numeric usage value kills an otherwise-successful agent turn
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-12-01 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -66,4 +66,5 @@ One session, `endpoint/`-only (no app shape can patch a frozen shared gateway; c
 4. Verify by observation, not assertion (agent.md rule #1): drive `_dispatch` and `AgentRunner.run`/`run_loop` with a stub provider whose `chat` returns a well-formed chat body with `usage.prompt_tokens` / `usage.completion_tokens` / `usage.cost` (or `usage.input_tokens`/`output_tokens` per `response_usage_*_path`) set to each of `"N/A"`, `"1.5"`, `"1.9"`, `1.5`, `[1]`, `{"x":1}`, `true`, `null`, `"nan"`, `"inf"`, absent; READ that the turn completes, content is returned, `__past_actions__`/`__context_window__` rebuild, token counts are `0`/sane integers (not bool, not negative, not `nan`), and `status="completed"` (not a failed run row + re-raise). Same for a streamed `usage` chunk. Run `tests/sim_observe.py` and read full output.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 (leave empty; builder fills in what it did + commit)

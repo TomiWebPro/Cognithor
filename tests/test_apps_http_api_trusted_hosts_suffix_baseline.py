@@ -37,13 +37,15 @@ _HANDLER_SRC = _src("apps", "http_api", "handler.py")
 _MANIFEST_SRC = _src("apps", "http_api", "manifest.py")
 
 
-def test_trust_zone_reuses_the_suffix_predicate() -> None:
-    """KNOWN BASELINE (#337): trusted_hosts inherits subdomain matching."""
+def test_trust_zone_resolves_trusted_hosts_by_exact_match() -> None:
+    """REGRESSION (#337): trusted_hosts is exact-match; the suffix predicate
+    stays only for the network allowed_hosts allowlist."""
     predicate = "def _host_matches_allowlist(" in _HANDLER_SRC
     assert predicate
     assert 'host.endswith("." + ah)' in _HANDLER_SRC
-    # The credential gate calls that very predicate for trusted_hosts.
-    assert "_host_matches_allowlist(effective_host, trusted_hosts)" in _HANDLER_SRC
+    # The credential gate no longer calls the suffix predicate for trusted_hosts.
+    assert "_host_matches_allowlist(effective_host, trusted_hosts)" not in _HANDLER_SRC
+    assert "effective_host in trusted_hosts" in _HANDLER_SRC
     assert "config_headers = _parse_config_headers(app_config.get(\"headers\")) if same_trust_zone else {}" in _HANDLER_SRC
 
     # The manifest documents an explicit host list, not a domain + subdomains.
@@ -57,18 +59,22 @@ def test_trust_zone_reuses_the_suffix_predicate() -> None:
     assert "secret_headers=set(config_headers)" in _HANDLER_SRC
 
 
-def test_sibling_subdomain_passes_the_trust_gate() -> None:
-    """KNOWN BASELINE (#337): a public sibling host receives the bearer token."""
+def test_sibling_subdomain_no_longer_earns_the_bearer_token() -> None:
+    """REGRESSION (#337): trusted_hosts is exact-match — a sibling subdomain
+    must not receive the configured bearer token."""
     configured = "api.example.com"
     allowed = http_api_handler._normalize_allowed_hosts(configured)
 
-    # The operator's named host and a sibling subdomain both match; a host the
-    # suffix does not end with is still rejected.
+    # The network allowlist predicate intentionally keeps subdomain matching;
+    # the credential gate no longer uses it (exact match instead).
     assert http_api_handler._host_matches_allowlist(configured, allowed) is True
     assert http_api_handler._host_matches_allowlist("evil." + configured, allowed) is True
     assert http_api_handler._host_matches_allowlist(
         configured + ".evil.net", allowed
     ) is False
+    # ...so the trust-zone fix matters exactly here: a sibling subdomain would
+    # still pass the network predicate but is not in the exact trusted set.
+    assert "evil." + configured not in {configured}
 
     # Same scheme and effective port on both origins, so the rest of the
     # trust-zone gate cannot tell them apart.

@@ -1,6 +1,6 @@
 # [P2] answer echoes the full registry into every execute result despite an authoritative tab
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -63,3 +63,4 @@ do) and by a tab-less execute (fields still present). Run
 `python3 -m pytest tests/test_apps_answer.py -q`.
 
 ## Builder notes
+pop 10 derived registry keys from labeled-tab result. batch-e1 65668e6.

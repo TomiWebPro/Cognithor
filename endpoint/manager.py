@@ -219,10 +219,12 @@ class EndpointManager:
         except Exception as exc:
             result = {"available": False, "latency_ms": None, "output_tokens": 0, "error": str(exc)}
 
-        record.active_models[model_name] = result["available"]
-        any_active = any(record.active_models.values())
-        record.is_active = any_active
-        self.tracker.save_provider(record)
+        # Issue #286: a "test" is a read-only health probe. It must NOT rewrite
+        # active_models/is_active in the shared tracker (that is what
+        # get_active_provider() serves production chat from) — activation and
+        # deactivation happen only through the explicit PUT /providers route.
+        # The cached instance is still dropped so the probe cannot poison
+        # subsequent chats with a half-open client.
         self._drop_provider_instance(name)
 
         result["last_checked"] = datetime.datetime.now(datetime.timezone.utc).isoformat()

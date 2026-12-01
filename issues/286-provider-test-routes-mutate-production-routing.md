@@ -1,6 +1,6 @@
 # [P1] Provider "test" routes persist availability into the production routing table
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -46,4 +46,5 @@ This is not already filed. #183 (open) treats `test_model` purely as an SSRF sin
 3. Observe with a TestClient + temp provider DB: call test-model against a deliberately bad provider, then read `GET /providers` and `get_active_provider()` before and after — routing must be unchanged while `available:false` is still reported. Repeat with a healthy provider and confirm the explicit update route still activates it.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

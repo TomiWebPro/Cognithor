@@ -53,10 +53,16 @@ def test_cap_tab_label_length_boundary(length) -> None:
         assert capped == label
 
 
-@pytest.mark.parametrize("value", [12345, None, ["x"], {"k": "v"}])
-def test_cap_tab_label_passes_non_strings_through(value) -> None:
-    """The helper only bounds string labels; other types are returned as-is."""
-    assert _cap_tab_label(value) is value
+@pytest.mark.parametrize("value", [12345, ["x"], {"k": "v"}])
+def test_cap_tab_label_coerces_non_strings_to_empty(value) -> None:
+    """Parity (#485): the choke point coerces non-strings so the SQLite bind
+    in open_app can never raise ProgrammingError and abort the turn."""
+    assert _cap_tab_label(value) == ""
+
+
+def test_cap_tab_label_passes_none_through() -> None:
+    """Parity (#485): an omitted label (None) still stores as NULL."""
+    assert _cap_tab_label(None) is None
 
 
 def test_generate_interface_caps_a_long_label_at_render_time() -> None:
