@@ -1,6 +1,6 @@
 # [P2] feed_reader post-execute tab replays all feed items every turn (~977 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -72,4 +72,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    with a new `url` still refreshes from tab state.
 
 ## Builder notes
+post-execute tab replays top 3 items only. batch-e1 65668e6.
 

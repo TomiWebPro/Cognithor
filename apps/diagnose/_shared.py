@@ -48,6 +48,7 @@ __all__ = [
     "_emit_code",
     "_empty_state",
     "_evidence",
+    "_EXPLAIN_TOTAL_SOURCE_BUDGET",
     "_fail",
     "_float",
     "_frame_source",
@@ -311,13 +312,27 @@ def _read_text(p, cfg, n):
     if error is not None:
         raise error
     return text, bool(tr)
-def _frame_source(fr, wd, cfg, max_lines):
+_EXPLAIN_TOTAL_SOURCE_BUDGET = 256 * 1024
+
+
+def _frame_source(fr, wd, cfg, max_lines, budget=None):
     raw = fr.get("file", "")
     candidate = raw if os.path.isabs(raw) else os.path.join(wd or ".", raw)
     try:
         resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        # Output snippet is capped at max(200, max_lines*200) chars; read at
+        # most ~4x that plus headroom for the NUL check and line windowing.
+        cap = max(200, max_lines * 200)
+        allowance = min(cap * 4 + 8192, budget) if budget is not None else cap * 4 + 8192
+        if allowance <= 0:
+            fr.update({"source": "", "resolved": resolved,
+                       "skipped": "source too large (per-call source budget exhausted)"})
+            return True, 0
         with open(resolved, "rb") as fh:
-            data = fh.read(1024 * 1024 + 1)
+            data = fh.read(allowance + 1)
+        overflow = len(data) > allowance
+        if overflow:
+            data = data[:allowance]
         if b"\0" in data[:8192]:
             raise ValueError("binary file")
         lines = data.decode("utf-8", "replace").splitlines()
@@ -329,10 +344,10 @@ def _frame_source(fr, wd, cfg, max_lines):
         snippet = "\n".join(f"{i + 1}: {lines[i]}" for i in range(lo, hi))
         snippet, tr, _ = truncate_text(snippet, max_chars=max(200, max_lines * 200))
         fr.update({"source": snippet, "resolved": resolved, "skipped": ""})
-        return bool(tr)
+        return bool(tr or overflow), len(data)
     except Exception as e:
         fr.update({"source": "", "skipped": f"path not readable: {type(e).__name__}"})
-        return False
+        return False, 0
 def _decode_tb(p):
     raw = p.get("traceback_json")
     if raw not in (None, ""):

@@ -1,6 +1,6 @@
 # [P1] repo_map's authoritative tab state is a hard-truncated, unparseable JSON string — the stored map can never be transplanted back
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -103,4 +103,5 @@ One app-shaped session, no core or `apps/_lib/` edit:
    offline `state_json` handoff must parse with `json.loads()`.
 
 ## Builder notes
+tab params persist capped state object + state_truncated flag instead of hand-truncated string (round-trips json). batch-e1 65668e6.
 

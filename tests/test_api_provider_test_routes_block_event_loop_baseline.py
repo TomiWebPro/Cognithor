@@ -28,37 +28,33 @@ from endpoint.manager import EndpointManager
 from endpoint.providers import HttpProvider
 
 
-def test_provider_test_routes_are_async_with_unoffloaded_sync_calls_known_baseline() -> None:
-    """KNOWN BASELINE (#458): both routes are coroutines that invoke the
-    synchronous gateway inline, with no threadpool offload.
+def test_provider_test_routes_offload_sync_calls_to_a_threadpool() -> None:
+    """Fixed (#458): both routes await the synchronous gateway in a worker
+    thread, so the event loop stays responsive during slow provider I/O.
     """
     assert inspect.iscoroutinefunction(_test_provider_route)
     assert inspect.iscoroutinefunction(_test_model_route)
 
-    src = inspect.getsource(_test_provider_route)
-    assert "endpoint_mgr.test_model(name, model_name)" in src
-    assert "endpoint_mgr.check_status(name)" in src
+    provider_src = inspect.getsource(_test_provider_route)
+    assert "await run_in_threadpool(endpoint_mgr.test_model" in provider_src
+    assert "await run_in_threadpool(endpoint_mgr.check_status" in provider_src
 
-    for src in (
-        inspect.getsource(_test_provider_route),
-        inspect.getsource(_test_model_route),
-    ):
-        assert "run_in_threadpool" not in src
-        assert "to_thread" not in src
+    model_src = inspect.getsource(_test_model_route)
+    assert "await run_in_threadpool(endpoint_mgr.test_model" in model_src
 
 
-def test_manager_status_helpers_are_sync_and_call_chat_inline_known_baseline() -> None:
-    """KNOWN BASELINE (#458): the gateway methods the routes call are plain
-    ``def`` (not awaitable) and invoke ``instance.chat`` directly.
+def test_manager_status_helpers_are_sync_and_call_chat_inline() -> None:
+    """Unchanged (#458): the gateway methods stay synchronous — the routes now
+    offload them instead of calling them on the event loop thread.
     """
     for method in (EndpointManager.check_status, EndpointManager.test_model):
         assert not inspect.iscoroutinefunction(method)
         assert "instance.chat(" in inspect.getsource(method)
 
 
-def test_http_provider_chat_streams_through_a_blocking_client_known_baseline() -> None:
-    """KNOWN BASELINE (#458): the chat call at the bottom of the stack uses a
-    synchronous ``httpx.Client``, so it blocks whichever thread calls it.
+def test_http_provider_chat_streams_through_a_blocking_client() -> None:
+    """Unchanged (#458): chat still uses a synchronous httpx.Client — it now
+    always runs inside the routes' worker-thread offload.
     """
     assert not inspect.iscoroutinefunction(HttpProvider.chat)
     assert "with client.stream(" in inspect.getsource(HttpProvider.chat)

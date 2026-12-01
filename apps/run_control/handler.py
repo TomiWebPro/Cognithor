@@ -670,9 +670,11 @@ class RunControlHandler(AppHandler):
         p = params if isinstance(params, dict) else {}; agent_id = _clean(p.get('agent_id'), 64)
         tab_label = p.get('_tab_label') or p.get('tab_label'); result = execute_run_control(p, self)
         if tab_label and result.get('success'):
+            # Tab is authoritative; tab-less/offline callers still get state_json.
+            sj = result.pop('state_json', '')
             stored = {k: v for k, v in result.items() if not k.startswith('_') and k != 'state_json'}
             result['_update_tabs'] = [{'app_id': _APP_ID, 'tab_label': tab_label,
-                                      'params': {'result': stored, 'state_json': result.get('state_json', ''), 'agent_id': agent_id}}]
+                                      'params': {'result': stored, 'state_json': sj, 'agent_id': agent_id}}]
         return result
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         return result.get('past_action_summary') or f"run_control: {result.get('mode', '?')}"

@@ -27,8 +27,13 @@ def _mode_explain(text, wd, cfg, rows, max_lines, focus_index, include_source):
     truncated = len(frames) > rows
     frames = frames[:rows]
     if include_source:
+        # Issue #244: one cumulative byte budget for the whole frame loop so
+        # up to 100 frames cannot multiply the bounded read back up to ~100x.
+        remaining = _EXPLAIN_TOTAL_SOURCE_BUDGET
         for fr in frames:
-            if _frame_source(fr, wd, cfg, max_lines):
+            was_tr, spent = _frame_source(fr, wd, cfg, max_lines, budget=remaining)
+            remaining = max(0, remaining - spent)
+            if was_tr:
                 truncated = True
     if focus_index is not None:
         fi = _int(focus_index, 1, 1, max(1, len(frames)))

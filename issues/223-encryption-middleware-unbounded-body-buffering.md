@@ -1,6 +1,6 @@
 # [P1] `EncryptionMiddleware` buffers unbounded request/response bodies; note content is a one-request OOM amplifier
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -69,4 +69,5 @@ Frozen-core change (note why in Builder notes), one session:
    response no longer gets fully re-buffered.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

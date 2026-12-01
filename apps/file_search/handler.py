@@ -10,7 +10,7 @@ from core.app.app_manager import AppHandler
 
 # Issue #065: tab params are persisted and the interface rebuilt every turn,
 # so store only the match preview the renderer actually shows.
-_PERSIST_MATCH_CAP = 20
+_PERSIST_MATCH_CAP = 5
 
 # Issue #274: the model-supplied query/root are re-rendered verbatim on every
 # rebuild. Cap the echoed lines; full values stay in params/result.

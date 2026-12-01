@@ -1,6 +1,6 @@
 # [P2] stage_digest execute result repeats the same tab data three times
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #cognithor-app-audit-b)
 - App/core paths: apps/stage_digest/handler.py:190-195, 202-215, 217-233, 237-253, 322-329
@@ -47,4 +47,5 @@ so the pure `tabs` path and `tests/test_apps_stage_digest.py:60-91` are unchange
 Verify one smoke per path via `python main.py -s` and the existing test.
 
 ## Builder notes
+drop tabs+handoff_json from labeled result; removed duplicate Recipe: line. batch-e1 65668e6.
 (leave empty; builder fills in what it did + commit)

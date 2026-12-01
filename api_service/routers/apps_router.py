@@ -23,6 +23,18 @@ def _get_app_tab_mgr(request: Request):
     return request.app.state.app_tab_mgr
 
 
+# Issues #252/#255: per-agent app records carry `config`, a raw JSON string
+# that for live apps holds secrets (http_api `headers` with an
+# `Authorization: Bearer …` secret, notify `api_key`). Every GET/install and
+# write route echoed it verbatim to any JWT holder via `vars(record)`.
+# Redact response-side only: a sentinel is never written back by PUT.
+def _redact_agent_app(record) -> dict:
+    data = dict(vars(record))
+    if data.get("config") not in (None, ""):
+        data["config"] = "[redacted]"
+    return data
+
+
 @router.get("/apps")
 async def list_apps(
     app_registry: AppRegistry = Depends(_get_app_registry),
@@ -158,7 +170,7 @@ async def list_agent_apps(
     _: str = Depends(get_current_user),
 ):
     apps = agent_app_mgr.list_agent_apps(agent_id)
-    return [vars(a) for a in apps]
+    return [_redact_agent_app(a) for a in apps]
 
 
 @router.get("/agents/{agent_id}/apps/enabled")
@@ -168,7 +180,7 @@ async def list_enabled_agent_apps(
     _: str = Depends(get_current_user),
 ):
     apps = agent_app_mgr.list_enabled_agent_apps(agent_id)
-    return [vars(a) for a in apps]
+    return [_redact_agent_app(a) for a in apps]
 
 
 @router.post("/agents/{agent_id}/apps")
@@ -199,7 +211,7 @@ async def install_app(
             status_code=409,
             detail=f"App '{app_id}' is already installed for agent '{agent_id}'",
         )
-    return vars(result)
+    return _redact_agent_app(result)
 
 
 @router.get("/agents/{agent_id}/apps/{app_id}")
@@ -212,7 +224,7 @@ async def get_agent_app(
     record = agent_app_mgr.get_agent_app(agent_id, app_id)
     if record is None:
         raise HTTPException(status_code=404, detail="App installation not found")
-    return vars(record)
+    return _redact_agent_app(record)
 
 
 @router.delete("/agents/{agent_id}/apps/{app_id}")
@@ -238,7 +250,7 @@ async def enable_app(
     record = agent_app_mgr.enable_app(agent_id, app_id)
     if record is None:
         raise HTTPException(status_code=404, detail="App installation not found")
-    return vars(record)
+    return _redact_agent_app(record)
 
 
 @router.put("/agents/{agent_id}/apps/{app_id}/disable")
@@ -251,7 +263,7 @@ async def disable_app(
     record = agent_app_mgr.disable_app(agent_id, app_id)
     if record is None:
         raise HTTPException(status_code=404, detail="App installation not found")
-    return vars(record)
+    return _redact_agent_app(record)
 
 
 @router.put("/agents/{agent_id}/apps/{app_id}/config")
@@ -268,7 +280,7 @@ async def set_app_config(
     record = agent_app_mgr.set_app_config(agent_id, app_id, config_json)
     if record is None:
         raise HTTPException(status_code=404, detail="App installation not found")
-    return vars(record)
+    return _redact_agent_app(record)
 
 
 @router.patch("/tabs/{tab_id}/persist")

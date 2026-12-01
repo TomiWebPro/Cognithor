@@ -1,6 +1,6 @@
 # [P2] Login throttle's per-IP state is still unbounded on main — #220 fix absent from every branch
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -87,4 +87,5 @@ notes describe, for real:
 No `core/`, app, or `apps/_lib/` change.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

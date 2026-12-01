@@ -30,6 +30,11 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     requested in ``proposals/_lib-requests.md``; builders may not edit ``_lib``.
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    entries = stored.get("entries")
+    if isinstance(entries, list) and len(entries) > 50:
+        stored["entries"] = entries[:50]
+        stored["entries_omitted"] = len(entries) - 50
+        stored["params_compacted"] = True
     tab_params = {"result": stored}
     path = params.get("path")
     if path not in (None, ""):
@@ -165,7 +170,7 @@ def generate_list_directory_interface(
             out.append(f"  Showing: {returned} of {res.get('entry_count', returned)}")
         out.append("")
         entries = res.get("entries", [])
-        for entry in entries[:50]:
+        for entry in entries[:5]:
             etype = entry.get("type")
             ic = "+" if etype == "dir" else " " if etype == "file" else "?"
             name = entry.get("name", "")
@@ -178,8 +183,8 @@ def generate_list_directory_interface(
             else:
                 size_str = "-"
             out.append(f"  [{ic}] {name:<30} {size_str:>10}")
-        if len(entries) > 50:
-            out.append(f"  ... and {len(entries) - 50} more entries in this slice")
+        if len(entries) > 5:
+            out.append(f"  ... and {len(entries) - 5} more entries in this slice")
         if res.get("truncated") and res.get("next_offset") is not None:
             out.append(f"  Next slice: run execute with offset={res.get('next_offset')} (limit={res.get('limit', DEFAULT_LIMIT)})")
         return out

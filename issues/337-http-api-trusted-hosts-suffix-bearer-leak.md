@@ -1,6 +1,6 @@
 # [P1] http_api `trusted_hosts` suffix match sends the configured bearer token to model-chosen sibling subdomains
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -61,4 +61,5 @@ App-shaped, one session (net dept owns `apps/http_api/`; no `core/`, `api_servic
 3. Verify by observation in `python -m cli_service.server -s` with a local capture server: a same-origin call and an explicitly-listed `trusted_hosts` call still carry `Authorization: Bearer SECRET`; a sibling-subdomain `base_url` override receives no configured header. Read the full simulator output.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

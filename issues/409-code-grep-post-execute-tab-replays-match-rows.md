@@ -1,6 +1,6 @@
 # [P2] `code_grep` post-execute tab replays up to 200 match rows every turn (~724–850 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -44,4 +44,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
 Verify with `python3 -m pytest tests/test_apps_code_grep.py` and by rendering a 60-match tab: it should be ~184 tok with a 52-more-matches marker, while the execute result still carries all 60 capped rows.
 
 ## Builder notes
+post-execute tab replays 8 matches + lever hint. batch-e1 65668e6.
 

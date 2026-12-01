@@ -22,6 +22,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 
+import pytest
+
 from api_service.routers.providers_router import delete_provider
 from endpoint.manager import EndpointManager
 from endpoint.models import ProviderRecord
@@ -68,17 +70,19 @@ def _manager() -> tuple[EndpointManager, _StubTracker]:
     return mgr, tracker
 
 
-def test_delete_route_bypasses_the_manager_helper_known_baseline() -> None:
-    """KNOWN BASELINE (#455): the route deletes on the tracker directly and
-    never calls the manager method that drops the cached client.
+def test_delete_route_uses_the_manager_helper() -> None:
+    """Fixed (#455): the route deletes through the manager, which drops the
+    cached client as well as the tracker row.
     """
     src = inspect.getsource(delete_provider)
-    assert "endpoint_mgr.tracker.delete_provider(name)" in src
-    assert "endpoint_mgr.delete_provider(name)" not in src
+    assert "endpoint_mgr.tracker.delete_provider(name)" not in src
+    assert "endpoint_mgr.delete_provider(name)" in src
 
 
-def test_manager_helper_is_the_only_cache_invalidation_known_baseline() -> None:
-    """Control (#455): the manager method invalidates the cache; the route skips it."""
+def test_manager_helper_is_the_only_cache_invalidation() -> None:
+    """Control (#455): the manager method invalidates the cache — and the route
+    now calls it.
+    """
     src = inspect.getsource(EndpointManager.delete_provider)
     assert "self._drop_provider_instance(name)" in src
 
@@ -87,10 +91,10 @@ def test_manager_helper_is_the_only_cache_invalidation_known_baseline() -> None:
     assert "instance.close()" in drop_src
 
 
-def test_route_delete_leaves_cached_key_serving_known_baseline() -> None:
-    """KNOWN BASELINE (#455): after the REST delete reports success the row is
-    gone but the cached instance still holds the secret and old origin, and the
-    next instance lookup returns that same live object.
+def test_route_delete_drops_the_cached_instance() -> None:
+    """Fixed (#455): after the REST delete the row is gone AND the cached
+    instance is closed and evicted, so the next lookup cannot reuse the
+    revoked credential.
     """
     mgr, tracker = _manager()
     instance = mgr._get_provider_instance(NAME)  # warm the cache
@@ -100,8 +104,7 @@ def test_route_delete_leaves_cached_key_serving_known_baseline() -> None:
     response = asyncio.run(delete_provider(NAME, endpoint_mgr=mgr, _="low-privilege-user"))
 
     assert response == {"deleted": True}
-    assert tracker.record is None                      # DB row gone ...
-    assert NAME in mgr._instances                      # ... but live object remains
-    assert mgr._instances[NAME].record.api_key == SECRET
-    assert mgr._instances[NAME].record.base_url == OLD_URL
-    assert mgr._get_provider_instance(NAME) is instance  # next chat reuses it
+    assert tracker.record is None      # DB row gone ...
+    assert NAME not in mgr._instances   # ... and live object evicted
+    with pytest.raises(ValueError, match="Unknown provider"):
+        mgr._get_provider_instance(NAME)  # next chat fails closed, not stale

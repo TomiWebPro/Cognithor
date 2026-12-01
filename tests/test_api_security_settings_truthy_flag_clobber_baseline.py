@@ -93,36 +93,70 @@ def _startup_sees_encrypted(stored: str):
 
 
 @pytest.mark.parametrize("raw", ["yes", "1", "YES"])
-def test_noncanonical_truthy_is_canonicalized_then_clobbered_known_baseline(raw: str) -> None:
-    """KNOWN BASELINE (#495): toggle sees True, store keeps raw, startup sees False."""
-    mgr, request, result = _put({FLAG: raw})
+def test_noncanonical_spellings_are_rejected(raw: str) -> None:
+    """Fixed (#495): only canonical "true"/"false" reach the store; the old
+    broad truthy grammar is gone, so nothing desyncs from startup."""
+    from fastapi import HTTPException as _HTTPException
+    from api_service.routers import security_router as _router
+
+    _router._last_toggle_at = 0.0
+    mgr, request = _RecordingMgr(), _Request()
+    with pytest.raises(_HTTPException) as exc:
+        asyncio.run(
+            update_security_settings({FLAG: raw}, request, mgr, "alice")
+        )
+    assert exc.value.status_code == 400
+    assert mgr.toggles == []
+    assert mgr.writes == []
+
+
+def test_whitespace_true_is_accepted_but_stored_canonically() -> None:
+    """Fixed (#495): surrounding whitespace is tolerated at the boundary yet
+    the store only ever holds the canonical spelling startup understands."""
+    from api_service.routers import security_router as _router
+
+    _router._last_toggle_at = 0.0
+    mgr, request, result = _put({FLAG: "true "})
 
     assert result == {"updated": True}
-    assert mgr.toggles == [True]  # route's broad truthy grammar
-    assert request._log_db.toggles == [True]
-    assert (FLAG, "true") in mgr.writes  # its own canonical write ...
-    assert mgr.writes[-1] == (FLAG, raw)  # ... overwritten by the raw loop
-    assert mgr._cfg[FLAG] == raw
-    assert _startup_sees_encrypted(mgr._cfg[FLAG]) is False
-
-
-def test_whitespace_true_decrypts_but_startup_reports_encrypted_known_baseline() -> None:
-    """KNOWN BASELINE (#495): "true " toggles OFF yet startup reads it as ON."""
-    mgr, _request, result = _put({FLAG: "true "})
-
-    assert result == {"updated": True}
-    assert mgr.toggles == [False]  # "true " not in the broad truthy tuple
-    assert mgr.writes[-1] == (FLAG, "true ")  # raw survives verbatim
+    assert mgr.toggles == [True]
+    assert mgr.writes == [(FLAG, "true")]
     assert _startup_sees_encrypted(mgr._cfg[FLAG]) is True
 
 
-def test_route_truthy_grammar_diverges_from_startup_predicate_known_baseline() -> None:
-    """KNOWN BASELINE (#495): two different parsers, canonical write discarded."""
+def test_canonical_true_round_trips_to_startup() -> None:
+    """Fixed (#495): "true" toggles on, stores canonically, startup agrees."""
+    from api_service.routers import security_router as _router
+
+    _router._last_toggle_at = 0.0
+    mgr, request, result = _put({FLAG: "true"})
+
+    assert result == {"updated": True}
+    assert mgr.toggles == [True]
+    assert mgr.writes == [(FLAG, "true")]
+    assert _startup_sees_encrypted(mgr._cfg[FLAG]) is True
+
+
+def test_canonical_false_round_trips_to_startup() -> None:
+    """Fixed (#495): "false" toggles off, stores canonically, startup agrees."""
+    from api_service.routers import security_router as _router
+
+    _router._last_toggle_at = 0.0
+    mgr, _request, result = _put({FLAG: "false"})
+
+    assert result == {"updated": True}
+    assert mgr.toggles == [False]
+    assert mgr.writes == [(FLAG, "false")]
+    assert _startup_sees_encrypted(mgr._cfg[FLAG]) is False
+
+
+def test_route_uses_one_canonical_parser() -> None:
+    """Fixed (#495): the broad grammar and the raw clobbering loop are gone;
+    only validated, normalized values are persisted."""
     route_src = inspect.getsource(update_security_settings)
-    assert 'in ("true", "1", "yes")' in route_src
-    assert 'config_mgr.set_config(\n                "database_encryption_enabled", str(enable).lower(),\n            )' in route_src
-    assert "for key, value in payload.items():" in route_src
-    assert "config_mgr.set_config(key, value)" in route_src
+    assert 'in ("true", "1", "yes")' not in route_src
+    assert "config_mgr.set_config(key, value)" not in route_src
+    assert "normalized" in route_src
 
     startup_src = inspect.getsource(_check_config_encryption)
     assert 'val = row["value"].strip().lower()' in startup_src

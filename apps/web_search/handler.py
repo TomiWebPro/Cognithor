@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import html
+import http.client
 import ipaddress
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.parse
@@ -111,6 +113,11 @@ def _host_is_allowed(hostname: str) -> bool:
 
 
 _DNS_TIMEOUT_CAP = 5.0
+# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
+# lookups cannot strand an unbounded number of daemon threads inside
+# getaddrinfo. Saturation returns None (the existing resolve-failure
+# path) instead of spawning another worker.
+_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
 
 
 def _getaddrinfo_bounded(hostname: str, port: int,
@@ -128,12 +135,21 @@ def _getaddrinfo_bounded(hostname: str, port: int,
 
     def worker():
         try:
-            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        except Exception as exc:
-            box["error"] = exc
+            try:
+                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            except Exception as exc:
+                box["error"] = exc
+        finally:
+            _DNS_WORKER_SEMAPHORE.release()
 
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
+    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+    except Exception:
+        _DNS_WORKER_SEMAPHORE.release()
+        return None
     budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
         float(timeout_seconds), _DNS_TIMEOUT_CAP
     )
@@ -141,6 +157,121 @@ def _getaddrinfo_bounded(hostname: str, port: int,
     if thread.is_alive():
         return None
     return box.get("infos")
+
+
+def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
+    """Read at most ``max_bytes + 1`` with wall-clock deadline checks (#471/#472).
+
+    Same rationale as the sibling net-app copies: the socket timeout is
+    idle-only, so chunk the read and check the shared per-call ``deadline``
+    after each chunk. Raises ``TimeoutError`` on exhaustion so the caller can
+    return its bounded failure shape instead of hanging the turn.
+    """
+    buf = bytearray()
+    while len(buf) <= max_bytes:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Response read timed out (per-call deadline exhausted)")
+        try:
+            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+        except TimeoutError:
+            raise
+        except Exception:
+            break
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+# --- pinned connection helpers (issue #268) ------------------------------
+# Port of the resolve-once/connect-to-the-validated-IP pattern from the
+# sibling net apps (#088/#174): urllib would otherwise re-resolve the host
+# at connect time, so a rebinding name could smuggle the POST onto an
+# internal address after it passed the destination check.
+def _with_port(ip: str, host: str) -> str:
+    """Keep the port urllib supplies in ``host`` while substituting a pinned IP."""
+    if ":" in host:
+        if host.startswith("["):
+            return f"[{ip}]:" + host.rsplit(":", 1)[1]
+        return f"{ip}:" + host.rsplit(":", 1)[1]
+    return ip
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection to a pinned IP with SNI/certs for the real hostname."""
+
+    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
+        super().__init__(host, *args, **kwargs)
+        self._sni_host = sni_host or self.host
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self.host, self.port), self.timeout, self.source_address
+        )
+        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, resolve):
+        super().__init__()
+        self._resolve = resolve
+
+    def http_open(self, req):
+        ip, err = self._resolve(req.full_url)
+        if err:
+            raise urllib.error.URLError(err)
+        def factory(host, *args, **kwargs):
+            return http.client.HTTPConnection(_with_port(ip, host), *args, **kwargs)
+        return self.do_open(factory, req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, resolve, context=None):
+        super().__init__(context=context)
+        self._resolve = resolve
+
+    def https_open(self, req):
+        ip, err = self._resolve(req.full_url)
+        if err:
+            raise urllib.error.URLError(err)
+        sni_host = urllib.parse.urlsplit(req.full_url).hostname or ""
+        def factory(host, *args, **kwargs):
+            return _PinnedHTTPSConnection(
+                _with_port(ip, host), *args, context=self._context,
+                sni_host=sni_host, **kwargs
+            )
+        return self.do_open(factory, req)
+
+
+def _pinned_ip_for(url: str, timeout_seconds: Optional[float] = None) -> tuple[Optional[str], str | None]:
+    """Resolve a URL's host once and return (ip, error) for pinning (#268)."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    if not host:
+        return None, "web_search destination has no host"
+    try:
+        literals = [ipaddress.ip_address(host)]
+    except (ValueError, TypeError):
+        infos = _getaddrinfo_bounded(host, port, timeout_seconds)
+        literals = []
+        if infos is not None:
+            try:
+                literals = [ipaddress.ip_address(info[4][0]) for info in infos if info[4]]
+            except (OSError, ValueError):
+                literals = []
+    if not literals:
+        return None, f"Could not resolve web_search host: {host}"
+    for ip in literals:
+        if _is_blocked_ip(ip):
+            return None, f"Blocked web_search destination (non-public address): {host}"
+    return str(literals[0]), None
+
+
+def _build_pinned_opener(resolve, *extra):
+    return urllib.request.build_opener(
+        _PinnedHTTPHandler(resolve), _PinnedHTTPSHandler(resolve), *extra
+    )
 
 
 def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
@@ -204,8 +335,16 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         # whole intermediate body before following Location. Drain at most the
         # body cap, close, then let the stdlib run its URL/loop checks and call
         # redirect_request() for destination validation.
+        # Issue #471: respect the per-call deadline while draining so a
+        # trickling 3xx body surfaces as a bounded error instead of hanging.
         try:
-            fp.read(self.max_bytes + 1)
+            _read_bounded(fp, self.max_bytes, self.deadline)
+        except TimeoutError as e:
+            try:
+                fp.close()
+            except Exception:
+                pass
+            raise _DestinationBlocked(f"Redirect body drain timed out: {e}")
         except Exception:
             pass
         finally:
@@ -330,17 +469,34 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS,
         },
         method="POST",
     )
-    opener = urllib.request.build_opener(_SafeRedirectHandler(
-        max_bytes=_MAX_BODY_BYTES,
-        deadline=time.monotonic() + timeout_seconds,
-    ))
+    opener = _build_pinned_opener(
+        lambda u: _pinned_ip_for(u, timeout_seconds),
+        _SafeRedirectHandler(
+            max_bytes=_MAX_BODY_BYTES,
+            deadline=time.monotonic() + timeout_seconds,
+        ),
+    )
     try:
+        # Issue #268: the initial request goes through the same public-IP
+        # pinning as every redirect hop — validate before connecting.
+        _check_redirect_target(_SEARCH_URL)
         with opener.open(req, timeout=timeout_seconds) as resp:
             status = getattr(resp, "status", None) or resp.getcode()
             # Defensive final-URL re-check: the response must still originate
             # from the trusted search host even if a redirect slipped through.
             _check_redirect_target(resp.geturl(), resolve=False)
-            raw = resp.read(_MAX_BODY_BYTES + 1)
+            # Issue #472: chunk the final body read against the per-call
+            # deadline so a trickling 200 cannot hang the turn.
+            call_deadline = time.monotonic() + timeout_seconds
+            try:
+                raw = _read_bounded(resp, _MAX_BODY_BYTES, call_deadline)
+            except TimeoutError:
+                return {
+                    "success": False,
+                    "query": query,
+                    "error": f"Search request timed out after {timeout_seconds}s reading response",
+                    "past_action_summary": f"Web search for '{query}' timed out",
+                }
             read_truncated = len(raw) > _MAX_BODY_BYTES
             if read_truncated:
                 raw = raw[:_MAX_BODY_BYTES]
@@ -421,16 +577,17 @@ def generate_web_search_interface(params: dict, tab_label: Optional[str] = None,
             lines.append("  (result fields truncated for bounded tab state)")
         lines.append("")
         results = result.get("results", [])
-        for i, r in enumerate(results[:10], 1):
-            title = r.get("title") or "(no title)"
-            url = r.get("url") or ""
-            snippet = r.get("snippet") or ""
+        for i, r in enumerate(results[:3], 1):
+            title = (r.get("title") or "(no title)")[:80]
+            url = (r.get("url") or "")[:120]
+            snippet = (r.get("snippet") or "")[:100]
             lines.append(f"  {i}. {title}")
             if url:
                 lines.append(f"     {url}")
             if snippet:
-                sn = snippet if len(snippet) <= 240 else snippet[:240] + "..."
-                lines.append(f"     {sn}")
+                lines.append(f"     {snippet}")
+        if len(results) > 3:
+            lines.append(f"  (top 3 of {len(results)}; full list in execute result)")
         if not results:
             lines.append("  No results found.")
     elif result:

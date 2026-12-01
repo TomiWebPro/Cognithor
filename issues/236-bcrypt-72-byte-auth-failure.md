@@ -1,6 +1,6 @@
 # [P1] bcrypt's 72-byte password limit is unhandled: phantom users, 500s on login and password change
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -89,4 +89,5 @@ Frozen-core exception, one session, no app changes:
    password still creates/logs in/changes cleanly.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

@@ -1,6 +1,6 @@
 # [P2] pdf_reader post-execute tab re-renders ~1.3k tokens of extracted text every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -66,4 +66,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    carries the full capped text, and the tab stays ~300 tok on later turns.
 
 ## Builder notes
+post-execute tab preview bounded (1200ch/8 lines); result untouched. batch-e1 65668e6.
 

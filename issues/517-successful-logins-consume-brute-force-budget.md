@@ -1,6 +1,6 @@
 # [P2] Successful logins consume the brute-force budget — one user can lock out everyone behind a shared IP
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -83,4 +83,5 @@ separate memory-bound defect with a different fix. No `core/`, app, or
 `apps/_lib/` change.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

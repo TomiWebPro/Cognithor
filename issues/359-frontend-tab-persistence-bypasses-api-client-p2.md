@@ -1,6 +1,6 @@
 # [P2] Open-tab persistence duplicates encrypted HTTP outside `ApiClient`
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -21,3 +21,4 @@ State-changing participant/admin actions must be as reliable and observable as r
 Replace the local PATCH implementation with `AppService.toggleTabPersistence()` and remove the duplicated encryption/HTTP code. Add tests for 401 recovery, token rotation, malformed envelopes, and successful persistence toggling.
 
 ## Builder notes
+Verified pre-fixed: apps_tab.dart no longer hand-builds encrypted PATCH; AppService.toggleTabPersistence() via ApiClient is the only path. No change needed. Cognithorin 7ea4205.

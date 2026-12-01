@@ -1,6 +1,6 @@
 # [P2] bcrypt user-management runs synchronously on the event loop with no rate limit
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -47,3 +47,4 @@ Distinct from open #458 (provider-test routes' blocking `httpx` calls), #304 (`/
 3. Observe, don't assert (`agent.md:29-37`): fire a burst of `POST /settings/users` against a local instance while curling `/health` in a loop and READ the output — `/health` must remain responsive and the burst must be throttled. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

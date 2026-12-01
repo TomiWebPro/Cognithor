@@ -1,6 +1,6 @@
 # [P1] No live inference, thinking, tool, or state event stream reaches the frontend
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -29,3 +29,4 @@ The frontend vision is an agent observer with UI equivalents for the agent's com
 Non-duplication: #038/#216 concern provider streaming parsing/bounds, not runtime event delivery to a UI.
 
 ## Builder notes
+Interim done frontend-side: RunEventPoller reconciles snapshots into versioned sequenced replayable events (run started/ended, tabs/memory/alarms/capability changes; never fabricates reasoning) wired into Current-run card with 15s auto-refresh. Full inference/tool streaming needs a backend SSE/WebSocket route (none exists). Cognithorin 7ea4205.

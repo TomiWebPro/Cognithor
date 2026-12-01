@@ -650,13 +650,13 @@ def generate_terminal_interface(
             if not text:
                 return
             stream_lines = text.splitlines()
-            shown = stream_lines[:_MAX_RENDER_LINES]
+            shown = stream_lines[:8]
             lines.append("")
             lines.append(f"  {name}:")
             for line in shown:
                 lines.append(f"    {_cap_render_line(line)}")
             if len(stream_lines) > len(shown):
-                lines.append(f"    ... ({len(stream_lines) - len(shown)} more lines not shown)")
+                lines.append(f"    ... ({len(stream_lines) - len(shown)} more lines in execute result)")
 
         _render_stream("stdout", stdout)
         _render_stream("stderr", stderr)

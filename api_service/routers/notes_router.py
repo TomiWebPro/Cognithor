@@ -10,6 +10,21 @@ from ..auth import get_current_user, require_agent_scope
 
 router = APIRouter(tags=["notes"], dependencies=[Depends(require_agent_scope)])
 
+# Issue #223: note content is persisted verbatim and re-served in full by the
+# encrypted GET path — cap it at write time so it cannot be planted as an
+# OOM amplifier. Stays well under the middleware's 1 MiB body budget.
+MAX_NOTE_CONTENT_CHARS = 32 * 1024
+
+
+def _bounded_content(content) -> str:
+    text = content if isinstance(content, str) else str(content or "")
+    if len(text) > MAX_NOTE_CONTENT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Note content too large (limit {MAX_NOTE_CONTENT_CHARS} chars)",
+        )
+    return text
+
 
 def _get_notes_manager(request: Request) -> NotesManager:
     return request.app.state.notes_manager
@@ -59,7 +74,7 @@ async def create_note(
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     title = truncate_note_title(payload.get("title", ""))
-    content = payload.get("content", "")
+    content = _bounded_content(payload.get("content", ""))
     # Issues #251/#258: same bounds as the dispatch paths (the manager
     # clamps defensively too, but the echo below must match stored state).
     max_interactions = clamp_note_lifetime(payload.get("max_interactions", 10))
@@ -103,7 +118,7 @@ async def update_note(
     note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
-    content = payload.get("content", "")
+    content = _bounded_content(payload.get("content", ""))
     title = payload.get("title")
     # Issue #251: same title bound as the dispatch paths.
     title = truncate_note_title(title) if title is not None else None

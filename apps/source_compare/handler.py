@@ -473,7 +473,10 @@ def generate_source_compare_interface(params: dict, tab_label=None) -> str:
         rv = res.get("last") or {}
         if res.get("error"):
             lines.append(f"  Error: {res['error']}")
-        for i, row in enumerate(rv.get("rows", [])[:_ROW_LINES], 1):
+        rows = rv.get("rows", []) or []
+        contra = [r for r in rows if str(r.get("kind", "")).lower() != "agree"]
+        top = (contra + [r for r in rows if r not in contra])[:3]
+        for i, row in enumerate(top, 1):
             a = _clean_str(row.get("a_snippet"), 90) or "-"
             b = _clean_str(row.get("b_snippet"), 90) or "-"
             lines.append(
@@ -482,6 +485,8 @@ def generate_source_compare_interface(params: dict, tab_label=None) -> str:
             )
             lines.append(f"      A: {a}")
             lines.append(f"      B: {b}")
+        if len(rows) > len(top):
+            lines.append(f"  {len(rows) - len(top)} more rows in execute result")
         if rv.get("compare_hint"):
             lines.append("  Next: feed the contradict row into evidence_synth (matrix mode)")
         return lines

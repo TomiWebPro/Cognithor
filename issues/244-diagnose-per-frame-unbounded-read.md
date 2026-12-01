@@ -1,6 +1,6 @@
 # [P1] `diagnose` explain reads ~100 MiB per execute before applying its cap
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -73,4 +73,5 @@ App-shaped, one session, no core or `apps/_lib/` edits:
    marker rather than stalling the session.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

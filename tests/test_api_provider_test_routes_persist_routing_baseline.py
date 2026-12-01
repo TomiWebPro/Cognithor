@@ -96,37 +96,36 @@ def _manager(output_tokens: int, is_active=True):
     return mgr, record, tracker, instance
 
 
-def test_failed_test_persists_deactivation_into_routing_state() -> None:
-    """KNOWN BASELINE (#286): a failed probe flips active_models + is_active."""
+def test_failed_test_leaves_routing_state_untouched() -> None:
+    """Fixed (#286): a failed probe reports available:false but changes nothing."""
     mgr, record, tracker, instance = _manager(output_tokens=0)
     result = mgr.test_model(NAME, MODEL)
 
     assert result["available"] is False
     assert "Expected 1 token, got 0" in result["error"]
-    assert record.active_models[MODEL] is False
-    assert record.is_active is False
-    assert tracker.saved == [record]
-    assert instance.closed is True
+    assert record.active_models[MODEL] is True  # unchanged
+    assert record.is_active is True  # unchanged
+    assert tracker.saved == []
+    assert instance.closed is True  # half-open client still dropped
 
 
-def test_passed_test_persists_activation_into_routing_state() -> None:
-    """KNOWN BASELINE (#286): a one-token probe marks the model/provider active."""
+def test_passed_test_leaves_routing_state_untouched() -> None:
+    """Fixed (#286): a passing probe reports available:true but changes nothing."""
     mgr, record, tracker, _ = _manager(output_tokens=1, is_active=False)
     result = mgr.test_model(NAME, MODEL)
 
     assert result["available"] is True
-    assert record.active_models[MODEL] is True
-    assert record.is_active is True
-    assert tracker.saved == [record]
+    assert record.active_models[MODEL] is True  # was already True in fixture
+    assert record.is_active is False  # unchanged — activation needs PUT
+    assert tracker.saved == []
 
 
-def test_test_model_source_writes_the_fields_routing_reads() -> None:
-    """KNOWN BASELINE (#286): the health check writes the routing fields."""
+def test_test_model_source_writes_no_routing_fields() -> None:
+    """Fixed (#286): the health check computes a verdict without persisting it."""
     src = inspect.getsource(EndpointManager.test_model)
-    assert 'record.active_models[model_name] = result["available"]' in src
-    assert "any(record.active_models.values())" in src
-    assert "record.is_active = any_active" in src
-    assert "self.tracker.save_provider(record)" in src
+    assert 'record.active_models[model_name] = result["available"]' not in src
+    assert "record.is_active = any_active" not in src
+    assert "self.tracker.save_provider(record)" not in src
     assert "self._drop_provider_instance(name)" in src
 
 
@@ -138,16 +137,13 @@ def test_get_active_provider_selects_on_those_same_fields() -> None:
     assert "is_active = 1" in src  # fallback selection
 
 
-def test_both_test_routes_call_test_model_without_a_read_only_flag() -> None:
-    """KNOWN BASELINE (#286): an authorized probe still persists routing state.
-
-    #339 added the admin gate (``require_admin``) to these routes; that does
-    not fix #286 — the operator's health probe still writes active_models /
-    is_active because neither route has a read-only/persist flag.
+def test_both_test_routes_call_test_model_without_persisting() -> None:
+    """Fixed (#286): the operator's health probe cannot persist routing state —
+    the manager no longer writes, so no route flag is needed. Both routes call
+    the (read-only) probe off the event loop behind the admin gate.
     """
     for fn in (route_test_provider, route_test_model):
         src = inspect.getsource(fn)
-        assert "endpoint_mgr.test_model(" in src, fn.__name__
+        assert "run_in_threadpool(endpoint_mgr.test_model" in src, fn.__name__
         assert "Depends(get_current_user)" in src, fn.__name__
         assert "require_admin" in src, fn.__name__  # #339 admin gate
-        assert "persist" not in src, fn.__name__

@@ -57,7 +57,7 @@ _DEFAULT_TIMEOUT = 10
 _HARD_TIMEOUT = 60
 _CELL_MAX = 200
 _INTERFACE_LINES = 48
-_PREVIEW_ROWS = 30
+_PREVIEW_ROWS = 8
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -403,7 +403,7 @@ def generate_csv_table_interface(
         for row in rows[:_PREVIEW_ROWS]:
             lines.append("  | " + " | ".join(str(c)[:24] for c in row))
         if len(rows) > _PREVIEW_ROWS:
-            lines.append(f"  ... {len(rows) - _PREVIEW_ROWS} more rows")
+            lines.append(f"  ... {len(rows) - _PREVIEW_ROWS} more rows in execute result — raise head or narrow filter")
         if not rows:
             lines.append("  (no rows)")
         return lines
