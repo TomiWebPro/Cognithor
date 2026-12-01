@@ -43,7 +43,11 @@ def _advance_to(time_svc, moment: datetime.datetime) -> None:
 
 
 def test_single_tick_fires_due_alarms_for_multiple_agents() -> None:
-    """The scheduler selects due alarms across all agents, not just one owner."""
+    """The scheduler wakes due alarms across all agents, not just one owner.
+
+    Issue #301: the tick claims only its wake marker across agents; each ring
+    stays fresh until that agent's own turn fires it.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, first = make_services(Path(tmp))
         try:
@@ -59,8 +63,15 @@ def test_single_tick_fires_due_alarms_for_multiple_agents() -> None:
             _advance_to(services["time_svc"], now + datetime.timedelta(seconds=2))
             services["alarm_scheduler"]._tick()
 
-            assert first_id in {a["id"] for a in alarm_svc.get_triggered_alarms(first)}
-            assert second_id in {a["id"] for a in alarm_svc.get_triggered_alarms(second)}
+            for aid, alarm_id in ((first, first_id), (second, second_id)):
+                row = services["svc"].query_one(
+                    "SELECT triggered, scheduler_woken FROM agent_alarms WHERE id = ?",
+                    (alarm_id,))
+                assert row is not None and row["scheduler_woken"] == 1
+                assert row["triggered"] == 0
+                # The agent's own turn still fires the full ring afterwards.
+                assert alarm_id in {
+                    a["id"] for a in alarm_svc.check_alarms(aid)}
         finally:
             stop_services(services)
 

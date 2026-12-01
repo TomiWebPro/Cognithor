@@ -121,12 +121,22 @@ def _decode_diagnosis(params: dict) -> dict:
         if isinstance(data.get("source"), str):
             diag_source = data["source"]
         focus_file, focus_line, func = _parse_focus(data.get("focus"))
+        # Issue #575: the live diagnose app nests source in focus.source and
+        # frames[].source rather than at the top level — accept those so the
+        # documented diagnose -> patch_sketch chain resolves.
+        if not diag_source:
+            focus_obj = data.get("focus")
+            if isinstance(focus_obj, dict) and isinstance(focus_obj.get("source"), str):
+                diag_source = focus_obj["source"]
         if not focus_line:
             frames = data.get("frames")
             if isinstance(frames, list) and frames and isinstance(frames[-1], dict):
                 focus_file, focus_line, frame_fn = _parse_focus(frames[-1])
                 if not func:
                     func = frame_fn
+                last_frame = frames[-1]
+                if not diag_source and isinstance(last_frame.get("source"), str):
+                    diag_source = last_frame["source"]
         if not func:
             func = str(data.get("function") or data.get("func") or "").strip()
 

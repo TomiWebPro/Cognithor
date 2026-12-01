@@ -71,17 +71,19 @@ def test_context_observation_already_records_only_a_compact_ack() -> None:
 
 
 def test_apps_observation_persists_only_a_compact_ack() -> None:
-    """FIXED (#247): the full catalog is returned in-turn but only a compact
+    """FIXED (#247 + #490): the usable set is returned in-turn; only a compact
     acknowledgement is persisted into ``__past_actions__``."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             aid = services["agent_mgr"].create_agent(name="obs-apps-bloat").agent_id
+            install_app(services, aid, "list_directory")
             results = dispatch(services, aid, {"command": "apps"})
 
             catalog = next(r["data"] for r in results
                            if r.get("type") == "result" and r.get("command") == "apps")
-            assert len(catalog) > 50  # the human still observes the whole catalog
+            # Issue #490: the human observes the usable set, not the catalog.
+            assert {a["app_id"] for a in catalog} == {"list_directory"}
 
             rows = _assistant_rows(services, aid)
             acks = [p for p in map(_payload, rows)

@@ -60,6 +60,7 @@ COMMAND_ALIASES = {"open_app": "open", "close_tab": "close"}
 RECOGNIZED_COMMANDS = frozenset({
     "config",
     "create_note", "edit_note", "reset_note_lifetime", "delete_note",
+    "list_notes",
     "write_diary", "list_diary",
     "set_alarm", "acknowledge_alarm", "wait", "wait_until",
     "execute", "run", "open_app", "close_tab", "open", "close",
@@ -68,6 +69,21 @@ RECOGNIZED_COMMANDS = frozenset({
     # (issue #579); whole-input dispatch handles quit/exit separately.
     "context", "tabs", "apps", "help", "quit", "exit",
 })
+
+# Issue #421: the agent name is prepended to every production prompt, so it
+# gets one bounded identity line shared by both dispatch paths. The cap
+# mirrors agents_service.cap_agent_name (duplicated, not imported, so this
+# stdlib-only module stays dependency-free); already-stored long names are
+# still capped at render time.
+MAX_AGENT_NAME_CHARS = 120
+
+
+def agent_identity_line(name, agent_id) -> str:
+    """One compact ``agent=<name> id=<id>`` line, name bounded to 120 chars."""
+    shown = name if isinstance(name, str) else ""
+    if len(shown) > MAX_AGENT_NAME_CHARS:
+        shown = shown[:MAX_AGENT_NAME_CHARS]
+    return f"agent={shown} id={agent_id}"
 
 _BARE_KEY_RE = re.compile(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:')
 
@@ -536,6 +552,7 @@ def help_catalog() -> dict:
         "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
         "reset_note_lifetime": {"usage": '{"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}', "description": "Reset note lifetime (resets counter)"},
         "delete_note": {"usage": '{"command": "delete_note", "note_id": "..."}', "description": "Delete a note and close its tab"},
+        "list_notes": {"usage": '{"command": "list_notes"}', "description": "List notes with full content"},
         "write_diary": {"usage": '{"command": "write_diary", "content": "..."}', "description": "Append to today's diary entry"},
         "list_diary": {"usage": '{"command": "list_diary", "date": "YYYY-MM-DD"}', "description": "List diary entries (omit date for all)"},
         "set_alarm": {"usage": '{"command": "set_alarm", "time": "<ISO datetime>", "message": "...", "time_type": "agent|real"}', "description": "Set an alarm"},

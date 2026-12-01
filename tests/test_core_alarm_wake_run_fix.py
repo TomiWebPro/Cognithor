@@ -108,9 +108,13 @@ def test_due_alarm_queues_one_run_and_runner_sees_ringing_context() -> None:
 
             assert queue.count() == 1
             assert queue.status_of(aid, alarm_id) == PENDING
-            # #301 semantics are untouched: the alarm is still triggered.
-            triggered = [a["id"] for a in services["alarm_svc"].get_triggered_alarms(aid)]
-            assert alarm_id in triggered
+            # Issue #301: the tick wakes (marker + queue) but does not consume
+            # the ring — the alarm stays pending until the wake run fires it.
+            row = services["svc"].query_one(
+                "SELECT scheduler_woken FROM agent_alarms WHERE id = ?", (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            pending = [a["id"] for a in services["alarm_svc"].get_pending_alarms(aid)]
+            assert alarm_id in pending
 
             endpoint = _FakeEndpoint(["Alarm handled."])
             worker = AlarmWakeWorker(
@@ -238,7 +242,9 @@ def test_enqueue_callback_failure_and_run_failure_are_soft() -> None:
                 agent_mgr=services["agent_mgr"], interval=0.05,
                 on_alarm=_boom)
             scheduler._tick()  # must not raise
-            assert alarm_id in [
+            # Issue #301: the ring stays pending after the tick; only the
+            # wake marker is claimed even when the enqueue callback blows up.
+            assert alarm_id not in [
                 a["id"] for a in services["alarm_svc"].get_triggered_alarms(aid)]
 
             queue, _ = _queue_and_worker(services, _FakeEndpoint())

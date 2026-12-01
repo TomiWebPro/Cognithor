@@ -29,6 +29,38 @@ def own_tab_state(ctx: Any, agent_id: str, app_id: str, tab_label: Optional[str]
     """
     if not agent_id:
         return {}
+    # Issue #537: when a label is given and the context offers the precise
+    # lookup, read that tab directly — the capped prefix scan below can miss
+    # it once the agent has many tabs open, and no fallback may substitute
+    # another tab's state. Contexts without the delegate keep the scan path.
+    if tab_label and callable(getattr(ctx, "find_open_tab", None)):
+        try:
+            row = ctx.find_open_tab(agent_id, app_id, tab_label)
+        except Exception:
+            row = None
+        if not isinstance(row, dict):
+            return {}
+        raw_params = row.get("params")
+        if isinstance(raw_params, str):
+            try:
+                p = json.loads(raw_params) if raw_params else {}
+            except (ValueError, TypeError):
+                return {}
+        elif isinstance(raw_params, dict):
+            p = raw_params
+        else:
+            return {}
+        if not isinstance(p, dict):
+            return {}
+        value = p.get(state_key)
+        if json_string and isinstance(value, str):
+            try:
+                value = json.loads(value) if value else {}
+            except (ValueError, TypeError):
+                return {}
+        if isinstance(value, dict) and (value or not (skip_empty or json_string)):
+            return dict(value)
+        return {}
     try:
         rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
     except Exception:

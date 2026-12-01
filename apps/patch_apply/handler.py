@@ -351,6 +351,24 @@ def _cap_lines(lines: list[str], limit: int = _INTERFACE_LINES) -> list[str]:
     return lines[: limit - 1] + [f"  ... ({len(lines) - limit + 1} more lines omitted)"]
 
 
+def _result_rows(res: dict) -> list[str]:
+    """Per-file outcome rows shared by the success and failure renders.
+
+    Issue #435: the failure tab used to render only the generic error
+    sentence, hiding which file was blocked and why. Both branches now show
+    the same already-computed per-file diagnosis.
+    """
+    lines = []
+    for row in (res.get("failed_files") or [])[:4]:
+        lines.append(f"  Blocked: {row.get('path')} ({row.get('reason')})")
+    for row in (res.get("changed") or [])[:6]:
+        lines.append(
+            f"  {row.get('path')} (+{row.get('lines_added', 0)}/-{row.get('lines_removed', 0)}, "
+            f"{row.get('hunks', 0)} hunk(s))"
+        )
+    return lines
+
+
 def generate_patch_apply_interface(
     params: dict,
     tab_label: Optional[str] = None,
@@ -373,13 +391,7 @@ def generate_patch_apply_interface(
         ]
         if res.get("error"):
             lines.append(f"  Error: {res['error']}")
-        for row in res.get("failed_files", [])[:4]:
-            lines.append(f"  Blocked: {row.get('path')} ({row.get('reason')})")
-        for row in res.get("changed", [])[:6]:
-            lines.append(
-                f"  {row.get('path')} (+{row.get('lines_added', 0)}/-{row.get('lines_removed', 0)}, "
-                f"{row.get('hunks', 0)} hunk(s))"
-            )
+        lines.extend(_result_rows(res))
         if res.get("truncated"):
             lines.append("  (capped: files/hunks/bytes)")
         lines.append(f"  Verify: {res.get('verify_hint') or _VERIFY_HINT}")
@@ -393,6 +405,13 @@ def generate_patch_apply_interface(
         success_lines,
         'Not executed yet. Execute with {"diff": "<unified diff>", "dry_run": true}.',
     )
+    if isinstance(result, dict) and not result.get("success"):
+        # Issue #435: build_interface's error branch renders only the generic
+        # sentence; append the per-file diagnosis so the model sees which
+        # file was blocked and why without re-reading the earlier result.
+        extra = _result_rows(result)
+        if extra:
+            rendered = rendered + "\n" + "\n".join(extra)
     return join_lines(_cap_lines(rendered.splitlines()))
 
 

@@ -91,18 +91,30 @@ def test_scheduler_daemon_loop_fires_due_alarm_and_wakes_idle_agent() -> None:
             )
             scheduler.start()
 
-            fired: list[str] = []
+            # Issue #301: the daemon claims only its wake marker; the ring
+            # itself stays fresh (pending) until a turn's check_alarms fires
+            # it, so the full [Alarm Ringing!] banner survives.
+            def _woken() -> bool:
+                row = services["svc"].query_one(
+                    "SELECT scheduler_woken FROM agent_alarms WHERE id = ?",
+                    (alarm_id,))
+                return bool(row and row["scheduler_woken"])
+
             status = agent_mgr.get_agent(agent_id).status
             deadline = time.monotonic() + 3.0
             while time.monotonic() < deadline:
-                fired = [a["id"] for a in alarm_svc.get_triggered_alarms(agent_id)]
                 status = agent_mgr.get_agent(agent_id).status
-                if alarm_id in fired and status == "active":
+                if _woken() and status == "active":
                     break
                 time.sleep(0.02)
 
-            assert alarm_id in fired
+            assert _woken()
             assert status == "active"
+            # The ring was not consumed: still pending, fired by the turn.
+            assert alarm_id not in [
+                a["id"] for a in alarm_svc.get_triggered_alarms(agent_id)]
+            fired = [a["id"] for a in alarm_svc.check_alarms(agent_id)]
+            assert alarm_id in fired
         finally:
             if scheduler is not None:
                 scheduler.stop()

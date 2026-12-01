@@ -244,9 +244,16 @@ def _cancel_reminder(ctx, agent_id: str, alarm_id: str) -> dict:
 def _check_reminders(ctx, agent_id: str, max_wait: int, limit: int,
                      now: datetime.datetime) -> dict:
     now_s = _fmt(now)
-    # Authoritative firing: AlarmService.check_alarms marks due alarms and
-    # returns the ones it fired; only reminder-tagged ones belong in this tab.
-    fired_fresh = ctx.check_due_alarms(agent_id)
+    # Authoritative firing scoped to this app's tag (issue #324): firing the
+    # agent-wide check here would flip triggered = 1 for every due alarm of
+    # the agent while this tab reports only reminder-tagged ones, consuming
+    # foreign banners invisibly. Fall back to the wide check only on contexts
+    # that predate the delegate.
+    check_tagged = getattr(ctx, "check_due_tagged_alarms", None)
+    if callable(check_tagged):
+        fired_fresh = check_tagged(agent_id, _REMINDER_TAG)
+    else:
+        fired_fresh = ctx.check_due_alarms(agent_id)
     fresh_ids = {str(a["id"]) for a in fired_fresh
                  if str(a.get("message") or "").startswith(_REMINDER_TAG)}
 

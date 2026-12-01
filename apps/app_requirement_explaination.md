@@ -317,7 +317,7 @@ without starting the full API server.
 ### Launch
 
 ```bash
-python main.py -s
+python -m cli_service.server -s
 ```
 
 This opens a JSON-protocol REPL where you can send commands and see the
@@ -336,7 +336,7 @@ agent's context window update in real time.
 
 ### Quick Test Workflow
 
-1. Start the simulator: `python main.py -s`
+1. Start the simulator: `python -m cli_service.server -s`
 2. Select or create an agent in the simulator's agent menu
 3. Install your app via the `App Management` menu (or use the API)
 4. Test the flow:
@@ -395,6 +395,6 @@ column and injected into `execute()` params as `_app_config`.
 - [ ] The directory name matches `manifest["app_id"]`
 - [ ] `generate_interface()` returns a string the agent can read
 - [ ] `execute()` returns a dict with `"success": bool`
-- [ ] Tested in simulator: `python main.py -s` — open your app, execute it, and READ the context output with your own eyes (see agent.md Testing rules)
+- [ ] Tested in simulator: `python -m cli_service.server -s` — open your app, execute it, and READ the context output with your own eyes (see agent.md Testing rules)
 - [ ] App installed for the target agent via CLI or API
 - [ ] If the app adds a new command shape, extend the `tests/sim_observe.py` transcript so the next session shows it

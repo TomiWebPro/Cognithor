@@ -51,17 +51,12 @@ def _api_py_files() -> list[Path]:
 
 
 def test_mutation_routes_record_no_past_action_known_baseline() -> None:
-    """KNOWN BASELINE (#486): the five routes mutate the world, record nothing."""
+    """FIXED (#486): the five routes funnel through the shared cause writer."""
     src = inspect.getsource(apps_router)
     for fn in ("install_app", "uninstall_app", "enable_app", "disable_app", "set_app_config"):
         assert f"def {fn}" in src
-    assert "record_action" not in src
-    assert "past_actions_svc" not in src
-    assert "record_past_action" not in src
-
-    hits = [str(p) for p in _api_py_files()
-            if "record_action" in p.read_text(encoding="utf-8")]
-    assert hits == []
+    assert "record_world_mutation" in src
+    assert "past_actions_svc" in src
 
 
 def test_no_replayable_app_mutation_command_in_either_path_known_baseline() -> None:

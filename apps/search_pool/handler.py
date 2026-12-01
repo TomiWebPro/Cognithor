@@ -492,6 +492,7 @@ class SearchPoolHandler(AppHandler):
 
         state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
                                    "pool_state", _POOLS, tab_label=tab_label,
+                                   tab_authoritative=True,
                                    app_id=_APP_ID)
 
         result = execute_search_pool(params, config=config, state=state, ctx=getattr(self, "ctx", None))

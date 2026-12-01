@@ -64,14 +64,14 @@ class _AgentMgr:
 
 
 def test_single_agent_runtime_ignores_the_registered_alarm_svc() -> None:
-    """KNOWN BASELINE (#314): /agents/{id}/runtime reports zero real alarms."""
+    """FIXED (#314): /agents/{id}/runtime reports the registered alarms."""
     out = agents_router._build_runtime(_AGENT, _AgentMgr(), _request_with_alarm_svc())
-    assert out["alarms"] == []
-    assert out["alarms_count"] == 0
+    assert out["alarms"] == ALARMS
+    assert out["alarms_count"] == 2
 
 
 def test_list_agents_runtime_ignores_the_registered_alarm_svc() -> None:
-    """KNOWN BASELINE (#314): /agents/runtime reports zero real alarms too."""
+    """FIXED (#314): /agents/runtime reports the registered alarms too."""
     out = asyncio.run(
         agents_router.list_agents_runtime(
             _AgentMgr(),
@@ -81,16 +81,15 @@ def test_list_agents_runtime_ignores_the_registered_alarm_svc() -> None:
         )
     )
     assert len(out) == 1
-    assert out[0]["alarms"] == []
-    assert out[0]["alarms_count"] == 0
+    assert out[0]["alarms"] == ALARMS
+    assert out[0]["alarms_count"] == 2
 
 
-def test_control_service_really_holds_two_alarms() -> None:
-    """Control (#314): with the attribute name read today, alarms are visible.
+def test_control_legacy_attribute_name_is_no_longer_read() -> None:
+    """Control (#314): the legacy attribute name now yields zero alarms.
 
-    This proves the empty results above come from the wrong attribute name,
-    not from an alarm service that has no alarms.
+    The lookups read the registered alarm_svc attribute only.
     """
     out = agents_router._build_runtime(_AGENT, _AgentMgr(), _request_with_legacy_attr())
-    assert out["alarms_count"] == 2
-    assert out["alarms"] == ALARMS
+    assert out["alarms_count"] == 0
+    assert out["alarms"] == []

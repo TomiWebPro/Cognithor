@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
 _NOTE_TAB_MAX_LINES = 12
 _NOTE_TAB_MAX_CHARS = 1200
 
+# Issue #457: bounds for the list_notes command payload (mirrors the diary's
+# LIST_DIARY_COMMAND_CAP/LIST_DIARY_CONTENT_CAP so the full-content recovery
+# path the __note__ tab advertises stays bounded on both dispatch paths).
+LIST_NOTES_COMMAND_CAP = 20
+LIST_NOTES_CONTENT_CAP = 2000
+
 # Issues #251/#258: the model-controlled title is rendered verbatim in the
 # __note__ header on every rebuild (the tab-label cap #242 does not cover it),
 # and max_interactions has no ceiling (immortal notes). Bound both here so
@@ -113,6 +119,37 @@ class NotesManager:
             "SELECT * FROM agent_notes WHERE agent_id = ? ORDER BY created_at",
             (agent_id,),
         )
+
+    def list_notes_command_payload(self, agent_id: str) -> dict:
+        """Single bounded payload for the ``list_notes`` command (#457).
+
+        Both ``AgentRunner`` and the simulator call this helper, so the full
+        note bodies the ``__note__`` tab's truncation marker promises ("full
+        content via list_notes") are reachable on both paths with the same
+        cap, per-note truncation and total_count/truncated flags. Mirrors
+        ``DiaryService.list_diary_command_payload`` (#203).
+        """
+        rows = self.list_notes(agent_id)
+        total = len(rows)
+        data = []
+        for r in rows[:LIST_NOTES_COMMAND_CAP]:
+            content = r["content"] or ""
+            if len(content) > LIST_NOTES_CONTENT_CAP:
+                content = content[:LIST_NOTES_CONTENT_CAP] + "\n...[truncated]"
+            data.append({
+                "note_id": r["id"],
+                "title": r["title"],
+                "content": content,
+                "max_interactions": r["max_interactions"],
+                "interaction_count": r["interaction_count"],
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            })
+        return {
+            "notes": data,
+            "total_count": total,
+            "truncated": total > len(data),
+        }
 
     def batch_list_notes(self, agent_ids: list[str]) -> dict[str, list]:
         if not agent_ids:

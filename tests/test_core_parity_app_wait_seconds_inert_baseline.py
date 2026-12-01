@@ -65,11 +65,11 @@ def test_wait_command_is_observable_control() -> None:
 
 
 def test_app_poll_advertises_wait_but_never_schedules_one_known_baseline() -> None:
-    """KNOWN BASELINE (#313): `_wait_seconds` is emitted but has no wait outcome.
+    """FIXED (#313): `_wait_seconds` is honored by the shared funnel.
 
     An empty-inbox `agent_chat.poll` result carries both a `wait_hint` and
-    `_wait_seconds`, yet the dispatch shows no `finished_waiting` outcome — the
-    human sees the hint with no pause to step through.
+    `_wait_seconds`, and the dispatch now shows a `finished_waiting` outcome —
+    the human sees the hint with a pause to step through.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -84,18 +84,21 @@ def test_app_poll_advertises_wait_but_never_schedules_one_known_baseline() -> No
             assert "wait_hint" in execute
             assert execute["_wait_seconds"] == 30
 
-            # The advertised wait never becomes an observable scheduling fact.
-            assert _wait_outcomes(results) == []
+            # The advertised wait is now an observable scheduling fact.
+            waited = _wait_outcomes(results)
+            assert len(waited) == 1
+            assert waited[0]["data"]["status"] == "finished_waiting"
+            assert waited[0]["data"]["duration_seconds"] == 30
         finally:
             stop_services(services)
 
 
 def test_shared_funnel_ignores_app_wait_seconds_known_baseline() -> None:
-    """KNOWN BASELINE (#313): the shared funnel consumes only tab operations.
+    """FIXED (#313): the shared funnel consumes the wait primitive.
 
     ``process_tab_operations`` is the one path both dispatch modes funnel
     through. Feeding it an app result with ``_wait_seconds`` opens the emitted
-    tab but produces no wait effect — the third primitive is dropped.
+    tab and returns the bounded wait — the third primitive is honored.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -104,13 +107,16 @@ def test_shared_funnel_ignores_app_wait_seconds_known_baseline() -> None:
             install_app(services, aid, "write_to_file")
             mgr: AppTabManager = services["app_tab_mgr"]
 
-            mgr.process_tab_operations({
+            dropped, waited = mgr.process_tab_operations({
                 "_wait_seconds": 30,
                 "_open_tabs": [{"app_id": "write_to_file", "tab_label": "POLL"}],
             }, aid)
 
             labels = [r.tab_label for r in mgr.list_open_apps(aid)]
             assert "POLL" in labels
+            # The wait is returned (bounded) instead of dropped.
+            assert waited == 30
+            assert dropped == 0
             # No wait state is recorded anywhere by the funnel.
             assert not any(r.app_id == "_wait_seconds" for r in mgr.list_open_apps(aid))
         finally:

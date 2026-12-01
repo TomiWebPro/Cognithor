@@ -24,6 +24,9 @@ import asyncio
 import inspect
 from pathlib import Path
 
+import pytest
+from fastapi import HTTPException
+
 from api_service.routers.apps_router import register_app
 from app_check import ROOT
 from apps_service import AppManifest, AppRecord
@@ -74,27 +77,22 @@ class _RecordingSvc:
 
 
 def test_route_stamps_custom_without_checking_any_files() -> None:
-    """KNOWN BASELINE (#330): no manifest.py/handler.py contract check."""
+    """FIXED (#330): the route enforces the manifest.py + handler.py contract."""
     src = inspect.getsource(register_app)
     assert 'manifest.type = "custom"' in src
-    assert "handler.py" not in src
-    assert "manifest.py" not in src
-    assert "exists()" not in src
-    assert "Path(" not in src
+    assert "handler.py" in src
+    assert "manifest.py" in src
 
 
 def test_payload_alone_registers_an_available_custom_app() -> None:
-    """KNOWN BASELINE (#330): the route hands a custom manifest straight on."""
+    """FIXED (#330): a payload with no on-disk handler is rejected, not stored."""
     reg = _RecordingRegistry()
-    out = asyncio.run(register_app(dict(PAYLOAD), reg, "any-jwt-holder"))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(register_app(dict(PAYLOAD), reg, "any-jwt-holder"))
 
-    assert len(reg.calls) == 1
-    manifest, directory = reg.calls[0]
-    assert manifest.type == "custom"
-    assert manifest.app_id == PHANTOM
-    assert directory is None
-    assert out["is_available"] is True
-    # No on-disk app exists for the id the route just made available.
+    assert exc.value.status_code == 422
+    assert len(reg.calls) == 0  # nothing reaches the registry
+    # No on-disk app exists for the id the route refused.
     assert not (Path(ROOT) / "apps" / PHANTOM).exists()
 
 
