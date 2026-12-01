@@ -17,6 +17,68 @@ MAX_TIMEOUT_SECONDS = 120
 MAX_CONTENT_CHARS = 200_000
 
 
+def _is_loopback_host(host: str) -> bool:
+    h = (host or "").lower().rstrip(".")
+    if h in ("localhost",):
+        return True
+    try:
+        import ipaddress as _ip
+        return _ip.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_blocked_literal(host: str) -> bool:
+    """True when `host` is an IP literal that must never be an LLM target."""
+    try:
+        import ipaddress as _ip
+        ip = _ip.ip_address((host or "").lower().strip("[]"))
+    except ValueError:
+        return False
+    return (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+    )
+
+
+def validate_provider_target(base_url: str, endpoint_path: str) -> str:
+    """Validate the gateway request target; return the effective URL (#183).
+
+    With httpx an **absolute** `endpoint_path` overrides `base_url` entirely,
+    which turned the provider-test route into an SSRF proxy. Enforce:
+    absolute paths are rejected unless they are https (or loopback http) and
+    target the very same host as `base_url`; IP literals in private /
+    loopback / link-local / reserved ranges are refused outright. Raises
+    ``ValueError`` with an observable message on violation.
+    """
+    import urllib.parse as _up
+    base = (base_url or "").strip()
+    path = (endpoint_path or "").strip()
+    if not base:
+        raise ValueError("Provider base_url is required")
+    b = _up.urlsplit(base)
+    if b.scheme not in ("http", "https") or not b.hostname:
+        raise ValueError("Provider base_url must be an http(s) URL with a host")
+    if b.scheme == "http" and not _is_loopback_host(b.hostname):
+        raise ValueError("Provider base_url must use https (http is loopback-only)")
+    if _is_blocked_literal(b.hostname):
+        raise ValueError(f"Provider base_url targets a blocked address: {b.hostname}")
+    if path.startswith("http://") or path.startswith("https://"):
+        p = _up.urlsplit(path)
+        if p.scheme == "http" and not _is_loopback_host(p.hostname or ""):
+            raise ValueError("Absolute endpoint_path must use https (http is loopback-only)")
+        if (p.hostname or "").lower() != (b.hostname or "").lower():
+            raise ValueError(
+                "Absolute endpoint_path must target the configured base_url host"
+            )
+        if _is_blocked_literal(p.hostname or ""):
+            raise ValueError(f"endpoint_path targets a blocked address: {p.hostname}")
+        return path
+    if not path.startswith("/"):
+        path = "/" + path
+    return base.rstrip("/") + path
+
+
 class UsageInfo:
     def __init__(
         self,
@@ -144,6 +206,18 @@ class HttpProvider:
         client = self._get_client()
         url = self.record.endpoint_path
         max_bytes = DEFAULT_MAX_RESPONSE_BYTES
+        # Issue #183: the stored endpoint_path is a free-form string and an
+        # absolute URL would override base_url entirely (blind SSRF through
+        # the provider-test route). Reject off-host absolute paths and
+        # blocked literals before any request is sent.
+        try:
+            url = validate_provider_target(self.record.base_url, url)
+        except ValueError as exc:
+            raise RuntimeError(f"Blocked provider target: {exc}") from exc
+        # Issue #227: httpx timeouts are per-operation idle timeouts — a
+        # provider that dribbles one line at a time never trips them. Carry
+        # one wall-clock deadline for the whole request instead.
+        deadline = time.monotonic() + self._resolved_timeout_seconds()
 
         headers = dict(self.record.headers_template)
         headers["Content-Type"] = "application/json"
@@ -160,9 +234,9 @@ class HttpProvider:
                 resp.raise_for_status()
                 elapsed = (time.perf_counter() - start) * 1000
                 if self.record.is_streaming:
-                    content, usage_data, response_bytes = self._parse_streaming(resp, max_bytes)
+                    content, usage_data, response_bytes = self._parse_streaming(resp, max_bytes, deadline)
                 else:
-                    data, response_bytes = self._read_json_body(resp, max_bytes)
+                    data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
                     content, usage_data = self._parse_json(data)
         except Exception as exc:
             self.log.error(
@@ -248,7 +322,7 @@ class HttpProvider:
             p = "/" + p
         return f"{base}{p}" if base else p
 
-    def _read_bounded_bytes(self, resp, max_bytes: int) -> tuple[bytes, int]:
+    def _read_bounded_bytes(self, resp, max_bytes: int, deadline: float | None = None) -> tuple[bytes, int]:
         chunks = bytearray()
         total = 0
         for chunk in resp.iter_bytes():
@@ -260,11 +334,18 @@ class HttpProvider:
                     f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
                     f"bytes_read>{max_bytes} limit={max_bytes}"
                 )
+            # Issue #227: bound wall-clock time, not just bytes — a trickling
+            # provider must fail at the deadline instead of hanging the turn.
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"Response timed out for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"bytes_read={total} limit={max_bytes}"
+                )
             chunks.extend(chunk)
         return bytes(chunks), total
 
-    def _read_json_body(self, resp, max_bytes: int) -> tuple[dict, int]:
-        raw, total = self._read_bounded_bytes(resp, max_bytes)
+    def _read_json_body(self, resp, max_bytes: int, deadline: float | None = None) -> tuple[dict, int]:
+        raw, total = self._read_bounded_bytes(resp, max_bytes, deadline)
         try:
             text = raw.decode(resp.encoding or "utf-8", errors="replace")
             return json.loads(text), total
@@ -284,7 +365,8 @@ class HttpProvider:
                 usage_data = data
         return str(content), usage_data
 
-    def _parse_streaming(self, resp, max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES) -> tuple[str, dict, int]:
+    def _parse_streaming(self, resp, max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+                           deadline: float | None = None) -> tuple[str, dict, int]:
         content_parts = []
         usage_data: dict = {}
         total = 0
@@ -298,33 +380,26 @@ class HttpProvider:
                 self.record.response_usage_cost_path,
             ) if p
         ]
-        for raw_line in resp.iter_lines():
+
+        def _process(raw_line: bytes | str | None) -> None:
             if raw_line is None:
-                continue
+                return
             if isinstance(raw_line, bytes):
-                line_bytes = raw_line
                 line = raw_line.decode(resp.encoding or "utf-8", errors="replace")
             else:
                 line = raw_line
-                line_bytes = line.encode(resp.encoding or "utf-8", errors="replace")
-            total += len(line_bytes) + 1
-            if total > max_bytes:
-                raise RuntimeError(
-                    f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
-                    f"bytes_read>{max_bytes} limit={max_bytes}"
-                )
             if not line.strip():
-                continue
+                return
             # tolerate SSE-style "data: {...}" lines
             s = line.strip()
             if s.startswith("data:"):
                 s = s[5:].strip()
             if s == "[DONE]":
-                continue
+                return
             try:
                 chunk = json.loads(s)
             except json.JSONDecodeError:
-                continue
+                return
             content_part = _navigate(chunk, self.record.response_content_path)
             if content_part:
                 content_parts.append(str(content_part))
@@ -332,4 +407,34 @@ class HttpProvider:
                 val = _navigate(chunk, path)
                 if val is not None:
                     _set_nested(usage_data, path, val)
+
+        # Issue #216: count the RAW byte stream, not yielded lines. httpx's
+        # LineDecoder buffers an unterminated line without yielding, so a cap
+        # checked only on iter_lines() output grows without bound on a single
+        # newline-free body. Issue #227: check the wall-clock deadline on
+        # every chunk so a trickling stream fails instead of hanging the turn.
+        buf = bytearray()
+        for raw_chunk in resp.iter_bytes():
+            if not raw_chunk:
+                continue
+            total += len(raw_chunk)
+            if total > max_bytes:
+                raise RuntimeError(
+                    f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"bytes_read>{max_bytes} limit={max_bytes}"
+                )
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"Response timed out for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"bytes_read={total} limit={max_bytes}"
+                )
+            buf.extend(raw_chunk)
+            while True:
+                nl = buf.find(b"\n")
+                if nl < 0:
+                    break
+                _process(bytes(buf[:nl + 1]))
+                del buf[:nl + 1]
+        if buf:
+            _process(bytes(buf))
         return "".join(content_parts), usage_data, total

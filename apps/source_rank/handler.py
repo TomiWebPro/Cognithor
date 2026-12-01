@@ -166,6 +166,7 @@ def _rank(
     max_url_chars: int,
 ) -> tuple[list[dict], int, bool]:
     normalized: list[dict] = []
+    url_truncated = False
     for item in sources[:_INPUT_CAP]:
         if not isinstance(item, dict):
             continue
@@ -177,8 +178,16 @@ def _rank(
         except ValueError:
             continue
         host = (parts.hostname or "").lower()
+        # Issue #417: `max_url_chars` is advertised as a URL cap but was only
+        # applied to title/snippet. Cap the stored URL too so ranked rows,
+        # tab params and every render stay bounded; fold into `truncated`.
+        # URLs get a hard cut (no count suffix — it would overshoot the cap
+        # and is not clickable prose anyway); `truncated` signals the cut.
+        capped_url = norm if len(norm) <= max_url_chars else norm[:max_url_chars]
+        if capped_url != norm:
+            url_truncated = True
         normalized.append({
-            "url": norm,
+            "url": capped_url,
             "scheme": parts.scheme,
             "host": host,
             "domain": _registrable(host),
@@ -221,7 +230,7 @@ def _rank(
                 by_domain[domain] = row
 
     ranked_rows = sorted(by_domain.values(), key=lambda r: (-r["score"], r["url"]))
-    truncated = len(ranked_rows) > max_sources or len(sources) > _INPUT_CAP
+    truncated = len(ranked_rows) > max_sources or len(sources) > _INPUT_CAP or url_truncated
     ranked_rows = ranked_rows[:max_sources]
     ranked = [
         {"url": r["url"], "domain": r["domain"], "score": r["score"], "reasons": r["reasons"]}

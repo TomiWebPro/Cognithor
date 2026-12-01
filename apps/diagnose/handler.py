@@ -325,13 +325,32 @@ def _mode_report(text, rows, n):
             "truncated": bool(cap),
             "past_action_summary": f"diagnose report: {verdict}" + (" (truncated)" if cap else "")}
 # ------------------------------ explain ------------------------------
-def _frame_source(fr, wd, cfg, max_lines):
+# Issue #244: per-frame source reads must be bounded by the output they feed.
+# The old code read 1 MiB per frame (up to ~100 MiB per explain call) before
+# truncate_text discarded nearly all of it. The read budget below derives
+# from the snippet cap already applied to the output, so small files behave
+# byte-identically while giant files stop after one bounded read.
+_EXPLAIN_TOTAL_SOURCE_BUDGET = 256 * 1024
+
+
+def _frame_source(fr, wd, cfg, max_lines, budget=None):
     raw = fr.get("file", "")
     candidate = raw if os.path.isabs(raw) else os.path.join(wd or ".", raw)
     try:
         resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        # Output snippet is capped at max(200, max_lines*200) chars; read at
+        # most ~4x that plus headroom for the NUL check and line windowing.
+        cap = max(200, max_lines * 200)
+        allowance = min(cap * 4 + 8192, budget) if budget is not None else cap * 4 + 8192
+        if allowance <= 0:
+            fr.update({"source": "", "resolved": resolved,
+                       "skipped": "source too large (per-call source budget exhausted)"})
+            return True, 0
         with open(resolved, "rb") as fh:
-            data = fh.read(1024 * 1024 + 1)
+            data = fh.read(allowance + 1)
+        overflow = len(data) > allowance
+        if overflow:
+            data = data[:allowance]
         if b"\0" in data[:8192]:
             raise ValueError("binary file")
         lines = data.decode("utf-8", "replace").splitlines()
@@ -343,10 +362,10 @@ def _frame_source(fr, wd, cfg, max_lines):
         snippet = "\n".join(f"{i + 1}: {lines[i]}" for i in range(lo, hi))
         snippet, tr, _ = truncate_text(snippet, max_chars=max(200, max_lines * 200))
         fr.update({"source": snippet, "resolved": resolved, "skipped": ""})
-        return bool(tr)
+        return bool(tr or overflow), len(data)
     except Exception as e:
         fr.update({"source": "", "skipped": f"path not readable: {type(e).__name__}"})
-        return False
+        return False, 0
 def _mode_explain(text, wd, cfg, rows, max_lines, focus_index, include_source):
     frames, exc_type, exc_msg = [], "", ""
     for ln in text.splitlines():
@@ -364,8 +383,13 @@ def _mode_explain(text, wd, cfg, rows, max_lines, focus_index, include_source):
     truncated = len(frames) > rows
     frames = frames[:rows]
     if include_source:
+        # Issue #244: one cumulative byte budget for the whole frame loop so
+        # up to 100 frames cannot multiply the bounded read back up to ~100x.
+        remaining = _EXPLAIN_TOTAL_SOURCE_BUDGET
         for fr in frames:
-            if _frame_source(fr, wd, cfg, max_lines):
+            was_tr, spent = _frame_source(fr, wd, cfg, max_lines, budget=remaining)
+            remaining = max(0, remaining - spent)
+            if was_tr:
                 truncated = True
     if focus_index is not None:
         fi = _int(focus_index, 1, 1, max(1, len(frames)))
@@ -450,8 +474,15 @@ def _acquire_source(p, cfg, focus_line, max_lines):
     if not raw or not str(raw).strip():
         raise ValueError("no source: pass inline 'source' or a path-guarded 'path'")
     resolved = resolve_fs_path(raw, app_config=cfg, expect="file", must_exist=True)
+    # Issue #244: bound this 1 MiB read by the output window it feeds instead
+    # of materializing the whole file before truncating.
+    out_cap = max(8000, max_lines * 300)
+    allowance = out_cap * 2 + 8192
     with open(resolved, "rb") as fh:
-        data = fh.read(1024 * 1024 + 1)
+        data = fh.read(allowance + 1)
+    overflow = len(data) > allowance
+    if overflow:
+        data = data[:allowance]
     if b"\0" in data[:8192]:
         raise ValueError("source file appears to be binary (NUL byte found)")
     all_lines = data.decode("utf-8", "replace").splitlines()
@@ -460,7 +491,7 @@ def _acquire_source(p, cfg, focus_line, max_lines):
     window = "\n".join(f"{i + 1}: {all_lines[i]}" for i in range(lo, hi))
     src, src_tr, _ = truncate_text(window, max_chars=max(8000, max_lines * 300))
     return (src, lo + 1, resolved, str(raw),
-            bool(len(data) > 1024 * 1024 or src_tr or lo > 0 or hi < len(all_lines)), focus_line)
+            bool(overflow or src_tr or lo > 0 or hi < len(all_lines)), focus_line)
 def _literal_ok(v):
     if v is None or isinstance(v, (bool, int, str)): return True
     if isinstance(v, float): return v == v and abs(v) != float("inf")

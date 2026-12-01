@@ -68,16 +68,18 @@ def test_manifest_valid(app_id: str) -> None:
 
 @pytest.mark.parametrize("app_id", NETWORK_APPS)
 def test_bounded_resolver_abandons_its_worker_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#265): each app's resolver joins with a cap, then returns
-    None while leaving the worker alive — no outstanding-worker cap, no
-    done-flag. This is the shared defect the five call sites duplicate.
+    """REGRESSION (#265): the resolver still joins with a cap and returns None
+    on expiry, but an outstanding-worker semaphore now bounds how many daemon
+    workers may be stranded. Saturation returns None instead of spawning.
     """
     body = _bounded_resolver_body(app_id)
     assert "threading.Thread(target=worker, daemon=True)" in body
     assert "thread.join(timeout=max(0.0, budget))" in body  # control: deadline is applied
     assert re.search(r"if thread\.is_alive\(\):\s*\n\s*return None", body), app_id
-    # No bounded outstanding-worker guard or completion flag yet.
-    assert not re.search(r"Semaphore|semaphore|_outstanding|\bdone\b", body), app_id
+    # Outstanding-worker guard: semaphore acquired before spawning, released
+    # when the worker finishes; saturation returns None.
+    assert "_DNS_WORKER_SEMAPHORE" in body, app_id
+    assert "acquire(blocking=False)" in body, app_id
 
 
 def test_timed_out_lookup_leaves_a_live_worker_known_baseline() -> None:

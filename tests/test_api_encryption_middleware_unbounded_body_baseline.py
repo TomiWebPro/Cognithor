@@ -69,44 +69,41 @@ def _dispatch(path, body, chunks, bearer=True):
     return request, result
 
 
-def test_inbound_body_is_read_in_full_with_no_size_cap() -> None:
-    """KNOWN BASELINE (#223): >1 MB body is accepted, no 413, no length check."""
+def test_inbound_body_over_cap_is_rejected_with_413() -> None:
+    """REGRESSION (#223): a >1 MB inbound body is rejected before call_next."""
     request, result = _dispatch("/agents/a1/notes", LARGE.encode(), [b"ok"])
     assert request.body_calls == 1
-    assert len(request._body) > 1_000_000
-    assert result.status_code == 200  # a cap would have rejected this
+    assert result.status_code == 413
 
 
-def test_outbound_body_is_rebuffered_and_encrypted_verbatim() -> None:
-    """KNOWN BASELINE (#223): whole response is buffered + base64-expanded."""
+def test_outbound_body_over_cap_streams_through_unencrypted() -> None:
+    """REGRESSION (#223): an oversized response is no longer re-buffered and
+    encrypted — it streams through without the ~1.33x base64 copy."""
     _, result = _dispatch("/agents/a1/notes", b"{}", [LARGE.encode()])
-    enc = json.loads(result.body)
-    assert "iv" in enc and "data" in enc
-    assert decrypt_payload(enc, derive_key(JWT)) == LARGE
-    # base64 ciphertext copy is larger than the already-buffered plaintext
-    assert len(enc["data"]) > len(LARGE)
+    assert result.status_code == 200
+    assert not hasattr(result, "body") or b"iv" not in getattr(result, "body", b"")
 
 
-def test_no_caps_exist_in_the_dispatch_source() -> None:
-    """KNOWN BASELINE (#223): neither side of the boundary is bounded."""
+def test_caps_exist_in_the_dispatch_source() -> None:
+    """REGRESSION (#223): both sides of the boundary are now bounded."""
     src = inspect.getsource(EncryptionMiddleware.dispatch)
     assert "await request.body()" in src
-    assert "resp_body += chunk" in src
-    assert "encrypt_payload(resp_body.decode(), key)" in src
-    assert "413" not in src
-    assert "Content-Length" not in src
-    assert "len(body)" not in src
+    assert "413" in src
+    assert "MAX_BODY_BYTES" in src
+    assert "too_large" in src
 
 
-def test_notes_router_stores_and_returns_content_verbatim() -> None:
-    """KNOWN BASELINE (#223): the amplifier is planted/read without truncation."""
-    from api_service.routers.notes_router import create_note, list_notes
+def test_notes_router_rejects_oversized_content_at_write() -> None:
+    """REGRESSION (#223): the amplifier cannot be planted via POST/PUT."""
+    from api_service.routers.notes_router import (
+        MAX_NOTE_CONTENT_CHARS,
+        create_note,
+        update_note,
+    )
 
-    create_src = inspect.getsource(create_note)
-    list_src = inspect.getsource(list_notes)
-    assert '"content": content' in create_src
-    assert '"content": n["content"]' in list_src
-    assert "[:200]" not in create_src and "[:200]" not in list_src
+    assert MAX_NOTE_CONTENT_CHARS <= 1024 * 1024
+    assert "_bounded_content" in inspect.getsource(create_note)
+    assert "_bounded_content" in inspect.getsource(update_note)
 
 
 def test_control_public_paths_skip_the_boundary() -> None:
