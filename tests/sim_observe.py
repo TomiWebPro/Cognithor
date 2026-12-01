@@ -3379,7 +3379,12 @@ def main() -> int:
         print(f"### repo_map caps: success={_rm_caps.get('success')} "
               f"modules={_rm_caps.get('module_count')} dirs={_rm_caps.get('dir_count')} "
               f"truncated={_rm_caps.get('truncated')}")
-        _rm_seed = _rm_map["state_json"]
+        # Tab-authoritative state (batch-e1): labeled results no longer echo
+        # state_json, so read the seed back from the tab's stored params.
+        _rm_tabs_now = services["app_tab_mgr"].list_open_apps(agent_id)
+        _rm_rec = next((t for t in _rm_tabs_now if (t.tab_label or "") == "Map"), None)
+        _rm_seed = (_obs_json.loads(_rm_rec.params) if _rm_rec and _rm_rec.params else {}).get(
+            "state_json", _rm_map.get("state_json"))
         _rm_restore = _rm_exec({"state_json": _rm_seed})
         print(f"### repo_map state restore: success={_rm_restore.get('success')} "
               f"modules={_rm_restore.get('module_count')} "
