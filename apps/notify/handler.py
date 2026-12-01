@@ -491,12 +491,15 @@ def generate_notify_interface(
     entries = (result or {}).get("outbox") if result else None
     if entries is None:
         entries = params.get("outbox", [])
-    lines.append(f"  Outbox: {len(entries)} entry/entries")
-    for e in entries:
+    count = result.get("outbox_count", len(entries)) if result else len(entries)
+    lines.append(f"  Outbox: {count} entry/entries")
+    for e in entries[:3]:
         flag = "" if e.get("status") == "delivered" else f" [{e.get('status', 'pending')}]"
-        lines.append(f"  {e.get('id', '')}{flag} {str(e.get('message', ''))[:80]}")
+        lines.append(f"  {e.get('id', '')}{flag} {str(e.get('message', ''))[:60]}")
         if e.get("delivered_at"):
             lines.append(f"    delivered={e['delivered_at']}")
+    if len(entries) > 3:
+        lines.append(f"  ... {len(entries) - 3} more in execute result; re-run with {{'action':'list'}} to refresh.")
 
     if result and result.get("success") and result.get("action") == "flush":
         lines.append("")

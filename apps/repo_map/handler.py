@@ -602,6 +602,26 @@ def _state_json(state: dict) -> str:
     return out
 
 
+_STATE_OBJECT_BUDGET = 8_000
+
+
+def _state_object(state: dict) -> tuple:
+    """Return (capped_state_dict, truncated_flag) for tab params (issue #561).
+
+    Tab params must stay valid JSON, so the module/docstring/import lists are
+    trimmed field-wise instead of suffixing a prose marker onto a string.
+    """
+    obj = {k: v for k, v in (state or {}).items() if not str(k).startswith("_")}
+    truncated = False
+    for key in ("modules", "dirs", "entry_points", "layers", "skipped"):
+        blob = json.dumps(obj.get(key, []), ensure_ascii=False, separators=(",", ":"))
+        while len(blob) > _STATE_OBJECT_BUDGET // 4 and isinstance(obj.get(key), list) and obj[key]:
+            obj[key] = obj[key][:-1]
+            truncated = True
+            blob = json.dumps(obj.get(key, []), ensure_ascii=False, separators=(",", ":"))
+    return obj, truncated
+
+
 # --------------------------------------------------------------------------- #
 # result builders                                                             #
 # --------------------------------------------------------------------------- #
@@ -788,13 +808,18 @@ class RepoMapHandler(AppHandler):
 
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
+            # Tab is authoritative; tab-less/offline callers still get state_json.
+            result.pop("state_json", None)
+        if tab_label:
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            state_obj, state_truncated = _state_object(result)
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,
                 "tab_label": tab_label,
                 "params": {
                     "result": stored,
-                    "state_json": _state_json(result),
+                    "state_json": state_obj,
+                    "state_truncated": state_truncated,
                     "agent_id": params.get("agent_id", ""),
                 },
             }]

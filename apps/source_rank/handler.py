@@ -328,7 +328,7 @@ def generate_source_rank_interface(
 
     def success_lines(res: dict):
         rows_text, _tr, _lines, _chars = truncate_lines(
-            "\n".join(_render_rows(res["ranked"])), max_lines=_RANK_LINES
+            "\n".join(_render_rows(res["ranked"][:3])), max_lines=_RANK_LINES
         )
         return rows_text.splitlines()
 

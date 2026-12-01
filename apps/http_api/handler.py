@@ -532,8 +532,13 @@ def generate_http_api_interface(
         body = result.get("body") or ""
         if body:
             lines.append("")
-            for line in body.splitlines()[:40]:
+            preview = body[:1200]
+            if len(body) > 1200:
+                preview = preview + "\n  ... (body truncated)"
+            for line in preview.splitlines()[:8]:
                 lines.append(f"  {line}")
+            if len(body.splitlines()) > 8:
+                lines.append(f"  ... ({len(body.splitlines()) - 8} more lines in execute result)")
         return join_lines(_cap_lines(lines))
 
     if result:

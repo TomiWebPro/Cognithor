@@ -573,14 +573,13 @@ def generate_feed_reader_interface(
         lines.append(f"  Items: {result.get('item_count', 0)}"
                      + (" (truncated)" if result.get("truncated") else ""))
         lines.append("")
-        for i, item in enumerate(result.get("items", []), 1):
+        items = result.get("items", [])
+        for i, item in enumerate(items[:3], 1):
             lines.append(f"  {i}. {item.get('title') or '(no title)'}")
             if item.get("link"):
                 lines.append(f"     {item['link']}")
-            if item.get("published"):
-                lines.append(f"     {item['published']}")
-            if item.get("summary"):
-                lines.append(f"     {item['summary']}")
+        if len(items) > 3:
+            lines.append(f"  {len(items) - 3} more items in execute result; re-run with a new url to refresh")
         return join_lines(_cap_lines(lines))
 
     lines = [header, status_open(), ""]
