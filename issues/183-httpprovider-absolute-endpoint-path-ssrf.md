@@ -92,3 +92,6 @@ Distinct from #010 (unbounded response *read* size) and #039 (client reuse):
 both assume a legitimate destination. Distinct from #054/#088/#174 and
 #100/#135/#171, which name apps or a model-chosen `base_url` in `http_api`, not
 the `endpoint/` gateway's `endpoint_path` sink.
+
+## Builder notes
+Batch-C (2519dec, merged dd478df): absolute endpoint_path rejected with observable policy error, no request sent. Regression test in tests/test_api_provider_absolute_endpoint_ssrf_baseline.py.
