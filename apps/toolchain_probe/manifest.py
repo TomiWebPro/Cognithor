@@ -42,5 +42,8 @@ MANIFEST = {
         {"name": "max_files", "type": "integer", "label": "Max Files", "description": "Max config files scanned (1-40).", "required": False, "default": 20},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per command/reason char cap (1-400).", "required": False, "default": 200},
         {"name": "include_convention", "type": "boolean", "label": "Convention Hints", "description": "Emit low-confidence convention hints for undeclared tasks.", "required": False, "default": True},
+        {"name": "working_dir", "type": "string", "label": "Working Dir", "description": "Default project root; relative patterns resolve against it.", "required": False, "default": ""},
+        {"name": "tasks", "type": "string", "label": "Tasks", "description": "Default comma-separated tasks probed (test,lint,typecheck,build).", "required": False, "default": "test,lint,typecheck,build"},
+        {"name": "max_unknown", "type": "integer", "label": "Max Unknown", "description": "Max unknown-manager rows emitted (1-10).", "required": False, "default": 4},
     ],
 }

@@ -1,6 +1,6 @@
 # [P2] launch_decision drops goal_json.context from tab state, flipping done criteria to unknown on the next turn
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (launch_decision review)
 - App/core paths:
@@ -65,4 +65,5 @@ typical one-key context, one-shot per execute; the always-rendered tab is
 unchanged (0 tok per turn). Do not echo the context into `rows`/`past_action_summary`.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 (leave empty; builder fills in what it did + commit)

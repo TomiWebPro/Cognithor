@@ -18,7 +18,7 @@ from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs
 from core.app.app_manager import AppHandler
 _APP_ID = "code_gate"
 _MODES = ("asserts", "errors", "diff", "scope", "ingest", "triage", "sweep")
-_OPS = ("run", "list", "clear")
+_OPS = ("run",)
 _SEVERITIES = ("critical", "high", "medium", "low")
 _SEV_RANK = {"critical": 3, "high": 2, "medium": 1, "low": 0}
 _SEV_WEIGHT = {"critical": 16, "high": 8, "medium": 4, "low": 1}
@@ -89,9 +89,6 @@ def _fail(error, mode=""):
     return failure_result("code_gate", error,
                           defaults={"mode": mode, "clean": False, "ready": False, "findings": [], "finding_count": 0, "severity_counts": dict(_ZERO), "backlog": [], "top": [], "focus_hint": "", "scaffold_params": "", "impact_params": "", "clean_text": ""},
                           summary=f"code_gate failed: {error}")
-def _cleared(mode):
-    r = _fail("", mode); r.update({"success": True, "op": "clear", "clean": True, "ready": True, "past_action_summary": f"code_gate: cleared ({mode})"})
-    return r
 def _counts(findings):
     c = dict(_ZERO)
     for f in findings:
@@ -816,17 +813,12 @@ def execute_code_gate(params, cfg, handler=None):
     mode = str(params.get("mode") or "").strip().lower()
     if mode not in _MODES: return _fail(f"unknown mode {mode!r} (want " + ",".join(_MODES) + ")", mode)
     op = str(params.get("op") or "run").strip().lower()
-    if op not in _OPS: return _fail(f"unknown op {op!r} (want run|list|clear)", mode)
-    if op == "clear": return _cleared(mode)
+    if op not in _OPS: return _fail(f"unknown op {op!r} (want run)", mode)
     max_findings = _coerce_int(params.get("max_findings", cfg.get("max_findings", DEF_MAX_FIND)), DEF_MAX_FIND, 1, HARD_MAX_FIND)
     max_chars = _coerce_int(params.get("max_chars", cfg.get("max_chars", DEF_MAX_CHARS)), DEF_MAX_CHARS, 1, HARD_MAX_CHARS)
     max_fix = _coerce_int(params.get("max_fix", cfg.get("max_fix", DEF_MAX_FIX)), DEF_MAX_FIX, 1, HARD_MAX_FIX)
     floor = str(params.get("severity_floor", cfg.get("severity_floor", "low"))).lower()
     if floor not in _SEVERITIES: floor = "low"
-    if op == "list":
-        if mode not in ("triage", "sweep"): return _fail("op=list is triage/sweep-only", mode)
-        r = _cleared(mode); r["op"] = "list"; r["past_action_summary"] = _summary(mode, op="list", state="empty")
-        return r
     if mode == "asserts": return run_asserts(params, cfg, max_findings, max_chars, floor)
     if mode == "errors": return run_errors(params, cfg, max_findings, max_chars, floor)
     if mode == "ingest": return run_ingest(params, cfg, max_findings, max_chars, floor)

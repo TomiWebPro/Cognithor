@@ -332,8 +332,10 @@ def _no_diagnosis_result(diag: dict, params: dict) -> dict:
             "line": diag["focus_line"] or 1,
             "source": capped,
         }, ensure_ascii=False)
+    # Issue #436: no diagnosis supplied means no sketch was built — fail loudly.
     return {
-        "success": True,
+        "success": False,
+        "error": "no diagnosis supplied: build a diagnosis with diagnose (repro mode) and pass its result as diagnosis_json",
         "op": "build",
         "exception_type": diag["exception_type"],
         "focus": "",

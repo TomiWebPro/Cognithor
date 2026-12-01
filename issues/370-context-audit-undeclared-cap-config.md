@@ -1,6 +1,6 @@
 # [P2] context_audit reads include_fresh, max_chars and max_tabs from app config but declares none of them
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -63,3 +63,4 @@ shorter reason strings; config `include_fresh=true` closes a fresh duplicate
 without passing it per call. Run `python3 -m pytest tests/test_apps_context_audit.py`.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

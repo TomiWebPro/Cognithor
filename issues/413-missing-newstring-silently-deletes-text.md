@@ -1,6 +1,6 @@
 # [P1] Missing `newString` silently deletes the matched text
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (relay A, `edit_file` review)
 - App/core paths: `apps/edit_file/manifest.py:24-29`, `apps/edit_file/handler.py:82-85`, `apps/edit_file/handler.py:258-265`, `apps/edit_file/handler.py:277-282`
@@ -55,4 +55,5 @@ are unchanged. App-shaped only; no `core/`, no shared helper needed. Verify with
 `python3 -m pytest tests/test_apps_edit_file.py -q` and `python3 tests/sim_observe.py`.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P2] research_loop reads five params the manifest does not declare
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-audit (relay node B)
 - App/core paths: apps/research_loop/manifest.py:15-42,71-78;
@@ -49,3 +49,4 @@ intake test passing `context` + `assumed_scope` and one plan test passing
 `queries_json` so the declared params are proven live. No `core/` edit.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

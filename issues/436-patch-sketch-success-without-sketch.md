@@ -1,6 +1,6 @@
 # [P2] patch_sketch reports success=True when no sketch was built
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -53,3 +53,4 @@ App-shaped, one session:
    confirm the flag is false before any apply handoff appears.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

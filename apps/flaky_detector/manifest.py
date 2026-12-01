@@ -47,5 +47,7 @@ MANIFEST = {
         {"name": "rerun_count", "type": "integer", "label": "Rerun Count", "description": "Suggested re-run repeats (1-20).", "required": False, "default": 3},
         {"name": "max_tests", "type": "integer", "label": "Max Tests", "description": "Max distinct tests tracked (1-60).", "required": False, "default": 30},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per name/reason/snippet cap (1-500).", "required": False, "default": 240},
+        {"name": "max_runs", "type": "integer", "label": "Max Runs", "description": "Max run payloads consumed (1-30).", "required": False, "default": 12},
+        {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Max rows emitted (1-60).", "required": False, "default": 30},
     ],
 }

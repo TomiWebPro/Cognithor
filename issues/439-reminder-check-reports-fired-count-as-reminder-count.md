@@ -1,6 +1,6 @@
 # [P2] reminder.check reports fired count as `reminder_count`, contradicting its own `reminders` list
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -62,4 +62,5 @@ One session, app-shaped, `apps/reminder/handler.py` only:
    local assertion on the two counts before finishing).
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 
