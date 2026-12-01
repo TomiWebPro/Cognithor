@@ -121,7 +121,7 @@ def test_displayed_usage_is_uncapped_known_baseline() -> None:
     assert "min(" not in src
     assert "max(" not in src.replace("max_tokens", "")
     mgr_src = inspect.getsource(AppTabManager.get_agent_context)
-    assert "len(candidate) // 4" in mgr_src
+    assert "_count_tokens(candidate)" in mgr_src
 
 
 def test_no_production_construction_sets_a_budget_known_baseline() -> None:
