@@ -21,7 +21,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
-from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 
 _APP_ID = "change_impact"
@@ -162,6 +163,9 @@ def _dotted_module(rel: str) -> str:
 
 def _read_source(fp: str, byte_cap: int) -> tuple[Optional[str], bool, bool]:
     """Return (utf-8 text or None, binary_skip, oversized)."""
+    # Issue #534: deny service-owned/credential paths before any byte read.
+    if service_path_error(os.path.realpath(fp)):
+        return None, True, False
     try:
         if os.path.getsize(fp) > byte_cap:
             return None, False, True
@@ -214,14 +218,17 @@ def _sig_descriptor(node) -> dict:
 
 
 def _collect_files(raw, cfg: dict, base: str, file_glob: str,
-                   include_tests: bool, issues: list, max_files: int):
+                   include_tests: bool, issues: list, max_files: int,
+                   extra_exclude=None):
     """Resolve comma-separated paths/globs to a capped list of guarded .py files.
 
     Returns (files, truncated). Path-guard denials raise PathAccessError for the
     caller to convert into a clean success=False error.
     """
     patterns = _str_list(raw) or ["."]
-    excluded = set(_DEFAULT_EXCLUDE_DIRS) | set(_str_list(cfg.get("exclude_dirs")))
+    # Issue #369: honor the per-call `exclude_dirs` param alongside admin cfg.
+    excluded = (set(_DEFAULT_EXCLUDE_DIRS) | set(_str_list(cfg.get("exclude_dirs")))
+                | set(_str_list(extra_exclude)))
     files: list[str] = []
     seen: set[str] = set()
     truncated = False
@@ -247,6 +254,12 @@ def _collect_files(raw, cfg: dict, base: str, file_glob: str,
         except Exception as exc:
             issues.append({"file": os.path.basename(fp),
                            "reason": _clean_str(str(exc), 200)})
+            return
+        # Issue #534: deny service-owned/credential paths for collected files.
+        _denied = service_path_error(resolved)
+        if _denied:
+            issues.append({"file": os.path.basename(fp),
+                           "reason": _clean_str(_denied, 200)})
             return
         seen.add(resolved)
         files.append(resolved)
@@ -464,7 +477,8 @@ def execute_change_impact(params: dict, cfg: dict,
     issues: list = []
     try:
         files, truncated = _collect_files(
-            params.get("paths"), cfg, base, file_glob, include_tests, issues, max_files)
+            params.get("paths"), cfg, base, file_glob, include_tests, issues, max_files,
+            extra_exclude=params.get("exclude_dirs"))
     except Exception as exc:  # path-guard denial -> clean failure
         out = path_error_result(exc, params.get("paths", ""))
         out.update(_fail(out.get("error", str(exc))))

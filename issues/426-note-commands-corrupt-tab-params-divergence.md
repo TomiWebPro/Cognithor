@@ -1,6 +1,6 @@
 # [P2] Note commands diverge on corrupt `__note__` tab params — simulator dies on `delete_note`, runner dies on `edit_note`/`reset_note_lifetime`
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -75,3 +75,4 @@ No core-design change; both edits are inside the two already-shared command path
    Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green. Command-handler halves verified; full-turn corrupt-params proof awaits #294 (still open).

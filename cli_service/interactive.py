@@ -770,8 +770,9 @@ def cmd_apps_menu() -> None:
                 f"  Author:         {app.author}",
                 f"  Type:           {app.type}",
                 f"  Available:      {'Yes' if app.is_available else 'No'}",
-                f"  Requires Confirm: {'Yes' if app.requires_confirmation else 'No'}",
-                f"  Timeout:        {app.timeout_seconds}s",
+                # Issue #479: requires_confirmation / timeout_seconds are
+                # advisory metadata only — neither dispatch path enforces
+                # them, so do not present them as guarantees.
                 f"  Directory:      {app.directory or '—'}",
             ]
             if params:
@@ -985,8 +986,9 @@ def cmd_apps_menu() -> None:
                     prompt += f" ({fdesc})"
 
                 if ftype == "boolean":
-                    from cli_service.display import confirm as _confirm
-                    val = _confirm(prompt, default=bool(current) if current is not None else False)
+                    # Issue #565: confirm lives in cli_service.prompts (already
+                    # imported at module scope); cli_service.display has none.
+                    val = confirm(prompt, default=bool(current) if current is not None else False)
                 elif ftype == "integer":
                     default_str = str(current) if current is not None else ""
                     raw = input(f"  {prompt}: ") if True else ""

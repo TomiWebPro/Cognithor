@@ -40,5 +40,6 @@ MANIFEST = {
         {"name": "max_symbols", "type": "integer", "label": "Max Symbols", "description": "Maximum symbols scaffolded (1-20).", "required": False, "default": 10},
         {"name": "max_cases", "type": "integer", "label": "Max Cases", "description": "Maximum cases emitted (1-80).", "required": False, "default": 40},
         {"name": "framework", "type": "string", "label": "Framework", "description": "pytest or unittest.", "required": False, "default": "pytest"},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per generated case-body char cap (1-2000).", "required": False, "default": 800},
     ],
 }

@@ -1,6 +1,6 @@
 # [P2] Falsy stored `max_past_actions` (e.g. `0`) resolves to 15 in the runner but clamps to 3 in the simulator
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -79,3 +79,4 @@ app (`VISION.md:12-15`, frozen core), so there is no app-shaped fix.
    count and the rendered window must match. No new pytest assertion matrix.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

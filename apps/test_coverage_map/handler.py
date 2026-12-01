@@ -18,7 +18,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
-from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -184,6 +185,9 @@ def _collect_paths(raw, cfg: dict, default: str, issues: list,
         if max_files is not None and len(files) >= max_files:
             truncated = True
             return
+        # Issue #534: deny service-owned/credential paths for collected files.
+        if service_path_error(os.path.realpath(fp)):
+            return
         seen.add(fp)
         files.append(fp)
 
@@ -239,6 +243,10 @@ def _collect_paths(raw, cfg: dict, default: str, issues: list,
 
 def _read_source(fp: str, byte_cap: int):
     """Return (text or None, truncated, skip_reason)."""
+    # Issue #534: deny service-owned/credential paths before any byte read.
+    _denied = service_path_error(os.path.realpath(fp))
+    if _denied:
+        return None, True, _denied
     try:
         if os.path.getsize(fp) > byte_cap:
             return None, True, "oversized file skipped"

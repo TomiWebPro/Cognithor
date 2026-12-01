@@ -8,7 +8,7 @@ from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.params import as_list_result as _as_list
 from apps._lib.state import own_tab_state
-from apps._lib.path_guard import resolve_fs_path
+from apps._lib.path_guard import PathAccessError, resolve_fs_path, service_path_error
 from core.app.app_manager import AppHandler
 
 __all__ = [
@@ -264,6 +264,10 @@ def _read_text_source(
     candidate = raw if os.path.isabs(raw) else (os.path.join(wd, raw) if join_working_dir else raw)
     try:
         resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        # Issue #522: deny service-owned/credential paths before any byte read.
+        _denied = service_path_error(resolved)
+        if _denied:
+            raise PathAccessError(_denied)
         with open(resolved, "rb") as fh:
             data = fh.read(byte_cap + 1)
         file_trunc = len(data) > byte_cap
@@ -299,6 +303,11 @@ def _frame_source(fr, wd, cfg, max_lines, budget=None):
     candidate = raw if os.path.isabs(raw) else os.path.join(wd or ".", raw)
     try:
         resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        # Issue #522: deny service-owned/credential paths before any byte read.
+        _denied = service_path_error(resolved)
+        if _denied:
+            fr.update({"source": "", "skipped": _denied})
+            return False, 0
         # Output snippet is capped at max(200, max_lines*200) chars; read at
         # most ~4x that plus headroom for the NUL check and line windowing.
         cap = max(200, max_lines * 200)
@@ -388,6 +397,10 @@ def _acquire_source(p, cfg, focus_line, max_lines):
     if not raw or not str(raw).strip():
         raise ValueError("no source: pass inline 'source' or a path-guarded 'path'")
     resolved = resolve_fs_path(raw, app_config=cfg, expect="file", must_exist=True)
+    # Issue #522: deny service-owned/credential paths before any byte read.
+    _denied = service_path_error(resolved)
+    if _denied:
+        raise PathAccessError(_denied)
     with open(resolved, "rb") as fh:
         data = fh.read(1024 * 1024 + 1)
     if b"\0" in data[:8192]:

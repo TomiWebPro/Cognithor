@@ -1,6 +1,6 @@
 # [P1] `patch_sketch` (and four sibling readers) return contents of service-denied paths — the #182 deny-list is absent from these content readers
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -62,3 +62,4 @@ App-shaped where possible; no unilateral `apps/_lib/` edit (`COORDINATION.md:19,
 4. Verify by observation, not assertion (`agent.md` Testing rule 1): via `python -m cli_service.server -s`, confirm an ordinary `.py` sketch still works while `path=".git/config"`, `path=".env"` and `*.pem` show a visible denial with no source text in the result, the persisted tab or past actions. Recheck `read_from_file`'s denial stays identical.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

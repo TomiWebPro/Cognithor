@@ -1,6 +1,6 @@
 # [P2] Agent, tab and app-record IDs still use guessable `random.choices` (the #144/#145 class was only half-fixed)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -50,4 +50,5 @@ One session, no behavior change to id shape/length:
 4. Do not touch note/alarm id generators (already fixed by #144/#145) or `endpoint/manager.py:159` (that `random.choice` selects a provider name, not an authority id).
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

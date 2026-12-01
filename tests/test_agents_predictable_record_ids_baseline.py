@@ -74,22 +74,21 @@ def _func_source(rel: str, name: str) -> str:
     raise AssertionError(f"{name} not found in {rel}")
 
 
-def test_three_authority_id_generators_still_use_random_choices_known_baseline() -> None:
-    """KNOWN BASELINE (#487): all three still draw from the shared MT RNG."""
+def test_three_authority_id_generators_use_secrets_choice() -> None:
+    """FIXED (#487): all three draw from a CSPRNG; shape unchanged."""
     for rel, name, length, alphabet in GENERATORS.values():
         src = _func_source(rel, name)
-        assert "random.choices(" in src, (rel, name)
-        assert "secrets.choice" not in src, (rel, name)
-        assert f"k={length}" in src, (rel, name)
+        assert "secrets.choice(" in src, (rel, name)
+        assert "random.choices(" not in src, (rel, name)
         assert alphabet in src, (rel, name)
 
 
-def test_three_modules_still_import_random_not_secrets_known_baseline() -> None:
-    """KNOWN BASELINE (#487): no CSPRNG import backs the three generators."""
+def test_three_modules_import_secrets_not_random() -> None:
+    """FIXED (#487): a CSPRNG import backs the three generators."""
     for rel, _name, _length, _alphabet in GENERATORS.values():
         text = (ROOT / rel).read_text(encoding="utf-8")
-        assert "import random" in text, rel
-        assert not re.search(r"^\s*(?:import secrets|from secrets import)", text, re.M), rel
+        assert re.search(r"^\s*(?:import secrets|from secrets import)", text, re.M), rel
+        assert "random.choices(" not in text, rel
 
 
 def test_fixed_note_and_alarm_precedents_use_secrets_known_baseline() -> None:
@@ -114,14 +113,8 @@ def test_generated_ids_keep_their_original_shape_known_baseline() -> None:
         assert len(set(ids)) == len(ids), label  # no short-run collisions
 
 
-def test_ids_are_reproducible_from_shared_rng_state_known_baseline() -> None:
-    """KNOWN BASELINE (#487): seeded MT replays ids — the predictability defect.
-
-    The three generators call ``random.choices`` on the module-level RNG, so
-    restoring a known seed reproduces the exact same ids. A ``secrets``-based
-    fix makes this observation fail (there is no seedable state to replay).
-    Global RNG state is saved and restored so other tests are unaffected.
-    """
+def test_ids_are_not_reproducible_from_shared_rng_state() -> None:
+    """FIXED (#487): reseeding the MT RNG does not replay ids (no seedable state)."""
     state = random.getstate()
     try:
         random.seed(487)
@@ -130,4 +123,4 @@ def test_ids_are_reproducible_from_shared_rng_state_known_baseline() -> None:
         second = [generate_agent_id(), generate_tab_id(), generate_app_id()]
     finally:
         random.setstate(state)
-    assert first == second
+    assert first != second

@@ -10,7 +10,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -252,6 +253,10 @@ def execute_code_grep(
             candidate, app_config=cfg, default=base,
             must_exist=True, expect="dir",
         )
+        # Issues #182/#510: deny service-owned roots before walking.
+        _denied = service_path_error(root)
+        if _denied:
+            return path_error_result(PathAccessError(_denied), raw)
     except Exception as e:
         return path_error_result(e, raw)
 
@@ -284,6 +289,8 @@ def execute_code_grep(
             fp = os.path.join(dirpath, name)
             if not _within(os.path.realpath(fp), root):
                 continue  # symlink escaping the guarded tree
+            if service_path_error(os.path.realpath(fp)):
+                continue  # Issues #182/#510: service-owned content
 
             files_scanned += 1
             try:

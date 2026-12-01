@@ -276,6 +276,9 @@ def _check_reminders(ctx, agent_id: str, max_wait: int, limit: int,
             nxt = nxt.replace(tzinfo=datetime.timezone.utc)
         next_in = _clamp_int(math.ceil((nxt - now).total_seconds()), 1, 1, max_wait)
 
+    # Issue #439: reminder_count must count the returned reminders list,
+    # not the fired subset (the list action already does this correctly).
+    all_reminders = _list_reminders(ctx, agent_id, limit, now)["reminders"]
     result = {
         "success": True,
         "action": "check",
@@ -284,8 +287,8 @@ def _check_reminders(ctx, agent_id: str, max_wait: int, limit: int,
         "fired": fired,
         "fired_count": len(fired),
         "next_in_seconds": next_in,
-        "reminders": _list_reminders(ctx, agent_id, limit, now)["reminders"],
-        "reminder_count": len(fired),
+        "reminders": all_reminders,
+        "reminder_count": len(all_reminders),
         "past_action_summary": (
             f"Reminder check at {now_s}: {len(fired)} due"
             + (f", next in {next_in}s" if next_in else "")

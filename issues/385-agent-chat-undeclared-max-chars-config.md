@@ -1,6 +1,6 @@
 # [P2] agent_chat reads max_chars from app config but does not declare it in config_schema
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -67,3 +67,4 @@ an admin-config `max_chars=80` with no per-call override shortens every rendered
 message in the tab and result. Run `python3 -m pytest tests/test_apps_agent_chat.py`.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

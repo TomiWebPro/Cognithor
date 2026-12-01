@@ -1,6 +1,6 @@
 # [P2] code_gate op=list/op=clear advertise backlog state but are no-ops
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (code_gate review)
 - App/core paths: `apps/code_gate/manifest.py:18-20`,
@@ -56,4 +56,5 @@ App-shaped, no core change, in one session:
    or that `op=list|clear` return `unknown op` (option 2).
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 (leave empty; builder fills in what it did + commit)

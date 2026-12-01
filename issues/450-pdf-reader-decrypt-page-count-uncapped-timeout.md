@@ -1,6 +1,6 @@
 # [P1] `pdf_reader` `decrypt()` and page-tree length bypass the advertised `timeout_seconds` on the main thread
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -88,4 +88,5 @@ the correct password still reads successfully. Run `tests/sim_observe.py` and
 read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

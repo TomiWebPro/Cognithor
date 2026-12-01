@@ -59,6 +59,18 @@ from apps_service import AgentAppManager
 logger = logging.getLogger(__name__)
 
 
+def _stored_max_pa(agent) -> int:
+    """Resolve a stored max_past_actions exactly like the simulator (issue #460).
+
+    Explicit-None only (mirrors the #205 context_window fix): a legacy falsy
+    ``0`` stays ``0`` so the shared clamp maps it to 3 on both paths, instead
+    of ``or 15`` substituting 15 in the runner while the simulator clamps to 3.
+    ``clamp_max_past_actions`` maps None/unparseable to its default (15).
+    """
+    stored = getattr(agent, "max_past_actions", None)
+    return clamp_max_past_actions(None if stored is None else stored)
+
+
 class AgentRunner:
     def __init__(
         self,
@@ -180,7 +192,7 @@ class AgentRunner:
             alarm_notification, alarm_fresh_ids = collect_alarm_notification_with_ids(
                 self.alarm_svc, agent_id)
 
-            max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+            max_pa = _stored_max_pa(agent)
             self.app_tab_mgr.advance_turn(agent_id, notes_manager=self.notes_manager,
                                           show_notes=getattr(agent, "show_notes", True))
             ctx = self._build_agent_context(agent_id, agent, max_pa)
@@ -292,7 +304,7 @@ class AgentRunner:
             # history in both dispatch paths (a stale small cap physically
             # deletes rows the rehearsal preserves). This same value drives the
             # end-of-turn rebuilt context, so saved context and kept rows agree.
-            max_pa = clamp_max_past_actions(agent.max_past_actions or 15)
+            max_pa = _stored_max_pa(agent)
 
             if self.past_actions_svc is not None:
                 # Issue #035: command handlers already record structured past
@@ -704,7 +716,7 @@ class AgentRunner:
                 item_text = _json.dumps(cmd_obj)
                 ctx = self._build_agent_context(
                     agent_id, agent,
-                    clamp_max_past_actions(agent.max_past_actions or 15))
+                    _stored_max_pa(agent))
                 hidden = hidden_context_tabs(
                     getattr(agent, "show_notes", True),
                     getattr(agent, "show_diary", True))
@@ -1207,7 +1219,7 @@ class AgentRunner:
                         self._last_execute_handler_exception = False
                         ctx = self._build_agent_context(
                             agent_id, agent,
-                            clamp_max_past_actions(agent.max_past_actions or 15))
+                            _stored_max_pa(agent))
                         visible_results.append(
                             {"command": "context", "data": {"content": ctx}})
                 consumed = True
@@ -1229,7 +1241,7 @@ class AgentRunner:
                 # whole world into __past_actions__.
                 ctx = self._build_agent_context(
                     agent_id, agent,
-                    clamp_max_past_actions(agent.max_past_actions or 15))
+                    _stored_max_pa(agent))
                 visible_results.append({"command": "context", "data": {"content": ctx}})
                 self._record_command_outcome(agent_id, context_observation(ctx))
                 consumed = True
@@ -1305,11 +1317,19 @@ class AgentRunner:
         import json as _json
         for rec in self.app_tab_mgr.list_open_apps(agent_id):
             if rec.app_id == "__note__":
+<<<<<<< HEAD
                 try:
                     params = _json.loads(rec.params) if rec.params else {}
                 except (ValueError, TypeError):
                     # Issue #294: a corrupt params blob must not break the
                     # turn; skip the tab like the guarded sync paths do.
+=======
+                # Issue #426: skip corrupt tab params like the simulator does
+                # (and like delete_note already does) — never raise mid-command.
+                try:
+                    params = _json.loads(rec.params) if rec.params else {}
+                except (ValueError, TypeError):
+>>>>>>> main
                     continue
                 if params.get("note_id") == note_id:
                     return rec

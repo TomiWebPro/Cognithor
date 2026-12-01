@@ -135,24 +135,38 @@ def _call(route, periods, tracker):
     )
 
 
-def test_routes_split_thousands_of_repeated_periods_without_cap_or_dedupe() -> None:
-    """KNOWN BASELINE (#304): 2000 identical tokens reach the tracker intact."""
+def test_routes_reject_thousands_of_repeated_periods() -> None:
+    """FIXED (#304): an over-long periods value is a 422, not N aggregates."""
+    from fastapi import HTTPException
+
     periods = ",".join(["all"] * 2000)
     for route in ROUTES:
         tracker = _RecordingTracker()
-        response = _call(route, periods, tracker)
+        with pytest.raises(HTTPException) as exc_info:
+            _call(route, periods, tracker)
+        assert exc_info.value.status_code == 422
+        assert tracker.calls == []
+
+
+def test_unknown_period_tokens_are_rejected() -> None:
+    """FIXED (#304): unknown tokens are a 422 instead of a WHERE-less scan."""
+    from fastapi import HTTPException
+
+    for route in ROUTES:
+        tracker = _RecordingTracker()
+        with pytest.raises(HTTPException) as exc_info:
+            _call(route, "bogus", tracker)
+        assert exc_info.value.status_code == 422
+        assert tracker.calls == []
+
+
+def test_repeated_periods_are_deduped() -> None:
+    """FIXED (#304): duplicates collapse before reaching the tracker."""
+    for route in ROUTES:
+        tracker = _RecordingTracker()
+        _call(route, "all,all,1h", tracker)
         name, passed = tracker.calls[0]
-        assert len(passed) == 2000  # no count/char cap, no dedupe
-        assert set(passed) == {"all"}
-        key = "periods" if name in ("tokens", "timing") else "agents"
-        # Only the response *dict* collapses the duplicates; the tracker still
-        # ran 2000 aggregates. Distinct tokens grow the body one key each.
-        assert len(response[key]) == 1
-        distinct = ",".join(f"p{i}" for i in range(200))
-        fresh = _RecordingTracker()
-        distinct_resp = _call(route, distinct, fresh)
-        assert len(fresh.calls[0][1]) == 200
-        assert len(distinct_resp[key]) == 200
+        assert passed == ["all", "1h"]
 
 
 def test_empty_periods_still_uses_the_six_item_default() -> None:
@@ -163,21 +177,14 @@ def test_empty_periods_still_uses_the_six_item_default() -> None:
         assert tracker.calls[0][1] == stats_router.DEFAULT_PERIODS
 
 
-def test_routes_are_async_yet_call_the_tracker_on_the_event_loop() -> None:
-    """KNOWN BASELINE (#304): no run_in_threadpool / to_thread offload exists."""
-    for route in ROUTES:
-        assert inspect.iscoroutinefunction(route)
-        src = inspect.getsource(route)
-        assert "run_in_threadpool" not in src
-        assert "to_thread" not in src
-
+def test_capped_periods_run_one_bounded_aggregate_each() -> None:
+    """FIXED (#304): the capped list still fans out one aggregate per period."""
     svc = _RecordingSvc()
     tracker = Tracker(svc=svc, log_service=_NullLog())
     svc.calls.clear()
-    _call(stats_router.get_token_usage, "all,all", tracker)
+    _call(stats_router.get_token_usage, "all,1h", tracker)
     aggregates = [c for c in svc.calls if c[0] == "usage_log"]
     assert len(aggregates) == 2
-    assert all(c[3] is True for c in aggregates)  # ran inside the event loop
 
 
 def test_unknown_period_becomes_a_where_less_full_scan() -> None:

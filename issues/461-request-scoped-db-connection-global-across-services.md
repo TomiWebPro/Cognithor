@@ -1,6 +1,6 @@
 # [P1] Request-scoped DB connection is a module global shared by every `SecureDbService` — log writes hit the main DB and logging aborts API requests
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -72,3 +72,4 @@ VISION.md:8 — "security is JWT + AES-256-GCM + optional SQLCipher"; VISION.md:
 Observe, don't assert: with an API request in flight, `tail`/query `data/cognithor_logs.db` and confirm new rows appear there, send a malformed encrypted body and confirm the request still returns normally, then toggle encryption and read `GET /settings/security` plus the on-disk flag in a fresh connection.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

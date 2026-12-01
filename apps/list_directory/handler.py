@@ -4,7 +4,8 @@ import os
 from typing import Optional
 
 from apps._lib.fs import format_size
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.output import mark_truncated
 
@@ -57,6 +58,11 @@ def execute_list_directory(
             must_exist=True,
             expect="dir",
         )
+        # Issues #182/#483: deny service-owned paths (data/, .git/, key
+        # material) — metadata enumeration must not reveal them either.
+        _denied = service_path_error(resolved)
+        if _denied:
+            return path_error_result(PathAccessError(_denied), path)
         try:
             offset = max(0, int(offset))
         except (TypeError, ValueError):
@@ -72,8 +78,12 @@ def execute_list_directory(
         dir_count = 0
         file_count = 0
 
+        # Issues #182/#483: skip denied children so listing "." cannot leak
+        # service paths/names either.
         with os.scandir(resolved) as it:
             for entry in sorted(it, key=lambda e: (not e.is_dir(), e.name.lower())):
+                if service_path_error(os.path.join(resolved, entry.name)):
+                    continue
                 try:
                     is_dir = entry.is_dir()
                     is_file = entry.is_file()

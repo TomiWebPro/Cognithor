@@ -15,7 +15,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -123,6 +124,9 @@ def _fail(error: str, op: str = "", name: str = "") -> dict:
 
 def _read_source(fp: str, byte_cap: int):
     """Return (utf-8 text or None, truncated). Skips binary/oversized files."""
+    # Issue #534: deny service-owned/credential paths before any byte read.
+    if service_path_error(os.path.realpath(fp)):
+        return None, True
     try:
         if os.path.getsize(fp) > byte_cap:
             return None, True
@@ -226,6 +230,10 @@ def _extract_surface(path: str, cfg: dict, file_glob: str, exclude_dirs,
     is_dir = os.path.isdir(candidate)
     root = resolve_fs_path(candidate, app_config=cfg, default=base,
                            must_exist=True, expect="dir" if is_dir else "file")
+    # Issue #534: deny service-owned roots before walking/reading.
+    _denied = service_path_error(root)
+    if _denied:
+        return None, raw, False, _denied
 
     # #221: enforce max_files *during* the walk. The old collect-then-slice
     # form walked the whole tree and could never set `truncated` (the slice

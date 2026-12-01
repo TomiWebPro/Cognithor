@@ -1,6 +1,6 @@
 # [P1] Manifest `requires_confirmation` / `timeout_seconds` are advertised in the CLI but enforced by neither dispatch path
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -96,3 +96,4 @@ past-action lines, and confirm the CLI detail pane agrees with what the
 agent world actually did. No wording snapshots.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

@@ -1,6 +1,6 @@
 # [P2] Malformed URL port raises ValueError outside network apps' error path — labeled tab keeps stale success state
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -68,4 +68,5 @@ checked in the same pass.
    continues.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

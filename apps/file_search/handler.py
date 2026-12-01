@@ -5,7 +5,8 @@ import os
 from typing import Optional
 
 from apps._lib.fs import format_size
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.output import mark_truncated
 from apps._lib.interface import tab_result
@@ -122,6 +123,10 @@ def execute_file_search(
             must_exist=True,
             expect="dir",
         )
+        # Issues #182/#483: deny service-owned roots before walking.
+        _denied = service_path_error(root)
+        if _denied:
+            return path_error_result(PathAccessError(_denied), path or ".")
     except Exception as e:
         return path_error_result(e, path or ".")
 
@@ -133,6 +138,11 @@ def execute_file_search(
 
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         dirnames.sort(key=str.lower)
+        # Issues #182/#483: never descend into or report service-owned paths.
+        dirnames[:] = [d for d in dirnames
+                       if not service_path_error(os.path.join(dirpath, d))]
+        filenames = [f for f in filenames
+                     if not service_path_error(os.path.join(dirpath, f))]
         for name in filenames:
             scanned_entries += 1
             if scanned_entries > max_scanned_entries:

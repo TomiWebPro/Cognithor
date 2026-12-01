@@ -1,6 +1,6 @@
 # [P2] Service-owned paths are enumerable through list/search/watch apps; the #182 deny-list is duplicated in only five apps
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -49,4 +49,5 @@ App-shaped, one session; no `core/` edit.
 4. Keep #338/#469 scoped to their raw-byte readers; this issue covers the metadata-only class and the shared-helper gap, so closing either does not close this one.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

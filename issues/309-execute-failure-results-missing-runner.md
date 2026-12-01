@@ -1,6 +1,6 @@
 # [P1] Runner emits no in-turn result for failed `execute` (uninstalled app / missing handler) while the simulator emits one
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -70,4 +70,5 @@ Core-local, one session (same unavoidable-core exception as #229; no app-dir cha
 4. Verify by observation, not assertions: drive both failing executes through `simulation_main` and a production `AgentRunner.run()` trace; compare the error result shape and the rebuilt `__past_actions__` text. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 

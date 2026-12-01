@@ -1,6 +1,6 @@
 # [P1] REST note writes persist an unvalidated `max_interactions`, permanently wedging every agent turn on both dispatch paths
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #audit-2026-11-30)
 - App/core paths:
@@ -52,4 +52,5 @@ VISION.md:26-27 "Safe by default" and :31 (security lens): one unauthenticated-a
 3. Verify by observation, not assertion (agent.md rule 1): `POST /notes/{id}/extend {"max_interactions":"oops"}` must return 422; then drive one simulator turn and one `AgentRunner` turn against a clean agent and read the rebuilt context — both must complete and render the note.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

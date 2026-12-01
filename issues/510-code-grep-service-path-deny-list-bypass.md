@@ -1,6 +1,6 @@
 # [P1] `code_grep` returns file contents from service-denied paths (`.git/config`, `.env`, `*.pem`) — the #182 deny-list is absent from this content reader
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -49,4 +49,5 @@ App-shaped, one session; no `core/` edit.
 5. This is distinct from #483 (metadata class) and #409 (replay bloat); fixing either does not close this one.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

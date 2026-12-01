@@ -248,7 +248,11 @@ def _pinned_ip_for(url: str, timeout_seconds: Optional[float] = None) -> tuple[O
     """Resolve a URL's host once and return (ip, error) for pinning (#268)."""
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname or ""
-    port = parts.port or (443 if parts.scheme == "https" else 80)
+    # Issue #560: malformed ports raise ValueError outside the error path.
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None, "web_search destination has an invalid port"
     if not host:
         return None, "web_search destination has no host"
     try:
@@ -301,8 +305,11 @@ def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
         pass
     if not resolve:
         return
-    port = parsed.port or 443
-    infos = _getaddrinfo_bounded(hostname, port)
+    # Issue #560: a malformed redirect port is a policy violation, not a crash.
+    try:
+        port = parsed.port or 443
+    except ValueError:
+        raise _DestinationBlocked("Blocked redirect: invalid port")
     if infos is None:
         raise _DestinationBlocked(f"Blocked redirect: could not resolve host {hostname}")
     addrs = [info[4][0] for info in infos if info[4]]

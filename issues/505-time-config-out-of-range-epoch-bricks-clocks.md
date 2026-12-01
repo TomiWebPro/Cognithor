@@ -1,6 +1,6 @@
 # [P1] `PUT /time/config` accepts out-of-range epochs — one request permanently bricks every agent clock
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-28 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -60,4 +60,5 @@ Core/API change is unavoidable: `TimeService` is the authoritative owner of `tim
 4. Observe, don't assert (agent.md testing rule 1): with `python -m cli_service.server -s`, `PUT /time/config {"agent_epoch":"9999-12-31T23:59:59+00:00"}` must return 422, the stored config must be unchanged after a rejected request, and the rebuilt `__time__` / `__diary__` tabs must still render. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P1] source_appraisal `add_doc` → `appraise` crashes with KeyError: 'doc_id'
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B, source_appraisal review)
 - App/core paths:
@@ -77,4 +77,5 @@ Verify with `python3 -m pytest tests/test_apps_source_appraisal.py -q` and a
 simulator observe of `add_doc` → `appraise` → `get` on one labeled tab.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 (leave empty; builder fills in what it did + commit)

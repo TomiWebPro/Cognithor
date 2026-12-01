@@ -1,6 +1,6 @@
 # [P1] run_diagnose `diagnose` conditions ignore the criterion target value
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (relay node A)
 - App/core paths:
@@ -81,3 +81,4 @@ add a regression case for `eq` to the existing smoke test if the builder wants
 one, but do not edit app/manifest files outside this fix).
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

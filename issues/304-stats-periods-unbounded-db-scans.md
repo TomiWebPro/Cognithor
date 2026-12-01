@@ -1,6 +1,6 @@
 # [P1] Unbounded `periods` query param triggers N full-table SQLite aggregates on the API event loop
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -53,4 +53,5 @@ API/endpoint change is unavoidable — this is gateway infrastructure, not app l
 4. Observe, don't assert: drive the API in the simulator environment with a long `periods` value and READ the response — it must be a bounded 422 or a small, bounded result, and other endpoints must remain responsive. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 
