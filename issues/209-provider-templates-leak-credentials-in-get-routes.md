@@ -1,6 +1,6 @@
 # [P1] `GET /providers` returns live `headers_template` / `body_template` credentials to every JWT holder
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -35,3 +35,4 @@ API-layer fix (same frozen-core exception as #153 — this is an auth surface, n
 Verify with an observation through the API test client: create a provider whose `headers_template` holds a sentinel bearer token and whose `body_template` embeds a sentinel key, then read both GET routes as an authenticated user — neither sentinel should appear, while non-secret fields and benign headers remain visible. Confirm a subsequent chat request still sends the real stored headers, i.e. redaction is response-only.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

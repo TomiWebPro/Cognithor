@@ -1,6 +1,6 @@
 # [P1] Provider test routes return raw exception strings that echo full request URLs (and embedded credentials) to any JWT holder
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -48,4 +48,5 @@ API-layer fix (same unavoidable frozen-core auth exception as #153/#209/#282), o
 Observe with the API test client: register a provider whose `endpoint_path` carries a sentinel `?api_key=SENTINEL`, force a non-2xx response, call all three test routes as a JWT holder and read the output — the sentinel must not appear in any `error` field or log line, while non-secret fields and provider status remain visible. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

@@ -1,6 +1,6 @@
 # [P1] JWTs with no `ver` claim silently bypass the only token-revocation check
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -76,4 +76,5 @@ exception already acknowledged for #108/#152/#182/#194:
    older tokens are rejected.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

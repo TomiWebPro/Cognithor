@@ -1,6 +1,6 @@
 # [P1] `PUT /settings/security` performs two full synchronous DB dumps on the async event loop
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -57,3 +57,4 @@ Distinct from open #458 (which names only the provider-test routes' blocking `ht
 4. Observe, don't assert (`agent.md:29-37`): with a large log DB, fire two toggles while curling `/health` in a tight loop and READ the output — `/health` must stay responsive and each toggle must complete in bounded time. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

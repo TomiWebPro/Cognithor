@@ -1,6 +1,6 @@
 # [P1] `/onboarding/passkey` hands any JWT holder the admin account's live login password
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -42,4 +42,5 @@ This is not already filed. #108 (done) fixed only *anonymous* access by adding `
 3. Observe with a FastAPI TestClient on a temp DB (do not assert wording): user-B JWT → 200 with no password field; decode attempt yields nothing usable; admin CLI onboarding still logs in; anonymous/bogus JWT → 401 as before.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 
