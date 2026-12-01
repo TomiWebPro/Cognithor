@@ -57,12 +57,13 @@ def _put_security(payload: dict, mgr: _Mgr) -> dict:
     return asyncio.run(update_security_settings(payload, None, mgr))
 
 
-def test_generic_settings_writes_out_of_range_ttl_without_validation() -> None:
-    """KNOWN BASELINE (#198): any TTL is written raw by PUT /settings."""
+def test_generic_settings_rejects_out_of_range_ttl() -> None:
+    """Fixed (#198): the generic writer enforces the same TTL bounds."""
     mgr = _Mgr()
-    _put_settings({"access_token_expire_minutes": OUT_OF_RANGE_TTL}, mgr)
-    assert mgr.config["access_token_expire_minutes"] == OUT_OF_RANGE_TTL
-    assert float(mgr.config["access_token_expire_minutes"]) > MAX_TOKEN_TTL
+    with pytest.raises(HTTPException) as exc:
+        _put_settings({"access_token_expire_minutes": OUT_OF_RANGE_TTL}, mgr)
+    assert exc.value.status_code == 400
+    assert "access_token_expire_minutes" not in mgr.config
 
 
 def test_security_route_rejects_the_same_ttl() -> None:
@@ -74,25 +75,29 @@ def test_security_route_rejects_the_same_ttl() -> None:
     assert "access_token_expire_minutes" not in mgr.config
 
 
-def test_generic_settings_writes_arbitrary_algorithm() -> None:
-    """KNOWN BASELINE (#198): a bogus algorithm is stored verbatim, too."""
+def test_generic_settings_rejects_arbitrary_algorithm() -> None:
+    """Fixed (#198): only the supported JOSE algorithms are writable."""
     mgr = _Mgr()
-    _put_settings({"algorithm": BOGUS_ALGORITHM}, mgr)
-    assert mgr.config["algorithm"] == BOGUS_ALGORITHM
+    with pytest.raises(HTTPException) as exc:
+        _put_settings({"algorithm": BOGUS_ALGORITHM}, mgr)
+    assert exc.value.status_code == 400
+    assert "algorithm" not in mgr.config
+    _put_settings({"algorithm": "HS256"}, mgr)
+    assert mgr.config["algorithm"] == "HS256"
 
 
-def test_auth_reads_the_poisoned_values_back() -> None:
-    """KNOWN BASELINE (#198): both auth helpers consume the raw values."""
+def test_auth_reads_only_validated_values() -> None:
+    """Fixed (#198): poisoned values cannot be written, so auth never sees them."""
     mgr = _Mgr()
     _put_settings(
         {
-            "access_token_expire_minutes": OUT_OF_RANGE_TTL,
-            "algorithm": BOGUS_ALGORITHM,
+            "access_token_expire_minutes": "5",
+            "algorithm": "HS256",
         },
         mgr,
     )
-    assert get_expire_minutes(mgr) == float(OUT_OF_RANGE_TTL)
-    assert get_algorithm(mgr) == BOGUS_ALGORITHM
+    assert get_expire_minutes(mgr) == 5.0
+    assert get_algorithm(mgr) == "HS256"
 
 
 def test_control_secret_key_is_still_blocked_on_generic_route() -> None:
@@ -102,3 +107,25 @@ def test_control_secret_key_is_still_blocked_on_generic_route() -> None:
         _put_settings({"secret_key": "new-secret"}, mgr)
     assert exc.value.status_code == 400
     assert "secret_key" not in mgr.config
+
+
+def test_generic_settings_rejects_nonfinite_ttl() -> None:
+    """Fixed (#198/#456): NaN/inf never reach the config table."""
+    for raw in ("nan", "inf", "-inf"):
+        mgr = _Mgr()
+        with pytest.raises(HTTPException) as exc:
+            _put_settings({"access_token_expire_minutes": raw}, mgr)
+        assert exc.value.status_code == 400
+        assert "access_token_expire_minutes" not in mgr.config
+
+
+def test_generic_settings_rejects_encryption_flag_and_unknown_keys() -> None:
+    """Fixed (#198/#459): the at-rest flag and unknown keys are not writable here."""
+    for payload in (
+        {"database_encryption_enabled": "true"},
+        {"some_future_key": "1"},
+    ):
+        mgr = _Mgr()
+        with pytest.raises(HTTPException) as exc:
+            _put_settings(payload, mgr)
+        assert exc.value.status_code == 400

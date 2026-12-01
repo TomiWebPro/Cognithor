@@ -23,6 +23,7 @@ import pytest
 from fastapi import HTTPException
 
 from api_service.routers.settings_router import (
+    _FORBIDDEN_SETTINGS_KEYS,
     _SENSITIVE_SETTINGS_KEYS,
     update_settings,
 )
@@ -51,14 +52,17 @@ def _put(mgr: _RecordingMgr, payload: dict[str, str]) -> dict[str, str]:
     return asyncio.run(update_settings(payload, mgr, "alice"))
 
 
-def test_plain_jwt_put_writes_encryption_flag_raw_known_baseline() -> None:
-    """KNOWN BASELINE (#459): one request sets the flag with no toggle at all."""
+def test_put_settings_rejects_encryption_flag() -> None:
+    """Fixed (#459): the generic writer refuses the at-rest flag — only the
+    sanctioned toggle route (which performs the conversion) may set it."""
     mgr = _RecordingMgr()
-    result = _put(mgr, {FLAG: FORGED_VALUE})
+    with pytest.raises(HTTPException) as exc:
+        _put(mgr, {FLAG: FORGED_VALUE})
+    assert exc.value.status_code == 400
+    assert mgr.writes == []
 
-    assert FLAG not in _SENSITIVE_SETTINGS_KEYS
-    assert mgr.writes == [(FLAG, FORGED_VALUE)]  # no validation, no conversion
-    assert result[FLAG] == FORGED_VALUE  # echoed back as an "encrypted" signal
+    assert FLAG not in _SENSITIVE_SETTINGS_KEYS  # still not a "secret" ...
+    assert FLAG in _FORBIDDEN_SETTINGS_KEYS  # ... but forbidden here regardless
 
 
 def test_secret_key_is_still_rejected_control() -> None:
@@ -70,13 +74,13 @@ def test_secret_key_is_still_rejected_control() -> None:
     assert mgr.writes == []
 
 
-def test_startup_trusts_stored_flag_over_db_format_known_baseline() -> None:
-    """KNOWN BASELINE (#459): detect_db_encryption prefers the config flag."""
-    check_src = inspect.getsource(_check_config_encryption)
-    assert FLAG in check_src
-    assert 'return val == "true"' in check_src
-
+def test_startup_trusts_db_format_over_stored_flag() -> None:
+    """Fixed (#459): the on-disk format decides; the flag is only a hint that
+    must agree with it."""
     detect_src = inspect.getsource(detect_db_encryption)
-    assert "_check_config_encryption(svc)" in detect_src
-    assert "if result is not None:" in detect_src
-    assert "return result" in detect_src
+    assert "plain_ok" in detect_src
+    assert "encrypted_ok" in detect_src
+    assert "Trusting the on-disk format" in detect_src
+    # The old flag-first behavior is gone: no bare `return result` that lets
+    # a forged flag override the probed format.
+    assert "if result is not None:\n            return result\n        return False" not in detect_src

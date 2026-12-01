@@ -53,14 +53,15 @@ def _rotate(mgr: _Mgr) -> dict:
     return asyncio.run(
         change_password(
             {"old_password": OLD_PASSWORD, "new_password": NEW_PASSWORD},
+            None,
             mgr,
             USERNAME,
         )
     )
 
 
-def test_rotation_rewrites_the_hash_but_never_bumps_token_version() -> None:
-    """KNOWN BASELINE (#194): the password changes, the version does not."""
+def test_rotation_rewrites_the_hash_and_bumps_token_version() -> None:
+    """Fixed (#194): the password changes AND every prior JWT is revoked."""
     mgr = _Mgr()
     assert _rotate(mgr) == {"updated": True}
     assert mgr.verified == [(USERNAME, OLD_PASSWORD)]
@@ -68,7 +69,7 @@ def test_rotation_rewrites_the_hash_but_never_bumps_token_version() -> None:
     sql, params = mgr._svc.executes[0]
     assert "hashed_password" in sql and "api_users" in sql
     assert params[1] == USERNAME
-    assert mgr.version_bumps == []
+    assert mgr.version_bumps == [USERNAME]
 
 
 def test_increment_method_exists_and_bumps_when_called_directly() -> None:

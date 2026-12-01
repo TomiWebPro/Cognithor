@@ -1,29 +1,27 @@
-"""bcrypt's 72-byte password limit is unhandled: phantom users and 500s (#236).
+"""bcrypt's 72-byte password limit is handled via pre-hashing (#236, FIXED).
 
-bcrypt 5.0.0 rejects passwords longer than 72 bytes with ``ValueError``.  No
-layer above ``hash_password`` / ``verify_password`` (``api_service/database.py:31-36``)
-checks or catches it:
+bcrypt 5.0.0 rejects passwords longer than 72 bytes with ``ValueError``. The
+fix pre-hashes every password with SHA-256 (base64, 44 bytes) inside
+``hash_password`` / ``verify_password`` (``api_service/database.py``), so any
+length is accepted without silent truncation. ``verify_password`` additionally
+falls back to a legacy raw-bcrypt check so hashes written before the migration
+keep working, and returns ``False`` (never raises) on garbage input.
+``create_user`` still returns a bool, but the route now checks it and answers
+500 instead of claiming success for a phantom user.
 
-* ``_validate_password`` (``settings_router.py:27-51``) has a minimum and
-  character-class checks but no maximum, so an 80-character password passes.
-* ``ApiConfigManager.create_user`` (``database.py:185-194``) catches every
-  exception and returns ``False``; the route (``settings_router.py:105-106``)
-  discards that bool and still answers ``{"created": true}`` — a phantom user.
-* ``verify_password`` (``database.py:196-203``) calls ``bcrypt.checkpw``
-  unguarded, so a long password at ``POST /token`` raises instead of failing
-  verification cleanly.
-
-Observation smokes: call the real helpers and the real route with recording
-stand-ins (no DB, no JWT, no network).  The current behavior is pinned as a
-KNOWN BASELINE so adding a bound flips these assertions; controls prove a
-normal password still hashes, verifies and creates cleanly.
+Regression tests: real helpers plus the real route with recording stand-ins
+(no DB, no JWT, no network). Controls prove a normal password still hashes,
+verifies and creates cleanly.
 """
 
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
+import bcrypt
 import pytest
+from fastapi import HTTPException
 
 from api_service.database import ApiConfigManager, hash_password, verify_password
 from api_service.routers.settings_router import _validate_password, create_user
@@ -34,23 +32,58 @@ LONG = "Aa1" + "x" * 80
 SHORT = "Short9Aa"
 
 
-def test_validation_accepts_a_password_bcrypt_refuses() -> None:
-    """KNOWN BASELINE (#236): no max length, so the long password passes."""
+def test_validation_has_no_upper_bound_because_prehash_removes_it() -> None:
+    """Fixed (#236): any length passes validation; bcrypt never sees it raw."""
     assert len(LONG.encode("utf-8")) > 72
-    assert _validate_password(LONG) is None  # no HTTPException(400)
+    assert _validate_password(LONG) is None
 
 
-def test_raw_bcrypt_helpers_raise_on_long_password() -> None:
-    """KNOWN BASELINE (#236): hash/verify both raise ValueError, not False."""
-    with pytest.raises(ValueError, match="72 bytes"):
-        hash_password(LONG)
-    hashed = hash_password(SHORT)
-    with pytest.raises(ValueError, match="72 bytes"):
-        verify_password(LONG, hashed)
+def test_long_password_hashes_and_verifies_without_raising() -> None:
+    """Fixed (#236): pre-hashed inputs never trigger the 72-byte ValueError."""
+    hashed = hash_password(LONG)
+    assert verify_password(LONG, hashed)
+    assert not verify_password(LONG + "y", hashed)
 
 
-def test_create_user_route_claims_success_for_a_phantom_user() -> None:
-    """KNOWN BASELINE (#236): the route ignores create_user()'s False."""
+def test_legacy_raw_bcrypt_hashes_still_verify() -> None:
+    """Fixed (#236): migration fallback — a pre-fix hash for a short password
+    still authenticates after the pre-hash change."""
+    legacy = bcrypt.hashpw(SHORT.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    assert verify_password(SHORT, legacy)
+    assert not verify_password("Wrong9Aa", legacy)
+
+
+def test_verify_password_returns_false_instead_of_raising() -> None:
+    """Fixed (#236): over-long input against a legacy hash is a clean miss."""
+    legacy = bcrypt.hashpw(SHORT.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    assert verify_password(LONG, legacy) is False
+    assert verify_password("anything", "not-a-hash") is False
+
+
+def test_create_user_route_surfaces_a_failed_insert() -> None:
+    """Fixed (#236): the route no longer claims success when nothing was written."""
+
+    class _Mgr:
+        def user_exists(self, username: str) -> bool:
+            return False
+
+        def create_user(self, username: str, password: str) -> bool:
+            return False  # e.g. a DB-level failure
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            create_user(
+                {"username": "bob", "password": LONG},
+                SimpleNamespace(client=None),
+                _Mgr(),
+                "tester",
+            )
+        )
+    assert exc.value.status_code == 500
+
+
+def test_create_user_route_reports_success_for_a_long_password() -> None:
+    """Fixed (#236): a >72-byte password creates a real account, honestly."""
 
     class _Mgr:
         def __init__(self) -> None:
@@ -60,31 +93,21 @@ def test_create_user_route_claims_success_for_a_phantom_user() -> None:
             return False
 
         def create_user(self, username: str, password: str) -> bool:
-            # Mirrors the real manager: bcrypt raises, the exception is
-            # swallowed, no row is inserted and False is returned.
-            try:
-                hash_password(password)
-            except ValueError:
-                return False
             self.created.append(username)
+            hash_password(password)  # would have raised pre-fix
             return True
 
     mgr = _Mgr()
-    result = asyncio.run(create_user({"username": "bob", "password": LONG}, mgr, "tester"))
-    assert result == {"username": "bob", "created": True}  # claims success
-    assert mgr.created == []  # but no account was ever written
-
-
-def test_real_manager_swallows_the_value_error_and_returns_false() -> None:
-    """KNOWN BASELINE (#236): create_user eats bcrypt's ValueError."""
-
-    class _Svc:
-        def execute(self, sql: str, params: tuple) -> None:
-            raise AssertionError("no INSERT should be attempted for a refused hash")
-
-    mgr = object.__new__(ApiConfigManager)  # no constructor / service DB
-    mgr._svc = _Svc()
-    assert mgr.create_user("bob", LONG) is False
+    result = asyncio.run(
+        create_user(
+            {"username": "bob", "password": LONG},
+            SimpleNamespace(client=None),
+            mgr,
+            "tester",
+        )
+    )
+    assert result == {"username": "bob", "created": True}
+    assert mgr.created == ["bob"]
 
 
 def test_control_normal_password_still_round_trips() -> None:

@@ -106,54 +106,51 @@ def test_control_all_three_test_routes_require_a_jwt() -> None:
         assert params["_"].default.dependency is get_current_user
 
 
-def test_model_branch_echoes_the_embedded_credential_known_baseline() -> None:
-    """KNOWN BASELINE (#307): test_model's error field carries the secret URL."""
+def test_model_branch_redacts_the_embedded_credential() -> None:
+    """Fixed (#307): test_model's error field no longer carries the secret URL."""
     result = asyncio.run(
         route_test_provider(NAME, {"model": MODEL}, endpoint_mgr=_manager(), _="attacker")
     )
     assert result["available"] is False
-    assert SECRET in result["error"]
-    assert SECRET_URL in result["error"]
+    assert SECRET not in (result["error"] or "")
+    assert SECRET_URL not in (result["error"] or "")
 
 
-def test_check_status_branch_echoes_the_embedded_credential_known_baseline() -> None:
-    """KNOWN BASELINE (#307): the status branch returns status.error verbatim."""
+def test_check_status_branch_redacts_the_embedded_credential() -> None:
+    """Fixed (#307): the status branch sanitizes status.error before echoing."""
     result = asyncio.run(
         route_test_provider(NAME, {}, endpoint_mgr=_manager(), _="attacker")
     )
     assert result["available"] is False
-    assert SECRET in result["error"]
-    assert SECRET_URL in result["error"]
+    assert SECRET not in (result["error"] or "")
+    assert SECRET_URL not in (result["error"] or "")
 
 
-def test_test_model_route_echoes_the_embedded_credential_known_baseline() -> None:
-    """KNOWN BASELINE (#307): the dedicated test-model route does the same."""
+def test_test_model_route_redacts_the_embedded_credential() -> None:
+    """Fixed (#307): the dedicated test-model route sanitizes its echo too."""
     result = asyncio.run(
         route_test_model(NAME, MODEL, endpoint_mgr=_manager(), _="attacker")
     )
     assert result["available"] is False
-    assert SECRET in result["error"]
-    assert SECRET_URL in result["error"]
+    assert SECRET not in (result["error"] or "")
+    assert SECRET_URL not in (result["error"] or "")
 
 
-def test_error_string_sources_embed_the_full_request_url_known_baseline() -> None:
-    """KNOWN BASELINE (#307): the provider's own RuntimeError messages put
-    the verbatim endpoint_path into the string that becomes ``error``.
+def test_error_string_sources_scrub_the_request_url() -> None:
+    """Fixed (#307): the provider's RuntimeError messages interpolate a
+    credential-scrubbed target, never the verbatim endpoint_path.
     """
     src = inspect.getsource(HttpProvider)
-    assert "url={self._request_target(self.record.endpoint_path)}" in src
+    assert "redact_url_credentials(self._request_target(" in src
+    assert "redact_url_credentials(str(exc))" in src
     target_src = inspect.getsource(HttpProvider._request_target)
     assert "return p" in target_src  # absolute URL, query string and all
     assert "resp.raise_for_status()" in src
 
 
-def test_routes_return_raw_errors_without_redaction_known_baseline() -> None:
-    """KNOWN BASELINE (#307): no sanitizer is applied at any echo site."""
+def test_routes_sanitize_errors_before_returning_them() -> None:
+    """Fixed (#307): every echo site runs through the shared sanitizer."""
     model_src = inspect.getsource(route_test_provider)
     dedicated_src = inspect.getsource(route_test_model)
-    assert '"error": str(e)' in model_src
-    assert '"error": status_result.error' in model_src
-    assert '"error": str(e)' in dedicated_src
-    for src in (model_src, dedicated_src):
-        assert "redact" not in src.lower()
-        assert "REDACTED" not in src
+    assert "sanitize_provider_error" in model_src
+    assert "sanitize_provider_error" in dedicated_src
