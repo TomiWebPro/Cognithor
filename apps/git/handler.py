@@ -6,6 +6,7 @@ import subprocess
 from typing import Optional
 
 from apps._lib.output import truncate_lines
+from apps._lib.interface import action_summary
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -492,8 +493,4 @@ class GitHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"git failed: {result.get('error', 'unknown error')}"
-        return f"git {result.get('operation', params.get('operation', '?'))} -> exit {result.get('exit_code')}"
+        return action_summary(result, "git", lambda: f"git {result.get('operation', params.get('operation', '?'))} -> exit {result.get('exit_code')}")

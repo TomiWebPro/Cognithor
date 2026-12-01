@@ -16,7 +16,7 @@ import re
 from collections import OrderedDict
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
 
@@ -483,14 +483,10 @@ class FlakyDetectorHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"flaky_detector failed: {result.get('error', 'unknown error')}"
         counts = result.get("counts", {})
-        return (
+        return action_summary(result, "flaky_detector", (
             f"flaky_detector: {result.get('op', 'analyze')} -> "
             f"runs={result.get('run_count', 0)} tests={result.get('test_count', 0)} "
             f"flaky={counts.get('flaky', 0)} "
             f"trustworthy={str(result.get('trustworthy_run', False)).lower()}"
-        )
+        ))

@@ -77,12 +77,12 @@ def test_simulator_consumes_a_real_array_without_residue() -> None:
             stop_services(services)
 
 
-def test_runner_keeps_array_punctuation_as_residual_known_baseline() -> None:
-    """KNOWN BASELINE (#243): both waits run, but "[,]" survives as the residual.
+def test_runner_consumes_whole_array_without_residue() -> None:
+    """Parity (#243): the runner consumes the array like the simulator.
 
-    ``run()`` persists this residual as a free-form assistant past action on
-    every later turn. A fix that treats the whole array as consumed can flip
-    this to assert a clean (empty) residual and ``result_only`` parity.
+    Both waits run, no ``[,]`` punctuation survives in the residual, the
+    response is empty so ``run()`` persists no junk free-form row, and no
+    past-action row carries the wrapper text.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -96,9 +96,11 @@ def test_runner_keeps_array_punctuation_as_residual_known_baseline() -> None:
             # Both recognized commands reach the same bounded outcome.
             assert sum(1 for r in visible if r.get("command") == "wait") == 2
             # #509: the consumed turn drops the array wrapper too, matching the
-            # simulator's embedded path (no free-form residual row).
+            # simulator's batch handling (no free-form residual row).
             assert RESIDUE not in resp
             assert resp.strip() == ""
             assert not result_only
+            rows = services["past_actions_svc"].get_recent_actions(aid, 50)
+            assert not any(RESIDUE in (r.content or "") for r in rows)
         finally:
             stop_services(services)

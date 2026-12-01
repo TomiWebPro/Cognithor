@@ -96,14 +96,12 @@ def test_simulator_context_command_also_shows_the_full_banner() -> None:
             stop_services(services)
 
 
-def test_simulator_no_context_command_consumes_the_banner() -> None:
-    """KNOWN BASELINE (#289): `help` fires the alarm but emits no context.
+def test_simulator_no_context_command_preserves_the_banner() -> None:
+    """Parity (#289): `help` leaves the alarm un-fired for the next context.
 
-    The eager collection at dispatch start flips the row to `triggered=1`
-    though the `help` branch emits only a help result. A later context can then
-    show only the compact reminder — the message production would have put in
-    the delivered prompt is gone. A fix that makes collection lazy must flip
-    this assertion to parity with the two controls above.
+    Collection is lazy: a branch that emits no context never fires the
+    stateful check, so the later context carries the full banner with the
+    message — exactly what production prepends to the delivered prompt.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -114,12 +112,11 @@ def test_simulator_no_context_command_consumes_the_banner() -> None:
             first = dispatch(services, aid, {"command": "help"})
             assert [r for r in first if r.get("type") == "help"]
             assert not _context_text(first)
-            assert services["alarm_svc"].count_triggered_alarms(aid) == 1
+            assert services["alarm_svc"].count_triggered_alarms(aid) == 0
 
             second = dispatch(services, aid, {"command": "context"})
             ctx = _context_text(second)
             assert ctx
-            assert MARKER not in ctx
-            assert "Alarms awaiting acknowledgement" in ctx
+            assert MARKER in ctx
         finally:
             stop_services(services)

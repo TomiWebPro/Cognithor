@@ -1,18 +1,17 @@
-"""Simulator records a `YOU:` past action per command; production records none (#277).
+"""Neither path persists a per-command `YOU:` row after the #277 fix.
 
 ``agent.md`` Testing rule 3 makes the simulator the contract: the same turn
 must leave the same observable ``__past_actions__`` world on both dispatch
-paths. For a structured command the simulator persists an extra ``"user"``-role
-row before the outcome (simulator.py:528-531); production records only
-``"assistant"`` rows and never a user row. ``core/past_action/past_actions.py``
-renders ``role == "user"`` as ``YOU``, so a rehearsing human accumulates an
-extra row per command and loses older outcomes roughly twice as fast as the
-live agent (open issue #277).
+paths. The simulator used to persist an extra ``"user"``-role row before each
+command outcome (simulator.py user record_action calls); production records
+only ``"assistant"`` rows and never a user row. ``core/past_action/past_actions.py``
+renders ``role == "user"`` as ``YOU``, so a rehearsing human accumulated an
+extra row per command and lost older outcomes roughly twice as fast as the
+live agent (issue #277, now fixed).
 
 These are observation smokes: structural facts only (row role and parsed
-payload shape), never rendered wording, ids or timestamps. The drift is pinned
-as a KNOWN BASELINE so dropping the user-row persistence can flip the runner
-assertion to parity.
+payload shape), never rendered wording, ids or timestamps. Both paths now
+assert the parity contract.
 """
 
 from __future__ import annotations
@@ -64,32 +63,34 @@ def _user_rows(services: dict, agent_id: str) -> list[str]:
             if r.role == "user"]
 
 
-def test_simulator_records_one_user_row_for_the_command() -> None:
-    """Control: the structured command yields one user-role row on the sim path."""
+def test_simulator_records_no_user_row_for_the_command() -> None:
+    """Parity (#277): the structured command persists no user-role row.
+
+    Production never writes per-command user history, so the simulator no
+    longer does either — rehearsed history is byte-identical. The command is
+    still observable in-turn; only the persisted ``YOU`` row is gone.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             stop_services(services)
             dispatch(services, aid, TURN)
 
-            rows = _user_rows(services, aid)
-            assert len(rows) == 1
-            # Structural fact: the row is the parsed command payload itself ...
-            payload = json.loads(rows[0])
-            assert payload["command"] == "wait"
+            assert _user_rows(services, aid) == []
+            # The outcome is still persisted as an assistant row.
+            assert any(r.role == "assistant" for r in
+                       services["past_actions_svc"].get_recent_actions(aid, 50))
         finally:
             stop_services(services)
 
 
 def test_runner_records_no_user_row_for_the_same_command() -> None:
-    """KNOWN BASELINE (#277): the runner never persists a user-role row.
+    """Parity (#277): the runner never persists a user-role row either.
 
     Drive the identical structured command through ``_handle_commands_in_order``
     and replicate ``run()``'s recording of the residual response, then read the
-    world back: the outcome is persisted as assistant rows only, and no
-    ``YOU`` row the simulator writes exists. A fix that stops the simulator's
-    user-row persistence (or adds the equivalent on both paths) must flip this
-    assertion to parity.
+    world back: the outcome is persisted as assistant rows only, matching the
+    simulator's fixed contract above.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))

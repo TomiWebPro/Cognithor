@@ -10,9 +10,11 @@ from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
     app_not_found_error,
     apps_observation,
+    array_element_error,
     clamp_max_past_actions,
     close_result,
     command_result,
+    coerce_tab_label,
     context_observation,
     coerce_app_id,
     coerce_time_value,
@@ -33,12 +35,14 @@ from core.agent.command_input import (
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
     paused_error,
+    RECOGNIZED_COMMANDS,
     resolve_context_window,
     service_unavailable_error,
     strip_reserved_action_keys,
     tabs_observation,
     target_from_raw,
     unescape_input_quotes,
+    unknown_command_error,
 )
 from core.past_action.past_actions import PastActionsService
 from core.time.alarm_service import collect_alarm_notification
@@ -498,18 +502,47 @@ class AgentRunner:
         # response/result, so a human stepping through sees the same data.
         visible_results: list[dict] = []
         injected_markers: list[str] = []
-        recognized = {
-            "config",
-            "create_note", "edit_note", "reset_note_lifetime", "delete_note",
-            "write_diary", "list_diary",
-            "set_alarm", "acknowledge_alarm", "wait", "wait_until",
-            "execute", "run", "open_app", "close_tab", "open", "close",
-            # Issue #280: the shared SHORTCUTS table advertises these
-            # observation/REPL keys and normalize_item rewrites them to these
-            # canonical commands, so the runner must execute them too (the
-            # simulator already does).
-            "context", "tabs", "apps", "help", "quit", "exit",
-        }
+        # Issue #243/#439: the simulator accepts a whole-input JSON array as
+        # one batch submission and dispatches every element, leaving no
+        # wrapper text behind. The brace scan below would splice each object
+        # out while keeping the array punctuation, so the residual became
+        # the literal "[,]" (or "[, 5]") and run() persisted it as a junk
+        # free-form assistant past action. Detect the array form up front:
+        # dict elements run through this same method recursively (the
+        # identical recognized-command path, including the #580 rejection),
+        # non-object elements are consumed with the shared bounded error
+        # the simulator records, and the whole array counts as consumed so
+        # no punctuation or scalar text survives in the residual.
+        stripped = response.strip() if isinstance(response, str) else ""
+        if stripped.startswith("["):
+            try:
+                _array = _json.loads(stripped)
+            except ValueError:
+                _array = None
+            if isinstance(_array, list):
+                for _element in _array:
+                    if isinstance(_element, dict):
+                        (_sub_response, _sub_wait, _sub_visible,
+                         _sub_only) = self._handle_commands_in_order(
+                            _json.dumps(_element), agent, agent_id)
+                        if _sub_wait is not None:
+                            wait_seconds = _sub_wait
+                        visible_results.extend(_sub_visible)
+                    else:
+                        # Issue #439: consume the scalar with the same
+                        # assistant outcome row the simulator records. Like
+                        # the simulator, there is no in-turn error result for
+                        # the scalar — it goes to history only — so the whole
+                        # array still counts as consumed with no residual.
+                        _err = array_element_error(_element)
+                        self._record_command_outcome(agent_id, _err)
+                consumed_any = True
+                self._last_commands_mutated = True
+                return "", wait_seconds, visible_results, False
+        # Issue #579/#580: one shared set with the simulator's embedded
+        # extractor (core.agent.command_input), so the accepted input set
+        # cannot drift again.
+        recognized = RECOGNIZED_COMMANDS
 
         i = 0
         while i < len(response):
@@ -549,7 +582,17 @@ class AgentRunner:
                 continue
 
             if command not in recognized:
-                i = end
+                # Issue #580: a present-but-unrecognized command name is an
+                # observable rejection, not silent prose. Consume the block
+                # (so run() cannot persist it as a free-form response row),
+                # surface the shared Unknown-command error in-turn and record
+                # the same assistant past action as the simulator. Slash-
+                # prefixed names stay inert here — as the same unknown error
+                # the simulator emits — rather than aliasing on one path.
+                err = unknown_command_error(command)
+                self._record_command_outcome(agent_id, err)
+                visible_results.append({"command": "error", "data": err})
+                response, i = self._drop_command_block(response, brace_pos, end)
                 continue
 
             consumed = False
@@ -972,15 +1015,15 @@ class AgentRunner:
                     consumed = True
 
             elif command in ("execute", "run"):
-                result_data = self._do_execute(cmd_obj, agent_id)
-                if result_data is not None:
-                    # Issue #239: a denial/no-handler error dict must be
-                    # observable in-turn just like the simulator's error result,
-                    # while a normal handler result keeps the "execute" label.
-                    # Issue #229: the simulator also stamps a top-level app_id on
-                    # execute results; share that wrapper so production observers
-                    # can attribute a command_result to its app.
-                    label = "error" if "error" in result_data else "execute"
+                outcome = self._do_execute(cmd_obj, agent_id)
+                if outcome is not None:
+                    # Issue #418: the label travels out of _do_execute — a
+                    # handler-produced error dict stays "execute" (as in the
+                    # simulator), while dispatch denials read as "error".
+                    # Issue #229: the simulator also stamps a top-level app_id
+                    # on execute results; share that wrapper so production
+                    # observers can attribute a command_result to its app.
+                    label, result_data = outcome
                     visible_results.append(command_result(
                         label, result_data, app_id=cmd_obj.get("app_id", "")))
                 consumed = True
@@ -1089,8 +1132,17 @@ class AgentRunner:
         # quoted bare keys here, so opt in to that behavior explicitly.
         return _parse_json_block_shared(text, start, fix_keys=True)
 
-    def _do_execute(self, cmd: dict, agent_id: str) -> Optional[dict]:
+    def _do_execute(self, cmd: dict, agent_id: str) -> Optional[tuple]:
+        # Issue #418: the caller must stamp handler-produced results with
+        # "execute" while dispatch-level denials read as "error" (issue
+        # #239). Re-deriving the label from the payload at the call site
+        # mislabels a handler that legitimately returns an error dict, so
+        # the label travels out of here explicitly: ("error", err) for
+        # denials, ("execute", handler_result) for real handler results.
         app_id = cmd.get("app_id", "")
+        # Issue #485: share the open path's coercion so a non-string id
+        # takes the bounded denial path instead of AttributeError.
+        app_id = coerce_app_id(app_id)
         action = cmd.get("action", cmd.get("params", {}))
         if not isinstance(action, dict):
             action = {}
@@ -1103,7 +1155,7 @@ class AgentRunner:
         if tab_label:
             action["_tab_label"] = tab_label
 
-        if self.agent_app_mgr is not None and not app_id.startswith("__"):
+        if self.agent_app_mgr is not None and (app_id is None or not app_id.startswith("__")):
             record = self.agent_app_mgr.get_agent_app(agent_id, app_id)
             if record is None or not record.is_enabled:
                 logger.warning("Agent %s tried to execute uninstalled/disabled app '%s'", agent_id, app_id)
@@ -1117,7 +1169,7 @@ class AgentRunner:
                 # Issue #239: return the bounded error dict so the caller can
                 # surface it in command_results (the simulator emits the same
                 # error on its in-turn channel).
-                return err
+                return "error", err
             if record.config:
                 try:
                     config = json.loads(record.config)
@@ -1135,7 +1187,7 @@ class AgentRunner:
                     app_id=app_id,
                     time_svc=self.time_svc,
                 )
-            return err
+            return "error", err
 
         try:
             result = handler.execute(action)
@@ -1170,7 +1222,33 @@ class AgentRunner:
             )
             # The simulator emits a result payload for the handler-exception
             # path too (the bounded error dict), so mirror it (issue #180).
-            return result
+            return "error", result
+        # Issue #582: a buggy/third-party handler may return a non-dict
+        # (None, list, str) instead of raising. process_tab_operations and
+        # result.get(...) below assume a dict, so without this guard one bad
+        # return aborts the whole turn with AttributeError on both paths
+        # (the #047 handler-exception isolation only covers raises). Convert
+        # to the same bounded observable error shape, skip tab operations
+        # from a result that was never produced, and keep the turn alive.
+        if not isinstance(result, dict):
+            err_msg = f"handler returned non-dict result: {type(result).__name__}"
+            logger.warning(
+                "Handler for app '%s' returned non-dict result (agent %s)",
+                app_id, agent_id,
+            )
+            result = {
+                "success": False,
+                "error": err_msg,
+                "app_id": app_id,
+            }
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(result),
+                    app_id=app_id,
+                    summary="execute_handler_exception",
+                    time_svc=self.time_svc,
+                )
+            return "error", result
         self.app_tab_mgr.process_tab_operations(result, agent_id)
         if self.past_actions_svc is not None:
             # Issue #169: honor the app's documented get_action_summary() hook in
@@ -1201,7 +1279,9 @@ class AgentRunner:
         logger.info("Agent %s executed app '%s'", agent_id, app_id)
         # Issue #180: the full result is the ``data`` the simulator surfaces in
         # its execute result payload; return it for command_results parity.
-        return result
+        # Issue #418: handler-produced results (even error-keyed ones) carry
+        # the "execute" label; only dispatch denials read as "error".
+        return "execute", result
 
     def _do_open_app(self, cmd: dict, agent_id: str) -> Optional[dict]:
         # Issue #211: same shared target resolution as the simulator, so a
@@ -1219,6 +1299,10 @@ class AgentRunner:
             return err
         params = cmd.get("params")
         tab_label = cmd.get("tab_label")
+        # Issue #485: share the simulator's label coercion so a non-string
+        # cannot reach the SQLite bind in open_app (both paths catch only
+        # ValueError there). A coerced "" opens with an empty label.
+        tab_label = coerce_tab_label(tab_label)
         # Issue #146: model-supplied open params are untrusted exactly like the
         # execute action dict hardened in #107. Strip harness-owned keys, then
         # stamp the TRUSTED acting agent_id so a forged agent_id / _app_config

@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
 
@@ -823,8 +823,4 @@ class LaunchDecisionHandler(AppHandler):
         return res
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"{_APP_ID} failed: {result.get('error', 'unknown error')}"
-        return f"{_APP_ID}: {result.get('mode', '?')} ran"
+        return action_summary(result, _APP_ID, f"{_APP_ID}: {result.get('mode', '?')} ran")

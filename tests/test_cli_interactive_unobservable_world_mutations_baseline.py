@@ -140,9 +140,15 @@ def test_no_replayable_cli_mutation_command_in_either_path_known_baseline() -> N
     runner_src = (Path(ROOT) / "core" / "agent" / "runner.py").read_text(encoding="utf-8")
     sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
 
+    # Issue #579: the runner's set lives in the shared RECOGNIZED_COMMANDS
+    # frozenset; resolve either the inline literal or the shared reference.
     match = re.search(r"recognized\s*=\s*\{([^}]*)\}", runner_src)
-    assert match is not None
-    runner_recognized = match.group(1)
+    if match is not None:
+        runner_recognized = match.group(1)
+    else:
+        from core.agent import command_input as _ci
+        assert "recognized = RECOGNIZED_COMMANDS" in runner_src
+        runner_recognized = " ".join(sorted(_ci.RECOGNIZED_COMMANDS))
     for token in (
         "install_app",
         "uninstall_app",

@@ -103,14 +103,12 @@ def test_open_payload_content_agrees_on_both_paths() -> None:
             stop_services(services)
 
 
-def test_open_row_app_id_provenance_differs() -> None:
-    """KNOWN BASELINE (#253): only production tags the open row with app_id.
+def test_open_row_app_id_provenance_matches() -> None:
+    """Parity (#253): both paths tag the open row with app_id.
 
     ``core/past_action/past_actions.py`` uses the row-level app_id to append
-    ``[<app>]`` to the role label and to build the collapse key, so the two
-    paths rebuild visibly different past actions. Adding ``app_id=...`` to the
-    simulator's open ``record_action(...)`` should make both sides ``[APP_ID]``;
-    flip the simulator assertion then.
+    ``[<app>]`` to the role label and to build the collapse key, so both
+    paths now rebuild the identical past action.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -123,7 +121,7 @@ def test_open_row_app_id_provenance_differs() -> None:
                 _drive(services, aid, path, {"command": "open", "app_id": APP_ID})
                 observed[path] = [r.app_id for r in _opened_rows(services, aid)]
 
-            assert observed["sim"] == [None]
+            assert observed["sim"] == [APP_ID]
             assert observed["run"] == [APP_ID]
         finally:
             stop_services(services)
