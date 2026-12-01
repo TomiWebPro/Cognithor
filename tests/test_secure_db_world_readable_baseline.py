@@ -1,20 +1,13 @@
-"""Secret-bearing service DBs are created world-readable with no hardening (#318).
+"""Secret-bearing service DBs are owner-only regardless of umask (#318).
 
-``SecureDbService.__init__`` creates the data directory with default permissions
-(``secure_db_service/service.py:131``: ``mkdir(parents=True, exist_ok=True)``)
-and ``connect()`` lets SQLite create the file with the OS default mode
-(``:186``: ``driver.connect(str(self.db_path))``). No ``chmod``/``umask`` appears
-anywhere in the Python source, so under the standard 022 umask a fresh service
-DB is 0644 — any local user can read ``api_config.secret_key`` (the live JWT
-signing secret), ``api_users.hashed_password`` and provider config without ever
-going through the agent, the API or the filesystem jail. The encryption-toggle
-plaintext migration dump uses a predictable ``.<epoch>.tmp`` path (``:366``)
-with the same mode.
+``SecureDbService`` creates the data dir 0700, ``connect()`` chmods the file
+to 0600 right after creation, the encryption-toggle migration dump is
+pre-created 0600 and removed in a ``finally``, and live-file modes are
+re-hardened after ``os.replace``.
 
-Observation smokes: materialise a fresh service DB under a pinned 022 umask and
-READ its real file mode, then probe the source for the absent hardening. Pinned
-as a KNOWN BASELINE so a 0700-dir / 0600-file fix flips these into owner-only
-modes. No timestamps, tab ids or wording snapshots beyond the mode bits.
+Observation smokes: materialise a fresh service DB under a pinned 022 umask
+and READ its real file/dir modes; probe the source for the hardening. No
+timestamps, tab ids or wording snapshots beyond the mode bits.
 """
 
 from __future__ import annotations
@@ -24,15 +17,13 @@ import stat
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from app_check import ROOT  # puts ROOT on sys.path
 
 SERVICE = ROOT / "secure_db_service" / "service.py"
 
 
-def _fresh_db_mode(tmp: Path) -> int:
-    """Create a fresh service DB under a pinned 022 umask; return its file mode."""
+def _fresh_db(tmp: Path) -> Path:
+    """Create a fresh service DB under a pinned 022 umask; return its path."""
     from secure_db_service import SecureDbService
 
     db = tmp / "cognithor.db"
@@ -43,28 +34,44 @@ def _fresh_db_mode(tmp: Path) -> int:
         conn.close()
     finally:
         os.umask(old_umask)
-    return stat.S_IMODE(db.stat().st_mode)
+    return db
 
 
-def test_fresh_service_db_is_world_readable_known_baseline():
-    """KNOWN BASELINE (#318): a fresh service DB is mode 0644, not 0600."""
+def test_fresh_service_db_is_owner_only_fix():
+    """#318 fixed: fresh DB is 0600 even under a 022 umask."""
     with tempfile.TemporaryDirectory() as tmp:
-        mode = _fresh_db_mode(Path(tmp))
-        assert mode == 0o644
-        assert mode & 0o004  # world-readable ("other" bit)
-        assert mode & 0o040  # group-readable
+        db = _fresh_db(Path(tmp))
+        mode = stat.S_IMODE(db.stat().st_mode)
+        assert mode == 0o600, oct(mode)
+        assert not mode & 0o077
 
 
-def test_no_permission_hardening_in_source_known_baseline():
-    """KNOWN BASELINE (#318): no chmod/umask; dir and file are default-created."""
+def test_service_db_dir_is_owner_only_fix():
+    """#318 fixed: the service data dir is 0700, not the umask default."""
+    with tempfile.TemporaryDirectory() as tmp:
+        sub = Path(tmp) / "data"
+        from secure_db_service import SecureDbService
+
+        old_umask = os.umask(0o022)
+        try:
+            svc = SecureDbService(sub / "cognithor.db", use_encryption=False)
+            svc.connect().close()
+        finally:
+            os.umask(old_umask)
+        mode = stat.S_IMODE(sub.stat().st_mode)
+        assert mode == 0o700, oct(mode)
+
+
+def test_permission_hardening_in_source_fix():
+    """#318 fixed: chmod calls exist for dir, live file and migration temp."""
     src = SERVICE.read_text(encoding="utf-8")
-    assert "chmod" not in src
-    assert "umask" not in src
-    assert "self.db_path.parent.mkdir(parents=True, exist_ok=True)" in src
-    assert "driver.connect(str(self.db_path))" in src
+    assert "os.chmod(self.db_path.parent, 0o700)" in src
+    assert "os.chmod(self.db_path, 0o600)" in src
+    assert "os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)" in src
 
 
-def test_plaintext_migration_dump_path_is_predictable_known_baseline():
-    """KNOWN BASELINE (#318): the toggle writes a predictable .<epoch>.tmp copy."""
+def test_migration_temp_cleaned_up_fix():
+    """#318 fixed: the toggle removes the temp dump in a finally."""
     src = SERVICE.read_text(encoding="utf-8")
-    assert 'self.db_path.with_suffix(f".{int(_time.time())}.tmp")' in src
+    assert "a failed enable/disable must never leave" in src
+    assert "if temp_path.exists():" in src

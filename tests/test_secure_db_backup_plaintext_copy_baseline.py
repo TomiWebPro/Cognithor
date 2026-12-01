@@ -1,18 +1,14 @@
-"""SecureDbService.backup() writes a plaintext, world-readable DB copy (#463).
+"""SecureDbService.backup() keeps encryption and is owner-only (#463).
 
-``backup()`` (secure_db_service/service.py:421-433) opens the destination with
-stock ``sqlite3.connect`` — no SQLCipher driver, no ``PRAGMA key``, no chmod —
-then calls ``src_conn.backup(dst_conn)``, streaming the source's *decrypted*
-page image into a completely ordinary SQLite file created with the default
-umask.  ``connect()`` (:171-197) by contrast does select the driver and apply
-``PRAGMA key``, so the omission is accidental.  With ``secret_key`` seeded into
-api_config in that same DB, a routine "encrypted backup" leaves the live JWT
-signing secret readable by any local user with plain sqlite3 — no API access
-and no FS-jail escape required.
+``backup()`` mirrors the source's driver and key on the destination
+(``sqlite3.Connection.backup()`` moves *decrypted* pages, so a stock-sqlite3
+destination silently stripped SQLCipher), pre-creates the target 0600, and
+fails closed when encryption is requested but no key exists.
 
-Observation smokes, no wording snapshots: pin the driver / key / mode omission
-structurally against connect(), then run a real backup() and read the copy back
-with plain sqlite3 under a pinned 022 umask and READ its mode.  No service edits.
+Observation smokes, no wording snapshots: structural checks plus a real
+backup() of a plaintext DB (readable copy intact, mode 0600 under a 022
+umask). Encrypted-source round-trips need a SQLCipher driver; the key-mirror
+code path is pinned structurally.
 """
 
 from __future__ import annotations
@@ -24,33 +20,23 @@ import stat
 import tempfile
 from pathlib import Path
 
-from app_check import ROOT  # puts ROOT on sys.path
-
 from secure_db_service.service import SecureDbService
 
 
-def test_backup_omits_driver_key_and_mode_hardening_known_baseline() -> None:
-    """KNOWN BASELINE (#463): destination uses stock sqlite3, no key, no chmod."""
+def test_backup_mirrors_driver_key_and_mode_fix() -> None:
+    """#463 fixed: destination uses the service driver + PRAGMA key, 0600."""
     src = inspect.getsource(SecureDbService.backup)
-    assert "sqlite3.connect(str(target))" in src
+    assert "sqlite3.connect(str(target))" not in src
     assert "src_conn.backup(dst_conn)" in src
-    assert "_get_driver" not in src
-    assert "PRAGMA key" not in src
-    assert "chmod" not in src
-    assert "0o600" not in src
-    assert "NoEncryptionKeyError" not in src
-
-
-def test_connect_does_apply_key_and_driver_control() -> None:
-    """Control (#463): connect() selects the driver and applies PRAGMA key."""
-    src = inspect.getsource(SecureDbService.connect)
     assert "driver = self._get_driver()" in src
     assert "PRAGMA key" in src
+    assert "os.chmod(target, 0o600)" in src
+    assert "0o600" in src
     assert "NoEncryptionKeyError" in src
 
 
-def test_backup_copy_is_plain_sqlite_readable_without_key_known_baseline() -> None:
-    """KNOWN BASELINE (#463): the copy opens with stock sqlite3, secret intact."""
+def test_backup_copy_intact_and_owner_only_fix() -> None:
+    """#463 fixed: the copy holds all rows and is 0600 under a 022 umask."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src_path = root / "live.db"
@@ -72,8 +58,6 @@ def test_backup_copy_is_plain_sqlite_readable_without_key_known_baseline() -> No
         finally:
             os.umask(old_umask)
 
-        # Plain sqlite3 opens the copy with no key at all — exactly the bug when
-        # the source is SQLCipher-encrypted.
         plain = sqlite3.connect(str(dst_path))
         try:
             value = plain.execute(
@@ -83,5 +67,4 @@ def test_backup_copy_is_plain_sqlite_readable_without_key_known_baseline() -> No
             plain.close()
         assert value == "deadbeef" * 8
 
-        # And the destination is created with the default (world-readable) mode.
-        assert stat.S_IMODE(dst_path.stat().st_mode) == 0o644
+        assert stat.S_IMODE(dst_path.stat().st_mode) == 0o600

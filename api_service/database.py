@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import secrets
 import sys
 from pathlib import Path
@@ -108,8 +109,9 @@ class ApiConfigManager:
             if existing is not None:
                 continue
             if default_value is None:
-                if key == "encryption_key":
-                    continue
+                # Issue #474: the transport secret lives here — seed it like
+                # every other secret slot instead of skipping it, so the
+                # middleware's server-side key always exists.
                 value = secrets.token_hex(32)
             else:
                 value = default_value
@@ -128,27 +130,58 @@ class ApiConfigManager:
         # change is unavoidable (the leak is in the API seed logic, not an
         # app) — flagging the documented frozen-core exception like #108.
         self._bootstrap_admin_password: Optional[str] = None
+        self._bootstrap_password_file: Optional[str] = None
         if admin is None:
             password = secrets.token_urlsafe(32)
             self.create_user("admin", password)
             self._bootstrap_admin_password = password
+            # Issue #306: never print the live credential. Surface it once
+            # through an operator-only 0600 file outside the FS-jail root
+            # (the default jail covers the process CWD, i.e. the repo/data
+            # tree). The path — not the password — is what stdout carries.
+            cred_path = Path(
+                os.environ.get("COGNITHOR_BOOTSTRAP_FILE") or (
+                    Path.home() / ".config" / "cognithor" / "bootstrap-admin-password"
+                )
+            )
+            try:
+                cred_path.parent.mkdir(parents=True, exist_ok=True)
+                fd = os.open(cred_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(f"username=admin\npassword={password}\n")
+                try:
+                    os.chmod(cred_path, 0o600)
+                except OSError:
+                    pass
+                self._bootstrap_password_file = str(cred_path)
+            except OSError as e:
+                print(
+                    f"[BOOTSTRAP] WARNING: could not write one-time credential "
+                    f"file: {e}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                self._bootstrap_password_file = None
             print(
                 "[BOOTSTRAP] Fresh install: created admin user with a random password.",
                 flush=True,
             )
-            print(
-                f"[BOOTSTRAP] username=admin password={password}",
-                flush=True,
-            )
-            print(
-                "[BOOTSTRAP] Shown once — store it securely, then rotate via "
-                "PUT /settings/users/me/password.",
-                flush=True,
-            )
+            if self._bootstrap_password_file:
+                print(
+                    "[BOOTSTRAP] One-time credential file: "
+                    f"{self._bootstrap_password_file} (mode 0600). Read it, "
+                    "store the password securely, then DELETE the file and rotate via "
+                    "PUT /settings/users/me/password.",
+                    flush=True,
+                )
         elif self.verify_user("admin", "admin"):
+            # Issue #306: the publicly documented default must never
+            # authenticate. Keep serving, but admin/admin no longer logs in
+            # (see verify_user) — this warning tells the operator to rotate.
             print(
                 "[WARNING] Default admin/admin credential is still active. "
-                "Rotate it immediately via PUT /settings/users/me/password "
+                "It can no longer be used to log in — rotate it immediately via "
+                "PUT /settings/users/me/password "
                 "or the interactive CLI connection info.",
                 file=sys.stderr,
                 flush=True,
@@ -233,6 +266,10 @@ class ApiConfigManager:
         return bool(row["is_admin"]) if row is not None else False
 
     def verify_user(self, username: str, password: str) -> bool:
+        # Issue #306: the publicly documented admin/admin default must never
+        # authenticate, even on an upgraded DB where that row still verifies.
+        if username == "admin" and password == "admin":
+            return False
         row = self._svc.query_one(
             "SELECT hashed_password FROM api_users WHERE username = ?",
             (username,),

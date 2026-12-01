@@ -22,7 +22,18 @@ import inspect
 import json
 from types import SimpleNamespace
 
-from api_service.encryption import decrypt_payload, derive_key
+from api_service.encryption import decrypt_payload, derive_key, request_aad
+
+
+SECRET_223 = "test-transport-secret-223"
+
+
+def _key():
+    return derive_key(JWT, SECRET_223)
+
+
+def _aad(path: str):
+    return request_aad("", path)
 from api_service.middleware import (
     EXACT_EXCLUDED,
     EncryptionMiddleware,
@@ -59,13 +70,19 @@ class _Resp:
 
 
 def _dispatch(path, body, chunks, bearer=True):
-    mw = EncryptionMiddleware(lambda scope, receive, send: None)
-    request = _Req(path, body, bearer=bearer)
+    import api_service.middleware as _mw
+    _real = _mw.load_server_key
+    _mw.load_server_key = lambda: SECRET_223
+    try:
+        mw = EncryptionMiddleware(lambda scope, receive, send: None)
+        request = _Req(path, body, bearer=bearer)
 
-    async def call_next(_req):
-        return _Resp(chunks)
+        async def call_next(_req):
+            return _Resp(chunks)
 
-    result = asyncio.run(mw.dispatch(request, call_next))
+        result = asyncio.run(mw.dispatch(request, call_next))
+    finally:
+        _mw.load_server_key = _real
     return request, result
 
 
@@ -82,7 +99,7 @@ def test_outbound_body_is_rebuffered_and_encrypted_verbatim() -> None:
     _, result = _dispatch("/agents/a1/notes", b"{}", [LARGE.encode()])
     enc = json.loads(result.body)
     assert "iv" in enc and "data" in enc
-    assert decrypt_payload(enc, derive_key(JWT)) == LARGE
+    assert decrypt_payload(enc, _key(), _aad("/agents/a1/notes")) == LARGE
     # base64 ciphertext copy is larger than the already-buffered plaintext
     assert len(enc["data"]) > len(LARGE)
 
@@ -92,7 +109,7 @@ def test_no_caps_exist_in_the_dispatch_source() -> None:
     src = inspect.getsource(EncryptionMiddleware.dispatch)
     assert "await request.body()" in src
     assert "resp_body += chunk" in src
-    assert "encrypt_payload(resp_body.decode(), key)" in src
+    assert "encrypt_payload(resp_body.decode(), key, aad)" in src
     assert "413" not in src
     assert "Content-Length" not in src
     assert "len(body)" not in src

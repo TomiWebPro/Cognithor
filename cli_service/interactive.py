@@ -87,6 +87,7 @@ def _init_services(use_encryption: bool = False) -> None:
         use_encryption=use_encryption,
     )
     log_svc = LogService(database=log_db)
+    CONFIG["log_service"] = log_svc
 
     svc = SecureDbService(
         db_path=DB_PATH,
@@ -297,7 +298,11 @@ def cmd_providers_menu() -> None:
             print_info(f"Testing {name}/{test_name}...")
 
             from endpoint.manager import EndpointManager
-            mgr = EndpointManager(tracker=tracker)
+            # Issue #300: hand the encrypted log service over so provider
+            # instances share it instead of opening a plaintext logger on
+            # the same path (which would unlink the encrypted audit log).
+            _log_svc = CONFIG.get("log_service")
+            mgr = EndpointManager(tracker=tracker, log_service=_log_svc)
 
             with spinner("Testing model") as progress:
                 task = progress.add_task("", total=None)

@@ -7,7 +7,13 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .encryption import decrypt_payload, derive_key, encrypt_payload
+from .encryption import (
+    decrypt_payload,
+    derive_key,
+    encrypt_payload,
+    load_server_key,
+    request_aad,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +39,30 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         jwt = _extract_jwt(request)
+        # Issue #474: the AES-GCM key is HMAC(server_secret, jwt) — a holder
+        # of only the bearer token cannot decrypt. Ciphertext is bound to
+        # method + path as AAD.
+        server_secret: str | None = None
+        key = None
+        aad: bytes | None = None
         if jwt is not None:
-            key = derive_key(jwt)
+            aad = request_aad(getattr(request, "method", ""), path)
+            try:
+                server_secret = load_server_key()
+                key = derive_key(jwt, server_secret)
+            except Exception as e:
+                logger.error("Transport key unavailable: %s", e)
+                return Response(
+                    content=json.dumps({"detail": "payload encryption unavailable"}),
+                    status_code=500,
+                    media_type="application/json",
+                )
             body = await request.body()
             if body:
                 try:
                     enc = json.loads(body)
                     if isinstance(enc, dict) and "iv" in enc and "data" in enc:
-                        plaintext = decrypt_payload(enc, key)
+                        plaintext = decrypt_payload(enc, key, aad)
                         plain_bytes = plaintext.encode()
 
                         request._body = plain_bytes
@@ -58,14 +80,13 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        if 200 <= response.status_code < 400 and jwt is not None:
+        if 200 <= response.status_code < 400 and jwt is not None and key is not None:
             resp_body = b""
             async for chunk in response.body_iterator:
                 resp_body += chunk
             if resp_body:
                 try:
-                    key = derive_key(jwt)
-                    enc = encrypt_payload(resp_body.decode(), key)
+                    enc = encrypt_payload(resp_body.decode(), key, aad)
                     return JSONResponse(content=enc, status_code=response.status_code)
                 except Exception as e:
                     logger.debug("Response encryption failed: %s", e)

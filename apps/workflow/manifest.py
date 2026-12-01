@@ -76,7 +76,7 @@ MANIFEST = {
         {
             "name": "testCommand",
             "type": "string",
-            "description": "Command for the terminal test stage",
+            "description": "Command for the terminal test stage (e.g. pytest -q). Dev-toolchain commands (pytest, make, npm, ...) are refused under the terminal filesystem jail — run the test stage with terminal mode=unrestricted + working_dir set (jail honestly reported as off), keeping timeout/output caps.",
             "required": False,
             "default": "",
         },

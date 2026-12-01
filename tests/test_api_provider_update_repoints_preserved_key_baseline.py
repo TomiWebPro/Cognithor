@@ -80,4 +80,6 @@ def test_preserved_key_is_attached_to_the_new_origin_structural_pin() -> None:
     assert "self.record.base_url" in target_src
 
     manager_src = Path(ROOT).joinpath("endpoint", "manager.py").read_text(encoding="utf-8")
-    assert "HttpProvider(record)" in manager_src
+    # Issue #300: the cached instance shares the manager's (encryption-aware)
+    # logger so a first chat turn cannot open a plaintext logger on the path.
+    assert "HttpProvider(record, log_service=self.log)" in manager_src

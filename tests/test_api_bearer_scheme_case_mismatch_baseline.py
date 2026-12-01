@@ -22,7 +22,14 @@ import inspect
 import json
 from types import SimpleNamespace
 
-from api_service.encryption import decrypt_payload, derive_key, encrypt_payload
+from api_service.encryption import decrypt_payload, derive_key, encrypt_payload, request_aad
+
+
+SECRET_482 = "test-transport-secret-482"
+
+
+def _key():
+    return derive_key(JWT, SECRET_482)
 from api_service.middleware import (
     EXACT_EXCLUDED,
     EncryptionMiddleware,
@@ -75,6 +82,9 @@ def _body_of(response) -> bytes:
 
 
 def _dispatch(scheme: str, request_body: bytes = b"{}", path: str = "/agents/a1/notes"):
+    import api_service.middleware as _mw
+    _real = _mw.load_server_key
+    _mw.load_server_key = lambda: SECRET_482
     mw = EncryptionMiddleware(lambda scope, receive, send: None)
     seen: dict = {}
 
@@ -82,7 +92,10 @@ def _dispatch(scheme: str, request_body: bytes = b"{}", path: str = "/agents/a1/
         seen["body"] = await req.body()
         return _Resp([BODY])
 
-    response = asyncio.run(mw.dispatch(_Req(scheme, path=path, body=request_body), call_next))
+    try:
+        response = asyncio.run(mw.dispatch(_Req(scheme, path=path, body=request_body), call_next))
+    finally:
+        _mw.load_server_key = _real
     return response, seen
 
 
@@ -119,12 +132,12 @@ def test_encryption_is_gated_on_exact_case_extraction_known_baseline() -> None:
     src = inspect.getsource(EncryptionMiddleware.dispatch)
     assert "jwt = _extract_jwt(request)" in src
     assert "jwt is not None" in src
-    assert "encrypt_payload(resp_body.decode(), key)" in src
+    assert "encrypt_payload(resp_body.decode(), key, aad)" in src
 
     encrypted, _ = _dispatch("Bearer")
     envelope = json.loads(_body_of(encrypted))
     assert set(envelope) == {"iv", "data"}
-    assert decrypt_payload(envelope, derive_key(JWT)) == BODY.decode()
+    assert decrypt_payload(envelope, _key(), request_aad("", "/agents/a1/notes")) == BODY.decode()
 
     for scheme in ("bearer", "BEARER"):
         plaintext, _ = _dispatch(scheme)
@@ -134,7 +147,9 @@ def test_encryption_is_gated_on_exact_case_extraction_known_baseline() -> None:
 
 def test_inbound_ciphertext_is_not_decrypted_for_lower_case_scheme_known_baseline() -> None:
     """KNOWN BASELINE (#482): the downstream handler still receives the envelope."""
-    wire = json.dumps(encrypt_payload('{"wrapped":true}', derive_key(JWT))).encode()
+    wire = json.dumps(
+        encrypt_payload('{"wrapped":true}', _key(), request_aad("", "/agents/a1/notes"))
+    ).encode()
 
     _, downgraded = _dispatch("bearer", request_body=wire)
     assert downgraded["body"] == wire  # undecrypted ciphertext reaches the handler
