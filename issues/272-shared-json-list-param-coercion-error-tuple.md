@@ -1,6 +1,6 @@
 # [P2] Eleven apps reimplement `(value, error)` JSON-list coercion with drifted semantics; not covered by done #122
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -72,4 +72,5 @@ native list, a JSON-string list, and malformed-string params. Gate is sole
 editor of `apps/_lib/`.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

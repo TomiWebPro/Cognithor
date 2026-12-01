@@ -1,6 +1,6 @@
 # [P2] "interface truncated" marker post-processing duplicated (and already drifted) across 11 apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -59,3 +59,4 @@ edit `_lib/` directly:
    appears, with no duplicate marker on repeated rebuilds.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

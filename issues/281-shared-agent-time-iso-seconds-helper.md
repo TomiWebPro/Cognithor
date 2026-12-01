@@ -1,6 +1,6 @@
 # [P2] Five apps reimplement the same agent-time ISO-seconds serializer (leverage)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -48,4 +48,5 @@ Gate-owned `_lib` change (`COORDINATION.md:19`); the builder's part is a one-lin
 4. Verify by observation in `python -m cli_service.server -s`: create a cron job and a reminder, read the Due/Cron tabs back, and confirm times round-trip and order exactly as before. Run `tests/sim_observe.py`.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

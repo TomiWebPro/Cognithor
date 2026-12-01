@@ -1,6 +1,6 @@
 # [P2] `(dict, error)` JSON-object param coercion duplicated in 4 apps; open #272 covers only the list contract
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -54,3 +54,4 @@ VISION.md:34 — "Leverage: missing shared helpers in `apps/_lib/` that N apps r
 3. Observe, don't assert (`agent.md` rule 1): one smoke per touched app through `tests/sim_observe.py` with a native dict, a JSON-string dict, an empty param and a malformed string — confirm the rendered error lines are unchanged.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

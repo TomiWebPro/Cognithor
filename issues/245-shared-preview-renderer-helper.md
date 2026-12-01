@@ -1,6 +1,6 @@
 # [P2] Row-preview renderer (cap → indent → truncation marker) duplicated in 15 apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -55,4 +55,5 @@ Gate-owned `apps/_lib/` change (per COORDINATION.md:19, gate is the sole editor)
 4. Note this is distinct from already-requested `cap_lines` (#105), text sanitization (#106) and the interface builder (#050).
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

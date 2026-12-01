@@ -1,6 +1,6 @@
 # [P2] Severity/finding model copied into `code_gate` and `code_scan` has already drifted; the two sibling gates disagree on aliases and floor ranking
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-30 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -68,3 +68,4 @@ App-shaped, one session; no `core/` edit and no builder edit to `apps/_lib/`.
 4. Verify by observation, not assertion (`agent.md:27-42`): in `python -m cli_service.server -s`, drive both apps with `fail_on: "fatal"` and a triage/hint input containing severities `severe`, `convention`, `refactor`, and read both `clean`/`ready` plus `severity_counts` with your own eyes. Confirm the two apps now agree per the chosen policy. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

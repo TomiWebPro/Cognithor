@@ -1,6 +1,6 @@
 # [P2] "  ... (truncated)" request-echo tail copy-pasted in 17 apps (2 condition variants, no helper)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-30 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -74,3 +74,4 @@ record a request and must NOT edit `_lib/` directly:
    No `core/` change.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

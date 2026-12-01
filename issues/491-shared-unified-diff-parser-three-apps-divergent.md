@@ -1,6 +1,6 @@
 # [P2] Three apps reimplement a unified-diff parser with divergent hunk/file boundaries; a `+++ ` hunk-body line injects a phantom file
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -65,3 +65,4 @@ No core edit; keep each app's existing result shape.
 3. Verify by observation, not assertion (`agent.md:27-42`): in `python -m cli_service.server -s`, feed all three apps the same crafted diff containing `+++ b/evil.py` in a hunk body. Confirm `code_gate` reports no phantom `evil.py` file and does not downgrade a `signature_change` finding, `commit_message` emits no phantom file, and `patch_apply` still applies the added line. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

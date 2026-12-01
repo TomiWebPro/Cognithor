@@ -1,6 +1,6 @@
 # [P2] Failure-result construction reimplemented in 29 apps with divergent contracts — no shared helper in `apps/_lib/`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-29 by cognithor-audit (issue-finder, run #issue-finder-2026-11-29)
 - App/core paths:
@@ -58,3 +58,4 @@ VISION.md:34 — "Leverage: missing shared helpers in `apps/_lib/` that N apps r
 3. Verify by observation (`python -m cli_service.server -s`, one smoke per touched app): force a failure in two migrated apps plus an untouched control app, and confirm the rendered `__past_actions__` line, `truncated` flag and saved tab params are unchanged.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

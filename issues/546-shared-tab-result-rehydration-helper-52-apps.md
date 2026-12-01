@@ -1,6 +1,6 @@
 # [P2] Tab-result rehydration `params["result"] or params["last_result"]` copy-pasted in 52 handlers (1 already drifted)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -84,3 +84,4 @@ must record a request and must NOT edit `_lib/` directly:
    change.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

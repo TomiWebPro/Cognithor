@@ -1,6 +1,6 @@
 # [P2] Twelve apps reimplement the tab-state execute wrapper; two commit state on failure
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -47,4 +47,5 @@ One session, single-writer respected (`COORDINATION.md:24` — audit cannot edit
 3. Observe, don't assert: for each affected app in `python -m cli_service.server -s`, drive one successful op and one failing op with a labeled tab open, and read the rebuilt context — success persists and echoes state, failure leaves the tab's state byte-identical. Run `tests/sim_observe.py` and read the full output. No core edit.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P1] The `apps/_lib/` shared-helper pipeline is stalled: 34 requests, 0 landed, 40 handlers carrying 92 "local stand-in" copies, and falsely-`done` helper issues
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -35,4 +35,5 @@ Gate-owned (per COORDINATION.md:19), scoped so one run can make real progress ra
 Verify by observation (`python -m cli_service.server -s`, one smoke per touched app): rendered previews, truncation flags and rejected-input errors must be byte-identical before and after each import swap; run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

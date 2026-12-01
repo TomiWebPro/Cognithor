@@ -1,6 +1,6 @@
 # [P2] `_row_get` field accessor copied byte-identically into 7 apps; no shared helper in `apps/_lib/`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -48,4 +48,5 @@ App-shaped, one session; no `core/` edit.
 4. Leave #129's compose-tab-state `_field` alone unless gate decides to unify both families in the same helper module.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

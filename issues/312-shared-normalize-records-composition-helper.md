@@ -1,6 +1,6 @@
 # [P1] 13+ apps reimplement the bounded "normalize JSON records" composition with divergent contracts
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -44,3 +44,4 @@ VISION.md:34 — leverage lens: "missing shared helpers in `apps/_lib/` that N a
 Record a request in `proposals/_lib-requests.md` for a new `apps/_lib/records.py::normalize_records(raw, label, *, max_rows, field_caps, id_field=None, dedupe=True) -> (rows|None, error, truncated)` that performs decode → list check → row cap → per-item dict guard → field capping → dedupe exactly once. After the gate lands the helper, migrate the apps above at their call sites, **parameterizing each app's current tuple order and truncation semantics so its output is byte-identical afterward** — this fix is about removing duplication, not changing what the agent sees. Verify by observation (`python -m cli_service.server -s`, open → execute → READ context) that each app's existing cap/error smoke still produces its prior result and truncation line. No core edit needed.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

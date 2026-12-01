@@ -1,6 +1,6 @@
 # [P2] Seven apps reimplement a bounded context-window / snippet extractor, and it has already diverged
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-28 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -57,3 +57,4 @@ Gate-owned helper plus per-app migrations, one commit per app:
 4. No core edit: `core/` is frozen (`VISION.md:12-15`), and the helper belongs entirely in `apps/_lib/`.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.

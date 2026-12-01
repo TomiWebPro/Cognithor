@@ -1,6 +1,6 @@
 # [P2] AST module symbol enumeration (funcs/classes/methods → dotted names, visibility filter, capped rows) reimplemented in 5 code-inspection apps
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27)
 - App/core paths:
@@ -77,4 +77,5 @@ Verify via `tests/sim_observe.py` smoke on `api_diff`, `code_outline`,
 symbol listing and truncated marker still match before/after.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
 

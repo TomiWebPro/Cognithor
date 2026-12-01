@@ -1,6 +1,6 @@
 # [P2] 14 apps reimplement the same "read my own tab state" helper via ctx.list_open_tabs
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -89,3 +89,4 @@ App-shaped; gate owns `apps/_lib/` (COORDINATION.md:19), so a builder run must f
    Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-E2 (2adbdea/762d60a, merged 01a91b5): shared helper landed in apps/_lib + adopted; flipped baseline or new tests/test_batch_e2_regressions.py green; 150 app tests + sim_observe green.
