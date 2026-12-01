@@ -936,6 +936,78 @@ def _dispatch_inner(
                             agent_id, "assistant", json.dumps(result), time_svc=time_svc,
                         )
                     results.append({"type": "context", "content": _ctx(persist=False)})
+        elif command in ("set_time",):
+            # Issue #334: the rehearsal path for a clock jump. Delegates to
+            # the shared TimeService (validation: #303/#505) and records one
+            # bounded outcome row — byte-identical in shape to the production
+            # runner's set_time branch above.
+            if time_svc is None:
+                err = service_unavailable_error("time")
+                results.append({"type": "error", "data": err})
+                if past_actions_svc:
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                    )
+                results.append({"type": "context", "content": _ctx(persist=False)})
+            else:
+                real_epoch = item.get("real_epoch")
+                agent_epoch = item.get("agent_epoch")
+                ratio_val = item.get("ratio")
+                if real_epoch is None and agent_epoch is None and ratio_val is None:
+                    err = error_result(
+                        "At least one field required: real_epoch, agent_epoch, ratio")
+                    results.append({"type": "error", "data": err})
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                        )
+                    # Issue #480: a rejection still refreshes the in-turn
+                    # context so the human sees the rejection row immediately.
+                    results.append({"type": "context", "content": _ctx(persist=False)})
+                else:
+                    ratio_ok = True
+                    if ratio_val is not None:
+                        # Mirror the REST route's float() coercion so a numeric
+                        # string is accepted identically on both command paths.
+                        try:
+                            ratio_val = float(ratio_val)
+                        except (TypeError, ValueError):
+                            ratio_ok = False
+                    if not ratio_ok:
+                        err = error_result("Ratio must be a number")
+                        results.append({"type": "error", "data": err})
+                        if past_actions_svc:
+                            past_actions_svc.record_action(
+                                agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                            )
+                        results.append({"type": "context", "content": _ctx(persist=False)})
+                    else:
+                        try:
+                            cfg = time_svc.set_config(
+                                real_epoch=real_epoch,
+                                agent_epoch=agent_epoch,
+                                ratio=ratio_val,
+                            )
+                        except (TypeError, ValueError) as exc:
+                            err = error_result(str(exc) or "Invalid time config")
+                            results.append({"type": "error", "data": err})
+                            if past_actions_svc:
+                                past_actions_svc.record_action(
+                                    agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                                )
+                        else:
+                            result = {
+                                "success": True,
+                                "real_epoch": cfg.real_epoch,
+                                "agent_epoch": cfg.agent_epoch,
+                                "ratio": cfg.ratio,
+                            }
+                            results.append({"type": "result", "command": "set_time", "data": result})
+                            if past_actions_svc:
+                                past_actions_svc.record_action(
+                                    agent_id, "assistant", json.dumps(result), time_svc=time_svc,
+                                )
+                        results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("create_note",):
             if not notes_manager:
                 err = service_unavailable_error("notes")

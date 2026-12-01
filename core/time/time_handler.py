@@ -66,6 +66,26 @@ class TimeHandler(AppHandler):
                 'wait_until {"command":"wait_until","time":"<ISO datetime>","time_type":"agent|real"}',
             ]
 
+        # Issue #334: one canonical line naming the last clock change, so the
+        # rebuilt context explains why alarms fired / the date changed. The
+        # values are read from TimeService.last_change (in-memory, written by
+        # set_config — the single funnel for REST + both set_time commands),
+        # never a rendered tab body. Absent before any change: no line.
+        last = None
+        get_last = getattr(self._time_svc, "get_last_change", None)
+        if callable(get_last):
+            try:
+                last = get_last()
+            except Exception:
+                last = None
+        if last is None:
+            last = getattr(self._time_svc, "last_change", None)
+        if isinstance(last, dict) and last:
+            lines.append(
+                f"  Last change: real_epoch={last.get('real_epoch')} "
+                f"agent_epoch={last.get('agent_epoch')} ratio={last.get('ratio')}"
+            )
+
         if self._alarm_svc and agent_id:
             total = self._alarm_svc.count_pending_alarms(agent_id)
             if total:

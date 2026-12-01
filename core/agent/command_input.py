@@ -58,7 +58,7 @@ COMMAND_ALIASES = {"open_app": "open", "close_tab": "close"}
 # objects are rewritten by ``normalize_item`` *before* the membership test,
 # and ``normalize_command`` maps aliases, so only canonical names appear here.
 RECOGNIZED_COMMANDS = frozenset({
-    "config",
+    "config", "set_time",
     "create_note", "edit_note", "reset_note_lifetime", "delete_note",
     "list_notes",
     "write_diary", "list_diary",
@@ -508,6 +508,9 @@ SERVICE_UNAVAILABLE_ERRORS = {
     "notes": "Notes manager not available",
     "diary": "Diary service not available",
     "alarm": "Alarm service not available",
+    # Issue #334: the set_time command's absent-service rejection, shared so
+    # both dispatch paths emit the identical bounded error.
+    "time": "Time service not available",
 }
 
 
@@ -588,6 +591,7 @@ def help_catalog() -> dict:
         "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
         "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
         "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
+        "set_time": {"usage": '{"command": "set_time", "real_epoch": "<ISO datetime>", "agent_epoch": "<ISO datetime>", "ratio": <number>}', "description": "Set the simulated clock (at least one field required)"},
         "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
         "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
         "reset_note_lifetime": {"usage": '{"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>}', "description": "Reset note lifetime (resets counter)"},

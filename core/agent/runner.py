@@ -834,6 +834,62 @@ class AgentRunner:
                     {"status": "updated", "max_past_actions": new_val}})
                 consumed = True
 
+            elif command == "set_time":
+                # Issue #334: the clock jump is replayable on the production
+                # path too. Delegate to the shared TimeService (it already
+                # validates: #303/#505) and record one bounded outcome row,
+                # mirroring the simulator's set_time branch exactly.
+                if self.time_svc is None:
+                    err = service_unavailable_error("time")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
+                real_epoch = cmd_obj.get("real_epoch")
+                agent_epoch = cmd_obj.get("agent_epoch")
+                ratio_val = cmd_obj.get("ratio")
+                if real_epoch is None and agent_epoch is None and ratio_val is None:
+                    err = error_result(
+                        "At least one field required: real_epoch, agent_epoch, ratio")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
+                if ratio_val is not None:
+                    # Mirror the REST route's float() coercion so a numeric
+                    # string is accepted identically on both command paths.
+                    try:
+                        ratio_val = float(ratio_val)
+                    except (TypeError, ValueError):
+                        err = error_result("Ratio must be a number")
+                        self._record_command_outcome(agent_id, err)
+                        visible_results.append({"command": "error", "data": err})
+                        response, i = self._drop_command_block(response, brace_pos, end)
+                        continue
+                try:
+                    cfg = self.time_svc.set_config(
+                        real_epoch=real_epoch,
+                        agent_epoch=agent_epoch,
+                        ratio=ratio_val,
+                    )
+                except (TypeError, ValueError) as exc:
+                    err = error_result(str(exc) or "Invalid time config")
+                    self._record_command_outcome(agent_id, err)
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
+                outcome = {
+                    "success": True,
+                    "real_epoch": cfg.real_epoch,
+                    "agent_epoch": cfg.agent_epoch,
+                    "ratio": cfg.ratio,
+                }
+                logger.info("Agent %s set clock via set_time command (ratio=%s)",
+                            agent_id, cfg.ratio)
+                self._record_command_outcome(agent_id, outcome)
+                visible_results.append({"command": "set_time", "data": outcome})
+                consumed = True
+
             elif command == "create_note":
                 # Issue #264: enter the recognized branch even when the service
                 # is absent and emit the simulator's bounded error, instead of
