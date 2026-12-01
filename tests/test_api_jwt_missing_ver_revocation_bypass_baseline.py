@@ -95,35 +95,38 @@ def test_control_stale_ver_token_is_rejected() -> None:
     assert mgr.token_version_calls == [ADMIN]
 
 
-def test_forged_token_without_ver_is_accepted_known_baseline() -> None:
-    """KNOWN BASELINE (#290): omit `ver` and the check is skipped entirely —
-    the user is returned and the version table is never consulted.
+def test_forged_token_without_ver_is_rejected() -> None:
+    """Fixed (#290): a signed token with no `ver` is rejected as superseded —
+    the check no longer short-circuits on a missing claim.
     """
     mgr = _Mgr()
     token = _forged(mgr, {"sub": ADMIN})  # no ver claim at all
-    assert _call(mgr, token) == ADMIN
-    assert mgr.token_version_calls == []
+    with pytest.raises(HTTPException) as exc:
+        _call(mgr, token)
+    assert exc.value.status_code == 401
+    assert exc.value.detail == SUPERSEDED_DETAIL
+    assert mgr.token_version_calls == [ADMIN]
 
 
-def test_explicit_null_ver_is_also_accepted_known_baseline() -> None:
-    """KNOWN BASELINE (#290): `"ver": null` takes the same short-circuit
-    (`None is not None` is False), so even an explicit null is unrevocable.
+def test_explicit_null_ver_is_rejected() -> None:
+    """Fixed (#290): `"ver": null` compares unequal to the stored version, so
+    it is rejected exactly like any other stale claim.
     """
     mgr = _Mgr()
     token = _forged(mgr, {"sub": ADMIN, "ver": None})
-    assert _call(mgr, token) == ADMIN
-    assert mgr.token_version_calls == []
+    with pytest.raises(HTTPException) as exc:
+        _call(mgr, token)
+    assert exc.value.status_code == 401
+    assert exc.value.detail == SUPERSEDED_DETAIL
+    assert mgr.token_version_calls == [ADMIN]
 
 
-def test_revocation_check_is_gated_on_ver_presence_known_baseline() -> None:
-    """KNOWN BASELINE (#290): source shows get_token_version lives only inside
-    the `if token_ver is not None` branch, so a missing claim is never compared.
-    """
+def test_revocation_check_is_unconditional() -> None:
+    """Fixed (#290): the version comparison is not gated on claim presence."""
     src = inspect.getsource(get_current_user)
     assert 'token_ver = payload.get("ver")' in src
-    assert "if token_ver is not None:" in src
-    guarded = src.split("if token_ver is not None:", 1)[1]
-    assert "get_token_version" in guarded
+    assert "if token_ver is not None:" not in src
+    assert "get_token_version" in src
 
 
 def test_create_access_token_embeds_ver_only_when_given_known_baseline() -> None:

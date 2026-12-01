@@ -40,42 +40,41 @@ class _StubConfigMgr:
         self.config[key] = value
 
 
-def test_nan_passes_ttl_validator_and_raw_string_is_persisted_known_baseline() -> None:
-    """KNOWN BASELINE (#456): nan returns 200 and is stored verbatim, while
-    inf is rejected by the ordinary upper bound.
+def test_nan_is_rejected_and_nothing_is_persisted() -> None:
+    """Fixed (#456): nan returns 400 like any other out-of-range value, while
+    inf stays rejected by the ordinary upper bound.
     """
     cfg = _StubConfigMgr()
-    result = asyncio.run(
-        update_security_settings(
-            {"access_token_expire_minutes": "nan"}, None, config_mgr=cfg, _="u"
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            update_security_settings(
+                {"access_token_expire_minutes": "nan"}, None, config_mgr=cfg, admin="u"
+            )
         )
-    )
-    assert result == {"updated": True}
-    assert cfg.config["access_token_expire_minutes"] == "nan"
+    assert exc.value.status_code == 400
+    assert "access_token_expire_minutes" not in cfg.config
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
             update_security_settings(
-                {"access_token_expire_minutes": "inf"}, None, config_mgr=cfg, _="u"
+                {"access_token_expire_minutes": "inf"}, None, config_mgr=cfg, admin="u"
             )
         )
     assert exc.value.status_code == 400
 
 
-def test_validator_has_no_finite_guard_known_baseline() -> None:
-    """KNOWN BASELINE (#456): the bound check is bare comparisons and the loop
-    writes the raw payload value, not the parsed/normalized ``ttl``.
-    """
+def test_validator_enforces_a_finite_guard_and_normalizes() -> None:
+    """Fixed (#456): the TTL path shares one finite, range-checked validator
+    and persists only the normalized value."""
     src = inspect.getsource(update_security_settings)
-    assert "if ttl < MIN_TOKEN_TTL or ttl > MAX_TOKEN_TTL:" in src
-    assert "isfinite" not in src
-    assert "config_mgr.set_config(key, value)" in src
+    assert "parse_token_ttl" in src
+    auth_src = inspect.getsource(__import__("api_service.auth", fromlist=["parse_token_ttl"]))
+    assert "isfinite" in auth_src
 
 
-def test_poisoned_config_breaks_token_minting_known_baseline() -> None:
-    """KNOWN BASELINE (#456): the persisted "nan" is returned by
-    ``get_expire_minutes`` and makes ``create_access_token`` raise, so logins
-    and refreshes cannot mint a token at all.
+def test_poisoned_config_cannot_lock_out_token_minting() -> None:
+    """Fixed (#456): even a legacy "nan" row falls back to the default TTL, so
+    logins and refreshes keep minting tokens.
     """
     cfg = _StubConfigMgr(
         {
@@ -84,7 +83,6 @@ def test_poisoned_config_breaks_token_minting_known_baseline() -> None:
             "access_token_expire_minutes": "nan",
         }
     )
-    assert math.isnan(get_expire_minutes(cfg))
-
-    with pytest.raises(ValueError):
-        create_access_token({"sub": "u"}, cfg)
+    assert not math.isnan(get_expire_minutes(cfg))
+    assert get_expire_minutes(cfg) == 10.0
+    create_access_token({"sub": "u"}, cfg)  # must not raise

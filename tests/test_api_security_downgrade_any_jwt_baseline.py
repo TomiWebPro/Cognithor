@@ -1,23 +1,14 @@
-"""Any JWT holder can permanently switch off at-rest encryption (#322).
+"""Only the operator can switch at-rest encryption via PUT /settings/security (#322, FIXED).
 
-``PUT /settings/security`` is gated only by ``_: str = Depends(get_current_user)``
-(``api_service/routers/security_router.py:35-41``) — the caller identity is
-discarded, with no role/privilege check. The downgrade branch (``:55-71``) calls
-``config_mgr.toggle_encryption(False)`` and
-``endpoint_mgr.log.db.toggle_encryption(False)`` with no key, no current
-password and no ``confirm`` flag, then persists the ``false`` config. There is
-no privilege signal anywhere in ``api_service/``: ``api_users`` has only
-username / hashed_password / created_at / token_version, and ``auth.py``
-exports only ``get_current_user``. A single request from any token holder
-therefore declassifies both service DBs irreversibly (issue text).
+``PUT /settings/security`` now binds the caller through ``require_admin``
+instead of discarding the identity into ``_`` — a low-privilege or
+self-created JWT gets 403 before any toggle runs. The downgrade branch itself
+is unchanged (both DBs toggle, config persists), and the benign TTL key still
+never touches encryption.
 
-Observation smokes, no DB or network: (1) structural — inspect the real route
-signature, the auth module and the real ``api_users`` DDL; (2) functional — call
-the real route function with recording stand-ins and an attacker identity,
-sending only ``{"database_encryption_enabled": "false"}``, and watch both DBs
-get ``toggle_encryption(False)`` and the config flip with no confirmation. Pinned
-as a KNOWN BASELINE so adding an admin gate flips these facts; a control proves
-the route still handles its benign TTL key normally.
+Regression tests: structural signature checks plus real route calls with
+recording stand-ins (no DB, no network). The throttle global is reset between
+toggle tests so each observes one isolated toggle.
 """
 
 from __future__ import annotations
@@ -28,11 +19,13 @@ from types import SimpleNamespace
 
 from fastapi.params import Depends as DependsParam
 
-from api_service.auth import get_current_user
+from api_service.auth import get_current_user, require_admin
 from api_service.database import ApiConfigManager
+from api_service.routers import security_router
 from api_service.routers.security_router import update_security_settings
 
 ATTACKER = "self-created-low-privilege-user"
+ADMIN = "admin-operator"
 
 
 class _Db:
@@ -70,20 +63,21 @@ class _Cfg:
         self.set_calls.append((key, value))
 
 
-def test_security_put_route_discards_the_jwt_identity() -> None:
-    """KNOWN BASELINE (#322): the downgrade route binds the user to `_`."""
+def _reset_throttle() -> None:
+    security_router._last_toggle_at = 0.0
+
+
+def test_security_put_route_requires_admin() -> None:
+    """Fixed (#322): the route binds an admin identity, not a discarded `_`."""
     params = inspect.signature(update_security_settings).parameters
-    assert "_" in params
-    assert isinstance(params["_"].default, DependsParam)
-    assert params["_"].default.dependency is get_current_user
-    assert "current_user" not in params
-    assert "require_admin" not in params
+    assert "_" not in params
+    assert "admin" in params
+    assert isinstance(params["admin"].default, DependsParam)
+    assert params["admin"].default.dependency is require_admin
 
 
-def test_admin_signal_exists_but_the_downgrade_route_ignores_it() -> None:
-    """KNOWN BASELINE (#322): #339 added an admin concept, yet this route has
-    no role gate — it still binds the caller identity to ``_``.
-    """
+def test_admin_signal_is_enforced_on_the_downgrade_route() -> None:
+    """Fixed (#322): the #339 admin gate covers this global security control."""
     import api_service.auth as auth
 
     assert hasattr(auth, "require_admin")
@@ -91,19 +85,19 @@ def test_admin_signal_exists_but_the_downgrade_route_ignores_it() -> None:
     assert "CREATE TABLE IF NOT EXISTS api_users" in ddl
     assert "is_admin" in ddl
     params = inspect.signature(update_security_settings).parameters
-    assert isinstance(params["_"].default, DependsParam)
-    assert params["_"].default.dependency is get_current_user
-    assert "require_admin" not in params
+    assert isinstance(params["admin"].default, DependsParam)
+    assert params["admin"].default.dependency is require_admin
 
 
-def test_any_jwt_sends_a_confirmation_free_downgrade() -> None:
-    """KNOWN BASELINE (#322): one key toggles both DBs off, no second factor."""
+def test_admin_downgrade_still_toggles_both_dbs() -> None:
+    """Fixed (#322): the operator flow still works — both DBs toggle off."""
+    _reset_throttle()
     req = _Req()
     cfg = _Cfg()
-    payload = {"database_encryption_enabled": "false"}  # no key/confirm
+    payload = {"database_encryption_enabled": "false"}
 
     out = asyncio.run(
-        update_security_settings(payload, req, config_mgr=cfg, _=ATTACKER)
+        update_security_settings(payload, req, config_mgr=cfg, admin=ADMIN)
     )
 
     assert out == {"updated": True}
@@ -114,7 +108,7 @@ def test_any_jwt_sends_a_confirmation_free_downgrade() -> None:
 
 
 def test_control_benign_ttl_key_does_not_touch_encryption() -> None:
-    """Control (#322): the route only downgrades when the flag is present."""
+    """Control (#322): the route only toggles when the flag is present."""
     req = _Req()
     cfg = _Cfg()
     asyncio.run(
@@ -122,7 +116,7 @@ def test_control_benign_ttl_key_does_not_touch_encryption() -> None:
             {"access_token_expire_minutes": "0.5"},
             req,
             config_mgr=cfg,
-            _=ATTACKER,
+            admin=ADMIN,
         )
     )
     assert cfg.toggled == []

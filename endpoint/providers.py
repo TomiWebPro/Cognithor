@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import re
 import threading
 import time
 from string import Template
@@ -15,6 +16,24 @@ if TYPE_CHECKING:
 DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_TIMEOUT_SECONDS = 120
 MAX_CONTENT_CHARS = 200_000
+
+# Issue #307: endpoint_path is free-form and commonly carries a credential in
+# the query string (e.g. ?api_key=...). httpx echoes the full URL in
+# HTTPStatusError, so every message/log line built from a URL must be
+# scrubbed — error text travels back to JWT holders through the test routes
+# and into the persisted log DB.
+_REDACTED = "***redacted***"
+_SENSITIVE_QUERY_RE = re.compile(
+    r"([?&;](?:api[-_]?key|token|key|secret|password|auth)[^=]*=)([^&\s\"']+)",
+    re.IGNORECASE,
+)
+
+
+def redact_url_credentials(url: str) -> str:
+    """Replace sensitive query-string values in a URL with a placeholder."""
+    if not isinstance(url, str):
+        return url
+    return _SENSITIVE_QUERY_RE.sub(r"\1" + _REDACTED, url)
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -240,7 +259,7 @@ class HttpProvider:
                     content, usage_data = self._parse_json(data)
         except Exception as exc:
             self.log.error(
-                f"HTTP request failed provider={self.record.name} url={self._request_target(url)}: {exc}",
+                f"HTTP request failed provider={self.record.name} url={redact_url_credentials(self._request_target(url))}: {redact_url_credentials(str(exc))}",
                 folder="endpoint/providers", file=__file__,
             )
             raise
@@ -331,7 +350,7 @@ class HttpProvider:
             total += len(chunk)
             if total > max_bytes:
                 raise RuntimeError(
-                    f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"Response too large for provider={self.record.name} url={redact_url_credentials(self._request_target(self.record.endpoint_path))} "
                     f"bytes_read>{max_bytes} limit={max_bytes}"
                 )
             # Issue #227: bound wall-clock time, not just bytes — a trickling
@@ -351,7 +370,7 @@ class HttpProvider:
             return json.loads(text), total
         except Exception as exc:
             raise RuntimeError(
-                f"Failed to parse JSON response provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                f"Failed to parse JSON response provider={self.record.name} url={redact_url_credentials(self._request_target(self.record.endpoint_path))} "
                 f"bytes_read={total} limit={max_bytes}: {exc}"
             ) from exc
 
@@ -420,12 +439,12 @@ class HttpProvider:
             total += len(raw_chunk)
             if total > max_bytes:
                 raise RuntimeError(
-                    f"Response too large for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"Response too large for provider={self.record.name} url={redact_url_credentials(self._request_target(self.record.endpoint_path))} "
                     f"bytes_read>{max_bytes} limit={max_bytes}"
                 )
             if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError(
-                    f"Response timed out for provider={self.record.name} url={self._request_target(self.record.endpoint_path)} "
+                    f"Response timed out for provider={self.record.name} url={redact_url_credentials(self._request_target(self.record.endpoint_path))} "
                     f"bytes_read={total} limit={max_bytes}"
                 )
             buf.extend(raw_chunk)
