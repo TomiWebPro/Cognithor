@@ -1,6 +1,6 @@
 # [P1] Fresh-install admin password is written in cleartext to headless logs on every boot
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -51,4 +51,5 @@ API-layer change (the same unavoidable frozen-core auth exception already used b
 Observe, don't assert: start against a fresh temp DB in headless mode and confirm no credential appears in captured stdout/stderr, that the operator can still obtain it via the new channel, and that `POST /token` with it returns a bearer token while `admin`/`admin` returns 401. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

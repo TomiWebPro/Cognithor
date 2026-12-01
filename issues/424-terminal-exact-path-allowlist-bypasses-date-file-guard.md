@@ -1,6 +1,6 @@
 # [P1] terminal exact-path allowlist bypasses the date file-operand FS-jail guard
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -71,3 +71,4 @@ App-shaped, in `apps/terminal/handler.py` only — no frozen core change:
    reports the jail as active.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).

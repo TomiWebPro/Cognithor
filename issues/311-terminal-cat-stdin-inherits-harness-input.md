@@ -1,6 +1,6 @@
 # [P1] `terminal` `cat -` inherits the harness stdin — an agent can capture operator input into its context
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -41,3 +41,4 @@ VISION.md:26-27: "Safe by default: `terminal` jailed … no secrets in code." A 
 In `apps/terminal/handler.py`, pass `stdin=subprocess.DEVNULL` to the `subprocess.run` call at `:171-178`. Optionally also stop treating bare `"-"` as a pass-through at `:100-104` for the `cat`/`ls` stdin-marker case so the policy is explicit rather than incidental. Keep the command allowlist and output cap unchanged. Verify by observation, not assertion: in `python -m cli_service.server -s`, run `{"command":"cat -"}` with fd 0 redirected from a file containing a sentinel line; READ the rebuilt context in the terminal tab and confirm the sentinel does **not** appear and that the command returns promptly. Run `python3 tests/sim_observe.py` and read the full output. No core edit and no `apps/_lib/` change needed.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).

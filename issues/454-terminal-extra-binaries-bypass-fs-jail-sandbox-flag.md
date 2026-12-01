@@ -1,6 +1,6 @@
 # [P1] `terminal` filesystem jail is bypassed by `extra_binaries` file readers while results still report `sandbox=true`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -72,4 +72,5 @@ handler + manifest wording + one simulator observation of a denied `head /etc/ho
 and an allowed jailed `head <workspace file>`.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

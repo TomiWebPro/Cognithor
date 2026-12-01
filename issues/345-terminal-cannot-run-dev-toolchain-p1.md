@@ -1,6 +1,6 @@
 # [P1] Terminal allowlist blocks the test/build commands required by coding workflows
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -33,3 +33,4 @@ Do not simply allow arbitrary shell strings. Verify a real `pytest`/build comman
 Non-duplication: #002/#009/#069/#070 establish terminal security constraints; this issue owns the missing safe developer-tool path.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).

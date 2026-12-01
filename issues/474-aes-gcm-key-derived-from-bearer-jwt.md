@@ -1,6 +1,6 @@
 # [P1] AES-256-GCM payload key is SHA-256 of the bearer JWT sent in the same request
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -84,4 +84,5 @@ fix (the same exception used by #108/#153/#198/#300/#459).
    read the output — no wording snapshots.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

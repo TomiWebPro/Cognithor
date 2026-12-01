@@ -1,6 +1,6 @@
 # [P1] New 200,000-char output cap renders a single long line as ~25k tokens every turn (no per-line render bound)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -51,3 +51,4 @@ App-shaped, one session, no core or `apps/_lib/` edit:
 Not a duplicate of open #400 (line-count replay: its proposed 8-line fix cannot bound a single 200k-char line), #305 (child output buffered in parent RAM before the cap — memory, not rendered tokens), #321 (uncapped *error-line* echo in `edit_file`), #451 (multiplied JSON caps in plan apps), or #366/#370/#374 (undeclared cap config — here the cap is declared but the render has no width bound). No existing issue names a per-line render width cap for terminal output.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).

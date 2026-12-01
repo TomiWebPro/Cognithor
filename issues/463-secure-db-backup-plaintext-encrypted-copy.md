@@ -1,6 +1,6 @@
 # [P1] `SecureDbService.backup()` writes a plaintext, world-readable copy of an encrypted DB (JWT signing secret included)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -55,3 +55,4 @@ Core fix is unavoidable: `SecureDbService`, `Tracker` and `LogDatabase` are froz
 Not a duplicate of open #318 (live DB / `toggle_encryption()` `.<epoch>.tmp` file *modes*, never `backup()` or its destination connection), #300 (destructive `_recover()` on the log DB), #322 (HTTP encryption-downgrade through `PUT /settings/security`), #459 (config-write flag poisoning), or #343 (agent model fallback — name collision only). No open issue mentions `backup()` as a confidentiality path.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
