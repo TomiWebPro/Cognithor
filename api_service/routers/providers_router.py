@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from starlette.concurrency import run_in_threadpool
 from endpoint import EndpointManager, ProviderRecord
 
 from ..auth import get_current_user, require_admin
@@ -11,11 +14,42 @@ router = APIRouter(tags=["providers"])
 # response like settings secrets (same frozen-core exception as #108).
 REDACTED = "***redacted***"
 
+# Issues #209/#282: headers_template / body_template are merged verbatim into
+# every outbound request, so they are live credentials too. Redact values
+# whose header name looks secret-bearing; body_template is an opaque string
+# that may embed any secret, so it is redacted wholesale.
+_SENSITIVE_HEADER_RE = re.compile(
+    r"authoriz|api[-_]?key|token|secret|password|credential",
+    re.IGNORECASE,
+)
+
+# Issue #307: error strings echo full request URLs (httpx includes the URL,
+# often carrying ?api_key=... in the query). Redact sensitive query values.
+_SENSITIVE_QUERY_RE = re.compile(
+    r"([?&;](?:api[-_]?key|token|key|secret|password|auth)[^=]*=)([^&\s\"']+)",
+    re.IGNORECASE,
+)
+
+
+def sanitize_provider_error(message: str) -> str:
+    """Strip embedded credentials from an error string before returning it."""
+    if not isinstance(message, str):
+        message = str(message)
+    return _SENSITIVE_QUERY_RE.sub(r"\1" + REDACTED, message)
+
 
 def _redact_provider(record) -> dict:
     data = dict(vars(record))
     if data.get("api_key"):
         data["api_key"] = REDACTED
+    headers = data.get("headers_template")
+    if isinstance(headers, dict) and headers:
+        data["headers_template"] = {
+            name: (REDACTED if _SENSITIVE_HEADER_RE.search(str(name)) else value)
+            for name, value in headers.items()
+        }
+    if data.get("body_template"):
+        data["body_template"] = REDACTED
     return data
 
 
@@ -129,7 +163,7 @@ async def delete_provider(
     endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
     _: str = Depends(get_current_user),
 ):
-    if not endpoint_mgr.tracker.delete_provider(name):
+    if not endpoint_mgr.delete_provider(name):
         raise HTTPException(status_code=404, detail="Provider not found")
     return {"deleted": True}
 
@@ -148,20 +182,25 @@ async def test_provider(
     model_name = payload.get("model")
     if model_name:
         try:
-            result = endpoint_mgr.test_model(name, model_name)
+            # Issue #458: blocking provider I/O runs in a worker thread.
+            result = await run_in_threadpool(endpoint_mgr.test_model, name, model_name)
+            if result.get("error"):
+                result["error"] = sanitize_provider_error(result["error"])
             return {"provider": name, "model": model_name, **result}
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=400, detail=sanitize_provider_error(e))
         except Exception as e:
-            return {"provider": name, "model": model_name, "available": False, "latency_ms": None, "error": str(e), "last_checked": None}
+            return {"provider": name, "model": model_name, "available": False, "latency_ms": None, "error": sanitize_provider_error(e), "last_checked": None}
 
     try:
-        status_result = endpoint_mgr.check_status(name)
+        # Issue #458: blocking provider I/O runs in a worker thread.
+        status_result = await run_in_threadpool(endpoint_mgr.check_status, name)
+        error = status_result.error
         return {
             "provider": name,
             "available": status_result.available,
             "latency_ms": status_result.latency_ms,
-            "error": status_result.error,
+            "error": sanitize_provider_error(error) if error else None,
             "last_checked": status_result.last_checked,
         }
     except Exception as e:
@@ -169,7 +208,7 @@ async def test_provider(
             "provider": name,
             "available": False,
             "latency_ms": None,
-            "error": str(e),
+            "error": sanitize_provider_error(e),
             "last_checked": None,
         }
 
@@ -185,9 +224,12 @@ async def test_model(
     if existing is None:
         raise HTTPException(status_code=404, detail="Provider not found")
     try:
-        result = endpoint_mgr.test_model(name, model)
+        # Issue #458: blocking provider I/O runs in a worker thread.
+        result = await run_in_threadpool(endpoint_mgr.test_model, name, model)
+        if result.get("error"):
+            result["error"] = sanitize_provider_error(result["error"])
         return {"provider": name, "model": model, **result}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=sanitize_provider_error(e))
     except Exception as e:
-        return {"provider": name, "model": model, "available": False, "latency_ms": None, "error": str(e), "last_checked": None}
+        return {"provider": name, "model": model, "available": False, "latency_ms": None, "error": sanitize_provider_error(e), "last_checked": None}
