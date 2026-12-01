@@ -57,12 +57,10 @@ def test_short_title_header_stays_small() -> None:
 
 
 def test_long_title_is_rendered_verbatim_every_turn() -> None:
-    """KNOWN BASELINE (#251): the full 5000-char title survives the rebuild.
+    """FIXED (#251): the header carries a bounded preview, not the full title.
 
-    The body preview is capped, but the `[Note: ...]` header carries the whole
-    stored title into the context on every turn. A cap-aware fix should make
-    the header short (<= 120 chars plus a truncation marker) and drop the full
-    title from the context; flip this assertion then.
+    The body preview stays capped, and the `[Note: ...]` header now carries
+    at most 120 chars of title plus a truncation marker on every turn.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -75,7 +73,8 @@ def test_long_title_is_rendered_verbatim_every_turn() -> None:
             context = _context(services, aid)
             header = _note_header(context)
 
-            assert LONG_TITLE in context
-            assert len(header) > 200
+            assert LONG_TITLE not in context
+            assert len(header) <= 200
+            assert "truncated" in header
         finally:
             stop_services(services)

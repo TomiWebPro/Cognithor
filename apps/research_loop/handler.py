@@ -552,7 +552,7 @@ def _run_fetch(p, o, caps, state, config):
             uncovered.append(q["id"])
         coverage.append({"subquestion_id": q["id"], "text": q["text"],
                          "planned": planned.get(q["id"], 0), "uncovered": is_open})
-    handoff, htr = _handoff({"app": "evidence_sufficiency", "params": {
+    handoff, htr = _handoff({"app": "research_loop", "mode": "sufficiency", "params": {
         "claims_json": "[]", "subquestions_json": json.dumps(state.get("subquestions") or [])},
         "note": "assess the fetched evidence for sufficiency"})
     state.update({"visited": registry, "queue": queue, "exhausted": len(queue) == budget,

@@ -110,6 +110,7 @@ def create_app(use_encryption: bool = False):
             time_svc=app.state.time_svc,
             agent_mgr=app.state.agent_mgr,
             on_alarm=_enqueue_wake,
+            past_actions_svc=app.state.past_actions_svc,
         )
         app.state.alarm_scheduler.start()
         app_tab_mgr.register_handler("__diary__", DiaryHandler(app.state.diary_svc, app.state.time_svc))

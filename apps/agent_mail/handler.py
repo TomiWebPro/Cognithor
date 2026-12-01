@@ -328,8 +328,6 @@ def generate_agent_mail_interface(
             lines.append(f"  {m.get('id', '')} {m.get('from', '')} \u2192 {m.get('subject', '')} "
                          f"[{str(m.get('thread', ''))[:8]}] ({m.get('status', '')})")
 
-    if result and result.get("task_params"):
-        lines.append(f"  Next: task_board.add {result['task_params'][:160]}")
     if result and result.get("reply_params"):
         lines.append(f"  Next: reply {result['reply_params'][:160]}")
     if result and not result.get("success"):

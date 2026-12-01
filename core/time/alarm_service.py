@@ -77,18 +77,49 @@ def collect_alarm_notification(alarm_svc, agent_id: str) -> str:
     (never re-banner the same alarm on every context rebuild). Returns "" when
     there is no alarm service or nothing to report (issue #116).
     """
+    notification, _fresh_ids = collect_alarm_notification_with_ids(alarm_svc, agent_id)
+    return notification
+
+
+def collect_alarm_notification_with_ids(alarm_svc, agent_id: str) -> tuple[str, set[str]]:
+    """Like :func:`collect_alarm_notification` but also returns fresh ids.
+
+    Issue #248: the ids fired at turn start are needed to re-render the banner
+    after in-turn commands (an ``acknowledge_alarm`` deletes the row, so a
+    later rebuild must not re-prepend the stale pre-captured string).
+    """
     if alarm_svc is None:
-        return ""
+        return "", set()
     fresh = alarm_svc.check_alarms(agent_id)
     fresh_ids = {a["id"] for a in fresh}
-    # Issue #215: the compact reminder renders only three ids. Fetch just
-    # those (with exclusions applied in SQL *before* the LIMIT) plus a cheap
-    # exact count, instead of materializing every triggered row every turn.
     previous_ids = alarm_svc.get_triggered_alarm_ids(
         agent_id, limit=3, exclude_ids=fresh_ids
     )
     previous_count = alarm_svc.count_triggered_alarms(
         agent_id, exclude_ids=fresh_ids
+    )
+    return build_alarm_notification(fresh, previous_ids, previous_count=previous_count), fresh_ids
+
+
+def render_alarm_notification(alarm_svc, agent_id: str, fresh_ids=()) -> str:
+    """Re-render the banner from current DB state without firing (issue #248).
+
+    Never calls ``check_alarms``: ids in ``fresh_ids`` that are still triggered
+    keep the full ringing banner; acknowledged ids vanished from the triggered
+    set, so their banner becomes empty. All other triggered ids render as the
+    compact reminder, exactly like the first snapshot.
+    """
+    if alarm_svc is None:
+        return ""
+    keep = {str(i) for i in fresh_ids}
+    triggered = alarm_svc.get_triggered_alarms(agent_id)
+    by_id = {a["id"]: a for a in triggered}
+    fresh = [by_id[i] for i in keep if i in by_id]
+    previous_ids = alarm_svc.get_triggered_alarm_ids(
+        agent_id, limit=3, exclude_ids=keep
+    )
+    previous_count = alarm_svc.count_triggered_alarms(
+        agent_id, exclude_ids=keep
     )
     return build_alarm_notification(fresh, previous_ids, previous_count=previous_count)
 

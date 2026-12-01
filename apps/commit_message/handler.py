@@ -311,7 +311,7 @@ def execute_commit_message(params: dict, cfg: Optional[dict] = None) -> dict:
     body_cap = len(body_rows) > max_body_lines
     body = body_rows[:max_body_lines]
 
-    footer = "" if secret_ok else "Review before commit: secret_scan reported findings"
+    footer = "" if secret_ok else "Review before commit: code_scan reported findings"
     head = f"{ctype}({scope}): {subject}" if scope else f"{ctype}: {subject}"
     parts = [head]
     if body:
@@ -383,7 +383,7 @@ def generate_commit_message_interface(
             lines.append("  (no changed files)")
         if r.get("truncated"):
             lines.append("  (capped: diff/files/body)")
-        lines.append("  Verify: re-run secret_scan / git before committing.")
+        lines.append("  Verify: re-run code_scan / git before committing.")
         return lines
 
     text = build_interface(

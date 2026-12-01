@@ -54,8 +54,40 @@ _BARE_KEY_RE = re.compile(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:')
 
 
 def fix_json_keys(raw: str) -> str:
-    """Quote bare JSON object keys so ``json.loads`` accepts model shorthand."""
-    return _BARE_KEY_RE.sub(r'\1"\2":', raw)
+    """Quote bare JSON object keys so ``json.loads`` accepts model shorthand.
+
+    Issue #246: the rewrite is string-aware — a ``,word:`` sequence inside a
+    JSON string value (e.g. note content ``"hello,world: yes"``) is left
+    untouched, while bare keys outside strings are still quoted. The
+    ``in_string``/``escape`` scan mirrors :func:`parse_json_block`.
+    """
+    out: list[str] = []
+    pos = 0
+    in_string = False
+    escape = False
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == '\\':
+                escape = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch in '{,':
+                m = _BARE_KEY_RE.match(raw, i)
+                if m:
+                    out.append(raw[pos:i])
+                    out.append(f'{m.group(1)}"{m.group(2)}":')
+                    pos = i = m.end()
+                    continue
+        i += 1
+    out.append(raw[pos:])
+    return "".join(out)
 
 
 def unescape_input_quotes(raw: str) -> str:
@@ -464,18 +496,39 @@ def context_observation(content: str) -> dict:
 
 
 def tabs_observation(data: list) -> dict:
-    """Compact persisted acknowledgement for a ``tabs`` observation (#280)."""
-    return {"tabs": data}
+    """Compact persisted acknowledgement for a ``tabs`` observation (#247/#280).
+
+    The full tab list is returned in-turn; persisting it duplicated the whole
+    set into ``__past_actions__`` on every observation. Record only a count.
+    """
+    return {"command": "tabs", "count": len(data), "compact": True}
 
 
 def apps_observation(data: list) -> dict:
-    """Compact persisted acknowledgement for an ``apps`` observation (#280)."""
-    return {"apps": data}
+    """Compact persisted acknowledgement for an ``apps`` observation (#247/#280).
+
+    The full catalog (tens of KB with 74 apps) is returned in-turn; persisting
+    it evicted real actions from the rolling history window. Record only a
+    count.
+    """
+    return {"command": "apps", "count": len(data), "compact": True}
 
 
 def help_observation(command_count: int) -> dict:
     """Compact persisted acknowledgement for a ``help`` observation (#084/#280)."""
     return {"command": "help", "command_count": command_count}
+
+
+def scheduler_wake_observation(alarm_id: str) -> dict:
+    """Compact persisted acknowledgement for a scheduler idle→active wake (#276).
+
+    The ``AlarmScheduler`` flips agent status outside tabs; without a durable
+    trace the transition is invisible in the simulator and never reaches the
+    rebuilt world. Recording this row makes the wake observable through the
+    shared ``__past_actions__`` tier on both dispatch paths.
+    """
+    return {"command": "wake", "alarm_id": alarm_id,
+            "from": "idle", "to": "active", "compact": True}
 
 
 # ---------------------------------------------------------------------------
@@ -521,6 +574,41 @@ def input_past_action(payload: dict) -> dict:
     """
     return {k: v for k, v in payload.items()
             if k not in ("context", "combined_payload")}
+
+
+# Bounds for model-supplied note fields (issues #251/#258).
+#
+# Both dispatch paths and the notes API router funnel through these so a single
+# unbounded title or an immortal ``max_interactions`` cannot inflate every
+# rebuilt context. The title cap mirrors ``_MAX_TAB_LABEL_CHARS`` (120) in
+# ``core/app/app_manager.py``; the renderer truncates defensively too, so rows
+# stored before this fix cannot bypass the input caps.
+NOTE_TITLE_MAX_CHARS = 120
+NOTE_TITLE_TRUNCATION_SUFFIX = "... [truncated]"
+NOTE_MAX_INTERACTIONS_CAP = 1000
+
+
+def truncate_note_title(value) -> str:
+    """Bound a model-supplied note title to ``NOTE_TITLE_MAX_CHARS`` (#251)."""
+    text = str(value or "")
+    if len(text) <= NOTE_TITLE_MAX_CHARS:
+        return text
+    keep = NOTE_TITLE_MAX_CHARS - len(NOTE_TITLE_TRUNCATION_SUFFIX)
+    return text[:keep] + NOTE_TITLE_TRUNCATION_SUFFIX
+
+
+def clamp_note_lifetime(value, default: int = 10) -> int:
+    """Int-coerce a ``max_interactions`` value and clamp it to a sane ceiling (#258).
+
+    Mirrors the existing per-path ``int()`` coercion with ``default`` fallback
+    (#029/#137); only the upper clamp is new, so ordinary values pass through
+    byte-for-byte identical on both paths.
+    """
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return min(number, NOTE_MAX_INTERACTIONS_CAP)
 
 
 def resolve_context_window(value):

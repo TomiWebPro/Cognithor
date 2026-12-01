@@ -27,7 +27,7 @@ _INTERFACE_LINES = 50
 
 _RECIPE_STAGES = {
     "search_read_edit_test": ["file_search", "read_from_file", "edit_file", "terminal"],
-    "research": ["web_search", "fetch_url", "html_to_text", "source_notebook"],
+    "research": ["web_search", "fetch_url", "html_to_text", "evidence_synth"],
 }
 _SUMMARY_KEYS = (
     "success", "status", "error", "match_count", "returned_count", "path",

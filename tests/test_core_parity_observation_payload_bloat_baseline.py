@@ -70,13 +70,9 @@ def test_context_observation_already_records_only_a_compact_ack() -> None:
             stop_services(services)
 
 
-def test_apps_observation_persists_the_full_catalog() -> None:
-    """KNOWN BASELINE (#247): the returned catalog is also stored verbatim.
-
-    A fix should keep the full ``data`` in the returned result but replace the
-    stored assistant row with a compact ``{"command": "apps", "count": N,
-    "compact": true}`` acknowledgement; flip this assertion then.
-    """
+def test_apps_observation_persists_only_a_compact_ack() -> None:
+    """FIXED (#247): the full catalog is returned in-turn but only a compact
+    acknowledgement is persisted into ``__past_actions__``."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -88,19 +84,20 @@ def test_apps_observation_persists_the_full_catalog() -> None:
             assert len(catalog) > 50  # the human still observes the whole catalog
 
             rows = _assistant_rows(services, aid)
-            stored = [p["apps"] for p in map(_payload, rows) if "apps" in p]
-            assert len(stored) == 1
-            assert len(stored[0]) == len(catalog)
-            assert any("read_from_file" == a.get("app_id") for a in stored[0])
-            assert len(rows[0]) > 1000  # one catalog row, not a compact ack
-            assert not any(p.get("compact") is True
-                           for p in map(_payload, rows) if "apps" in p)
+            acks = [p for p in map(_payload, rows)
+                    if p.get("command") == "apps"]
+            assert len(acks) == 1
+            assert acks[0]["compact"] is True
+            assert acks[0]["count"] == len(catalog)
+            assert all(len(r) < 500 for r in rows)
+            assert not any("apps" in p and isinstance(p.get("apps"), list)
+                           for p in map(_payload, rows))
         finally:
             stop_services(services)
 
 
-def test_tabs_observation_persists_the_full_tab_list() -> None:
-    """KNOWN BASELINE (#247): `tabs` has the same uncompact persistence."""
+def test_tabs_observation_persists_only_a_compact_ack() -> None:
+    """FIXED (#247): `tabs` returns the full list in-turn but persists a compact ack."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -116,11 +113,12 @@ def test_tabs_observation_persists_the_full_tab_list() -> None:
             assert tabs
 
             rows = _assistant_rows(services, aid)
-            stored = [p["tabs"] for p in map(_payload, rows) if "tabs" in p]
-            assert len(stored) == 1
-            assert len(stored[0]) == len(tabs)
-            assert all("tab_id" in t and "app_id" in t for t in stored[0])
-            assert not any(p.get("compact") is True
-                           for p in map(_payload, rows) if "tabs" in p)
+            acks = [p for p in map(_payload, rows)
+                    if p.get("command") == "tabs"]
+            assert len(acks) == 1
+            assert acks[0]["compact"] is True
+            assert acks[0]["count"] == len(tabs)
+            assert not any("tabs" in p and isinstance(p.get("tabs"), list)
+                           for p in map(_payload, rows))
         finally:
             stop_services(services)

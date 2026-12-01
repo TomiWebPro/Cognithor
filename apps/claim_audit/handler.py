@@ -443,8 +443,8 @@ def _run_challenge(p, state, caps, config):
     rows = rows[:caps["max_rows"]]
     counts = {s: sum(1 for r in rows if r["strategy"] == s) for s in strategies}
     search, t1 = _handoff({"app": "web_search", "params": {"query": rows[0]["query"]}}) if rows else ("", False)
-    planner, t2 = (_handoff({"app": "query_planner", "op": "add_query",
-                             "params": {"query": rows[0]["query"]}, "more": rows[1:]})
+    planner, t2 = (_handoff({"app": "research_loop", "mode": "plan",
+                             "params": {"goal": rows[0]["query"], "query": rows[0]["query"]}, "more": rows[1:]})
                    if rows else ("", False))
     res = {"success": True, "mode": "challenge", "input_count": len(claims), "rows": rows, "counts": counts,
            "challenges": challenges[:30], "unassailable": unassailable[:30], "bias_flag": bool(bias),
