@@ -86,7 +86,10 @@ class _LinesResp:
         return iter(self.lines)
 
     def iter_bytes(self):
-        raise AssertionError("streaming read loop must not read raw bytes")
+        # REGRESSION (#216): the bounded loop counts the raw byte stream, so
+        # terminated lines arrive newline-delimited through iter_bytes().
+        for line in self.lines:
+            yield line + b"\n"
 
 
 def test_httpx_decoder_buffers_unterminated_chunk_without_yielding() -> None:
@@ -100,21 +103,20 @@ def test_httpx_decoder_buffers_unterminated_chunk_without_yielding() -> None:
     assert terminated.buffer == []
 
 
-def test_unterminated_line_bypasses_the_cap_and_is_never_counted() -> None:
-    """KNOWN BASELINE (#216): 4x the cap is accepted with total=0, no error."""
+def test_unterminated_line_is_counted_and_capped() -> None:
+    """REGRESSION (#216): 4x the cap over raw bytes raises, total counted."""
     resp = _BufferedLineResp()
-    content, usage, total = _provider()._parse_streaming(resp, CAP)
-    assert (content, usage, total) == ("", {}, 0)
-    assert len(UNTERMINATED) > CAP
-    assert resp.bytes_calls == 0
+    with pytest.raises(RuntimeError, match=r"bytes_read>64 limit=64"):
+        _provider()._parse_streaming(resp, CAP)
+    assert resp.bytes_calls == 1
 
 
-def test_streaming_read_loop_never_checks_raw_bytes() -> None:
-    """KNOWN BASELINE (#216): only the non-streaming path uses iter_bytes()."""
+def test_streaming_read_loop_checks_raw_bytes() -> None:
+    """REGRESSION (#216): the streaming path now counts the raw byte stream."""
     stream_src = inspect.getsource(HttpProvider._parse_streaming)
     bounded_src = inspect.getsource(HttpProvider._read_bounded_bytes)
-    assert "iter_lines" in stream_src
-    assert "iter_bytes" not in stream_src
+    assert "iter_bytes" in stream_src
+    assert "resp.iter_lines()" not in stream_src
     assert "iter_bytes" in bounded_src
 
 

@@ -70,12 +70,14 @@ def _frame(line: int = 2) -> dict:
     return {"file": "mod.py", "line": line, "func": "f", "source": "", "skipped": ""}
 
 
-def test_frame_source_reads_a_full_mib_for_a_tiny_file(tiny_file) -> None:
-    """KNOWN BASELINE (#244): 1 MiB+1 read for a ~35-byte snippet source."""
+def test_frame_source_read_is_bounded_by_output_cap(tiny_file) -> None:
+    """REGRESSION (#244): a bounded read sized from the snippet cap, not 1 MiB."""
     _path, reads = tiny_file
     fr = _frame()
-    assert handler._frame_source(fr, None, {}, 5) is False  # 5 lines: no truncation
-    assert reads == [READ_SIZE]
+    truncated, spent = handler._frame_source(fr, None, {}, 5)
+    assert truncated is False  # 5 lines: no truncation
+    assert len(reads) == 1
+    assert reads[0] < READ_SIZE
     assert "line 2" in fr["source"]
 
 
@@ -113,6 +115,6 @@ def test_explain_multiplies_the_full_mib_read_per_frame(monkeypatch) -> None:
 
     assert out["success"] is True
     assert out["counts"]["frame_count"] == n_frames
-    assert len(reads) == n_frames  # one full read per frame, no shared budget
-    assert all(n == READ_SIZE for n in reads)
+    assert len(reads) == n_frames  # one bounded read per frame
+    assert all(n < READ_SIZE for n in reads)
     assert all(fr["source"] for fr in out["frames"])  # all snippets materialized

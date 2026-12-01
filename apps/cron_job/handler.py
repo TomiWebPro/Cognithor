@@ -98,10 +98,13 @@ def _drop_mirror_alarm(ctx, agent_id: str, job: dict) -> None:
 
 
 def _job_summary(row: dict) -> dict:
+    _msg = str(row.get("message") or "")
+    if len(_msg) > 80:
+        _msg = _msg[:80] + f"... ({len(str(row.get('message') or ''))} chars)"
     return {
         "id": str(row.get("id") or ""),
         "name": str(row.get("name") or ""),
-        "message": str(row.get("message") or ""),
+        "message": _msg,
         "interval_seconds": int(row.get("interval_seconds") or 0),
         "next_run": str(row.get("next_run") or ""),
         "last_run": str(row["last_run"] or "") if row.get("last_run") else None,
@@ -301,13 +304,15 @@ def generate_cron_job_interface(
         if (result or {}).get("agent_time"):
             lines.append(f"  Agent time: {result['agent_time']}")
         lines.append("")
-        for j in jobs:
+        for j in jobs[:3]:
             flag = "" if j.get("enabled") else " [disabled]"
             lines.append(
                 f"  {j.get('id', '')} {j.get('name', '')}{flag} "
                 f"every {j.get('interval_seconds', 0)}s"
             )
             lines.append(f"    next={j.get('next_run', '')} runs={j.get('run_count', 0)}")
+        if len(jobs) > 3:
+            lines.append(f"  ... (+{len(jobs) - 3} more jobs — execute {{'action':'list'}})")
     else:
         lines.append("  No recurring jobs. Create with "
                      '{"action": "create", "name": "...", "message": "...", "interval": "5m"}.')
@@ -344,6 +349,8 @@ class CronJobHandler(AppHandler):
         result = execute_cron_job(self.ctx, params.get("agent_id", ""), params, app_config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
+            if result.get("action") == "check" and result.get("fired"):
+                result.pop("jobs", None)  # tab params already carry the full list
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
             result["_update_tabs"] = [{
                 "app_id": "cron_job",

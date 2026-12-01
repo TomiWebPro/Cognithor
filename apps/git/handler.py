@@ -432,7 +432,7 @@ def generate_git_interface(
         ]
         shown, truncated, total_lines, total_chars = truncate_lines(
             res.get("stdout") or "",
-            max_lines=_INTERFACE_MAX_LINES,
+            max_lines=8,
             max_chars=_INTERFACE_MAX_CHARS,
         )
         lines.append("")
@@ -442,7 +442,7 @@ def generate_git_interface(
         else:
             lines.append("  (no output)")
         if truncated:
-            lines.append(f"  ... (output truncated: {total_lines} lines, {total_chars} chars)")
+            lines.append(f"  ... ({total_lines - 8 if total_lines > 8 else 0} more lines in execute result — narrow the diff with paths, or lower log limit)")
         err = res.get("stderr") or ""
         if err.strip():
             lines.append("  stderr:")

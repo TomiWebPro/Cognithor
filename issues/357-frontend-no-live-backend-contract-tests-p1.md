@@ -1,6 +1,6 @@
 # [P1] Frontend has no live-backend integration suite and its API baseline predates the backend tip
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -25,3 +25,4 @@ The frontend is only trustworthy as an agent observer if it reflects the real ba
 4. Record the backend commit used by each frontend contract baseline.
 
 ## Builder notes
+Done: test/api_contract_test.dart (client paths subset of matrix; backend routes subset + HEAD==baseline when COGNITHOR_BACKEND set) + tool/contract-baseline.txt. Live check caught real drift (runs/cancel routes) -> RunService/AgentRunRecord + matrix rows added. flutter test 20 passed + 1 skipped (live needs env). Cognithorin 7ea4205.

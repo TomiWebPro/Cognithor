@@ -1,6 +1,6 @@
 # [P2] web_search post-execute tab replays up to ~4.6k tokens of result rows every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -69,3 +69,4 @@ Expected: post-execute tab worst case 4,589 → ~460 tok, about **-4.1k tok/turn
 typical 5-result tab 291 → ~287 tok (~0). The change targets the tail only.
 
 ## Builder notes
+post-execute tab replays top 3 bounded results. batch-e1 65668e6.

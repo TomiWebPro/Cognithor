@@ -1,6 +1,6 @@
 # [P2] relevance_score post-execute tab replays up to ~990 tokens of ranked rows every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -62,4 +62,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    and a later execute with only a new `goal` still re-scores from tab state.
 
 ## Builder notes
+post-execute tab shows digest + marker instead of full ranking. batch-e1 65668e6.
 

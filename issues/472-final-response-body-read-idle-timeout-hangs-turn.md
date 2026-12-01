@@ -1,6 +1,6 @@
 # [P1] Final 2xx body reads use idle socket timeouts — a trickling server hangs the whole turn despite the per-call deadline
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -54,4 +54,5 @@ App-shaped, no core edits (`apps/_lib/` is gate-owned — do not edit it; if the
 4. Observe, don't assert (`agent.md` Testing rules): via `python -m cli_service.server -s`, a normal 200 still returns its body; a loopback stub that trickles a 200 body terminates within `timeout_seconds` with a visible bounded error in both the execute result and the tab. One shared smoke exercising the trickling-body case across the five apps is enough — no wording snapshots.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

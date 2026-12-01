@@ -1,6 +1,6 @@
 # [P2] handoff_card echoes full cards_state into every execute result despite authoritative tab
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -61,4 +61,5 @@ change. Verify by driving capture→bind on an open labeled tab (result has no
 present). Run `python3 -m pytest tests/test_apps_handoff_card.py -q`.
 
 ## Builder notes
+pop cards_state from labeled-tab result (captured before pop). batch-e1 65668e6.
 

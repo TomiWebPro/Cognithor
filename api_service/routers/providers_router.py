@@ -5,6 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from endpoint import EndpointManager, ProviderRecord
+from endpoint.providers import validate_provider_target
 
 from ..auth import get_current_user, require_admin
 
@@ -90,6 +91,16 @@ async def create_provider(
     api_key = payload.get("api_key")
     if api_key == REDACTED:
         api_key = None
+    # Issue #183: refuse to store a hostile record — an absolute
+    # endpoint_path overriding base_url, or a blocked-literal target, must
+    # fail here rather than at chat/test time.
+    try:
+        validate_provider_target(
+            payload.get("base_url", ""),
+            payload.get("endpoint_path", "/chat/completions"),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     record = ProviderRecord(
         name=name,
         api_key=api_key,
@@ -131,6 +142,14 @@ async def update_provider(
     incoming_key = payload.get("api_key", existing.api_key)
     if incoming_key in (None, "", REDACTED):
         incoming_key = existing.api_key
+    # Issue #183: same store-time guard as create_provider.
+    try:
+        validate_provider_target(
+            payload.get("base_url", existing.base_url),
+            payload.get("endpoint_path", existing.endpoint_path),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     record = ProviderRecord(
         id=existing.id,
         name=name,
