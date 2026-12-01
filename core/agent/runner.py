@@ -120,6 +120,20 @@ class AgentRunner:
         except Exception:
             logger.exception("Run event emission failed for run %s", run_id)
 
+    def _turn_connection_scope(self):
+        """Enter a turn-scoped DB connection shared by this turn's delegates."""
+        for holder in (self.app_tab_mgr, self.agent_mgr, self.past_actions_svc,
+                       self.alarm_svc, self.time_svc, self.diary_svc,
+                       self.agent_app_mgr, self.notes_manager):
+            svc = getattr(holder, "_svc", None)
+            if svc is not None and not getattr(svc, "degraded", False):
+                try:
+                    return svc.request_connection()
+                except Exception:
+                    logger.exception("Turn-scoped connection unavailable; continuing unscoped")
+                    return None
+        return None
+
     def _build_agent_context(self, agent_id: str, agent, max_pa: int) -> str:
         """Rebuild the tab-world context with one canonical flag set.
 
@@ -163,6 +177,8 @@ class AgentRunner:
         status = "failed"
         error: Optional[str] = None
         agent = None
+        ctx: Optional[str] = None
+        saved_final = False
         provider = None
         model = None
         usage = None
@@ -171,6 +187,14 @@ class AgentRunner:
         t_chat_end: Optional[float] = None
         t_handle_start: Optional[float] = None
         t_handle_end: Optional[float] = None
+        # Issue #554: one scoped connection per turn — every service delegate
+        # in this turn shares it instead of opening/closing per call.
+        # Per-call commit/rollback semantics are preserved by savepoints in
+        # SecureDbService.connection, and the scope only ever reuses the
+        # connection of the same service instance (no #461 cross-DB leak).
+        _turn_scope = self._turn_connection_scope()
+        if _turn_scope is not None:
+            _turn_scope.__enter__()
 
         try:
             agent = self.agent_mgr.get_agent(agent_id)
@@ -204,7 +228,12 @@ class AgentRunner:
             if alarm_notification:
                 ctx = alarm_notification + "\n\n" + ctx if ctx else alarm_notification
 
-            if self.agent_mgr:
+            # Issue #329: the post-command snapshot below overwrites this
+            # pre-LLM write on every successful production turn, so emit it
+            # only when no post-command save will run (runner without
+            # past_actions_svc and no mutation). Failures are recorded once
+            # in the except path instead.
+            if self.agent_mgr and self.past_actions_svc is None:
                 self.agent_mgr.save_agent_context(agent_id, ctx)
 
             # Issue #103: context_window / max_past_actions /
@@ -342,11 +371,20 @@ class AgentRunner:
                     final_ctx = (alarm_notification + "\n\n" + final_ctx
                                  if final_ctx else alarm_notification)
                 self.agent_mgr.save_agent_context(agent_id, final_ctx)
+                saved_final = True
 
             t_handle_end = time.perf_counter()
             status = "completed"
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
+            # Issue #329: a failed turn never reaches the post-command save —
+            # persist the delivered (pre-LLM) context once so the failure
+            # stays observable, without restoring the per-turn double write.
+            if self.agent_mgr is not None and ctx is not None and not saved_final:
+                try:
+                    self.agent_mgr.save_agent_context(agent_id, ctx)
+                except Exception:
+                    logger.exception("Failed to save failed-turn context for %s", agent_id)
             # Issue #355: failures are observable on the live lane too.
             self.emit_event("error", {"error": error})
             # A failed call still consumed wall-clock time: close the open
@@ -383,6 +421,15 @@ class AgentRunner:
                 )
             except Exception:
                 logger.exception("Failed to record agent run stats for %s", agent_id)
+            # Issue #554: close the turn-scoped connection (commits on success,
+            # rolls back only the uncommitted tail on failure — per-call work
+            # already committed via savepoints, as before).
+            if _turn_scope is not None:
+                try:
+                    _turn_scope.__exit__(None, None, None)
+                except Exception:
+                    logger.exception("Failed to close turn-scoped connection for %s", agent_id)
+                _turn_scope = None
 
         result = {"response": response}
         if command_results:

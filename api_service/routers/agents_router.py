@@ -74,8 +74,11 @@ async def list_agents_runtime(
     agent_app_mgr = getattr(request.app.state, "agent_app_mgr", None) if request else None
 
     batch_past = past_actions_svc.batch_get_recent_actions(agent_ids, 5) if past_actions_svc else {}
-    batch_notes = notes_mgr.batch_list_notes(agent_ids) if notes_mgr else {}
-    batch_diary = diary_svc.batch_list_entries(agent_ids) if diary_svc else {}
+    # Issue #315: preview-shaped batches — no full diary/note bodies cross
+    # the wire for a count + 200-char preview.
+    batch_notes = notes_mgr.batch_note_previews(agent_ids) if notes_mgr and hasattr(notes_mgr, "batch_note_previews") else (notes_mgr.batch_list_notes(agent_ids) if notes_mgr else {})
+    batch_diary_counts = diary_svc.batch_counts(agent_ids) if diary_svc and hasattr(diary_svc, "batch_counts") else {}
+    batch_diary_latest = diary_svc.batch_latest_previews(agent_ids) if diary_svc and hasattr(diary_svc, "batch_latest_previews") else {}
     batch_alarms = alarm_svc.batch_list_alarms(agent_ids) if alarm_svc else {}
     batch_tabs = app_tab_mgr.batch_list_open_apps(agent_ids) if app_tab_mgr else {}
     batch_apps = agent_app_mgr.batch_list_agent_apps(agent_ids) if agent_app_mgr else {}
@@ -98,9 +101,9 @@ async def list_agents_runtime(
         ]
         result["notes_count"] = len(result["notes"])
 
-        entries = batch_diary.get(aid, [])
-        result["diary_count"] = len(entries)
-        result["latest_diary"] = entries[0].content[:200] if entries else None
+        # entries[0].content[:200] on the full batch == the SQL head slice.
+        result["diary_count"] = batch_diary_counts.get(aid, 0)
+        result["latest_diary"] = batch_diary_latest.get(aid)
 
         alarms = batch_alarms.get(aid, [])
         result["alarms"] = alarms
@@ -237,7 +240,7 @@ def _run_goal_in_worker(
     Issue #355: when a run id + event log are given, the runner emits the
     live event lane (run/turn/inference/tool markers) into the log.
     """
-    token = _secure_db_service._request_cnx.set(None)
+    token = _secure_db_service._request_cnx.set((None, None))
     try:
         runner.record_user_event(agent_id, options["goal"])
         if run_id is not None and event_log is not None:
@@ -401,7 +404,12 @@ def _build_runtime(agent, agent_mgr: AgentManager, request: Request) -> dict:
 
     notes_mgr = getattr(request.app.state, "notes_manager", None) if request else None
     if notes_mgr is not None:
-        notes = notes_mgr.list_notes(agent.agent_id)
+        # Issue #315: preview rows (substr in SQL) carry the same 200-char
+        # heads the old slice produced, without the full bodies.
+        if hasattr(notes_mgr, "list_note_previews"):
+            notes = notes_mgr.list_note_previews(agent.agent_id)
+        else:
+            notes = notes_mgr.list_notes(agent.agent_id)
         result["notes"] = [
             {"id": n["id"], "title": n["title"], "content": (n["content"] or "")[:200], "created_at": n["created_at"]}
             for n in (notes or [])
@@ -413,9 +421,13 @@ def _build_runtime(agent, agent_mgr: AgentManager, request: Request) -> dict:
 
     diary_svc = getattr(request.app.state, "diary_svc", None) if request else None
     if diary_svc is not None:
-        entries = diary_svc.list_entries(agent.agent_id)
-        result["diary_count"] = len(entries) if entries else 0
-        result["latest_diary"] = entries[0].content[:200] if entries else None
+        if hasattr(diary_svc, "get_latest_preview"):
+            result["diary_count"] = diary_svc.count_entries(agent.agent_id)
+            result["latest_diary"] = diary_svc.get_latest_preview(agent.agent_id)
+        else:
+            entries = diary_svc.list_entries(agent.agent_id)
+            result["diary_count"] = len(entries) if entries else 0
+            result["latest_diary"] = entries[0].content[:200] if entries else None
     else:
         result["diary_count"] = 0
         result["latest_diary"] = None

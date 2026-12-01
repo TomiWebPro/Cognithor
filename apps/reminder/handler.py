@@ -18,9 +18,9 @@ from apps._lib.interface import (
     error_line,
     join_lines,
     not_executed,
-    status_open,
     tab_result,
 )
+from apps._lib.output import cap_lines
 from core.app.app_manager import AppHandler
 
 _REMINDER_TAG = "[reminder] "
@@ -342,7 +342,7 @@ def generate_reminder_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    lines = [app_header("reminder", tab_label), status_open(), ""]
+    lines = [app_header("reminder", tab_label), ""]
 
     if result is None:
         result = tab_result(params)
@@ -381,11 +381,8 @@ def generate_reminder_interface(
         lines.append(not_executed(
             'Run execute with {"action": "set"|"list"|"check"|"cancel"}.'))
 
-    if len(lines) > _MAX_INTERFACE_LINES:
-        lines = lines[:_MAX_INTERFACE_LINES - 1] + [
-            f"  ... ({len(lines) - _MAX_INTERFACE_LINES + 1} more lines truncated)"
-        ]
-    return join_lines(lines)
+    # Issue #564: shared line-cap helper; rendered marker is unchanged.
+    return join_lines(cap_lines(lines, _MAX_INTERFACE_LINES))
 
 
 class ReminderHandler(AppHandler):

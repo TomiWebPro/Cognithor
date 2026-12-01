@@ -4,6 +4,7 @@ import json, math, re, time, unicodedata
 from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.records import get_dotted
 from core.app.app_manager import AppHandler
 _APP_ID = 'run_compose'; _MODES = ('route', 'merge', 'repeat', 'capture', 'match', 'select', 'decompose', 'plan')
 _COND_OPS = ('eq', 'ne', 'contains', 'gt', 'lt', 'exists'); _STRATEGIES = ('all_agree', 'majority', 'first_success', 'by_label', 'prefer', 'union')
@@ -144,17 +145,14 @@ def _names(value) -> list:
         value = list(value)
     return [str(x).strip() for x in value if str(x).strip()] if isinstance(value, (list, tuple)) else []
 def _resolve(obj, dotted: str):
-    for seg in [s for s in str(dotted or '').split('.') if s]:
-        if isinstance(obj, dict) and seg in obj:
-            obj = obj[seg]
-        elif isinstance(obj, list) and seg.lstrip('-').isdigit():
-            idx = int(seg)
-            if idx < 0 or idx >= len(obj):
-                return (None, False)
-            obj = obj[idx]
-        else:
-            return (None, False)
-    return (obj, True)
+    # Issue #448: thin adapter preserving the (value, found) order and the
+    # legacy whole-object empty path; the shared helper restores the depth
+    # cap. Negative indices stay rejected exactly as before (the old
+    # `idx < 0` guard), so allow_negative is off.
+    if not [s for s in str(dotted or "").split(".") if s]:
+        return (obj, True)
+    found, value = get_dotted(obj, dotted)
+    return (value, found)
 def _seed_state(raw) -> dict:
     obj = _parse_obj(raw)
     if not isinstance(obj, dict):
@@ -421,8 +419,10 @@ def _merge_compute(branches_raw, rules_raw, strategy, state, rows_cap, chars_cap
     ready = bool(successful) and (not unresolved); counts = {'branches': len(branches), 'success': len(successful), 'fields': len(fields), 'conflicts': len(conflicts), 'resolved': resolved_count}
     extra = {'merged_json': _json_line(merged, chars_cap * 4), 'conflict_audit': _json_line(conflicts, chars_cap * 6), 'next_params': _json_line({'op': 'score', 'results': {'run_compose': {'ready': ready}}}, chars_cap * 6)}
     return ({'counts': counts, 'rows': conflicts, 'verdict': 'ready' if ready else 'unresolved', 'truncated': len(branches) > rows_cap or len(fields) > rows_cap, 'extra': extra, 'failed': failed, 'unresolved': unresolved}, None)
-def _mode_merge(op, p, state, rows_cap, chars_cap) -> dict:
-    strategy = _clean(p.get('strategy'), 24).lower(); strategy = strategy if strategy in _STRATEGIES else 'all_agree'
+def _mode_merge(op, p, state, rows_cap, chars_cap, config=None) -> dict:
+    cfg = config if isinstance(config, dict) else {}
+    strategy = _clean(p.get('strategy', config.get('strategy', '')), 24).lower()
+    strategy = strategy if strategy in _STRATEGIES else 'all_agree'
     statuses = _clean(p.get('success_statuses'), 200) or 'ok,done,success,passed'
     if op == 'clear':
         state.update(snapshots={}, current='')
@@ -786,7 +786,11 @@ def execute_run_compose(params: dict, handler=None) -> dict:
     if not any(state.values()) and not p.get('_tab_label'):
         state = dict(_STATE.get(agent_id, _seed_state('')))
     engines = {'route': _mode_route, 'merge': _mode_merge, 'repeat': _mode_repeat, 'capture': _mode_capture, 'match': _mode_match, 'select': _mode_select, 'decompose': _mode_decompose, 'plan': _mode_plan}
-    result = engines[mode](op, p, state, rows_cap, chars_cap)
+    # Issue #379: the merge engine honors the admin-configured default strategy.
+    if mode == 'merge':
+        result = _mode_merge(op, p, state, rows_cap, chars_cap, config)
+    else:
+        result = engines[mode](op, p, state, rows_cap, chars_cap)
     _STATE[agent_id] = dict(state)
     return result
 def generate_run_compose_interface(params: dict, tab_label: Optional[str]=None) -> str:

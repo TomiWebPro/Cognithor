@@ -3,8 +3,6 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
-import signal
-import threading
 import time
 from typing import Optional
 
@@ -32,94 +30,12 @@ _BINARY_SNIFF_BYTES = 8192
 # or alternates) before it ever reaches `re`.
 _REGEX_INPUT_CAP = 4096
 _REGEX_TIME_BUDGET_SECONDS = 2.0
-# #208: local stand-ins for the gate-owned `regex_guard` helper (see
-# proposals/_lib-requests.md). The static vetting below now follows nested
-# groups, and the search itself gets a real wall-clock deadline via SIGALRM;
-# the former `_CATASTROPHIC_RE` could not see through an inner `(` and the old
-# deadline was checked outside the one C-level `re.search` call.
-_GROUP_QUANTS = ("+", "*", "{")
+# Issue #284: shared bounded-regex guard (apps._lib.regex);
+# app-specific error strings and call shapes are unchanged.
+from apps._lib.regex import has_nested_quant as _catastrophic_regex
+from apps._lib.regex import bounded_search as _bounded_search
+from apps._lib.regex import RegexTimeout as _RegexTimeout
 
-
-def _catastrophic_regex(pattern: str) -> bool:
-    """Reject a group carrying a quantifier when its body also quantifies.
-
-    Walks the pattern with a per-group stack (skipping escapes and character
-    classes), catching `((a+))+`, `(((a+)))+`, `(a+(b+))+` as well as the old
-    `(a+)+` / `(a|a)*` shapes, while still allowing `(a)+` and plain `a+`.
-    """
-    body_quant: list[bool] = []
-    i = 0
-    n = len(pattern)
-    while i < n:
-        ch = pattern[i]
-        if ch == "\\":
-            i += 2
-            continue
-        if ch == "[":
-            j = i + 1
-            if j < n and pattern[j] == "^":
-                j += 1
-            while j < n:
-                if pattern[j] == "\\":
-                    j += 2
-                    continue
-                if pattern[j] == "]":
-                    break
-                j += 1
-            i = j + 1
-            continue
-        if ch == "(":
-            body_quant.append(False)
-            i += 1
-            continue
-        if ch == ")":
-            if body_quant:
-                inner = body_quant.pop()
-                quantified = i + 1 < n and pattern[i + 1] in _GROUP_QUANTS
-                if quantified and inner:
-                    return True
-                if body_quant and (inner or quantified):
-                    body_quant[-1] = True
-            i += 1
-            continue
-        if ch in "+*{|" and body_quant:
-            body_quant[-1] = True
-        i += 1
-    return False
-
-
-class _RegexTimeout(Exception):
-    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
-
-
-def _raise_regex_timeout(signum, frame):
-    raise _RegexTimeout()
-
-
-def _regex_search(pattern, text, flags: int, deadline: float):
-    """`re.search` with a real wall-clock deadline (main thread only).
-
-    A one-shot SIGALRM interrupts the C regex engine itself, so a single
-    catastrophic search cannot stall the turn; handler and timer are restored
-    in `finally`. Off the main thread the cooperative deadline check and the
-    bounded input remain the mitigation.
-    """
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise _RegexTimeout()
-    if threading.current_thread() is not threading.main_thread():
-        return re.search(pattern, text, flags)
-    old_handler = signal.getsignal(signal.SIGALRM)
-    old_timer = signal.getitimer(signal.ITIMER_REAL)
-    try:
-        signal.signal(signal.SIGALRM, _raise_regex_timeout)
-        signal.setitimer(signal.ITIMER_REAL, remaining)
-        return re.search(pattern, text, flags)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0.0)
-        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
-        if old_timer[0]:
-            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
 
 
 # #221: local stand-in for gate-owned apps/_lib/scan.py::collect_source_paths.
@@ -322,8 +238,8 @@ def execute_code_grep(
                 # cannot backtrack over the whole (up to 512 KB) file line,
                 # and enforce the deadline *inside* the search (#208).
                 try:
-                    matched = _regex_search(
-                        pattern, line[:_REGEX_INPUT_CAP], 0, deadline
+                    matched = _bounded_search(
+                        pattern, line[:_REGEX_INPUT_CAP], flags=0, deadline=deadline
                     )
                 except _RegexTimeout:
                     return _fail("regex timeout")
@@ -379,11 +295,13 @@ def generate_code_grep_interface(
             flags.append("regex")
         if (params.get("case_sensitive") if params.get("case_sensitive") is not None else (result or {}).get("case_sensitive")):
             flags.append("case-sensitive")
-        request_lines.append(f"  Query: {query}" + (f" ({', '.join(flags)})" if flags else ""))
+        # Issue #473: cap the display; execute keeps the full value.
+        request_lines.append(f"  Query: {truncate_text(str(query), max_chars=200, marker='...')[0]}" + (f" ({', '.join(flags)})" if flags else ""))
     if root:
-        request_lines.append(f"  Root: {root}")
+        request_lines.append(f"  Root: {truncate_text(str(root), max_chars=200, marker='...')[0]}")
     if params.get("file_glob") or (result or {}).get("file_glob"):
-        request_lines.append(f"  Glob: {params.get('file_glob') or (result or {}).get('file_glob')}")
+        raw_glob = params.get('file_glob') or (result or {}).get('file_glob')
+        request_lines.append(f"  Glob: {truncate_text(str(raw_glob), max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         lines = [

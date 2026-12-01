@@ -7,7 +7,7 @@ import subprocess
 import threading
 from typing import Any, Optional
 
-from apps._lib.output import truncate_lines
+from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.interface import action_summary
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -457,13 +457,14 @@ def generate_git_interface(
 
     request_lines: list[str] = []
     if op:
-        request_lines.append(f"  Operation: {op}")
+        # Issue #473: cap the display; execute keeps the full value.
+        request_lines.append(f"  Operation: {truncate_text(str(op), max_chars=200, marker='...')[0]}")
     if wd:
-        request_lines.append(f"  Working dir: {wd}")
+        request_lines.append(f"  Working dir: {truncate_text(str(wd), max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         lines = [
-            f"  Working dir: {res.get('working_dir') or wd}",
+            f"  Working dir: {truncate_text(str(res.get('working_dir') or wd), max_chars=200, marker='...')[0]}",
             f"  Exit code: {res.get('exit_code')}",
         ]
         shown, truncated, total_lines, total_chars = truncate_lines(

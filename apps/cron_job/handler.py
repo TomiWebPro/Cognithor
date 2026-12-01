@@ -21,9 +21,9 @@ from apps._lib.interface import (
     error_line,
     join_lines,
     not_executed,
-    status_open,
     tab_result,
 )
+from apps._lib.output import cap_lines
 from core.app.app_manager import AppHandler
 
 _MAX_INTERVAL = 30 * 24 * 3600  # 30 days
@@ -227,7 +227,10 @@ def _check_jobs(ctx, store, agent_id: str, max_fires: int, max_wait: int) -> dic
             "run_count": job["run_count"],
         })
 
-    remaining = [j for j in _sorted_jobs(store) if j.get("enabled")]
+    # Issue #296: reuse the already-loaded jobs — the fire loop persisted
+    # the same mutated dicts, so a second full store read is redundant.
+    jobs_sorted = sorted(jobs, key=lambda r: str(r.get("next_run") or ""))
+    remaining = [j for j in jobs_sorted if j.get("enabled")]
     wait_seconds = None
     if remaining:
         nxt = datetime.datetime.fromisoformat(str(remaining[0]["next_run"]))
@@ -243,7 +246,7 @@ def _check_jobs(ctx, store, agent_id: str, max_fires: int, max_wait: int) -> dic
         "fired": fired,
         "fired_count": len(fired),
         "next_run_in_seconds": wait_seconds,
-        "jobs": _list_jobs(store, agent_id, _MAX_INTERFACE_LINES),
+        "jobs": [_job_summary(r) for r in jobs_sorted[:_MAX_INTERFACE_LINES]],
         "past_action_summary": (
             f"Cron check at {now_s}: fired {len(fired)} job(s)"
             + (f", next in {wait_seconds}s" if wait_seconds else "")
@@ -299,7 +302,7 @@ def generate_cron_job_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    lines = [app_header("cron_job", tab_label), status_open(), ""]
+    lines = [app_header("cron_job", tab_label), ""]
 
     if result is None:
         result = tab_result(params)
@@ -346,11 +349,8 @@ def generate_cron_job_interface(
     elif result is None:
         lines.append(not_executed('Run execute with {"action": "list"|"create"|"check"|"cancel"}.'))
 
-    if len(lines) > _MAX_INTERFACE_LINES:
-        lines = lines[:_MAX_INTERFACE_LINES - 1] + [
-            f"  ... ({len(lines) - _MAX_INTERFACE_LINES + 1} more lines truncated)"
-        ]
-    return join_lines(lines)
+    # Issue #564: shared line-cap helper; rendered marker is unchanged.
+    return join_lines(cap_lines(lines, _MAX_INTERFACE_LINES))
 
 
 class CronJobHandler(AppHandler):

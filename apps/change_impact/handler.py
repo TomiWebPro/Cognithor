@@ -606,9 +606,12 @@ def generate_change_impact_interface(
     target = params.get("target") or (result or {}).get("target", "")
     request_lines: list[str] = []
     if target:
-        request_lines.append(f"  Target: {target}")
+        capped_target, _, _ = truncate_text(str(target), max_chars=200, marker="...")
+        request_lines.append(f"  Target: {capped_target}")
     if params.get("paths") or (result or {}).get("paths"):
-        request_lines.append(f"  Paths: {params.get('paths') or (result or {}).get('paths')}")
+        raw_paths = params.get('paths') or (result or {}).get('paths')
+        capped_paths, _, _ = truncate_text(str(raw_paths), max_chars=200, marker="...")
+        request_lines.append(f"  Paths: {capped_paths}")
 
     def success_lines(res: dict):
         lines = [
@@ -655,9 +658,12 @@ def generate_change_impact_interface(
             lines.append("  (capped: files/rows/chars)")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines, _EMPTY_HINT,
     )
+    # Issue #295: final backstop so no other field can bypass the per-field caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=8000)
+    return out
 
 
 class ChangeImpactHandler(AppHandler):

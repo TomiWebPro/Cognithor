@@ -17,7 +17,7 @@ from collections import OrderedDict
 from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
-from apps._lib.output import truncate_lines, mark_truncated
+from apps._lib.output import truncate_lines, mark_truncated, capped_json_hint
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -255,7 +255,8 @@ def _file_from_name(name: str) -> str:
 
 
 def _json_hint(obj: dict, max_chars: int) -> str:
-    return _cap(json.dumps(obj, ensure_ascii=False), max_chars)[0]
+    # Issue #512: delegate to the shared valid-JSON helper (always parses).
+    return capped_json_hint(obj, max_chars)
 
 
 def _build_result(params: dict, cfg: dict) -> dict:
@@ -404,11 +405,12 @@ def generate_flaky_detector_interface(
         ]
         if res.get("partial"):
             lines.append("  (partial: failures-only runs — no inferred passes)")
+        # Issue #544: seeded row fields are model-controlled — cap display.
         for row in res.get("tests", [])[:8]:
             mark = _MARKS.get(row.get("status", ""), ".")
             lines.append(
-                f"  {mark} {row.get('name', '')} — {row.get('status', '')} "
-                f"({row.get('reason', '')})"
+                f"  {mark} {_cap(row.get('name', ''), 120)[0]} — {_cap(row.get('status', ''), 120)[0]} "
+                f"({_cap(row.get('reason', ''), 200)[0]})"
             )
         hint = (
             res.get("rerun_hint") or res.get("change_hint")

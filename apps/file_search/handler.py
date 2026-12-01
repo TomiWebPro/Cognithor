@@ -229,7 +229,6 @@ def generate_file_search_interface(
     label = f" ({tab_label})" if tab_label else ""
     lines = [
         f"[file_search]{label}",
-        "  Status: Open",
         "",
     ]
 

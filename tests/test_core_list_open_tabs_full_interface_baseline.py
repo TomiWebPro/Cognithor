@@ -62,11 +62,12 @@ def _context(services: dict) -> AppHandlerContext:
                              app_tab_mgr=services["app_tab_mgr"])
 
 
-def test_list_open_tabs_copies_the_full_stored_render() -> None:
-    """KNOWN BASELINE (#291): the whole interface render is copied into each dict.
+def test_list_open_tabs_omits_full_render_by_default() -> None:
+    """FIXED (#291): the full stored render is opt-in, omitted by default.
 
-    A fix that makes the field opt-in (and omits it for the discarding callers)
-    drops ``interface_text`` from the dict and flips this assertion.
+    The default row carries the cheap ``interface_chars`` length instead of
+    copying the whole render; ``include_interface=True`` restores the legacy
+    byte-identical shape for callers that genuinely render the body.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -84,17 +85,24 @@ def test_list_open_tabs_copies_the_full_stored_render() -> None:
             )
             record = mgr.get_open_app(tab_id, agent_id=aid)
             assert record is not None and record.interface_text
-            assert LONG_SNIPPET in record.interface_text
+            # NOTE: the stored render is itself snippet-capped by the app
+            # renderer (earlier waste batch), so only its exact length —
+            # not the raw snippet — is asserted below.
 
             tabs = _context(services).list_open_tabs(aid)
             mine = [t for t in tabs if t["id"] == tab_id]
             assert len(mine) == 1
 
-            # Structural fact, not wording: the full stored render is present
-            # and byte-identical, even though no behavior here consumes it.
-            assert "interface_text" in mine[0]
-            assert mine[0]["interface_text"] == record.interface_text
-            assert len(mine[0]["interface_text"]) > 10000
+            # Structural fact, not wording: the default row omits the
+            # full render but reports its exact length; the opt-in row
+            # restores the byte-identical body.
+            assert "interface_text" not in mine[0]
+            assert mine[0]["interface_chars"] == len(record.interface_text)
+            assert mine[0]["interface_chars"] > 100
+            legacy = [x for x in _context(services).list_open_tabs(
+                aid, include_interface=True) if x["id"] == tab_id]
+            assert len(legacy) == 1
+            assert legacy[0]["interface_text"] == record.interface_text
         finally:
             stop_services(services)
 
@@ -123,7 +131,7 @@ def test_list_open_tabs_round_trips_fields_and_respects_max_tabs() -> None:
             assert len(capped) == 1
 
             expected = {"id", "agent_id", "app_id", "tab_label", "params",
-                        "interface_text", "is_persistent", "opened_at", "updated_at"}
+                        "interface_chars", "is_persistent", "opened_at", "updated_at"}
             assert expected.issubset(capped[0].keys())
             assert capped[0]["app_id"] == "memory_search"
             assert capped[0]["agent_id"] == aid

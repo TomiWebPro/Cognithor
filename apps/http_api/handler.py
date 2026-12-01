@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-from apps._lib.interface import app_header, join_lines, status_open, tab_result
+from apps._lib.interface import app_header, join_lines, tab_result
 from apps._lib.output import truncate_text
 from core.app.app_manager import AppHandler
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
@@ -251,59 +251,9 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None, ti
 # helper (builders may not edit apps/_lib/).
 
 
-def _with_port(ip: str, host: str) -> str:
-    """Keep the port urllib supplies in ``host`` while substituting a pinned IP."""
-    if ":" in host:
-        if host.startswith("["):
-            return f"[{ip}]:" + host.rsplit(":", 1)[1]
-        return f"{ip}:" + host.rsplit(":", 1)[1]
-    return ip
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPS connection to a pinned IP with SNI/certs for the real hostname."""
-
-    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
-        super().__init__(host, *args, **kwargs)
-        self._sni_host = sni_host or self.host
-
-    def connect(self):
-        self.sock = socket.create_connection(
-            (self.host, self.port), self.timeout, self.source_address
-        )
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
-
-
-class _PinnedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, resolve):
-        super().__init__()
-        self._resolve = resolve
-
-    def http_open(self, req):
-        ip, err = self._resolve(req.full_url)
-        if err:
-            raise urllib.error.URLError(err)
-        def factory(host, *args, **kwargs):
-            return http.client.HTTPConnection(_with_port(ip, host), *args, **kwargs)
-        return self.do_open(factory, req)
-
-
-class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, resolve, context=None):
-        super().__init__(context=context)
-        self._resolve = resolve
-
-    def https_open(self, req):
-        ip, err = self._resolve(req.full_url)
-        if err:
-            raise urllib.error.URLError(err)
-        sni_host = urllib.parse.urlsplit(req.full_url).hostname or ""
-        def factory(host, *args, **kwargs):
-            return _PinnedHTTPSConnection(
-                _with_port(ip, host), *args, context=self._context,
-                sni_host=sni_host, **kwargs
-            )
-        return self.do_open(factory, req)
+# Issue #271: the pinned-opener stack lives in apps._lib.net now;
+# only the app-specific resolve callback stays local.
+from apps._lib.net import build_pinned_opener as _build_pinned_opener
 
 
 def _pinned_ip_for(url: str, allowed_hosts: set[str], timeout_seconds: Optional[float] = None) -> tuple[Optional[str], str | None]:
@@ -330,12 +280,6 @@ def _pinned_ip_for(url: str, allowed_hosts: set[str], timeout_seconds: Optional[
     if err:
         return None, err
     return ips[0], None
-
-
-def _build_pinned_opener(resolve, *extra):
-    return urllib.request.build_opener(
-        _PinnedHTTPHandler(resolve), _PinnedHTTPSHandler(resolve), *extra
-    )
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -593,7 +537,7 @@ def generate_http_api_interface(
     shown_url, _, _ = truncate_text(url, max_chars=200)
     request.append(f"  {method} {shown_url}" if url else f"  {method} (no request yet)")
 
-    lines = [header, status_open(), ""]
+    lines = [header, ""]
     lines.extend(request)
     if result and result.get("success"):
         lines.append(f"  HTTP: {result.get('status')} (ok={result.get('ok')})")

@@ -801,13 +801,15 @@ def generate_code_gate_interface(params, tab_label=None):
     result = tab_result(params)
     mode = params.get("mode") or (result or {}).get("mode", "")
     request_lines = []
-    if mode: request_lines.append(f"  Mode: {mode}")
+    # Issue #500: cap each model-controlled request field separately.
+    if mode: request_lines.append(f"  Mode: {truncate_text(str(mode), max_chars=200, marker='...')[0]}")
     if params.get("path") or (result or {}).get("path"):
-        request_lines.append(f"  Path: {params.get('path') or (result or {}).get('path')}")
+        raw_path = params.get('path') or (result or {}).get('path')
+        request_lines.append(f"  Path: {truncate_text(str(raw_path), max_chars=200, marker='...')[0]}")
     elif params.get("text"):
         request_lines.append(f"  Input: text ({len(str(params['text']))} chars)")
     rendered = build_interface(_APP_ID, tab_label, request_lines, result, _render, EMPTY_HINT)
-    out, _tr, _l, _c = truncate_lines(rendered, max_lines=50)
+    out, _tr, _l, _c = truncate_lines(rendered, max_lines=50, max_chars=8000)
     return out
 def execute_code_gate(params, cfg, handler=None):
     mode = str(params.get("mode") or "").strip().lower()

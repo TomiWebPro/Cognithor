@@ -22,7 +22,7 @@ import re
 from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
-from apps._lib.output import truncate_lines, mark_truncated
+from apps._lib.output import truncate_lines, mark_truncated, capped_json_hint
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -109,7 +109,8 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _json_hint(obj: dict, max_chars: int) -> str:
-    return _cap(json.dumps(obj, ensure_ascii=False), max_chars)[0]
+    # Issue #512: delegate to the shared valid-JSON helper (always parses).
+    return capped_json_hint(obj, max_chars)
 
 
 def _empty_counts() -> dict:
@@ -518,9 +519,10 @@ def generate_regression_proof_interface(
             lines.append(f"  Snapshots: {', '.join(res.get('snapshot_names', [])) or '(none)'}")
         for row in res.get("rows", [])[:8]:
             mark = _MARKS.get(row.get("verdict", ""), ".")
+            # Issue #533: seeded fields are model-controlled — cap display.
             lines.append(
-                f"  {mark} {row.get('name', '')} {row.get('before', '')}->"
-                f"{row.get('after', '')} {row.get('verdict', '')} — {row.get('reason', '')}"
+                f"  {mark} {_cap(str(row.get('name', '')), 120)[0]} {row.get('before', '')}->"
+                f"{row.get('after', '')} {_cap(str(row.get('verdict', '')), 120)[0]} — {_cap(str(row.get('reason', '')), 200)[0]}"
             )
         hint = res.get("next_action") or res.get("capture_hint")
         if hint:

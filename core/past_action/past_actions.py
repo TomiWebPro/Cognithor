@@ -50,7 +50,7 @@ class PastActionsService:
         self._init_db()
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        self._svc.execute_script_once('past_actions', """
             CREATE TABLE IF NOT EXISTS past_actions (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 agent_id      TEXT NOT NULL,
@@ -116,6 +116,31 @@ class PastActionsService:
             (agent_id, to_delete),
         )
         return to_delete
+
+    def get_recent_action_meta(
+        self,
+        agent_id: str,
+        max_count: int = 15,
+    ) -> list[dict]:
+        """Lightweight renderer input for the per-turn tab rebuild (#453).
+
+        The ``__past_actions__`` interface shows at most a 100-char tail of
+        each action plus role/app/timestamp labels. Selecting the full
+        ``content`` column only to slice 100 chars re-transfers unbounded
+        history every turn; the 101-char SQL slice plus the length check
+        below reproduces the exact ``[:97] + "..."`` rendering.
+        ``get_recent_actions()`` stays lossless for API/other callers.
+        """
+        rows = self._svc.query(
+            """SELECT id, role, app_id, bot_timestamp,
+             substr(COALESCE(NULLIF(summary, ''), content, ''), 1, 101) AS display
+             FROM past_actions
+             WHERE agent_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?""",
+            (agent_id, max_count),
+        )
+        return [dict(r) for r in reversed(rows)]
 
     def get_recent_actions(
         self,
@@ -188,12 +213,12 @@ class PastActionsService:
         max_count: int = 15,
         agent_can_change: bool = False,
     ) -> Optional[str]:
-        actions = self.get_recent_actions(agent_id, max_count)
+        # Issue #453: render from the projected meta rows, not full bodies.
+        actions = self.get_recent_action_meta(agent_id, max_count)
         if not actions:
             return None
 
         lines = ["[Past Actions]"]
-        lines.append("  Status: Open")
         lines.append("")
         lines.extend(past_actions_help_lines(max_count, agent_can_change))
         lines.append("")
@@ -205,22 +230,27 @@ class PastActionsService:
         # line is otherwise byte-identical to the old per-action rendering.
         rendered: list[tuple[str, str, int]] = []  # (label+display, ts, count)
         for a in actions:
-            raw_role = a.role.lower()
+            raw_role = (a["role"] or "").lower()
             if raw_role == "user":
                 role_label = "YOU"
             elif raw_role == "assistant":
                 role_label = "HARNESS"
             else:
-                role_label = a.role.upper() if raw_role in ("system", "agent") else a.role
-            display = a.summary if a.summary else a.content
+                role_label = (a["role"] or "").upper() if raw_role in ("system", "agent") else a["role"]
+            display = a["display"] or ""
             if len(display) > 100:
                 display = display[:97] + "..."
-            if a.app_id:
-                role_label = f"{role_label} [{a.app_id}]"
+            if a["app_id"]:
+                # Issue #316: rows stored before the ingestion cap must not
+                # re-inflate the role label on every rebuild.
+                app_id = a["app_id"]
+                if len(app_id) > 120:
+                    app_id = app_id[:103] + "..."
+                role_label = f"{role_label} [{app_id}]"
             ts = ""
-            if a.bot_timestamp:
+            if a["bot_timestamp"]:
                 try:
-                    dt = datetime.datetime.fromisoformat(a.bot_timestamp)
+                    dt = datetime.datetime.fromisoformat(a["bot_timestamp"])
                     ts = dt.strftime("[%Y-%m-%d %H:%M:%S] ")
                 except Exception:
                     pass

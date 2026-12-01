@@ -69,6 +69,14 @@ MANIFEST = {
             "default": 200,
         },
         {
+            "name": "per_tier_cap",
+            "type": "integer",
+            "label": "Per-Tier Scan Cap",
+            "description": "Max entries scanned per memory tier (1-500). A tier hitting the cap reports truncated.",
+            "required": False,
+            "default": 100,
+        },
+        {
             "name": "tiers",
             "type": "string",
             "label": "Default Tiers",

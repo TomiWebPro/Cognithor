@@ -473,7 +473,6 @@ def generate_sqlite_query_interface(
     label = f" ({tab_label})" if tab_label else ""
     lines = [
         f"[sqlite_query]{label}",
-        "  Status: Open",
     ]
 
     if result is None:
@@ -489,7 +488,9 @@ def generate_sqlite_query_interface(
     db_path = params.get("dbPath", "")
     query = params.get("query", "")
     if db_path:
-        lines.append(f"  Database: {os.path.abspath(os.path.expanduser(db_path))}")
+        # Issue #473: cap the display; execute keeps the full dbPath.
+        from apps._lib.output import truncate_text as _truncate_text
+        lines.append(f"  Database: {_truncate_text(os.path.abspath(os.path.expanduser(db_path)), max_chars=200, marker='...')[0]}")
     if query:
         q_preview = query if len(query) <= 200 else query[:200] + "..."
         lines.append(f"  Query: {q_preview}")
@@ -500,7 +501,8 @@ def generate_sqlite_query_interface(
         if result.get("columns"):
             cols = result.get("columns", [])
             rows = result.get("rows", [])
-            lines.append(f"  Columns: {', '.join(str(c) for c in cols)}")
+            # Issue #508: cap every alias — a 4k-char alias must not evict the tab.
+            lines.append(f"  Columns: {', '.join(_truncate_text(str(c), max_chars=120, marker='...')[0] for c in cols)}")
             lines.append(f"  Rows: {result.get('row_count', len(rows))}"
                          + (" (truncated)" if result.get("truncated") else ""))
             lines.append("")
@@ -508,7 +510,8 @@ def generate_sqlite_query_interface(
                 pairs = []
                 for i, col in enumerate(cols):
                     val = row[i] if i < len(row) else None
-                    pairs.append(f"{col}={val!r}")
+                    # Issue #508: cap alias and cell; the repr-style format stays.
+                    pairs.append(f"{_truncate_text(str(col), max_chars=120, marker='...')[0]}={_truncate_text(repr(val), max_chars=200, marker='...')[0]}")
                 lines.append("  - " + ", ".join(pairs))
             # Issue #059: rows beyond the render budget are dropped from
             # persisted params; `rows_omitted` keeps the count observable.
@@ -527,7 +530,7 @@ def generate_sqlite_query_interface(
                 lines.append(f"  Last row id: {result.get('last_row_id')}")
             lines.append("  (no result set)")
     elif result:
-        lines.append(f"  Error: {result.get('error', 'Unknown error')}")
+        lines.append(f"  Error: {_truncate_text(str(result.get('error', 'Unknown error')), max_chars=300, marker='...')[0]}")
     else:
         lines.append(
             "  Not executed yet. Read-only by default: "
@@ -535,7 +538,11 @@ def generate_sqlite_query_interface(
             "Writes need allow_write=true + confirm_write=true."
         )
 
-    return "\n".join(lines)
+    # Issue #508: final backstop so no input class can exceed the budget.
+    text = "\n".join(lines)
+    from apps._lib.output import truncate_lines as _truncate_lines
+    out, _, _, _ = _truncate_lines(text, max_lines=50, max_chars=8000)
+    return out
 
 
 class SqliteQueryHandler(AppHandler):

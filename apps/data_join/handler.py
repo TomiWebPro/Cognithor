@@ -155,6 +155,8 @@ def _parse_rows(raw):
 
 
 from apps._lib.records import columns_of as _columns_of
+from apps._lib.records import expand_state_projection as _expand_state_projection
+from apps._lib.records import project_state_for_tab as _project_state_for_tab
 
 
 def _signature(row: dict) -> tuple:
@@ -281,6 +283,8 @@ def execute_data_join(
         if not ok:
             return done(False, "op=load requires 'rows' to be a list of flat {column:value} dicts.")
         if name not in state and len(state) >= max_sets:
+            # Issue #371: max_sets is a real bound — evict the oldest set.
+            state.pop(next(iter(state)))
             truncated = True
         state[name] = parsed[:max_rows]
         if len(parsed) > max_rows:
@@ -442,13 +446,27 @@ class DataJoinHandler(AppHandler):
                 parsed = None
             sets_in = parsed if isinstance(parsed, dict) else None
         if not isinstance(sets_in, dict) or not sets_in:
-            # Tab params are authoritative (issue #115): read the persisted
-            # state for THIS labeled tab through the injected context, never a
-            # process-global dict that a restart wipes or that another tab of
-            # the same app could overwrite.
-            sets_in = _tab_sets_state(
-                getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or "")
-            )
+            # Issue #302: the full registry lives in the app-owned record
+            # store (tab params persist only a bounded projection). Rehydrate
+            # full-fidelity state from the store first; the tab projection
+            # is a lossy fallback for stores that predate this change.
+            ctx = getattr(self, "ctx", None)
+            if tab_label and ctx is not None:
+                try:
+                    store = ctx.app_store(str(agent_id or ""), _APP_ID)
+                    full = store.get(f"tabsets:{tab_label}") if store is not None else None
+                    if isinstance(full, dict) and isinstance(full.get("sets"), dict):
+                        sets_in = full["sets"]
+                except Exception:
+                    pass
+            if not isinstance(sets_in, dict) or not sets_in:
+                # Tab params are authoritative (issue #115): read the persisted
+                # state for THIS labeled tab through the injected context, never a
+                # process-global dict that a restart wipes or that another tab of
+                # the same app could overwrite. May be a bounded projection.
+                sets_in = _expand_state_projection(_tab_sets_state(
+                    getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or "")
+                ))
         # Only tab-less/offline calls fall back to the in-process cache.
         if not sets_in and not tab_label:
             sets_in = _ledger_get(key).get("sets")
@@ -477,10 +495,39 @@ class DataJoinHandler(AppHandler):
                 k: v for k, v in result.items()
                 if not k.startswith("_") and k != "sets_state"
             }
+            # Issue #302: the renderer needs only preview/summaries/counts —
+            # drop the full result rows from the persisted copy (the one-shot
+            # execute result keeps them for tab-less callers).
+            stored.pop("rows", None)
+            # Issue #302: persist only the bounded projection in tab params
+            # (re-read on every context rebuild); the full registry goes to
+            # the app-owned store and is rehydrated above. Stale per-tab
+            # store rows for closed tabs are pruned with one light id list.
+            ctx = getattr(self, "ctx", None)
+            if ctx is not None:
+                try:
+                    store = ctx.app_store(str(agent_id or ""), _APP_ID)
+                    if store is not None:
+                        rid = f"tabsets:{tab_label}"
+                        store.put(rid, {"sets": sets_out})
+                        try:
+                            open_labels = {str(r.get("tab_label") or "") for r in
+                                           (ctx.list_open_tabs(str(agent_id or "")) or [])
+                                           if isinstance(r, dict) and r.get("app_id") == _APP_ID}
+                            for other in store.list_ids():
+                                if other.startswith("tabsets:") and other != rid:
+                                    olabel = other[len("tabsets:"):]
+                                    if olabel not in open_labels:
+                                        store.delete(other)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,
                 "tab_label": tab_label,
-                "params": {"result": stored, "sets_state": sets_out},
+                "params": {"result": stored,
+                           "sets_state": _project_state_for_tab(sets_out)},
             }]
         return result
 

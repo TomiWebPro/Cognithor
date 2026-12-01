@@ -5,17 +5,16 @@ import re
 from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.records import get_dotted
 from core.app.app_manager import AppHandler
 
 from apps.run_diagnose._shared import *  # noqa: F401,F403
 
 def _dotted(obj, path: str, depth: int = 5):
-    cur = obj
-    for part in str(path or '').split('.'):
-        if not part or not isinstance(cur, dict) or part not in cur:
-            return None, False
-        cur = cur[part]
-    return cur, True
+    # Issue #448: thin adapter preserving the (value, found) order; the
+    # shared helper restores the depth cap the old signature ignored.
+    found, value = get_dotted(obj, path, max_depth=depth, allow_index=False)
+    return value, found
 
 
 def _coerce(value, typ):

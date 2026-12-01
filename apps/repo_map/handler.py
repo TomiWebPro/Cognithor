@@ -22,7 +22,7 @@ from collections import Counter
 from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
-from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines, capped_json_hint
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
@@ -495,9 +495,8 @@ def _rank_modules(modules: list[dict]):
 
 
 def _json_hint(obj: dict) -> str:
-    out, _, _ = truncate_text(json.dumps(obj, ensure_ascii=False),
-                             max_chars=_HINT_CHARS, marker="...")
-    return out
+    # Issue #512: delegate to the shared valid-JSON helper (always parses).
+    return capped_json_hint(obj, _HINT_CHARS)
 
 
 def _hints(modules: list[dict], entries: list[dict]):

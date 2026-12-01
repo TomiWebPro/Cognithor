@@ -117,7 +117,9 @@ def test_execute_coerces_app_id_in_both_dispatch_paths() -> None:
     assert "coerce_app_id" in runner_exec  # ... and execute now shares it
 
     sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
-    sim_dispatch = inspect.getsource(simulator._dispatch)
+    # _dispatch is a thin scoped-connection wrapper since #554; the command
+    # handling lives in _dispatch_inner.
+    sim_dispatch = inspect.getsource(simulator._dispatch_inner)
     sim_open = inspect.getsource(simulator._handle_open)
     assert 'app_id = item.get("app_id", "")' in sim_dispatch
     assert 'not app_id.startswith("__")' in sim_dispatch

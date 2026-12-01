@@ -359,7 +359,9 @@ def generate_commit_message_interface(
         n = res.get("diff_chars") or (len(str(params.get("text", ""))) if params.get("text") else 0)
         request_lines.append(f"  Input: text ({n} chars)")
     elif params.get("path") or res.get("path"):
-        request_lines.append(f"  Input: path {params.get('path') or res.get('path')}")
+        # Issue #500: cap the display; execute keeps the full value.
+        raw_path = params.get('path') or res.get('path')
+        request_lines.append(f"  Input: path {truncate_text(str(raw_path), max_chars=200, marker='...')[0]}")
 
     def success_lines(r: dict):
         lines = [

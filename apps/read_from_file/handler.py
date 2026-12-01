@@ -189,7 +189,9 @@ def generate_read_file_interface(
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
     file_path = params.get("filePath") or (result or {}).get("path", "")
-    req = f"  Requested file: {file_path}" if file_path else ""
+    # Issue #473: cap the display; execute keeps the full value.
+    from apps._lib.output import truncate_text as _truncate_text
+    req = f"  Requested file: {_truncate_text(str(file_path), max_chars=200, marker='...')[0]}" if file_path else ""
     extra = []
     off = params.get("offset")
     mx = params.get("max_chars")
@@ -227,7 +229,15 @@ def generate_read_file_interface(
             if next_off < total_chars:
                 out.append(f"  Next: execute with offset={next_off} to continue reading.")
         out.append("")
-        out.append(content if content else "  (empty file)")
+        # Issue #438: a past-EOF window is not an empty file — say where
+        # the file actually ends instead of rendering a misleading marker.
+        if content:
+            out.append(content)
+        elif total_chars == 0:
+            out.append("  (empty file)")
+        else:
+            out.append(f"  (no content at offset {offset} — past EOF of {total_chars} "
+                       f"chars; re-run with offset <= {max(0, total_chars - 1)})")
         return out
 
     return build_interface(

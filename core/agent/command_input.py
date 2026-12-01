@@ -232,6 +232,16 @@ def target_from_raw(args: dict, key: str, *, default=""):
     return raw.strip() if isinstance(raw, str) else raw
 
 
+APP_ID_MAX_CHARS = 120
+APP_ID_TRUNCATION_SUFFIX = "... [truncated]"
+
+
+def _cap_app_id(value: str) -> str:
+    if len(value) > APP_ID_MAX_CHARS:
+        return value[:APP_ID_MAX_CHARS - len(APP_ID_TRUNCATION_SUFFIX)] + APP_ID_TRUNCATION_SUFFIX
+    return value
+
+
 def coerce_app_id(value):
     """Return a usable string app id, or ``None`` for missing/invalid input.
 
@@ -247,7 +257,13 @@ def coerce_app_id(value):
     rehearsal nor a production run crashes on malformed app ids. Valid string
     ids pass through byte-for-byte, including system ids like ``__note__``.
     """
-    return value if isinstance(value, str) and value else None
+    if not isinstance(value, str) or not value:
+        return None
+    # Issue #316: model-controlled app ids are echoed into the
+    # __past_actions__ role label every turn — bound at ingestion so an
+    # oversized id cannot become durable per-turn bloat. Overlong ids can
+    # never match the registry; only the denial path observes them.
+    return _cap_app_id(value)
 
 
 def coerce_tab_label(value):

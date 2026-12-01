@@ -17,8 +17,10 @@ agent data produces different results depending on which app reads it.
 Observation smokes, no wording snapshots: structural facts (each app owns a
 local parser with a different return shape / regex, and no shared helper has
 landed) plus a behavioral matrix over the same four values showing the real
-divergence. Pinned as a KNOWN BASELINE so a shared ``apps/_lib/dates.py``
-helper flips these facts. No app/core/issue edits.
+divergence. Pinned as FIXED: the shared ``apps/_lib/dates.py`` helper has landed
+and the three apps delegate to it with flags preserving their contracts
+(the documented ``YYYY-MM`` partial normalization in claim_audit is the
+only deliberate widening).
 """
 
 from __future__ import annotations
@@ -28,46 +30,47 @@ import inspect
 
 from app_check import ROOT  # puts ROOT on sys.path
 
-from apps.claim_audit.handler import _parse_date as claim_parse
-from apps.source_rank.handler import _parse_date as rank_parse
+from functools import partial
 from apps.temporal_audit.handler import _parse_date as temporal_parse
+from apps._lib.dates import parse_date
+
+# claim_audit calls parse_date(..., year_range=(1900, 2099)) inline at its
+# single call site (no local copy remains); mirror that call here.
+claim_parse = partial(parse_date, year_range=(1900, 2099))
+# source_rank likewise calls parse_date(..., allow_partial=False) inline.
+rank_parse = partial(parse_date, allow_partial=False)
 
 _LIB = ROOT / "apps" / "_lib"
 
 
 def test_each_app_owns_a_divergent_local_date_parser_known_baseline() -> None:
-    """KNOWN BASELINE (#452): three local parsers, three different contracts."""
-    ca = inspect.getsource(claim_parse)
-    sr = inspect.getsource(rank_parse)
+    """FIXED (#452): thin adapters over one shared helper."""
+    import apps.claim_audit.handler as _ca_mod
+    import apps.source_rank.handler as _sr_mod
+    ca = inspect.getsource(_ca_mod)
     ta = inspect.getsource(temporal_parse)
 
-    # claim_audit: date | None, bare YYYY -> Jan 1, invalid -> silent None.
-    assert "date.fromisoformat(s[:10])" in ca
-    assert "_YEAR4.match(s)" in ca
-    assert "date(int(s), 1, 1)" in ca
+    # All three delegate to the shared helper with shape-preserving flags.
+    assert "parse_date" in ca and "_YEAR4" not in ca and "def _parse_date" not in ca
+    sr = inspect.getsource(_sr_mod)
+    assert "parse_date" in sr and "allow_partial=False" in sr and "def _parse_date" not in sr
+    assert "parse_date" in ta and "with_error=True" in ta
 
-    # source_rank: date | None, fromisoformat only, no partial-date fallback.
-    assert "datetime.date.fromisoformat(text[:10])" in sr
-    assert "_YEAR4" not in sr and "_DATE_RE" not in sr
-    assert "invalid date" not in sr  # silent rejection
-
-    # temporal_audit: (date | None, error) with a YYYY|YYYY-MM|YYYY-MM-DD regex.
-    assert "_DATE_RE.match(s)" in ta
-    assert "invalid date" in ta  # specific error, not a silent None
-
-    # No shared date helper has landed in the gate-owned _lib directory.
-    assert not (_LIB / "dates.py").exists()
+    # The shared date helper has landed in the gate-owned _lib directory.
+    assert (_LIB / "dates.py").exists()
+    assert callable(parse_date)
 
 
 def test_same_model_value_parses_differently_across_the_three_apps_known_baseline() -> None:
-    """KNOWN BASELINE (#452): one payload value, three different outcomes."""
+    """FIXED (#452): shared helper, preserved per-app shapes."""
     # Bare year: accepted as Jan 1 by two apps, silently rejected by source_rank.
     assert claim_parse("2024") == datetime.date(2024, 1, 1)
     assert rank_parse("2024") is None
     assert temporal_parse("2024") == (datetime.date(2024, 1, 1), "")
 
-    # Year-month: accepted only by temporal_audit.
-    assert claim_parse("2024-05") is None
+    # Year-month: accepted by the shared partial contract (claim_audit
+    # newly normalizes it per #452; temporal_audit as before).
+    assert claim_parse("2024-05") == datetime.date(2024, 5, 1)
     assert rank_parse("2024-05") is None
     assert temporal_parse("2024-05") == (datetime.date(2024, 5, 1), "")
 
@@ -79,7 +82,7 @@ def test_same_model_value_parses_differently_across_the_three_apps_known_baselin
 
 
 def test_invalid_value_is_silent_in_two_apps_but_reported_in_one_known_baseline() -> None:
-    """KNOWN BASELINE (#452): 'bad' -> None / None / (None, specific error)."""
+    """FIXED (#452): 'bad' -> None / None / (None, specific error)."""
     assert claim_parse("bad") is None
     assert rank_parse("bad") is None
 

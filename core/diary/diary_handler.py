@@ -28,7 +28,14 @@ class DiaryHandler(AppHandler):
     ) -> str:
         agent_id = params.get("agent_id", "")
         today = self._diary_svc._today(time_svc=self._time_svc)
-        entry = self._diary_svc.get_entry(agent_id, today)
+        # Issue #326: the tab renders only a ~1.2 KB tail — read it (plus
+        # SQL-computed totals) instead of the whole append-only day body.
+        tail_info = self._diary_svc.get_entry_tail(
+            agent_id, today, _DIARY_TAB_MAX_CHARS,
+        )
+        entry_tail = tail_info["tail"] if tail_info else ""
+        total_lines = tail_info["total_lines"] if tail_info else 0
+        total_chars = tail_info["total_chars"] if tail_info else 0
 
         label = f" ({tab_label})" if tab_label else ""
         # Issue #043: the long "what diary is" paragraph was static and was
@@ -37,16 +44,15 @@ class DiaryHandler(AppHandler):
         # forms match the shared simulator/runner parser.
         lines = [
             f"[Diary]{label}",
-            "  Status: Open",
             f"  Today: {today}",
         ]
-        if entry and entry.content:
-            content = entry.content
-            all_lines = content.split("\n")
-            total_lines = len(all_lines)
-            total_chars = len(content)
-            # Prefer the most recent tail (diary is append-only).
-            preview = "\n".join(all_lines[-_DIARY_TAB_MAX_LINES:])
+        if entry_tail:
+            # Rebuild the preview window from the tail: its last 12 lines,
+            # then the last 1200 chars. For entries under ~1.2 KB the tail
+            # IS the whole body, so this is byte-identical to the old
+            # full-read render; for larger days it is the same suffix
+            # window without transferring the body.
+            preview = "\n".join(entry_tail.split("\n")[-_DIARY_TAB_MAX_LINES:])
             if len(preview) > _DIARY_TAB_MAX_CHARS:
                 preview = preview[-_DIARY_TAB_MAX_CHARS:]
             lines.append("  Entry:")

@@ -36,6 +36,7 @@ MANIFEST = {
         {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Max rows listed per call (1-50).", "required": False, "default": 20},
         {"name": "max_body_chars", "type": "integer", "label": "Max Body Chars", "description": "Max stored body chars (1-4000).", "required": False, "default": 2000},
         {"name": "max_inbox", "type": "integer", "label": "Max Inbox", "description": "Max stored messages per recipient (1-200).", "required": False, "default": 50},
+        {"name": "max_total_rows", "type": "integer", "label": "Max Total Rows", "description": "Global ceiling on stored messages across all recipients (1-5000).", "required": False, "default": 1000},
     ],
     "timeout_seconds": 10,
 }

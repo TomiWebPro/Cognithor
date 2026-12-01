@@ -85,7 +85,10 @@ def _norm_rows(raw) -> list[dict]:
             "tab_label": _clean_str(item.get("tab_label") or item.get("label"), 80) or None,
             "result": res,
             "error": item.get("error"),
-            "interface_text": _clean_str(item.get("interface_text", ""), 400),
+            # Issue #291: prefer the bounded preview field; the _clean_str
+            # fallback keeps legacy full-shape rows unchanged.
+            "interface_text": _clean_str(item.get("interface_preview",
+                                                  item.get("interface_text", "")), 400),
         })
     return rows
 
@@ -97,7 +100,12 @@ def _live_rows(ctx, agent_id: str, max_tabs: int) -> Optional[list[dict]]:
 
     # Issue #143: read own tab state through the controlled context accessor
     # instead of hardcoded SQL against the frozen `agent_open_apps` table.
+    # Issue #291: request only the bounded 400-char preview — the full
+    # stored render was materialized per tab and then discarded.
     try:
+        rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs,
+                                  interface_preview_chars=400) or []
+    except TypeError:
         rows = ctx.list_open_tabs(agent_id, max_tabs=max_tabs) or []
     except Exception:
         rows = []
@@ -227,10 +235,18 @@ def execute_stage_digest(
             "tab_label": row.get("tab_label"),
             "key_result": key_result,
         })
-    handoff_json, handoff_trunc, _ = truncate_text(
-        json.dumps(handoff_items, ensure_ascii=False, separators=(",", ":"), default=str),
-        max_chars=max_chars,
-    )
+    # Issue #442: handoff_json must stay valid JSON — drop trailing items to
+    # fit the cap instead of slicing the serialized string mid-object.
+    handoff_parts: list[str] = []
+    handoff_trunc = False
+    for item in handoff_items:
+        piece = json.dumps(item, ensure_ascii=False, separators=(",", ":"), default=str)
+        trial = "[" + ",".join(handoff_parts + [piece]) + "]"
+        if len(trial) > max_chars:
+            handoff_trunc = True
+            break
+        handoff_parts.append(piece)
+    handoff_json = "[" + ",".join(handoff_parts) + "]"
     truncated = truncated or digest_trunc or handoff_trunc
     missing_csv = ",".join(missing) or "(none)"
 
@@ -271,8 +287,9 @@ def generate_stage_digest_interface(
     def success_lines(res: dict):
         lines = [
             f"  Tabs: {res.get('tab_count', 0)}" + (" (capped)" if res.get("truncated") else ""),
-            f"  Present: {','.join(res.get('present', [])) or '(none)'}",
-            f"  Missing: {','.join(res.get('missing', [])) or '(none)'}",
+            # Issue #551: id lists are seeded — cap the display.
+            f"  Present: {truncate_text(','.join(res.get('present', [])) or '(none)', max_chars=200, marker='...')[0]}",
+            f"  Missing: {truncate_text(','.join(res.get('missing', [])) or '(none)', max_chars=200, marker='...')[0]}",
         ]
         preview, _, _, _ = truncate_lines(res.get("digest", ""), max_lines=20, max_chars=4000)
         row_lines = [
@@ -285,7 +302,9 @@ def generate_stage_digest_interface(
             lines.append("")
             lines.extend(f"  {line}" for line in row_lines[:12])
         if res.get("handoff_json"):
-            lines.append(f"  Handoff: {_clean_str(res.get('handoff_json'), 600)}")
+            # Issue #442: never render a sliced JSON fragment — point at the
+            # valid handoff_json in the execute result instead.
+            lines.append("  Handoff: full key-result JSON in execute result handoff_json")
         return lines
 
     text = build_interface(

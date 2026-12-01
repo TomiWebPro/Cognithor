@@ -43,7 +43,7 @@ def _isolate_db_log_handlers():
 
 
 def _spy_list_notes(monkeypatch, notes_manager, rows_seen):
-    """Capture every SELECT * result the sync path pulls from NotesManager."""
+    """Capture every full-body SELECT * the sync path pulls from NotesManager."""
     original = notes_manager.list_notes
 
     def spy(agent_id, *args, **kwargs):
@@ -54,11 +54,23 @@ def _spy_list_notes(monkeypatch, notes_manager, rows_seen):
     monkeypatch.setattr(notes_manager, "list_notes", spy)
 
 
-def test_sync_materializes_full_note_bodies_it_never_uses(monkeypatch) -> None:
-    """KNOWN BASELINE (#292): the sync's read carries every full note body.
+def _spy_meta(monkeypatch, notes_manager, meta_seen):
+    """Capture every meta-only (id/title) sync read."""
+    original = notes_manager.list_note_meta
 
-    A fix that switches the sync to a meta-only (id/title) accessor stops
-    returning ``content`` here and flips this assertion.
+    def spy(agent_id, *args, **kwargs):
+        rows = original(agent_id, *args, **kwargs)
+        meta_seen.append(rows)
+        return rows
+
+    monkeypatch.setattr(notes_manager, "list_note_meta", spy)
+
+
+def test_sync_materializes_full_note_bodies_it_never_uses(monkeypatch) -> None:
+    """FIXED (#292): the sync reads id/title only — no full body is fetched.
+
+    The meta-only accessor feeds the open/close decision; the tab still
+    opens with the title, and no SELECT * result is pulled.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -69,20 +81,20 @@ def test_sync_materializes_full_note_bodies_it_never_uses(monkeypatch) -> None:
                                      max_interactions=100)
 
             rows_seen: list[list] = []
+            meta_seen: list[list] = []
             _spy_list_notes(monkeypatch, nm, rows_seen)
+            _spy_meta(monkeypatch, nm, meta_seen)
             mgr = services["app_tab_mgr"]
             mgr.sync_notes_tabs(aid, nm)
 
-            assert len(rows_seen) == 1
-            mine = [r for r in rows_seen[0] if r["id"] == note_id]
+            assert rows_seen == []
+            assert len(meta_seen) == 1
+            mine = [r for r in meta_seen[0] if r["id"] == note_id]
             assert len(mine) == 1
-            # Structural fact, not wording: the full unbounded body was fetched
-            # even though the sync only referenced id and title.
-            assert mine[0]["content"] == BIG_BODY
-            assert len(mine[0]["content"]) > 40000
+            assert "content" not in mine[0]
 
             # Control: the tab still opens with the title; the body was never
-            # needed for that decision, so the read is pure overhead.
+            # needed for that decision.
             tabs = [t for t in mgr.list_open_apps(aid) if t.app_id == "__note__"]
             assert any(t.tab_label == "big" for t in tabs)
         finally:
@@ -90,11 +102,10 @@ def test_sync_materializes_full_note_bodies_it_never_uses(monkeypatch) -> None:
 
 
 def test_full_note_body_is_read_again_at_each_turn_boundary(monkeypatch) -> None:
-    """KNOWN BASELINE (#292): the wasteful read repeats on both turn paths.
+    """FIXED (#292): both turn paths use the meta-only read.
 
-    ``advance_turn`` and ``get_agent_context`` each invoke the sync once, so
-    both full-body SELECTs happen on a single idle turn. A fix to one path only
-    leaves one read and flips the count.
+    ``advance_turn`` and ``get_agent_context`` each sync once via
+    ``list_note_meta``; no full-body SELECT happens on an idle turn.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -105,15 +116,18 @@ def test_full_note_body_is_read_again_at_each_turn_boundary(monkeypatch) -> None
                                      max_interactions=100)
 
             rows_seen: list[list] = []
+            meta_seen: list[list] = []
             _spy_list_notes(monkeypatch, nm, rows_seen)
+            _spy_meta(monkeypatch, nm, meta_seen)
             mgr = services["app_tab_mgr"]
             mgr.advance_turn(aid, notes_manager=nm)
             mgr.get_agent_context(aid, notes_manager=nm)
 
-            assert len(rows_seen) == 2
+            assert rows_seen == []
+            assert len(meta_seen) == 2
             assert all(
-                any(r["id"] == note_id and r["content"] == BIG_BODY for r in rows)
-                for rows in rows_seen
+                any(r["id"] == note_id for r in rows)
+                for rows in meta_seen
             )
         finally:
             stop_services(services)

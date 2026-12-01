@@ -76,8 +76,9 @@ def generate_run_diagnose_interface(params: dict, tab_label: Optional[str] = Non
     if op:
         request.append(f'  Op: {op}')
     def success_lines(r: dict):
-        lines = [f"  Verdict: {r.get('verdict', '-')}  " + '  '.join(
-            f'{k}={v}' for k, v in (r.get('counts') or {}).items() if not isinstance(v, (dict, list)))]
+        # Issue #544: seeded verdict/counts are model-controlled — cap display.
+        lines = [f"  Verdict: {_jline(r.get('verdict', '-'), 200)}  " + '  '.join(
+            f'{k}={_jline(v, 200)}' for k, v in (r.get('counts') or {}).items() if not isinstance(v, (dict, list)))]
         for row in (r.get('rows') or [])[:6]:
             lines.append('  - ' + _jline(row, 160))
         for key in ('adherence', 'first_divergence', 'redo_queue', 'remaining_steps', 'report',

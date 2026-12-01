@@ -3,8 +3,6 @@ from __future__ import annotations
 import csv
 import os
 import re
-import signal
-import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -65,80 +63,12 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # before compiling, and check the soft deadline on every row rather than only
 # every 512 rows so a single slow filter cell cannot stall the whole scan.
 _REGEX_PATTERN_CAP = 500
-# #208: local stand-ins for the gate-owned `regex_guard` helper (see
-# proposals/_lib-requests.md) — same logic as apps/code_grep/handler.py.
-_GROUP_QUANTS = ("+", "*", "{")
+# Issue #284: shared bounded-regex guard (apps._lib.regex);
+# app-specific error strings and call shapes are unchanged.
+from apps._lib.regex import has_nested_quant as _catastrophic_regex
+from apps._lib.regex import bounded_search as _bounded_search
+from apps._lib.regex import RegexTimeout as _RegexTimeout
 
-
-def _catastrophic_regex(pattern: str) -> bool:
-    """Reject a quantified group whose body also quantifies (nested included)."""
-    body_quant: list[bool] = []
-    i = 0
-    n = len(pattern)
-    while i < n:
-        ch = pattern[i]
-        if ch == "\\":
-            i += 2
-            continue
-        if ch == "[":
-            j = i + 1
-            if j < n and pattern[j] == "^":
-                j += 1
-            while j < n:
-                if pattern[j] == "\\":
-                    j += 2
-                    continue
-                if pattern[j] == "]":
-                    break
-                j += 1
-            i = j + 1
-            continue
-        if ch == "(":
-            body_quant.append(False)
-            i += 1
-            continue
-        if ch == ")":
-            if body_quant:
-                inner = body_quant.pop()
-                quantified = i + 1 < n and pattern[i + 1] in _GROUP_QUANTS
-                if quantified and inner:
-                    return True
-                if body_quant and (inner or quantified):
-                    body_quant[-1] = True
-            i += 1
-            continue
-        if ch in "+*{|" and body_quant:
-            body_quant[-1] = True
-        i += 1
-    return False
-
-
-class _RegexTimeout(Exception):
-    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
-
-
-def _raise_regex_timeout(signum, frame):
-    raise _RegexTimeout()
-
-
-def _regex_search(pattern, text, flags: int, deadline: float):
-    """`re.search` with a real wall-clock deadline (main thread only)."""
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise _RegexTimeout()
-    if threading.current_thread() is not threading.main_thread():
-        return re.search(pattern, text, flags)
-    old_handler = signal.getsignal(signal.SIGALRM)
-    old_timer = signal.getitimer(signal.ITIMER_REAL)
-    try:
-        signal.signal(signal.SIGALRM, _raise_regex_timeout)
-        signal.setitimer(signal.ITIMER_REAL, remaining)
-        return re.search(pattern, text, flags)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0.0)
-        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
-        if old_timer[0]:
-            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
 
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
@@ -191,7 +121,7 @@ def _matches(cell: str, value: str, mode: str, compiled=None, deadline: float = 
         # capped to _CELL_MAX chars by _clean_cell), with a hard deadline
         # around the C-level search (#208).
         target = compiled if compiled is not None else value
-        return _regex_search(target, cell, 0, deadline) is not None
+        return _bounded_search(target, cell, flags=0, deadline=deadline) is not None
     return value.lower() in cell.lower()
 
 
@@ -376,19 +306,23 @@ def generate_csv_table_interface(
     if agent:
         request_lines.append(f"  Agent: {agent}")
     if requested:
-        request_lines.append(f"  Requested file: {requested}")
+        # Issue #500: cap each model-controlled request field separately.
+        request_lines.append(f"  Requested file: {truncate_text(str(requested), max_chars=200, marker='...')[0]}")
     request_lines.append(f"  Head: {params.get('head', _DEFAULT_HEAD)}")
     if params.get("filterColumn"):
         request_lines.append(
-            f"  Filter: {params.get('filterColumn')} {params.get('filterMode', 'contains')} "
-            f"{params.get('filterValue', '')!r}"
+            f"  Filter: {truncate_text(str(params.get('filterColumn')), max_chars=120, marker='...')[0]} "
+            f"{params.get('filterMode', 'contains')} "
+            f"{truncate_text(repr(params.get('filterValue', '')), max_chars=200, marker='...')[0]}"
         )
 
     def success_lines(res: dict):
         cols = res.get("columns", [])
         rows = res.get("rows", [])
-        lines = [
-            f"  File: {res.get('path', requested)}",
+        # Issue #500: suppress the File: line when it merely repeats the
+        # bounded Requested file: value above.
+        _csv_file = str(res.get("path", requested) or "")
+        lines = ([f"  File: {_csv_file}"] if _csv_file != str(requested or "") else []) + [
             f"  Delimiter: {res.get('delimiter', ',')!r}",
             f"  Columns: {', '.join(str(c) for c in cols) if cols else '(none — first row treated as data)'}",
             f"  Rows: returned {res.get('returned_count', len(rows))} of "

@@ -484,9 +484,10 @@ def generate_provenance_check_interface(params: dict, tab_label: Optional[str] =
 
     def success_lines(res: dict):
         lines = ["  Groups:"]
+        # Issue #513: state-derived strings are capped for display only.
         for g in res["groups"][:_GROUP_LINES]:
             lines.append(
-                f"    - {g.get('claim', '')}: {g.get('sources', 0)} sources / "
+                f"    - {_cap(g.get('claim', ''), 200)}: {g.get('sources', 0)} sources / "
                 f"{g.get('independent_roots', 0)} roots "
                 f"echo_factor={g.get('echo_factor', 0)} flag={g.get('flag', '')}"
             )
@@ -494,24 +495,24 @@ def generate_provenance_check_interface(params: dict, tab_label: Optional[str] =
             lines.append("  Echoes:")
             for e in res["echoes"][:_ECHO_LINES]:
                 lines.append(
-                    f"    - {e.get('claim', '')} <- {e.get('origin', '')} "
-                    f"(factor={e.get('echo_factor', 0)}, {e.get('reason', '')})"
+                    f"    - {_cap(e.get('claim', ''), 200)} <- {_cap(e.get('origin', ''), 200)} "
+                    f"(factor={e.get('echo_factor', 0)}, {_cap(e.get('reason', ''), 200)})"
                 )
         else:
             lines.append("  Echoes: none")
         if res.get("unresolved"):
             lines.append("  Unresolved:")
             for u in res["unresolved"][:_UNRESOLVED_LINES]:
-                lines.append(f"    - {u.get('id', '')}: {u.get('reason', '')}")
+                lines.append(f"    - {_cap(u.get('id', ''), 120)}: {_cap(u.get('reason', ''), 200)}")
         if res.get("verdict_params"):
             vp = res["verdict_params"]
             lines.append(
-                f"  Verdict: {vp.get('name', '')} | "
+                f"  Verdict: {_cap(vp.get('name', ''), 200)} | "
                 f"evidence={len(vp.get('evidence', []))} "
                 "(use verdict_params from execute for claim_verdict)"
             )
         if res.get("diversity_hint"):
-            lines.append(f"  Diversity: {res['diversity_hint']}")
+            lines.append(f"  Diversity: {_cap(res['diversity_hint'], 200)}")
         return lines
 
     rendered = build_interface(
@@ -521,7 +522,7 @@ def generate_provenance_check_interface(params: dict, tab_label: Optional[str] =
         '{\\"id\\":\\"blog2\\",\\"cites\\":\\"wire1\\",\\"claim\\":\\"X failed\\"},'
         '{\\"id\\":\\"report3\\",\\"origin\\":\\"agency\\",\\"claim\\":\\"X failed\\"}]"}.',
     )
-    out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES)
+    out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES, max_chars=8000)
     return out
 
 

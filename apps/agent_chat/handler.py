@@ -17,7 +17,7 @@ import re
 import uuid
 from typing import Optional
 
-from apps._lib.interface import app_header, error_line, not_executed, status_open, tab_result
+from apps._lib.interface import app_header, error_line, not_executed, tab_result
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -33,6 +33,8 @@ _DEFAULT_MAX_BODY = 400
 _HARD_MAX_BODY = 500
 _DEFAULT_MAX_KEPT = 100
 _HARD_MAX_KEPT = 200
+_DEFAULT_MAX_TOTAL = 1000
+_HARD_MAX_TOTAL = 5000
 _DEFAULT_MAX_CHARS = 400
 _HARD_MAX_CHARS = 500
 _DEFAULT_POLL_WAIT = 30
@@ -113,6 +115,10 @@ def execute_agent_chat(ctx, agent_id: str, params: dict, config: dict) -> dict:
         config.get("max_kept", _DEFAULT_MAX_KEPT),
         _DEFAULT_MAX_KEPT, 1, _HARD_MAX_KEPT,
     )
+    max_total = _clamp_int(
+        config.get("max_total_rows", _DEFAULT_MAX_TOTAL),
+        _DEFAULT_MAX_TOTAL, 1, _HARD_MAX_TOTAL,
+    )
     max_chars = _clamp_int(
         params.get("max_chars", config.get("max_chars", _DEFAULT_MAX_CHARS)),
         _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS,
@@ -169,12 +175,28 @@ def execute_agent_chat(ctx, agent_id: str, params: dict, config: dict) -> dict:
                       reverse=True)[:max_kept]
         kept_ids = {str(_field(r, "id", "")) for r in kept}
         did_prune = False
+        pruned_ids: set[str] = set()
         for r in inbox:
             if str(_field(r, "id", "")) not in kept_ids:
-                store.delete(str(_field(r, "id", "")))
+                if store.delete(str(_field(r, "id", ""))):
+                    pruned_ids.add(str(_field(r, "id", "")))
                 did_prune = True
+        # Issue #296: global ceiling across ALL recipients in the __shared__
+        # bucket, enforced oldest-first from the in-memory rows.
+        new_row = {"id": mid, "seq": seq, "created_at": now_str}
+        trimmed = 0
+        live_rows = [r for r in rows
+                     if str(_field(r, "id", "")) not in pruned_ids]
+        live_total = len(live_rows) + 1
+        if live_total > max_total:
+            ordered = sorted(live_rows + [new_row],
+                             key=lambda r: (int(_field(r, "seq", 0) or 0),
+                                            str(_field(r, "id", ""))))
+            for victim in ordered[:live_total - max_total]:
+                if store.delete(str(_field(victim, "id", ""))):
+                    trimmed += 1
         return done(True, id=mid, to=recipient, last_id=mid, new_count=0,
-                    truncated=did_prune,
+                    truncated=(did_prune or trimmed > 0), trimmed=trimmed,
                     past_action_summary=f"agent_chat: send -> id={mid} to={recipient}")
 
     if op == "poll":
@@ -221,7 +243,7 @@ def generate_agent_chat_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    lines = [app_header(_APP_ID, tab_label), status_open(), ""]
+    lines = [app_header(_APP_ID, tab_label), ""]
     if result is None:
         result = tab_result(params)
 

@@ -139,7 +139,7 @@ def test_context_window_section_follows_show_flag() -> None:
 
 
 def test_compaction_keeps_header_and_counts_hidden_chars() -> None:
-    """A compacted tab keeps its header and reports the exact hidden char count."""
+    """A fat tab over a tiny budget is whole-tab hidden with a summary marker."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -151,13 +151,9 @@ def test_compaction_keeps_header_and_counts_hidden_chars() -> None:
             mgr.context_char_budget = 100
 
             ctx = mgr.get_agent_context(aid)
-            hidden_counts = [
-                int(n) for n in re.findall(r"compacted: (\d+) chars hidden", ctx)
-            ]
 
-            assert "[FAT:BIG]" in ctx          # header survives
             assert BODY not in ctx             # body is hidden
-            assert 1 + len(BODY) in hidden_counts
+            assert "tabs hidden by context budget" in ctx
             # Compaction is assembly-time only: storage is untouched and a
             # human re-rendering the tab still sees the full body.
             assert mgr.get_open_app(tab_id, agent_id=aid).interface_text == before

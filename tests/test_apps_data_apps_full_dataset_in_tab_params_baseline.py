@@ -9,8 +9,10 @@ to reproduce a tab that is itself capped at 10 KB.
 
 Observation smokes: structural facts only (the full dataset surviving into
 ``_update_tabs`` params versus the much smaller rendered interface), never
-cell wording, ids or timestamps. The unshaped persistence is pinned as a
-KNOWN BASELINE so a bounded render-relevant projection flips these assertions.
+cell wording, ids or timestamps. The unshaped persistence was pinned as a KNOWN BASELINE; the fix
+persists a bounded render-relevant projection in tab params, keeps the full
+registry in the app-owned record store, and follow-up executes rehydrate
+from the store. These tests pin the FIXED contract.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ def _rows() -> list[dict]:
 
 
 def test_data_join_persists_the_entire_rowset_behind_a_capped_view() -> None:
-    """KNOWN BASELINE (#302): all 200x20 rows survive in tab params."""
+    """FIXED (#302): tab params hold a bounded projection, not the dataset."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -72,17 +74,27 @@ def test_data_join_persists_the_entire_rowset_behind_a_capped_view() -> None:
 
             assert result["success"] is True
             assert result["row_count"] == N_ROWS
-            assert len(params["sets_state"]["big"]) == N_ROWS
-            # Baseline: the full dataset is stored, not a render projection.
-            assert persisted > FULL_DATA_SIZE
+            # Fixed: a bounded projection is stored, not the full dataset.
+            proj = params["sets_state"]["big"]
+            assert proj["row_count"] == N_ROWS
+            assert len(proj["rows"]) <= 20
+            assert proj["truncated"] is True
+            assert persisted < FULL_DATA_SIZE // 10
             # Control: what the model sees stays tiny relative to that blob.
-            assert len(iface) < persisted // 10
+            assert len(iface) < 12000
+            # Follow-up on the same tab rehydrates the FULL registry from
+            # the app-owned store: the join still sees all rows.
+            again = DataJoinHandler(context=ctx).execute({
+                "agent_id": aid, "op": "list", "_tab_label": LABEL,
+            })
+            assert again["success"] is True
+            assert len(again["sets_state"]["big"]) == N_ROWS
         finally:
             stop_services(services)
 
 
 def test_data_profile_persists_the_entire_rowset_behind_a_capped_view() -> None:
-    """KNOWN BASELINE (#302): ``rows_state`` holds all 200x20 rows."""
+    """FIXED (#302): ``rows_state`` holds a bounded projection."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -102,10 +114,21 @@ def test_data_profile_persists_the_entire_rowset_behind_a_capped_view() -> None:
             )
 
             assert result["success"] is True
-            assert len(params["rows_state"]["big"]) == N_ROWS
-            # Baseline: the full dataset is stored, not a render projection.
-            assert persisted > FULL_DATA_SIZE
+            # Fixed: a bounded projection is stored, not the full dataset.
+            proj = params["rows_state"]["big"]
+            assert proj["row_count"] == N_ROWS
+            assert len(proj["rows"]) <= 20
+            assert proj["truncated"] is True
+            assert persisted < FULL_DATA_SIZE // 10
             # Control: what the model sees stays tiny relative to that blob.
-            assert len(iface) < persisted // 10
+            assert len(iface) < 12000
+            # Follow-up on the same tab rehydrates the FULL registry: the
+            # profile still covers all rows.
+            again = DataProfileHandler(context=ctx).execute({
+                "agent_id": aid, "op": "profile", "name": "big",
+                "max_rows": N_ROWS, "_tab_label": LABEL,
+            })
+            assert again["success"] is True
+            assert again["row_count"] == N_ROWS
         finally:
             stop_services(services)

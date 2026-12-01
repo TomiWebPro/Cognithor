@@ -1050,8 +1050,10 @@ def generate_workflow_interface(
         request_lines.append(f"  stepsJson: {_clean_str(params.get('stepsJson'), 120)}")
 
     def success_lines(res: dict):
-        steps = res.get("steps", [])
-        rejected = res.get("rejected", [])
+        # Issue #567: cap seeded rows before building lines (#446 owns the
+        # duplicate-render reconciliation; the empty-plan path is unchanged).
+        steps = (res.get("steps", []) or [])[:20]
+        rejected = (res.get("rejected", []) or [])[:20]
         plan = res.get("plan", "")
         lines = [
             f"  Tabs opened: {res.get('opened_tabs', 0)}" + ("  (truncated)" if res.get("truncated") else ""),
@@ -1112,7 +1114,7 @@ def generate_workflow_interface(
     if isinstance(result, dict) and result.get("mode") == "run":
         body = run_lines(result)
         text = "\n".join(
-            [app_header("workflow", tab_label), "  Status: Open", ""] + request_lines + body
+            [app_header("workflow", tab_label), ""] + request_lines + body
         )
     else:
         text = build_interface(

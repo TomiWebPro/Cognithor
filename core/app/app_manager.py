@@ -63,12 +63,16 @@ def _compact_tab_section(text: str) -> str:
 
     The header keeps ``[tab N]`` and the app label/tab id; only the body is
     hidden. Returns the original text untouched when there is nothing to drop.
+    Issue #568: never inflate — a short body whose marker would be longer
+    than the text itself is left alone, so compaction is monotonic.
     """
     header, sep, body = text.partition("\n")
     if not sep or not body:
         return text
-    hidden = len(text) - len(header)
-    return f"{header}\n  {_CONTEXT_COMPACT_MARKER.format(n=hidden)}"
+    replacement = f"{header}\n  {_CONTEXT_COMPACT_MARKER.format(n=len(body))}"
+    if len(replacement) >= len(text):
+        return text
+    return replacement
 
 
 # Issue #242: ``tab_label`` is model-controlled via the brace-parsed open
@@ -180,7 +184,7 @@ class AppRecordStore:
         self._init_db()
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        self._svc.execute_script_once("agent_app_records", """
             CREATE TABLE IF NOT EXISTS agent_app_records (
                 agent_id   TEXT NOT NULL,
                 app_id     TEXT NOT NULL,
@@ -199,6 +203,19 @@ class AppRecordStore:
             "WHERE agent_id = ? AND app_id = ? ORDER BY created_at, record_id",
             (self._agent_id, self._app_id),
         )
+
+    def list_ids(self) -> list[str]:
+        """Return record ids without transferring bodies (issue #302).
+
+        Lets apps prune orphaned per-tab records with one light query
+        instead of materializing every stored dataset via :meth:`all`.
+        """
+        rows = self._svc.query(
+            "SELECT record_id FROM agent_app_records "
+            "WHERE agent_id = ? AND app_id = ? ORDER BY created_at, record_id",
+            (self._agent_id, self._app_id),
+        )
+        return [str(r["record_id"]) for r in rows]
 
     def all(self) -> list[dict]:
         records = []
@@ -269,13 +286,22 @@ class AppHandlerContext:
             return None
 
     def list_open_tabs(self, agent_id: str,
-                       max_tabs: Optional[int] = None) -> list[dict]:
+                       max_tabs: Optional[int] = None,
+                       include_interface: bool = False,
+                       interface_preview_chars: int = 0) -> list[dict]:
         """Read-only, agent-scoped view of the agent's open tabs (issue #163).
 
         Delegates to the canonical ``AppTabManager.list_open_apps`` so apps get
         their own tab state without embedding frozen-core SQL or touching a
         private ``_svc`` handle. Returns plain dicts with the same field names
         as ``AgentOpenAppRecord``; callers already accept dict-or-record rows.
+
+        Issue #291: the full stored render is omitted by default — 30 of 32
+        callers only read ``app_id``/``tab_label``/``params`` and discarded
+        the copied body. Pass ``include_interface=True`` for the legacy
+        byte-identical shape; otherwise each row carries the cheap
+        ``interface_chars`` length, plus ``interface_preview`` (first N
+        chars) when ``interface_preview_chars`` is set.
         """
         if not agent_id or self._app_tab_mgr is None:
             return []
@@ -296,17 +322,23 @@ class AppHandlerContext:
                         rec.id, agent_id, record=rec) or ""
                 except Exception:
                     text = ""
-            out.append({
+            row = {
                 "id": rec.id or "",
                 "agent_id": rec.agent_id or "",
                 "app_id": rec.app_id or "",
                 "tab_label": rec.tab_label or "",
                 "params": rec.params or "",
-                "interface_text": text,
                 "is_persistent": bool(rec.is_persistent),
                 "opened_at": rec.opened_at or "",
                 "updated_at": rec.updated_at or "",
-            })
+            }
+            if include_interface:
+                row["interface_text"] = text
+            else:
+                row["interface_chars"] = len(text)
+                if interface_preview_chars > 0:
+                    row["interface_preview"] = text[:interface_preview_chars]
+            out.append(row)
         return out
 
     def find_open_tab(self, agent_id: str, app_id: str,
@@ -612,7 +644,10 @@ class AppTabManager:
                 logger.error("Failed to load handler from %s", handler_path, exc_info=True)
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        # Issue #523: once-guarded like the CREATE above — the ADD COLUMN is
+        # a migration for pre-existing DBs, so it runs exactly when the
+        # table script runs (first construction per service instance).
+        if self._svc.execute_script_once("agent_open_apps", """
             CREATE TABLE IF NOT EXISTS agent_open_apps (
                 id              TEXT PRIMARY KEY,
                 agent_id        TEXT NOT NULL,
@@ -626,13 +661,13 @@ class AppTabManager:
             );
             CREATE INDEX IF NOT EXISTS idx_agent_open_apps_agent
                 ON agent_open_apps(agent_id);
-        """)
-        try:
-            self._svc.execute(
-                "ALTER TABLE agent_open_apps ADD COLUMN is_persistent INTEGER DEFAULT 0"
-            )
-        except Exception:
-            logger.info("Column is_persistent already exists or could not be added", exc_info=True)
+        """):
+            try:
+                self._svc.execute(
+                    "ALTER TABLE agent_open_apps ADD COLUMN is_persistent INTEGER DEFAULT 0"
+                )
+            except Exception:
+                logger.info("Column is_persistent already exists or could not be added", exc_info=True)
 
     def _ensure_unique_tab_id(self) -> str:
         for _ in range(100):
@@ -673,7 +708,6 @@ class AppTabManager:
             label = f" ({tab_label})" if tab_label else ""
             lines = [
                 f"[{app_record.app_id}]{label}",
-                "  Status: Open",
             ]
             if app_record.description:
                 lines.append("")
@@ -978,25 +1012,31 @@ class AppTabManager:
         if not show_time:
             hidden.add("__time__")
 
-        to_delete = [a for a in hidden if a in self._SYSTEM_PERSISTENT_APPS]
+        # Issue #536: the steady state has no hidden tabs to remove — check
+        # existence first so the DELETE is skipped instead of no-op'ing
+        # every build. One SELECT covers hidden + active; the active update
+        # loop below reuses the same rows.
+        all_sys = list(self._SYSTEM_PERSISTENT_APPS)
+        sph = ",".join("?" for _ in all_sys)
+        existing_rows = self._svc.query(
+            "SELECT id, app_id, is_persistent, params FROM agent_open_apps "
+            f"WHERE agent_id = ? AND app_id IN ({sph})",
+            [agent_id] + all_sys,
+        )
+        existing_map = {r["app_id"]: r for r in existing_rows}
+        to_delete = [a for a in hidden if a in existing_map]
         if to_delete:
             ph = ",".join("?" for _ in to_delete)
             self._svc.execute(
                 f"DELETE FROM agent_open_apps WHERE agent_id = ? AND app_id IN ({ph})",
                 [agent_id] + to_delete,
             )
+            for a in to_delete:
+                del existing_map[a]
 
         active_apps = [a for a in self._SYSTEM_PERSISTENT_APPS if a not in hidden]
         if not active_apps:
             return
-
-        aph = ",".join("?" for _ in active_apps)
-        existing_rows = self._svc.query(
-            f"SELECT id, app_id, is_persistent, params FROM agent_open_apps "
-            f"WHERE agent_id = ? AND app_id IN ({aph})",
-            [agent_id] + active_apps,
-        )
-        existing_map = {r["app_id"]: r for r in existing_rows}
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
         for app_id in active_apps:
@@ -1177,15 +1217,22 @@ class AppTabManager:
         if record is None:
             return None
 
-        render_key = self._interface_render_key(record)
+        # Issue #531: the render key hashes the full tab params (which can
+        # hold multi-KB datasets). System tabs can never score a hit (#217
+        # bypass below), so skip the key for them entirely — they seed and
+        # compare with None, which the bypass makes unreachable for hits.
+        # Non-system tabs keep the exact key/seed/compare contract (#018).
+        is_system = self._is_system_app(record.app_id)
+        render_key = None
+        if not is_system:
+            render_key = self._interface_render_key(record)
         cached = self._interface_cache.get(tab_id)
         # Issue #217: system tabs (notes, past actions, diary, time, alarms,
         # ...) read live service state that `_interface_render_key` cannot
         # express — their params stay identical while the body changes. Never
         # serve a cached render for them, so an edit_note/diary/command refresh
         # inside a turn shows the current world, not the pre-mutation text.
-        if (cached is not None and cached[0] == render_key
-                and not self._is_system_app(record.app_id)):
+        if (not is_system and cached is not None and cached[0] == render_key):
             # No input to generate_interface() changed since the last render
             # this turn. Reuse the text (issue #018): for ephemeral tabs it is
             # the in-memory derived render; for persistent tabs fall back to
@@ -1194,7 +1241,6 @@ class AppTabManager:
             if text is not None:
                 return text
 
-        is_system = self._is_system_app(record.app_id)
         app_record = None if is_system else self._app_registry.get_app(record.app_id)
 
         params = self._get_params_dict(record.params)
@@ -1245,7 +1291,9 @@ class AppTabManager:
                 rec.interface_text = iface
 
     def sync_notes_tabs(self, agent_id: str, notes_manager) -> None:
-        notes = notes_manager.list_notes(agent_id)
+        # Issue #292: the sync only needs ids and titles — use the projected
+        # meta reader so multi-KB note bodies are never transferred here.
+        notes = notes_manager.list_note_meta(agent_id)
         note_ids = {n["id"] for n in notes}
 
         existing_tabs = [r for r in self.list_open_apps(agent_id) if r.app_id == "__note__"]
@@ -1310,7 +1358,8 @@ class AppTabManager:
         self._increment_note_counts(agent_id, notes_manager)
 
     def _apply_context_budget(
-        self, sections: list[str], records: list[AgentOpenAppRecord]
+        self, sections: list[str], records: list[AgentOpenAppRecord],
+        budget: Optional[int] = None,
     ) -> None:
         """Ephemerally compact oversized tab sections in place (issue #041).
 
@@ -1325,10 +1374,12 @@ class AppTabManager:
         assembly-time transform, so it costs no DB writes and a human still
         sees the full tab by reopening or re-executing it.
         """
-        budget = getattr(self, "context_char_budget", _DEFAULT_CONTEXT_CHAR_BUDGET)
+        if budget is None:
+            budget = getattr(self, "context_char_budget", _DEFAULT_CONTEXT_CHAR_BUDGET)
         if not budget or budget <= 0 or len(sections) < 2:
             return
-        total = len("\n".join(sections))
+        # Issue #528: the join exists only to measure — sum the parts.
+        total = sum(len(s) for s in sections) + max(0, len(sections) - 1)
         if total <= budget:
             return
 
@@ -1353,7 +1404,9 @@ class AppTabManager:
                 break
             old = sections[sec_pos]
             new = _compact_tab_section(old)
-            if new != old:
+            # Issue #568: a compaction can never increase the total — skip
+            # anything that did not shrink (monotonic pass, guaranteed end).
+            if new != old and len(new) < len(old):
                 total -= len(old) - len(new)
                 sections[sec_pos] = new
 
@@ -1446,13 +1499,9 @@ class AppTabManager:
                 other_records.append(rec)
 
         def _format_section(rec: AgentOpenAppRecord, index: int) -> str:
-            text = rec.interface_text
-            idx = text.find('\n')
-            if idx == -1:
-                text = f"[tab {index}] {text}"
-            else:
-                text = f"[tab {index}] {text[:idx]}{text[idx:]}"
-            return text
+            # Issue #528: the old idx split rejoined text[:idx]+text[idx:],
+            # i.e. the whole text, in both branches — one format, no split.
+            return f"[tab {index}] {rec.interface_text}"
 
         filtered_records = [rec for rec in other_records if rec.interface_text]
         # Issue #258: cap the number of per-note tabs rendered per rebuild.
@@ -1478,7 +1527,15 @@ class AppTabManager:
         # Issue #041: apply the soft assembled-context budget before the final
         # join / token accounting so __context_window__ reports post-compaction
         # usage. Compaction is ephemeral (assembly list only), never a DB write.
-        self._apply_context_budget(sections, filtered_records)
+        # Issue #498: the char budget is tokens-blind — with a small
+        # context_window the CW tab could report >100% usage while the
+        # budget never engaged. Clamp to the same char<->token mapping the
+        # no-tiktoken counter uses so Usage stays <=100% at the ceiling.
+        derived = context_window * 4 if context_window and context_window > 0 else None
+        configured = getattr(self, "context_char_budget", _DEFAULT_CONTEXT_CHAR_BUDGET)
+        effective = min(b for b in (configured, derived)
+                        if isinstance(b, int) and b > 0) or None
+        self._apply_context_budget(sections, filtered_records, budget=effective)
         if hidden_notes:
             sections.append("")
             sections.append(_NOTE_TABS_HIDDEN_MARKER.format(n=hidden_notes))
@@ -1490,8 +1547,14 @@ class AppTabManager:
             cw_is_system = self._is_system_app(cw_record.app_id)
             cw_app_record = None if cw_is_system else self._app_registry.get_app(cw_record.app_id)
 
-            def _render_cw_section(used: int) -> str:
-                """Render the CW section for a candidate count without any DB writes."""
+            def _render_cw_section_text(used: int) -> str:
+                """Render only the CW section body, without any DB writes.
+
+                Issue #298: the fixed-point loop only needs this section's
+                length — building the whole joined context per pass to
+                measure it is pure waste. Length composes arithmetically
+                (see below); the full join happens once, after convergence.
+                """
                 iface = self._generate_interface(
                     cw_record.app_id,
                     {"used_tokens": used, "max_tokens": context_window},
@@ -1502,10 +1565,7 @@ class AppTabManager:
                 )
                 if not iface:
                     return ""
-                secs = list(sections)
-                if secs:
-                    secs.append("")
-                secs.append(_format_section(
+                return _format_section(
                     AgentOpenAppRecord(
                         id=cw_record.id,
                         agent_id=cw_record.agent_id,
@@ -1514,7 +1574,17 @@ class AppTabManager:
                         is_persistent=cw_record.is_persistent,
                     ),
                     cw_index,
-                ))
+                )
+
+            def _render_cw_section(used: int) -> str:
+                """Render the CW section for a candidate count without any DB writes."""
+                cw_text = _render_cw_section_text(used)
+                if not cw_text:
+                    return ""
+                secs = list(sections)
+                if secs:
+                    secs.append("")
+                secs.append(cw_text)
                 return "\n".join(secs)
 
             # The CW tab's own rendered text is part of the assembled context, so
@@ -1529,8 +1599,19 @@ class AppTabManager:
             # pre-update render first is what makes the self-reference exact.
             used_tokens = _count_tokens(context_without_cw)
             for _ in range(6):
-                candidate = _render_cw_section(used_tokens)
-                nxt = _count_tokens(candidate) if candidate else _count_tokens(context_without_cw)
+                # Joined layout is sections + [""] + [cw_text] when tabs
+                # exist (two extra "\n" separators), else the section alone —
+                # so the candidate length is exact without building it.
+                cw_text = _render_cw_section_text(used_tokens)
+                if cw_text:
+                    total = len(context_without_cw) + (2 if sections else 0) + len(cw_text)
+                else:
+                    total = len(context_without_cw)
+                if _TIKTOKEN_ENCODING is None:
+                    nxt = total // 4
+                else:
+                    candidate = _render_cw_section(used_tokens)
+                    nxt = _count_tokens(candidate) if candidate else _count_tokens(context_without_cw)
                 if nxt == used_tokens:
                     break
                 used_tokens = nxt
@@ -1567,24 +1648,39 @@ class AppTabManager:
         was a hidden full refresh pass on every turn with notes. ``advance_turn``
         is a state-only boundary; the following ``get_agent_context`` regenerates
         interfaces once for the whole tab set.
+        Issue #555: one projected existence check (cheap no-op when no note
+        tabs are open), one full scan only when needed, then a single batch
+        tick instead of two statements per tab.
         """
-        changed = False
+        probe = self._svc.query_one(
+            "SELECT 1 AS one FROM agent_open_apps WHERE agent_id = ? AND app_id = '__note__' LIMIT 1",
+            (agent_id,),
+        )
+        if probe is None:
+            return False
+        note_tabs: list[tuple[str, str]] = []
         for rec in self.list_open_apps(agent_id):
             if rec.app_id == "__note__":
                 params = self._get_params_dict(rec.params)
                 note_id = params.get("note_id", "")
                 if note_id:
-                    # Issue #144: tick only the tab owner's rows.
-                    notes_manager._increment_count(note_id, agent_id)
-                    expired = notes_manager._check_and_delete_expired(note_id, agent_id)
-                    if expired:
-                        try:
-                            self.close_tab(rec.id, agent_id=agent_id)
-                            changed = True
-                        except ValueError:
-                            pass
-                    else:
-                        changed = True
+                    note_tabs.append((rec.id, note_id))
+        if not note_tabs:
+            return False
+        # Issue #144: tick only the tab owner's rows (batch keeps scoping).
+        expired = notes_manager.tick_note_lifetimes(
+            [nid for _, nid in note_tabs], agent_id,
+        )
+        changed = False
+        for tab_id, note_id in note_tabs:
+            if note_id in expired:
+                try:
+                    self.close_tab(tab_id, agent_id=agent_id)
+                    changed = True
+                except ValueError:
+                    pass
+            else:
+                changed = True
         return changed
 
     def set_tab_persistence(self, tab_id: str, persistent: bool, agent_id: Optional[str] = None) -> None:
@@ -1622,8 +1718,24 @@ class AppTabManager:
         return self._row_to_record(row) if row else None
 
     def _find_tab_by_app_and_label(self, agent_id: str, app_id: str, tab_label: str) -> Optional[AgentOpenAppRecord]:
-        for rec in self.list_open_apps(agent_id):
-            if rec.app_id == app_id and rec.tab_label == tab_label:
+        # Issue #432: projected, owner-scoped lookup — the old body walked
+        # list_open_apps() (SELECT * incl. multi-KB params/interface_text)
+        # on every _update_tabs funnel call. Identity columns only; strict
+        # equality preserves the old Python `==` semantics exactly (NULL
+        # rows match only a None lookup).
+        rows = self._svc.query(
+            "SELECT id, app_id, tab_label FROM agent_open_apps "
+            "WHERE agent_id = ? AND app_id = ? ORDER BY opened_at",
+            (agent_id, app_id),
+        )
+        want = tab_label if tab_label is not None else None
+        for r in rows:
+            if r["tab_label"] == want:
+                rec = AgentOpenAppRecord()
+                rec.id = r["id"]
+                rec.agent_id = agent_id
+                rec.app_id = r["app_id"]
+                rec.tab_label = r["tab_label"]
                 return rec
         return None
 
@@ -1662,7 +1774,10 @@ class AppTabManager:
         merged.update(old_params)
         merged.update(incoming)
         persisted = _json_persist_safe(merged)
-        if persisted == _json_persist_safe(old_params):
+        # Issue #542: old_params comes from json.loads, so it is already a
+        # plain cycle-free dict — sanitizing it again just to compare walks
+        # the whole tree a second time. Compare directly.
+        if persisted == old_params:
             # The merge is a no-op versus what is already stored: skip the
             # UPDATE so unchanged params do not churn updated_at or pay for a
             # redundant JSON serialize + write (issue #064). Still invalidate

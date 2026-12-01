@@ -495,6 +495,18 @@ class AgentAppManager:
         )
         return [self._row_to_record(r) for r in rows]
 
+    def list_enabled_agent_app_ids(self, agent_id: str) -> list[str]:
+        """Return only enabled app ids for an agent (issue #462).
+
+        The ``__list_apps__`` tab rebuilds every turn and only ever reads
+        ``app_id`` — skip the full ``config`` column and record decoding.
+        """
+        rows = self._svc.query(
+            "SELECT app_id FROM agent_apps WHERE agent_id = ? AND is_enabled = 1 ORDER BY app_id",
+            (agent_id,),
+        )
+        return [str(r["app_id"]) for r in rows]
+
     def set_app_config(self, agent_id: str, app_id: str, config: str) -> Optional[AgentAppRecord]:
         existing = self._svc.query_one(
             "SELECT id FROM agent_apps WHERE agent_id = ? AND app_id = ?",

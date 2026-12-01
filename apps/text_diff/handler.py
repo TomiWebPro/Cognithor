@@ -214,10 +214,11 @@ def generate_text_diff_interface(
 
     request_lines: list[str] = []
     if al or bl:
-        request_lines.append(f"  {al or 'before'} -> {bl or 'after'}")
+        # Issue #473: cap the display; execute keeps the full values.
+        request_lines.append(f"  {truncate_text(str(al or 'before'), max_chars=200, marker='...')[0]} -> {truncate_text(str(bl or 'after'), max_chars=200, marker='...')[0]}")
     for key in ("a_path", "b_path"):
         if params.get(key):
-            request_lines.append(f"  {key}: {params[key]}")
+            request_lines.append(f"  {key}: {truncate_text(str(params[key]), max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         lines = [

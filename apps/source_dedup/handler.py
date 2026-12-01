@@ -632,10 +632,12 @@ def generate_dedup_interface(params: dict, tab_label: Optional[str] = None) -> s
         for row in clusters[:12]:
             if not isinstance(row, dict):
                 continue
+            # Issue #558: canonical/member_ids/reason are model-seeded — cap
+            # the display, keep full values in tab state.
             lines.append(
-                f"  {row.get('canonical', '')} <- "
-                f"{','.join(row.get('member_ids') or [])} "
-                f"({row.get('similarity', 0)}) — {row.get('reason', '')}"
+                f"  {_cap(row.get('canonical', ''), 120)} <- "
+                f"{_cap(','.join(row.get('member_ids') or []), 200)} "
+                f"({row.get('similarity', 0)}) — {_cap(row.get('reason', ''), 200)}"
             )
         dups = state.get("duplicate_ids") or []
         if dups:
@@ -645,7 +647,24 @@ def generate_dedup_interface(params: dict, tab_label: Optional[str] = None) -> s
             lines.append("  Thin: " + _cap(", ".join(thin[:12]), 200))
         focus = state.get("focus_hint") or state.get("search_hint") or ""
         if focus:
-            lines.append("  Next: " + _cap(focus, 360))
+            # Issue #382: a sliced JSON handoff is neither valid nor pastable.
+            # Emit compact valid JSON when it fits, else a prose pointer at
+            # the full focus_hint in the execute result.
+            try:
+                parsed_focus = json.loads(focus) if isinstance(focus, str) else focus
+            except (json.JSONDecodeError, TypeError):
+                parsed_focus = None
+            if parsed_focus is not None:
+                compact = json.dumps(parsed_focus, ensure_ascii=False,
+                                     separators=(",", ":"))
+                if len(compact) <= 360:
+                    lines.append("  Next: " + compact)
+                else:
+                    lines.append("  Next: source_rank — full ready-to-paste "
+                                 "params in execute result focus_hint")
+            else:
+                lines.append("  Next: source_rank — full ready-to-paste "
+                             "params in execute result focus_hint")
         elif not clusters:
             lines.append("  No near-duplicates found (clean).")
         return lines

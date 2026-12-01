@@ -691,12 +691,14 @@ def generate_toolchain_probe_interface(params: dict, tab_label: Optional[str] = 
                     f"{task} -> {c.get('command', '')} "
                     f"({c.get('source', '')}, {c.get('confidence', '')})"
                 )
+        # Issue #533: seeded fields are model-controlled — cap display.
         for u in unknown:
-            rows.append(f"unknown: {u.get('task', '')} (hint={u.get('convention_hint') or '-'})")
+            rows.append(f"unknown: {truncate_text(str(u.get('task', '')), max_chars=120, marker='...')[0]} "
+                        f"(hint={truncate_text(str(u.get('convention_hint') or '-'), max_chars=200, marker='...')[0]})")
         for d in (res.get("denied_paths", []) or []):
-            rows.append(f"denied: {d.get('path', '')}")
+            rows.append(f"denied: {truncate_text(str(d.get('path', '')), max_chars=200, marker='...')[0]}")
         if res.get("primary"):
-            rows.append("Next: " + str(res["primary"]) + " (confirm before running)")
+            rows.append("Next: " + truncate_text(str(res["primary"]), max_chars=200, marker='...')[0] + " (confirm before running)")
         lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
                                      blank=False, marker="  (capped: files/rows/chars)",
                                      force_marker=bool(res.get("truncated"))))

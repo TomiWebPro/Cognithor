@@ -10,6 +10,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
+# Turn/request-scoped connection shared by one SecureDbService instance
+# (issue #554). Stored as an (owner, connection) pair so two services backed
+# by different DB files never reuse each other's connection — a module-global
+# bare connection would reintroduce the #461 cross-DB leak.
 _request_cnx: contextvars.ContextVar[tuple | None] = (
     contextvars.ContextVar("_secure_db_request_cnx", default=None)
 )
@@ -246,19 +250,25 @@ class SecureDbService:
 
     @contextmanager
     def connection(self) -> sqlite3.Connection:
-        existing = _request_cnx.get()
-        # Issue #461: reuse the pinned handle only when it belongs to this
-        # service (same db file). A different service's handle (e.g. the
-        # tracker's main-DB connection seen by LogDatabase) must not be used.
-        if existing is not None:
-            # Unpack defensively: only a (owner, conn) pair from
-            # request_connection() is trusted; anything else is ignored.
-            try:
-                owner, conn = existing
-            except (TypeError, ValueError):
-                owner, conn = None, None
+        # Issue #554: reuse the turn-scoped connection of THIS service only.
+        # Each reuse runs in a SAVEPOINT with a per-call commit, so a failed
+        # step still rolls back only its own write and a successful call is
+        # durable immediately — identical to the old per-call connection,
+        # minus the connect/chmod/PRAGMA/close cycle every accessor paid.
+        scoped = _request_cnx.get()
+        if scoped is not None:
+            owner, conn = scoped
             if owner is self:
-                yield conn
+                conn.execute("SAVEPOINT cognithor_call")
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute("ROLLBACK TO cognithor_call")
+                    conn.execute("RELEASE cognithor_call")
+                    raise
+                else:
+                    conn.execute("RELEASE cognithor_call")
+                    conn.commit()
                 return
         conn = self.connect()
         try:
@@ -301,8 +311,40 @@ class SecureDbService:
             conn.executemany(sql, params_list)
 
     def execute_script(self, sql: str) -> None:
-        with self.connection() as conn:
+        # Issue #554: DDL always uses a dedicated connection. sqlite's
+        # executescript() implicitly commits any pending transaction, which
+        # would release a turn-scoped savepoint out from under its caller.
+        # DDL runs once per service instance (#523), so no sharing is lost.
+        conn = self.connect()
+        try:
             conn.executescript(sql)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def execute_script_once(self, key: str, sql: str) -> None:
+        """Run DDL at most once per service instance (issue #523).
+
+        Service delegates (TimeService, NotesManager, ...) are constructed
+        fresh on nearly every accessor call and each constructor re-issues
+        ``CREATE TABLE IF NOT EXISTS``. The statements are idempotent but
+        the round trips are not free. The first call runs the script and
+        records ``key``; later calls with the same key are no-ops. Table
+        schemas are unchanged, and a new instance (new DB path/process)
+        still runs everything once.
+        """
+        done = getattr(self, "_ddl_done", None)
+        if done is None:
+            done = set()
+            self._ddl_done = done
+        if key in done:
+            return False
+        self.execute_script(sql)
+        done.add(key)
+        return True
 
     def query(
         self,

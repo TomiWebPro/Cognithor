@@ -418,6 +418,23 @@ def _dispatch(
     agent: Optional[object] = None,
     alarm_notification: Optional[str] = None,
 ) -> list[dict]:
+    # Issue #554: one scoped connection per turn — the service delegates
+    # share it instead of opening/closing per accessor call. Guarded for
+    # offline/stub service dicts in tests.
+    _svc = services.get("svc") if isinstance(services, dict) else None
+    if _svc is None or getattr(_svc, "degraded", False):
+        return _dispatch_inner(raw, services, agent_id, agent, alarm_notification)
+    with _svc.request_connection():
+        return _dispatch_inner(raw, services, agent_id, agent, alarm_notification)
+
+
+def _dispatch_inner(
+    raw: str,
+    services: dict,
+    agent_id: str,
+    agent: Optional[object] = None,
+    alarm_notification: Optional[str] = None,
+) -> list[dict]:
     results = []
     raw = raw.strip()
 

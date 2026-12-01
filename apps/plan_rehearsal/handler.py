@@ -180,9 +180,10 @@ def _workflow_hint(steps, max_steps: int, max_chars: int) -> str:
     """One shared paste-ready workflow(recipe=custom) sketch."""
     payload = [{"app_id": s["app_id"], "tab_label": s["tab_label"], "params": s["params"]}
                for s in steps]
-    steps_json = _json_line(payload, max(max_chars * max_steps, 600))
+    # Issue #451: fixed ~2-3 KB bounds, not multiples of the display cap.
+    steps_json = _json_line(payload, 3000)
     return _json_line({"recipe": "custom", "stepsJson": steps_json, "maxSteps": max_steps},
-                      max(max_chars * 2, 400))
+                      2000)
 
 
 def _empty(value) -> bool:
@@ -288,7 +289,7 @@ def _readiness(params, opts, steps, truncated, max_rows, max_chars, agent_id) ->
         "success": True, "ready": ready, "rows": rows[:max_rows],
         "blocking_steps": blocking[:max_rows], "forward_refs": forward_refs[:max_rows],
         "workflow_params": workflow_params, "hints": hints, "report": report,
-        "resolved_params_json": _json_line(resolved_map, max(max_chars * len(steps), 600)),
+        "resolved_params_json": _json_line(resolved_map, 3000),
         "truncated": truncated, "error": "", "agent_id": agent_id,
         "past_action_summary": (
             f"plan_rehearsal/readiness: steps={len(rows)} blocked={len(blocking)} "
@@ -340,7 +341,7 @@ def _type_matches(value, declared) -> bool:
 
 def _display(value, max_chars: int) -> str:
     text = f"<{_canon_type(value.get('t', ''))}>" if _is_placeholder(value) else (
-        value if isinstance(value, str) else _json_line(value, max_chars * 2))
+        value if isinstance(value, str) else _json_line(value, max_chars))
     return text[:max_chars]
 
 
@@ -559,7 +560,10 @@ def _decide(app_id, step_op, effect, dept, policy, external_count):
 def _policy_mode(params, opts, steps, truncated, max_rows, max_chars, agent_id) -> dict:
     policy = _policy_input(params.get("policies_state"), opts)
     if policy is None:
-        return _fail("policy", agent_id, "policy must be a JSON object of policy fields.")
+        # Issue #394: dead-end message — tell the agent exactly what to supply.
+        return _fail("policy", agent_id, "policy mode needs policy fields in opts_json "
+                     "(deny_apps, require_confirm_apps, allow_depts, max_external_effects, "
+                     "require_confirm_for_irreversible, strict_unknown) or a policies_state snapshot.")
     effect_map = {}
     for row in (opts.get("effects") or []):
         if isinstance(row, dict):
@@ -666,8 +670,9 @@ def generate_plan_rehearsal_interface(params: dict, tab_label: Optional[str] = N
                 if isinstance(row, dict):
                     lines.append(f"  issue: s{row.get('step')} "
                                  f"{row.get('param') or row.get('token')} — {row.get('reason')}")
+            # Issue #541: same bound the readiness mode already uses.
             if r.get("workflow_params"):
-                lines.append(f"  Workflow: {r['workflow_params']}")
+                lines.append(f"  Workflow: {_clean_str(r['workflow_params'], 300)}")
         else:
             counts = r.get("counts") or {}
             for row in r.get("permits", [])[:20]:

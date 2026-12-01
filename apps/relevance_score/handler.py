@@ -313,13 +313,14 @@ def execute_relevance_score(params: dict, config: dict, state: dict):
 def _render_rows(rows: list[dict]) -> list[str]:
     lines: list[str] = []
     for i, row in enumerate(rows[:_ROW_LINES], 1):
-        matched = ", ".join(row.get("matched_terms", [])) or "-"
+        # Issue #559: seeded fields are model-controlled — cap the display.
+        matched = _cap(", ".join(row.get("matched_terms", [])), 200) or "-"
         lines.append(
-            f"  {i}. {row.get('id', '')}  score={float(row.get('score', 0)):.2f} "
-            f"[{matched}] - {row.get('reason', '')}"
+            f"  {i}. {_cap(row.get('id', ''), 120)}  score={float(row.get('score', 0)):.2f} "
+            f"[{matched}] - {_cap(row.get('reason', ''), 200)}"
         )
         if row.get("url"):
-            lines.append(f"      url: {row['url']}")
+            lines.append(f"      url: {_cap(row['url'], 200)}")
     return lines
 
 

@@ -16,7 +16,7 @@ import re
 import uuid
 from typing import Optional
 
-from apps._lib.interface import app_header, error_line, join_lines, not_executed, status_open, tab_result
+from apps._lib.interface import app_header, error_line, join_lines, not_executed, tab_result
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -32,6 +32,8 @@ _DEFAULT_MAX_BODY = 2000
 _HARD_MAX_BODY = 4000
 _DEFAULT_MAX_INBOX = 50
 _HARD_MAX_INBOX = 200
+_DEFAULT_MAX_TOTAL = 1000
+_HARD_MAX_TOTAL = 5000
 _DEFAULT_MAX_CHARS = 500
 _HARD_MAX_CHARS = 2000
 _MAX_SUBJECT = 120
@@ -154,14 +156,20 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                           _DEFAULT_MAX_BODY, 1, _HARD_MAX_BODY)
     max_inbox = _clamp_int(config.get("max_inbox", _DEFAULT_MAX_INBOX),
                            _DEFAULT_MAX_INBOX, 1, _HARD_MAX_INBOX)
+    max_total = _clamp_int(config.get("max_total_rows", _DEFAULT_MAX_TOTAL),
+                           _DEFAULT_MAX_TOTAL, 1, _HARD_MAX_TOTAL)
     max_chars = _clamp_int(params.get("max_chars", _DEFAULT_MAX_CHARS),
                            _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)
 
     store = _store(ctx)
     now_str = _fmt(_now(ctx)) if store is not None else ""
 
-    def done(ok, err="", **kw):
-        rows = store.all() if store is not None else []
+    def done(ok, err="", _rows=None, **kw):
+        # Issue #296: pure-read ops pass the already-loaded rows instead of
+        # re-reading + re-decoding the whole store a second time. Mutating
+        # ops (read/ack/delete/clear, self-send) leave _rows=None so the
+        # count reflects the just-applied write.
+        rows = _rows if _rows is not None else (store.all() if store is not None else [])
         result = {
             "success": ok, "op": op, "agent_id": agent_id,
             "unread_count": _unread_count(rows, agent_id),
@@ -193,11 +201,11 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                            _desc(str(_field(r, "created_at", ""))),
                            _desc(str(_field(r, "id", "")))),
         )[:max_rows]
-        return done(True, messages=[_summary(r) for r in inbox])
+        return done(True, _rows=rows, messages=[_summary(r) for r in inbox])
 
     if op == "sent":
         sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
-        return done(True, messages=[_summary(r) for r in sent])
+        return done(True, _rows=rows, messages=[_summary(r) for r in sent])
 
     if op == "send" or op == "reply":
         recipient = _clean_str(params.get("to"), 64)
@@ -239,12 +247,28 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                 thread = uuid.uuid4().hex[:8]
 
         mid = uuid.uuid4().hex[:12]
-        store.put(mid, {
+        new_row = {
             "id": mid, "sender": agent_id, "recipient": recipient,
             "subject": subject, "body": body, "thread": thread,
             "status": "unread", "created_at": now_str, "read_at": None,
-        })
-        return done(True, id=mid, thread=thread, to=recipient,
+        }
+        store.put(mid, new_row)
+        # Issue #296: global ceiling across ALL recipients in the __shared__
+        # bucket — per-recipient caps alone let never-polled recipients grow
+        # the store without bound. Prune oldest-first from the in-memory
+        # rows (no second full read) and report the trim observably.
+        trimmed = 0
+        if len(rows) + 1 > max_total:
+            ordered = sorted(rows + [new_row],
+                             key=lambda r: (str(_field(r, "created_at", "")),
+                                            str(_field(r, "id", ""))))
+            for victim in ordered[:len(rows) + 1 - max_total]:
+                if store.delete(str(_field(victim, "id", ""))):
+                    trimmed += 1
+        # A self-send or a global trim changes counts derived from the
+        # pre-send rows — reload for those cases.
+        return done(True, _rows=None if (recipient == agent_id or trimmed) else rows,
+                    id=mid, thread=thread, to=recipient, trimmed=trimmed,
                     past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}")
 
     if op in ("read", "ack", "delete"):
@@ -301,7 +325,7 @@ def generate_agent_mail_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    lines = [app_header(_APP_ID, tab_label), status_open(), ""]
+    lines = [app_header(_APP_ID, tab_label), ""]
     if result is None:
         result = tab_result(params)
 

@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import Optional
 
-from apps._lib.output import truncate_lines, mark_truncated
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.results import failure_result
 from apps._lib.interface import action_summary
 from core.app.app_manager import AppHandler
@@ -527,7 +527,8 @@ def generate_python_sandbox_interface(
         code_lines = str(code).splitlines()
         request_lines.append("  Code:")
         for line in code_lines[:8]:
-            request_lines.append("    " + line)
+            capped_line, _, _ = truncate_text(line, max_chars=200, marker="...")
+            request_lines.append("    " + capped_line)
         if len(code_lines) > 8:
             request_lines.append(f"    ... ({len(code_lines) - 8} more code lines)")
 
@@ -559,7 +560,7 @@ def generate_python_sandbox_interface(
             lines.append(f"  ... (output truncated: {total_lines} lines, {total_chars} chars)")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         "python_sandbox",
         tab_label,
         request_lines,
@@ -567,6 +568,9 @@ def generate_python_sandbox_interface(
         success_lines,
         'Not executed yet. Run execute with {"code": "print(...)" , "confirm": true}.',
     )
+    # Issue #308: final backstop so no other field can bypass the per-line caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=10000)
+    return out
 
 
 class PythonSandboxHandler(AppHandler):
@@ -587,12 +591,16 @@ class PythonSandboxHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
-            stored["code"] = str(params.get("code", ""))
+            # Issue #308: keep one copy of the code at the top level of the tab
+            # params (it survives the update_tab_params merge) instead of
+            # nesting a duplicate blob inside result.
+            stored.pop("code", None)
             result["_update_tabs"] = [
                 {
                     "app_id": "python_sandbox",
                     "tab_label": tab_label,
-                    "params": {"result": stored, "agent_id": params.get("agent_id", "")},
+                    "params": {"result": stored, "code": str(params.get("code", "")),
+                               "agent_id": params.get("agent_id", "")},
                 }
             ]
         return result

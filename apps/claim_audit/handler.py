@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 
 from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.dates import parse_date
 from core.app.app_manager import AppHandler
 
 _APP_ID = "claim_audit"
@@ -418,7 +419,7 @@ def _run_challenge(p, state, caps, config):
 
 # ------------------------------ reconcile mode ------------------------------
 _FOLD = re.compile(r"[^a-z0-9]+")
-_YEAR4 = re.compile(r"^(19|20)\d{2}$")
+# Issue #452: bare-year parsing lives in apps._lib.dates.parse_date now.
 def _fold_metric(raw):
     return _FOLD.sub(" ", str(raw or "").lower()).strip()
 def _parse_value(raw, unit):
@@ -451,20 +452,7 @@ def _parse_value(raw, unit):
     if suffix == "%" and not unit:
         unit = "%"
     return value, unit, ""
-def _parse_date(raw):
-    if raw in (None, ""):
-        return None
-    s = str(raw).strip()
-    try:
-        return date.fromisoformat(s[:10])
-    except (ValueError, TypeError):
-        pass
-    if _YEAR4.match(s):
-        try:
-            return date(int(s), 1, 1)
-        except ValueError:
-            return None
-    return None
+
 def _fmt_num(v):
     return str(int(round(v))) if abs(v - round(v)) < _EPS else f"{v:.4g}"
 def _fmt_val(e):
@@ -489,7 +477,7 @@ def _run_reconcile(p, state, caps, config):
         folded = _fold_metric(item["metric"])
         if not folded:
             return None, f"observation #{idx + 1} has empty metric name", False
-        d = _parse_date(item.get("date"))
+        d = parse_date(item.get("date"), year_range=(1900, 2099))
         url = _cap(item.get("url"), caps["max_chars"])
         source = _cap(item.get("source"), caps["max_chars"])
         if not source and url:
@@ -654,7 +642,8 @@ def _run_recompute(p, state, caps, config):
             return None, "each claim must be an object", False
         cid = _cap(raw.get("id") or f"c{idx + 1}", 80) or f"c{idx + 1}"
         text = _cap(raw.get("text") or "", caps["max_chars"])
-        metric = str(raw.get("metric") or "").strip().lower()
+        # Issue #511: bound the seeded metric like id/text/column.
+        metric = _cap(str(raw.get("metric") or "").strip().lower(), caps["max_chars"])
         col = _cap(raw.get("column") or "", caps["max_chars"])
         check = str(raw.get("check") or cmp_default).strip().lower()
         value = _coerce_float(raw.get("value"))
@@ -664,7 +653,10 @@ def _run_recompute(p, state, caps, config):
             indeterminate += 1
             indet.append(cid)
             reason = "invalid claimed value" if value is None else f"bad check: {check}"
-            out.append({"id": cid, "metric": metric, "computed": None, "claimed": raw.get("value"),
+            _claimed = raw.get("value")
+            if isinstance(_claimed, bool) or not isinstance(_claimed, (int, float)):
+                _claimed = _cap(str(_claimed), caps["max_chars"])
+            out.append({"id": cid, "metric": metric, "computed": None, "claimed": _claimed,
                         "delta": None, "check": check, "verdict": "indeterminate", "reason": reason})
             verdicts[cid] = {"name": cid, "claim": text, "evidence": [{"text": reason, "source": _APP_ID, "stance": "neutral"}]}
             continue
@@ -816,8 +808,8 @@ def generate_claim_audit_interface(p, tab_label=None):
             lines.append(f"  Rows: {last.get('row_count', 0)}  Claims: {last.get('claim_count', 0)}  "
                          f"OK: {last.get('confirmed', 0)}  Refuted: {last.get('refuted', 0)}")
             for r in (last.get("rows") or [])[:8]:
-                lines.append(f"  {r.get('id', '')} {r.get('metric', '')} = {r.get('computed')} "
-                             f"(claimed {r.get('claimed')}) {r.get('verdict', '')}")
+                lines.append(f"  {r.get('id', '')} {_cap(r.get('metric', ''), 200)} = {r.get('computed')} "
+                             f"(claimed {_cap(r.get('claimed'), 200)}) {r.get('verdict', '')}")
         nxt = _cap(str(last.get("next_action") or ""), 150)
         if nxt:
             lines.append("  Next: " + nxt)

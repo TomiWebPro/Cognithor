@@ -619,7 +619,8 @@ def generate_api_diff_interface(
     op = params.get("op") or (result or {}).get("op", "")
     request_lines: list[str] = []
     if op:
-        request_lines.append(f"  Op: {op}")
+        # Issue #496: cap the display; execute keeps the full value.
+        request_lines.append(f"  Op: {truncate_text(str(op), max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         lines = [
@@ -643,7 +644,7 @@ def generate_api_diff_interface(
             lines.append("  (capped: files/symbols/findings/details)")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID,
         tab_label,
         request_lines,
@@ -652,6 +653,9 @@ def generate_api_diff_interface(
         'Not executed yet. Execute with {"op":"snapshot","path":"apps"} then '
         'edit a file and execute with {"op":"diff","path":"apps"}.',
     )
+    # Issue #496: final backstop so no other field can bypass the per-field caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS)
+    return out
 
 
 class ApiDiffHandler(AppHandler):
@@ -678,6 +682,10 @@ class ApiDiffHandler(AppHandler):
                     "agent_id": params.get("agent_id", ""),
                 },
             }]
+            # Issue #367: tab params already carry baseline_json — drop the
+            # duplicate from the one-shot execute result. Kept on failure and
+            # for tab-less/offline callers.
+            result.pop("baseline_json", None)
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:

@@ -112,6 +112,8 @@ def _parse_rows(raw, max_rows: int, max_chars: int):
 
 
 from apps._lib.records import columns_of as _columns_of
+from apps._lib.records import expand_state_projection as _expand_state_projection
+from apps._lib.records import project_state_for_tab as _project_state_for_tab
 
 
 def _is_empty(value) -> bool:
@@ -310,6 +312,8 @@ def execute_data_profile(
         if not name:
             return done(False, "op=load requires a non-empty 'name'.")
         if name not in state and len(state) >= 8:
+            # Issue #372: the registry cap is a real bound — evict the oldest.
+            state.pop(next(iter(state)))
             truncated = True
         state[name] = rows
         profiled = rows
@@ -420,7 +424,24 @@ def execute_data_profile(
         truncated = True
     clean_rows = clean_rows[:max_rows]
     clean = not any(issue["severity"] == "error" for issue in issues)
-    load_params = _json_line({"op": "load", "name": name, "rows": clean_rows}, max_chars * 12)
+    # Issue #516: load_params must stay valid JSON — drop trailing rows until
+    # the serialized form fits instead of slicing the string mid-object.
+    load_rows = list(clean_rows)
+    load_cap = max_chars * 12
+    while True:
+        try:
+            raw_load = json.dumps({"op": "load", "name": name, "rows": load_rows},
+                                  ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            raw_load = ""
+            break
+        if len(raw_load) <= load_cap or not load_rows:
+            break
+        load_rows = load_rows[:-1]
+    if len(load_rows) < len(clean_rows):
+        truncated = True
+    load_params = raw_load if len(raw_load) <= load_cap else _json_line(
+        {"op": "load", "name": name, "rows": []}, load_cap)
 
     return done(
         True,
@@ -462,8 +483,9 @@ def generate_data_profile_interface(
         for issue in r.get("issues", [])[:10]:
             if not isinstance(issue, dict):
                 continue
+            # Issue #551: seeded detail is model-controlled — cap display.
             lines.append(f"  {issue.get('severity', '?')} {issue.get('code', '?')} "
-                         f"{issue.get('column', '?')} - {issue.get('detail', '')}")
+                         f"{_clean_str(issue.get('column', '?'), 64)} - {_clean_str(issue.get('detail', ''), 200)}")
         for info in r.get("columns", [])[:10]:
             if not isinstance(info, dict):
                 continue
@@ -507,14 +529,25 @@ class DataProfileHandler(AppHandler):
         state = params.get("rows_state")
         if not isinstance(state, (dict, str)):
             state = None
-            for tab in _live_tabs(ctx, agent_id):
-                if tab.get("app_id") == "data_profile" and (
-                    not tab_label or tab.get("tab_label") == tab_label
-                ):
-                    candidate = tab["params"].get("rows_state")
-                    if isinstance(candidate, dict):
-                        state = candidate
-                        break
+            # Issue #302: full registry first (app-owned store), bounded tab
+            # projection as the lossy fallback.
+            if tab_label and ctx is not None:
+                try:
+                    store = ctx.app_store(str(agent_id or ""), "data_profile")
+                    full = store.get(f"tabrows:{tab_label}") if store is not None else None
+                    if isinstance(full, dict) and isinstance(full.get("rows"), dict):
+                        state = full["rows"]
+                except Exception:
+                    pass
+            if state is None:
+                for tab in _live_tabs(ctx, agent_id):
+                    if tab.get("app_id") == "data_profile" and (
+                        not tab_label or tab.get("tab_label") == tab_label
+                    ):
+                        candidate = tab["params"].get("rows_state")
+                        if isinstance(candidate, dict):
+                            state = _expand_state_projection(candidate)
+                            break
 
         result = execute_data_profile(
             rows_state=state,
@@ -535,12 +568,36 @@ class DataProfileHandler(AppHandler):
                 k: v for k, v in result.items()
                 if not k.startswith("_") and k != "rows_state"
             }
+            # Issue #302: the renderer needs counts/issues/columns/load_params
+            # only — drop the full cleaned rows from the persisted copy.
+            stored.pop("clean_rows", None)
+            # Issue #302: persist only the bounded projection in tab params;
+            # the full registry goes to the app-owned store (see data_join).
+            rows_out = result.get("rows_state", {})
+            if ctx is not None:
+                try:
+                    store = ctx.app_store(str(agent_id or ""), "data_profile")
+                    if store is not None:
+                        rid = f"tabrows:{tab_label}"
+                        store.put(rid, {"rows": rows_out})
+                        try:
+                            open_labels = {str(r.get("tab_label") or "") for r in
+                                           (ctx.list_open_tabs(str(agent_id or "")) or [])
+                                           if isinstance(r, dict) and r.get("app_id") == "data_profile"}
+                            for other in store.list_ids():
+                                if other.startswith("tabrows:") and other != rid:
+                                    if other[len("tabrows:"):] not in open_labels:
+                                        store.delete(other)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
             result["_update_tabs"] = [{
                 "app_id": "data_profile",
                 "tab_label": tab_label,
                 "params": {
                     "result": stored,
-                    "rows_state": result.get("rows_state", {}),
+                    "rows_state": _project_state_for_tab(rows_out),
                     "agent_id": agent_id,
                 },
             }]

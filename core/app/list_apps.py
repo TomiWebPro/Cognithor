@@ -28,7 +28,9 @@ class ListAppsHandler(AppHandler):
         tab_label: Optional[str] = None,
     ) -> str:
         agent_id = params.get("agent_id", "")
-        installed = self._agent_app_mgr.list_enabled_agent_apps(agent_id) if agent_id else []
+        # Issue #462: only app ids are ever read — skip the full config
+        # column (SELECT app_id, no record decoding) on this per-turn tab.
+        installed = self._agent_app_mgr.list_enabled_agent_app_ids(agent_id) if agent_id else []
         if not installed:
             return ""
         label = f" ({tab_label})" if tab_label else ""
@@ -39,8 +41,13 @@ class ListAppsHandler(AppHandler):
         ]
         shown = 0
         total = 0
-        for ia in installed:
-            app = self._app_registry.get_app(ia.app_id)
+        for app_id in installed:
+            # NOTE (#462 follow-up, deliberately not done): get_app() stays
+            # outside the shown-guard — the "+N more" marker counts
+            # registry-known apps, which needs the lookup for every id.
+            # The cached registry read is cheap; the removed cost is the
+            # per-turn SELECT * + config decode, which the ids query fixes.
+            app = self._app_registry.get_app(app_id)
             if app is None:
                 continue
             total += 1
@@ -66,12 +73,12 @@ class ListAppsHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         agent_id = params.get("agent_id", "")
-        installed = self._agent_app_mgr.list_enabled_agent_apps(agent_id) if agent_id else []
+        installed = self._agent_app_mgr.list_enabled_agent_app_ids(agent_id) if agent_id else []
         return {
             "success": True,
             "type": "system_list_apps",
             "app_count": len(installed),
             # Issue #200: the tab shows only a bounded head; the full catalog
             # stays observable on demand via execute (human or agent).
-            "apps": [ia.app_id for ia in installed],
+            "apps": list(installed),
         }
