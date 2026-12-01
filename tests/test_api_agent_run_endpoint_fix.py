@@ -230,7 +230,7 @@ def test_worker_thread_does_not_reuse_event_loop_sqlite_connection() -> None:
             # reusing it in the worker must be impossible (sqlite thread check).
             pinned = sqlite3.connect(str(Path(tmp) / "cognithor.db"))
             pinned.row_factory = sqlite3.Row
-            token = secure_db_service._request_cnx.set(pinned)
+            token = secure_db_service._request_cnx.set((services["agent_mgr"]._svc, pinned))
             try:
                 result = asyncio.run(create_agent_run(
                     agent_id=aid, payload={"goal": "just finish"}, request=request,

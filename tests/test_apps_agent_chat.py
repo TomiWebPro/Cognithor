@@ -62,3 +62,31 @@ def test_missing_recipient_fails_cleanly() -> None:
             assert "recipient" in executed["error"]
         finally:
             stop_services(services)
+
+
+def test_cursor_advances_only_past_returned_messages() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            ids = []
+            for i in range(3):
+                sent = result_of(dispatch(services, agent_id, {
+                    "command": "execute", "app_id": APP,
+                    "action": {"op": "send", "to": agent_id, "body": str(i)},
+                }), "execute")
+                ids.append(sent["id"])
+            first = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "poll", "last_id": ids[0], "max_rows": 1},
+            }), "execute")
+            assert first["truncated"] is True
+            assert [row["id"] for row in first["messages"]] == [ids[1]]
+            assert first["last_id"] == ids[1]
+            second = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "poll", "last_id": first["last_id"], "max_rows": 1},
+            }), "execute")
+            assert [row["id"] for row in second["messages"]] == [ids[2]]
+        finally:
+            stop_services(services)

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from core import TimeService, TimeConfig
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_admin
 from ..world_audit import (
     get_past_actions_svc,
     record_global_mutation,
@@ -30,7 +30,7 @@ async def get_time_config(
     }
 
 
-@router.put("/time/config")
+@router.put("/time/config", dependencies=[Depends(require_admin)])
 async def set_time_config(
     payload: dict,
     request: Request,

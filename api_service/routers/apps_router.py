@@ -11,7 +11,7 @@ from agents_service import AgentManager
 from apps_service import AppRegistry, AgentAppManager, validate_icon
 from core.agent.command_input import error_result, strip_reserved_action_keys
 
-from ..auth import get_current_user, require_agent_scope
+from ..auth import get_current_user, require_admin, require_agent_scope
 from ..world_audit import (
     past_actions_svc_dep,
     record_global_mutation,
@@ -216,7 +216,7 @@ async def get_app_config_schema(
     return {"app_id": app_id, "config_schema": schema}
 
 
-@router.post("/apps")
+@router.post("/apps", dependencies=[Depends(require_admin)])
 async def register_app(
     payload: dict,
     app_registry: AppRegistry = Depends(_get_app_registry),
@@ -269,7 +269,7 @@ async def register_app(
     return vars(record)
 
 
-@router.delete("/apps/{app_id}")
+@router.delete("/apps/{app_id}", dependencies=[Depends(require_admin)])
 async def unregister_app(
     app_id: str,
     app_registry: AppRegistry = Depends(_get_app_registry),
@@ -292,7 +292,7 @@ async def unregister_app(
     return {"deleted": True}
 
 
-@router.put("/apps/{app_id}")
+@router.put("/apps/{app_id}", dependencies=[Depends(require_admin)])
 async def update_app(
     app_id: str,
     payload: dict,

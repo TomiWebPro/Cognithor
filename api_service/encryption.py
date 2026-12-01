@@ -13,14 +13,8 @@ import base64
 import hashlib
 import hmac
 import os
-import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-_TRANSPORT_KEY_TTL_SECONDS = 300.0
-_cached_server_key: str | None = None
-_cached_server_key_at: float = 0.0
-
 
 def derive_key(jwt: str, server_secret: str) -> bytes:
     """Derive the per-token AES-256-GCM key. Fails closed without the secret."""
@@ -29,6 +23,11 @@ def derive_key(jwt: str, server_secret: str) -> bytes:
     if not jwt:
         raise ValueError("derive_key requires a bearer token")
     return hmac.new(server_secret.encode("utf-8"), jwt.encode("utf-8"), hashlib.sha256).digest()
+
+
+def transport_key_for_token(jwt: str, config_mgr) -> str:
+    """Return only this credential's AES key, never the server secret."""
+    return base64.b64encode(derive_key(jwt, load_server_key(config_mgr))).decode()
 
 
 def request_aad(method: str, path: str) -> bytes:
@@ -53,43 +52,12 @@ def decrypt_payload(payload: dict, key: bytes, aad: bytes | None = None) -> str:
     return aesgcm.decrypt(iv, ct, aad).decode()
 
 
-def load_server_key() -> str:
-    """Return the server-side transport secret, get-or-creating it (#474).
-
-    Cached for a few minutes; rotation takes effect after the TTL. Raises
-    instead of returning a guess so the middleware fails closed.
-    """
-    global _cached_server_key, _cached_server_key_at
-    now = time.monotonic()
-    if _cached_server_key and (now - _cached_server_key_at) < _TRANSPORT_KEY_TTL_SECONDS:
-        return _cached_server_key
-
+def load_server_key(config_mgr) -> str:
+    """Read the secret from the same configured database used for authentication."""
     override = os.environ.get("COGNITHOR_TRANSPORT_KEY", "").strip()
     if override:
-        _cached_server_key, _cached_server_key_at = override, now
         return override
-
-    # Lazy import: api_service.database must never import this module.
-    from api_service.database import ApiConfigManager
-
-    mgr = ApiConfigManager()
-    row = mgr._svc.query_one("SELECT value FROM api_config WHERE key = ?", ("encryption_key",))
-    if row is not None and (row["value"] or "").strip():
-        _cached_server_key, _cached_server_key_at = row["value"].strip(), now
-        return _cached_server_key
-
-    import secrets as _secrets
-
-    fresh = _secrets.token_hex(32)
-    mgr._svc.execute(
-        "INSERT INTO api_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
-        ("encryption_key", fresh),
-    )
-    _cached_server_key, _cached_server_key_at = fresh, now
-    return fresh
-
-
-def clear_server_key_cache() -> None:
-    """Drop the cached transport secret (tests, key rotation)."""
-    global _cached_server_key, _cached_server_key_at
-    _cached_server_key, _cached_server_key_at = None, 0.0
+    secret = config_mgr.get_config("encryption_key") if config_mgr is not None else None
+    if not secret or not secret.strip():
+        raise ValueError("Transport key is unavailable")
+    return secret.strip()

@@ -67,6 +67,18 @@ def test_redaction_masks_secrets_and_bounds_strings() -> None:
     assert len(data["huge"]) < 5000 and "chars" in data["huge"]
 
 
+
+def test_redaction_recurses_through_lists_and_produces_json_safe_values() -> None:
+    data = redact_event_data({
+        "items": [{"api_key": "secret", "nested": [{"password": "hidden"}]}],
+        "other": object(),
+        "nonfinite": float("nan"),
+    })
+    assert data["items"][0]["api_key"] == "[redacted]"
+    assert data["items"][0]["nested"][0]["password"] == "[redacted]"
+    assert data["other"] == "[unsupported value redacted]"
+    json.dumps(data, allow_nan=False)
+
 def test_log_orders_replays_and_bounds() -> None:
     log = RunEventLog(max_events_per_run=3)
     for i in range(5):
@@ -226,3 +238,64 @@ def test_events_endpoint_requires_auth(tmp_path) -> None:
     client.headers.pop("Authorization", None)
     assert client.get(
         f"/agents/{agent_id}/runs/some-run/events").status_code in (401, 403)
+
+
+def test_login_refresh_and_background_run_through_encryption_middleware(tmp_path, monkeypatch):
+    from base64 import b64decode
+    from types import SimpleNamespace
+
+    from api_service.encryption import decrypt_payload, encrypt_payload, request_aad
+    from api_service.middleware import EncryptionMiddleware
+    from api_service.routers import auth_router, security_router
+
+    monkeypatch.delenv("COGNITHOR_TRANSPORT_KEY", raising=False)
+    client, app, aid = _api_env(tmp_path)
+    app.include_router(auth_router.router)
+    app.include_router(security_router.router)
+    app.add_middleware(EncryptionMiddleware)
+
+    def fake_worker(runner, agent_id, options, should_cancel, run_id, event_log):
+        event_log.append(run_id, agent_id, "run_started")
+        event_log.append(run_id, agent_id, "run_ended", {"status": "completed"})
+        return {"status": "completed"}
+
+    monkeypatch.setattr(agents_router, "build_agent_runner", lambda _: SimpleNamespace())
+    monkeypatch.setattr(agents_router, "_run_goal_in_worker", fake_worker)
+    credentials = {"username": "stream-user", "password": "Streampass1"}
+    login = client.post("/token", json=credentials)
+    assert login.status_code == 200 and login.headers["cache-control"] == "no-store"
+
+    def install_session(response):
+        session = response.json()
+        client.headers["Authorization"] = "Bearer " + session["access_token"]
+        return b64decode(session["transport_key"], validate=True)
+
+    key = install_session(login)
+    path = "/settings/token/refresh"
+    aad = request_aad("POST", path)
+    response = client.post(path, json=encrypt_payload(json.dumps({"password": credentials["password"]}), key, aad))
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    refreshed = json.loads(decrypt_payload(response.json(), key, aad))
+    client.headers["Authorization"] = "Bearer " + refreshed["access_token"]
+    key = b64decode(refreshed["transport_key"], validate=True)
+
+    path = f"/agents/{aid}/runs"
+    aad = request_aad("POST", path)
+    response = client.post(path, params={"background": "true"},
+                           json=encrypt_payload('{"goal":"observe me"}', key, aad))
+    assert response.status_code == 202
+    run = json.loads(decrypt_payload(response.json(), key, aad))
+    assert run["status"] == "running"
+    discovery = client.get(path)
+    assert json.loads(decrypt_payload(discovery.json(), key, request_aad("GET", path)))["run"]["run_id"] == run["run_id"]
+
+    events_path = f"{path}/{run['run_id']}/events"
+    replay = client.get(events_path, params={"follow": "true", "limit": 1})
+    assert replay.headers["content-type"].startswith("text/event-stream")
+    events = [
+        json.loads(decrypt_payload(json.loads(line[6:]), key, request_aad("GET", events_path)))
+        for line in replay.text.splitlines() if line.startswith("data: ")
+    ]
+    assert [event["type"] for event in events] == ["run_started", "run_ended"]
+    assert events[0]["seq"] < events[1]["seq"]

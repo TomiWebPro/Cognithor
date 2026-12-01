@@ -6,6 +6,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
+from ..encryption import transport_key_for_token
 from ..auth import (
     create_access_token,
     get_current_user,
@@ -196,4 +197,4 @@ async def refresh_token(
     )
     from ..auth import get_expire_minutes
     ttl = get_expire_minutes(config_mgr)
-    return {"access_token": new_token, "token_type": "bearer", "expires_in_minutes": ttl}
+    return {"access_token": new_token, "transport_key": transport_key_for_token(new_token, config_mgr), "token_type": "bearer", "expires_in_minutes": ttl}

@@ -38,8 +38,12 @@ class _Req:
         self, scheme: str = "Bearer", path: str = "/agents/a1/notes", body: bytes = b"{}"
     ) -> None:
         self.url = SimpleNamespace(path=path)
+        self.state = SimpleNamespace()
         self.headers = {"Authorization": f"{scheme} {JWT}"}
         self._body = body
+
+    async def stream(self):
+        yield await self.body()
 
     async def body(self) -> bytes:
         return self._body
@@ -78,7 +82,7 @@ def _dispatch(scheme: str, request_body: bytes = b"{}", path: str = "/agents/a1/
               status: int = 200):
     import api_service.middleware as _mw
     _real = _mw.load_server_key
-    _mw.load_server_key = lambda: SECRET_482
+    _mw.load_server_key = lambda _config: SECRET_482
     mw = EncryptionMiddleware(lambda scope, receive, send: None)
     seen: dict = {}
 

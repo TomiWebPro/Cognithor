@@ -24,7 +24,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import api_service.encryption as enc_module
 from api_service.encryption import (
     decrypt_payload,
     derive_key,
@@ -47,9 +46,13 @@ SERVER_SECRET = "server-side-transport-secret-sentinel"
 class _Req:
     def __init__(self, path: str, bearer: bool = True) -> None:
         self.url = SimpleNamespace(path=path)
+        self.state = SimpleNamespace()
         self.method = "POST"
         self.headers = {"Authorization": "Bearer " + JWT} if bearer else {}
         self._body = b"{}"
+
+    async def stream(self):
+        yield await self.body()
 
     async def body(self) -> bytes:
         return self._body
@@ -72,10 +75,8 @@ class _Resp:
 def _server_secret(monkeypatch):
     import api_service.middleware as mw_module
 
-    monkeypatch.setattr(mw_module, "load_server_key", lambda: SERVER_SECRET)
-    enc_module.clear_server_key_cache()
+    monkeypatch.setattr(mw_module, "load_server_key", lambda _config: SERVER_SECRET)
     yield
-    enc_module.clear_server_key_cache()
 
 
 def _dispatch(path: str, bearer: bool = True):
@@ -106,7 +107,7 @@ def test_derive_key_needs_a_server_secret_fix() -> None:
 def test_middleware_consults_the_server_secret_fix() -> None:
     """#474 fixed: the key comes from load_server_key, not the header alone."""
     src = inspect.getsource(EncryptionMiddleware.dispatch)
-    assert "load_server_key()" in src
+    assert "load_server_key(" in src
     assert "derive_key(jwt, " in src
     assert "src.count" not in src
     assert "key = derive_key(jwt)" not in src  # the bare-JWT form is gone

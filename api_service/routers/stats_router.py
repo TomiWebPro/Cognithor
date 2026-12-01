@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from endpoint import EndpointManager
 
-from ..auth import get_current_user
-from ..dependencies import get_endpoint_mgr
+from ..auth import get_current_user, require_admin, require_agent_owner
+from ..dependencies import get_config_mgr, get_endpoint_mgr
 
 router = APIRouter(tags=["stats"])
 
@@ -39,7 +39,23 @@ def _parse_periods(periods: str) -> list[str]:
     return seen or list(DEFAULT_PERIODS)
 
 
-@router.get("/stats/tokens")
+async def _require_stats_scope(
+    request: Request,
+    current_user: str = Depends(get_current_user),
+    config_mgr=Depends(get_config_mgr),
+):
+    if config_mgr.is_admin(current_user):
+        return
+    agent_id = request.query_params.get("agent_id")
+    if not agent_id:
+        raise HTTPException(status_code=403, detail="Administrator privileges required for global statistics")
+    agent_mgr = getattr(request.app.state, "agent_mgr", None)
+    if agent_mgr is None:
+        raise HTTPException(status_code=503, detail="Agent ownership unavailable")
+    require_agent_owner(agent_mgr, agent_id, current_user, config_mgr)
+
+
+@router.get("/stats/tokens", dependencies=[Depends(_require_stats_scope)])
 async def get_token_usage(
     request: Request = None,
     periods: str = "",
@@ -52,7 +68,7 @@ async def get_token_usage(
     return {"periods": data}
 
 
-@router.get("/stats/tokens/by-agent")
+@router.get("/stats/tokens/by-agent", dependencies=[Depends(require_admin)])
 async def get_token_usage_by_agent(
     request: Request = None,
     periods: str = "",
@@ -64,7 +80,7 @@ async def get_token_usage_by_agent(
     return {"agents": agents}
 
 
-@router.get("/stats/timing")
+@router.get("/stats/timing", dependencies=[Depends(_require_stats_scope)])
 async def get_timing(
     request: Request = None,
     periods: str = "",
@@ -82,7 +98,7 @@ async def get_timing(
     return {"periods": timing, "idle": idle}
 
 
-@router.get("/stats/timing/by-agent")
+@router.get("/stats/timing/by-agent", dependencies=[Depends(require_admin)])
 async def get_timing_by_agent(
     request: Request = None,
     periods: str = "",

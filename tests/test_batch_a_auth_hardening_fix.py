@@ -116,7 +116,7 @@ def test_unknown_user_costs_a_bcrypt_work_factor() -> None:
     assert elapsed_ms > 50  # a bare early-return would take ~1ms
 
 
-def test_refresh_requires_password_reauthentication() -> None:
+def test_refresh_requires_password_reauthentication(monkeypatch) -> None:
     """Fixed (#526): a bare access token no longer extends itself."""
 
     class _Mgr:
@@ -147,6 +147,7 @@ def test_refresh_requires_password_reauthentication() -> None:
         asyncio.run(refresh_token({"password": "Wrong1Pass"}, mgr, "alice"))
     assert exc.value.status_code == 401
     # Correct password → fresh token at the current version.
+    monkeypatch.setattr("api_service.encryption.load_server_key", lambda _config: "test-key")
     out = asyncio.run(refresh_token({"password": "Correct1Pass"}, mgr, "alice"))
     assert out["token_type"] == "bearer"
     assert out["access_token"]

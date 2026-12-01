@@ -206,7 +206,7 @@ def execute_agent_chat(ctx, agent_id: str, params: dict, config: dict) -> dict:
             newer_all = [r for r in inbox if str(_field(r, "id", "")) > last_id]
             newer = sorted(newer_all, key=lambda r: str(_field(r, "id", "")))[:max_rows]
             new_count = len(newer_all)
-            cursor = max((str(_field(r, "id", "")) for r in newer_all), default=last_id)
+            cursor = max((str(_field(r, "id", "")) for r in newer), default=last_id)
         else:
             newer = sorted(inbox, key=lambda r: str(_field(r, "id", "")),
                            reverse=True)[:max_rows]

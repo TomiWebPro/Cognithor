@@ -181,6 +181,10 @@ class AgentRun:
         return payload
 
 
+class RunCapacityError(Exception):
+    """All registry slots are occupied by active runs."""
+
+
 class AgentRunRegistry:
     """Bounded in-process run records (results are also in ``agent_runs``)."""
 
@@ -189,17 +193,31 @@ class AgentRunRegistry:
         self._runs: "OrderedDict[str, AgentRun]" = OrderedDict()
         self._lock = threading.Lock()
 
-    def create(self, agent_id: str, goal: str) -> AgentRun:
+    def create(self, agent_id: str, goal: str, *, on_evict=None) -> AgentRun:
         run = AgentRun(
             run_id=secrets.token_hex(12),
             agent_id=agent_id,
             goal=goal,
         )
         with self._lock:
+            if len(self._runs) >= self._max_runs:
+                finished_id = next(
+                    (key for key, value in self._runs.items() if value.status != "running"),
+                    None,
+                )
+                if finished_id is None:
+                    raise RunCapacityError("Too many active runs")
+                del self._runs[finished_id]
+                if on_evict is not None:
+                    on_evict(finished_id)
             self._runs[run.run_id] = run
-            while len(self._runs) > self._max_runs:
-                self._runs.popitem(last=False)
         return run
+
+    def latest(self, agent_id: str) -> Optional[AgentRun]:
+        with self._lock:
+            matches = [run for run in reversed(self._runs.values()) if run.agent_id == agent_id]
+            return next((run for run in matches if run.status == "running"),
+                        matches[0] if matches else None)
 
     def get(self, run_id: str, agent_id: Optional[str] = None) -> Optional[AgentRun]:
         with self._lock:

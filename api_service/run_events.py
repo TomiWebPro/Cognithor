@@ -20,6 +20,7 @@ stays silent.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import defaultdict, deque
@@ -52,20 +53,26 @@ def redact_event_data(data) -> dict:
     """Return a JSON-safe copy of ``data`` with secret values masked."""
     if not isinstance(data, dict):
         return {"value": "[non-dict payload redacted]"}
-    clean: dict = {}
-    for key, value in data.items():
-        if isinstance(key, str) and key.lower() in _SECRET_KEYS:
-            clean[key] = "[redacted]"
-        elif isinstance(value, dict):
-            clean[key] = redact_event_data(value)
-        elif isinstance(value, str) and len(value) > 2000:
-            clean[key] = value[:2000] + f"... ({len(value)} chars)"
-        else:
-            try:
-                clean[key] = value
-            except Exception:
-                clean[key] = str(value)
-    return clean
+    def clean_value(value, depth=0):
+        if depth > 32:
+            return "[nesting limit reached]"
+        if isinstance(value, dict):
+            return {
+                str(key): "[redacted]" if str(key).lower() in _SECRET_KEYS
+                else clean_value(item, depth + 1)
+                for key, item in value.items()
+            }
+        if isinstance(value, (list, tuple)):
+            return [clean_value(item, depth + 1) for item in value]
+        if isinstance(value, str):
+            return value if len(value) <= 2000 else value[:2000] + f"... ({len(value)} chars)"
+        if value is None or isinstance(value, (bool, int)):
+            return value
+        if isinstance(value, float) and math.isfinite(value):
+            return value
+        return "[unsupported value redacted]"
+
+    return clean_value(data)
 
 
 class RunEventLog:
@@ -126,6 +133,10 @@ class RunEventLog:
                 if e["seq"] > after_seq and e["agent_id"] == agent_id
             ]
         return events[:limit]
+
+    def discard(self, run_id: str) -> None:
+        with self._lock:
+            self._buffers.pop(run_id, None)
 
     def latest_seq(self, run_id: str) -> int:
         with self._lock:

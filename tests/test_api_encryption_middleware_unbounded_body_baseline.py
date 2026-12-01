@@ -47,9 +47,13 @@ LARGE = "N" * 1_100_000  # > 1 MB, the amplifier described in #223
 class _Req:
     def __init__(self, path: str, body: bytes, bearer: bool = True) -> None:
         self.url = SimpleNamespace(path=path)
+        self.state = SimpleNamespace()
         self.headers = {"Authorization": f"Bearer {JWT}"} if bearer else {}
         self._body = body
         self.body_calls = 0
+
+    async def stream(self):
+        yield await self.body()
 
     async def body(self) -> bytes:
         self.body_calls += 1
@@ -72,7 +76,7 @@ class _Resp:
 def _dispatch(path, body, chunks, bearer=True):
     import api_service.middleware as _mw
     _real = _mw.load_server_key
-    _mw.load_server_key = lambda: SECRET_223
+    _mw.load_server_key = lambda _config: SECRET_223
     try:
         mw = EncryptionMiddleware(lambda scope, receive, send: None)
         request = _Req(path, body, bearer=bearer)
@@ -93,21 +97,12 @@ def test_inbound_body_over_cap_is_rejected_with_413() -> None:
     assert result.status_code == 413
 
 
-def test_outbound_body_over_cap_streams_through_unencrypted() -> None:
-    """REGRESSION (#223): an oversized response is no longer re-buffered and
-    encrypted — it streams through without the ~1.33x base64 copy."""
+def test_outbound_body_over_cap_returns_encrypted_error() -> None:
     _, result = _dispatch("/agents/a1/notes", b"{}", [LARGE.encode()])
-    assert result.status_code == 200
-    assert not hasattr(result, "body") or b"iv" not in getattr(result, "body", b"")
-
-
-def test_caps_exist_in_the_dispatch_source() -> None:
-    """REGRESSION (#223): both sides of the boundary are now bounded."""
-    src = inspect.getsource(EncryptionMiddleware.dispatch)
-    assert "await request.body()" in src
-    assert "413" in src
-    assert "MAX_BODY_BYTES" in src
-    assert "too_large" in src
+    assert result.status_code == 502
+    body = decrypt_payload(json.loads(result.body), _key(), _aad("/agents/a1/notes"))
+    assert "Response exceeds encrypted transport limit" in body
+    assert LARGE not in body
 
 
 def test_notes_router_rejects_oversized_content_at_write() -> None:

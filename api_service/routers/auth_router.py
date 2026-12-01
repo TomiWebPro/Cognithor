@@ -5,6 +5,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from ..encryption import transport_key_for_token
 from ..auth import authenticate_user, create_access_token, get_current_user
 from ..dependencies import get_config_mgr
 from ..database import ApiConfigManager
@@ -127,7 +128,7 @@ async def login(
         config_mgr=config_mgr,
         token_version=version,
     )
-    return {"access_token": access_token, "token_type": "bearer"}
+    return {"access_token": access_token, "transport_key": transport_key_for_token(access_token, config_mgr), "token_type": "bearer"}
 
 
 @router.get("/users/me")

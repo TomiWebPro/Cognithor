@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Optional
 
 import secure_db_service.service as _secure_db_service
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from agents_service import AgentManager
@@ -21,6 +22,7 @@ from ..agent_runs import (
     MAX_TOKENS_CAP,
     MAX_TURNS_CAP,
     AgentRunRegistry,
+    RunCapacityError,
     build_agent_runner,
 )
 from ..world_audit import (
@@ -32,6 +34,7 @@ from ..auth import get_current_user, require_agent_scope
 from ..database import ApiConfigManager
 from ..dependencies import get_config_mgr
 from ..run_events import RunEventLog
+from ..encryption import encrypt_payload
 
 router = APIRouter(tags=["agents"], dependencies=[Depends(require_agent_scope)])
 
@@ -267,8 +270,10 @@ async def create_agent_run(
     request: Request,
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
     _: str = Depends(get_current_user),
+    background: bool = False,
+    background_tasks: BackgroundTasks = None,
 ):
-    """Run one bounded agent goal synchronously and return the run record."""
+    """Run a bounded goal, with an option to return its ID immediately."""
     existing = agent_mgr.get_agent(agent_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -277,11 +282,21 @@ async def create_agent_run(
 
     options = _run_options(payload)
     registry = _run_registry(request)
-    run = registry.create(agent_id=agent_id, goal=options["goal"])
     event_log = _event_log(request)
-
     try:
-        runner = build_agent_runner(request.app.state)
+        run = registry.create(agent_id=agent_id, goal=options["goal"], on_evict=event_log.discard)
+    except RunCapacityError:
+        raise HTTPException(status_code=503, detail="Too many active runs")
+    if background:
+        background_tasks.add_task(_execute_run, request.app.state, registry, run, options, event_log, True)
+        return JSONResponse(run.as_dict(), status_code=202)
+    return await _execute_run(request.app.state, registry, run, options, event_log, False)
+
+
+async def _execute_run(state, registry, run, options, event_log, background):
+    agent_id = run.agent_id
+    try:
+        runner = build_agent_runner(state)
         summary = await run_in_threadpool(
             _run_goal_in_worker,
             runner,
@@ -294,12 +309,11 @@ async def create_agent_run(
     except Exception as exc:
         registry.finish(
             run.run_id, "failed",
-            error=f"{type(exc).__name__}: {exc}",
+            error=f"Agent run failed ({type(exc).__name__})",
         )
-        raise HTTPException(
-            status_code=500,
-            detail=f"Agent run failed: {type(exc).__name__}: {exc}",
-        )
+        if background:
+            return
+        raise HTTPException(status_code=500, detail="Agent run failed") from exc
 
     finished = registry.finish(
         run.run_id, summary.get("status", "completed"), summary=summary)
@@ -314,6 +328,16 @@ async def create_agent_run(
         payload.update({k: v for k, v in summary.items() if k != "status"})
         return payload
     return finished.as_dict()
+
+
+@router.get("/agents/{agent_id}/runs")
+async def latest_agent_run(agent_id: str, request: Request,
+                           agent_mgr: AgentManager = Depends(_get_agent_mgr),
+                           _: str = Depends(get_current_user)):
+    if agent_mgr.get_agent(agent_id) is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    run = _run_registry(request).latest(agent_id)
+    return {"run": run.as_dict() if run else None}
 
 
 @router.get("/agents/{agent_id}/runs/{run_id}")
@@ -341,6 +365,7 @@ async def stream_agent_run_events(
     _: str = Depends(get_current_user),
     after_seq: int = 0,
     limit: int = 200,
+    follow: bool = False,
 ):
     """Replay the live run-event lane as SSE (issue #355).
 
@@ -358,17 +383,35 @@ async def stream_agent_run_events(
         after = max(0, int(after_seq))
     except (TypeError, ValueError):
         after = 0
-    events = _event_log(request).read(run_id, agent_id, after, limit)
+    log = _event_log(request)
+    registry = _run_registry(request)
+    key = getattr(request.state, "transport_key", None)
+    aad = getattr(request.state, "transport_aad", None)
+    if key is not None:
+        request.state.encrypted_event_stream = True
 
-    def _generate():
-        for event in events:
-            yield (f"id: {event['seq']}\nevent: {event['type']}\n"
-                   f"data: {json.dumps(event)}\n\n")
+    async def generate():
+        cursor = after
+        deadline = asyncio.get_running_loop().time() + 15
+        while True:
+            events = log.read(run_id, agent_id, cursor, limit)
+            for event in events:
+                payload = json.dumps(event)
+                if key is not None:
+                    payload = json.dumps(encrypt_payload(payload, key, aad))
+                yield f"id: {event['seq']}\nevent: {event['type']}\ndata: {payload}\n\n"
+                cursor = event["seq"]
+            if not follow or asyncio.get_running_loop().time() >= deadline:
+                return
+            run = registry.get(run_id, agent_id=agent_id)
+            if run is None or (run.status != "running" and log.latest_seq(run_id) <= cursor):
+                return
+            if not events:
+                await asyncio.sleep(0.35)
 
     return StreamingResponse(
-        _generate(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        generate(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
 
 

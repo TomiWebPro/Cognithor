@@ -17,10 +17,7 @@ from .encryption import (
 
 logger = logging.getLogger(__name__)
 
-# Issue #223: the middleware buffers every authenticated body with no cap, and
-# encrypt_payload adds a ~1.33x base64 copy — a single huge request/response
-# can OOM the gateway. Reject oversized inbound bodies with 413 and stream
-# oversized responses through unencrypted instead of re-buffering them.
+# Bound buffered authenticated messages in both directions.
 MAX_BODY_BYTES = 1024 * 1024
 
 EXACT_EXCLUDED = {
@@ -42,7 +39,10 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
         if _is_excluded(path):
-            return await call_next(request)
+            response = await call_next(request)
+            if path == "/token":
+                response.headers["Cache-Control"] = "no-store"
+            return response
 
         jwt = _extract_jwt(request)
         # Issue #474: the AES-GCM key is HMAC(server_secret, jwt) — a holder
@@ -54,7 +54,8 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
         if jwt is not None:
             aad = request_aad(getattr(request, "method", ""), path)
             try:
-                server_secret = load_server_key()
+                app = getattr(request, "app", None)
+                server_secret = load_server_key(getattr(getattr(app, "state", None), "config_mgr", None))
                 key = derive_key(jwt, server_secret)
             except Exception as e:
                 logger.error("Transport key unavailable: %s", e)
@@ -63,83 +64,56 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
                     status_code=500,
                     media_type="application/json",
                 )
-            body = await request.body()
-            if len(body) > MAX_BODY_BYTES:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": f"Request body too large (limit {MAX_BODY_BYTES} bytes)"},
-                )
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > MAX_BODY_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={"detail": f"Request body too large (limit {MAX_BODY_BYTES} bytes)"},
+                    )
+                body.extend(chunk)
+            request._body = bytes(body)
+            request.state.transport_key = key
+            request.state.transport_aad = aad
             if body:
                 try:
                     enc = json.loads(body)
                     if isinstance(enc, dict) and "iv" in enc and "data" in enc:
-                        plaintext = decrypt_payload(enc, key, aad)
-                        plain_bytes = plaintext.encode()
-
-                        request._body = plain_bytes
-
-                        async def receive():
-                            return {
-                                "type": "http.request",
-                                "body": plain_bytes,
-                                "more_body": False,
-                            }
-
-                        request._receive = receive
-                except (json.JSONDecodeError, ValueError, Exception) as e:
-                    logger.debug("Request decryption failed: %s", e)
+                        request._body = decrypt_payload(enc, key, aad).encode()
+                except json.JSONDecodeError:
+                    pass  # The endpoint determines whether a non-JSON body is valid.
+                except Exception:
+                    return JSONResponse(
+                        status_code=400, content={"detail": "Invalid encrypted request"},
+                    )
 
         response = await call_next(request)
+        if path == "/settings/token/refresh":
+            response.headers["Cache-Control"] = "no-store"
 
-        # Issues #482/#535: encrypt every non-excluded response on a valid
-        # Bearer JWT regardless of status code (4xx/5xx bodies carry the most
-        # sensitive text) — and fail closed: if encryption was expected but
-        # failed, mark the body instead of silently serving it as if it were
-        # protected.
-        if jwt is not None and key is not None:
-            resp_body = b""
-            too_large = False
+        if key is not None and not getattr(request.state, "encrypted_event_stream", False):
+            resp_body = bytearray()
+            status_code = response.status_code
             async for chunk in response.body_iterator:
-                resp_body += chunk
-                if len(resp_body) > MAX_BODY_BYTES:
-                    # Issue #223: do not keep buffering — stream the original
-                    # body through unencrypted rather than OOMing the gateway.
-                    too_large = True
+                if len(resp_body) + len(chunk) > MAX_BODY_BYTES:
+                    status_code = 502
+                    resp_body = bytearray(b'{"detail":"Response exceeds encrypted transport limit"}')
                     break
-            if too_large:
-                async def _replay():
-                    yield resp_body
-                    async for chunk in response.body_iterator:
-                        yield chunk
-                from starlette.responses import StreamingResponse
-                logger.warning(
-                    "Response too large for encryption (%s); streaming unencrypted",
-                    path,
-                )
-                return StreamingResponse(
-                    _replay(),
-                    status_code=response.status_code,
-                    headers=dict(response.headers),
-                )
+                resp_body.extend(chunk)
+            headers = dict(response.headers)
             if resp_body:
                 try:
                     enc = encrypt_payload(resp_body.decode(), key, aad)
-                    return JSONResponse(content=enc, status_code=response.status_code)
-                except Exception as e:
-                    logger.error("Response encryption failed: %s", e)
-                    return Response(
-                        content=json.dumps({
-                            "detail": "response encryption failed",
-                            "encryption_failed": True,
-                        }),
+                    for name in ("content-length", "content-type", "content-encoding"):
+                        headers.pop(name, None)
+                    return JSONResponse(content=enc, status_code=status_code, headers=headers)
+                except Exception:
+                    logger.error("Response encryption failed for %s", path)
+                    return JSONResponse(
+                        content={"detail": "response encryption failed", "encryption_failed": True},
                         status_code=502,
-                        media_type="application/json",
                     )
-            return Response(
-                body=resp_body,
-                status_code=response.status_code,
-                headers=dict(response.headers),
-            )
+            return Response(body=bytes(resp_body), status_code=status_code, headers=headers)
 
         return response
 
