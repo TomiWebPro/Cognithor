@@ -1,6 +1,6 @@
 # [P1] Any JWT holder can permanently disable at-rest encryption via PUT /settings/security
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -57,4 +57,5 @@ VISION.md:8 advertises "security is JWT + AES-256-GCM + optional SQLCipher"; VIS
 5. Verify with the FastAPI test client: create a non-admin user, call the route with their JWT, confirm 403 and unchanged DB header/driver state and `.bak`; confirm the admin flow still works and the CLI/GET banner agrees.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

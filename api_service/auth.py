@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, status
@@ -11,6 +12,16 @@ from agents_service import AgentManager, AgentRecord
 from .database import ApiConfigManager
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+
+# Issue #198: the two settings writers shared no policy. The TTL bounds live
+# here next to the reader so both routes validate against one definition.
+MIN_TOKEN_TTL = 0.5
+MAX_TOKEN_TTL = 10.0
+
+# Issue #198: only JOSE HMAC algorithms we actually support. Anything else is
+# rejected at the settings boundary before it can brick jwt.decode for all
+# subsequent requests.
+SUPPORTED_ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})
 
 
 def get_secret_key(config_mgr: ApiConfigManager) -> str:
@@ -28,9 +39,29 @@ def get_algorithm(config_mgr: ApiConfigManager) -> str:
 def get_expire_minutes(config_mgr: ApiConfigManager) -> float:
     val = config_mgr.get_config("access_token_expire_minutes")
     try:
-        return float(val) if val else 10.0
+        result = float(val) if val else 10.0
     except (ValueError, TypeError):
         return 10.0
+    # Issue #456 defense in depth: a poisoned non-finite row (written before
+    # the boundary validators below existed) must not lock out all logins.
+    if not math.isfinite(result) or result <= 0:
+        return 10.0
+    return result
+
+
+def parse_token_ttl(raw: object) -> float:
+    """Validate a caller-supplied TTL (issues #198/#456).
+
+    Returns the finite float minutes. Raises ``ValueError`` for non-numeric,
+    non-finite (NaN/inf — NaN compares false against every bound) or
+    out-of-range values so both settings writers share one policy.
+    """
+    ttl = float(raw)  # may raise ValueError/TypeError
+    if not math.isfinite(ttl) or ttl < MIN_TOKEN_TTL or ttl > MAX_TOKEN_TTL:
+        raise ValueError(
+            f"Token expiry must be between {MIN_TOKEN_TTL} and {MAX_TOKEN_TTL} minutes"
+        )
+    return ttl
 
 
 def create_access_token(
@@ -100,10 +131,14 @@ async def get_current_user(
         raise credentials_exception
 
     token_ver = payload.get("ver")
-    if token_ver is not None:
-        current_ver = config_mgr.get_token_version(username)
-        if token_ver != current_ver:
-            raise superseded_exception
+    # Issue #290: the claim is required, not optional. Both legitimate issuers
+    # always embed ``ver``; a signed token without it can only come from a
+    # leaked signing key, and the old ``is not None`` short-circuit made such
+    # a token permanently unrevocable. Any mismatch — missing or stale — is a
+    # superseded token.
+    current_ver = config_mgr.get_token_version(username)
+    if token_ver != current_ver:
+        raise superseded_exception
 
     return username
 

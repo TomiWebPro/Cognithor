@@ -392,22 +392,22 @@ def generate_code_grep_interface(
         ]
         if res.get("truncated"):
             lines.append("  (capped: files/matches/bytes)")
-        shown_rows = [
+        all_rows = [
             f"{m.get('path', '')}:{m.get('line', '')}: {str(m.get('text', '')).replace(chr(10), ' / ')}"
             for m in res.get("matches", [])
         ]
         lines.append("")
-        if not shown_rows:
+        if not all_rows:
             lines.append("  (no matches)")
             return lines
         preview, pre_trunc, _, _ = truncate_lines(
-            "\n".join(shown_rows),
-            max_lines=_INTERFACE_MAX_LINES,
+            "\n".join(all_rows[:8]),
+            max_lines=8,
             max_chars=_INTERFACE_MAX_CHARS,
         )
         lines.extend("  " + line for line in preview.splitlines())
-        if pre_trunc:
-            lines.append("  ... (preview truncated)")
+        if len(all_rows) > 8 or pre_trunc:
+            lines.append(f"  ... ({len(all_rows) - 8 if len(all_rows) > 8 else 0} more matches in execute result — raise max_matches or narrow file_glob)")
         return lines
 
     return build_interface(

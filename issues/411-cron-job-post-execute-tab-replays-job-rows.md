@@ -1,6 +1,6 @@
 # [P2] `cron_job` post-execute tab replays up to 24 job rows every turn (~445 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -76,4 +76,5 @@ App-shaped, no core edit, no new setting and no manifest change:
    and that `execute {"action":"list"}` still returns all 25.
 
 ## Builder notes
+post-execute tab shows 3 soonest jobs + marker. batch-e1 65668e6.
 

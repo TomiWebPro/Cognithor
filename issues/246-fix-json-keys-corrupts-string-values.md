@@ -1,6 +1,6 @@
 # [P1] `fix_json_keys()` corrupts string values containing `,word:` — commands silently dropped in both dispatch paths
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -51,4 +51,5 @@ Core-unavoidable: the corruption happens in the single shared helper before eith
 4. Note this is distinct from open #232 (whole-input escaped quotes) and closed #067/#101/#111 (which consolidated the parser and treated the fixer as correct).
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

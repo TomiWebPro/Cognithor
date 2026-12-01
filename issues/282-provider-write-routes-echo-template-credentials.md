@@ -1,6 +1,6 @@
 # [P1] POST/PUT /providers echo live headers_template / body_template credentials (write-side counterpart of #209)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -54,3 +54,4 @@ API-layer fix (same frozen-core auth exception as #153/#209, not an app capabili
 Verify by observation through the API test client: POST a provider with a sentinel bearer token in `headers_template` and a sentinel key in `body_template`, then PUT an update to it — neither sentinel may appear in either write response, while non-secret fields stay visible and a subsequent chat still sends the real stored headers (redaction is response-only).
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

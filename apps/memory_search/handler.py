@@ -27,6 +27,31 @@ _MAX_SNIPPET = 600
 _MAX_INTERFACE_LINES = 50
 _MAX_QUERY_CHARS = 500
 
+# Issue #274: the model-supplied query is re-rendered verbatim on every
+# rebuild. Cap the echoed line; the full value stays in params/result.
+# Issue #278: snippets are model-sized (up to 600 chars x 100 matches) behind
+# a line-only cap. Bound each rendered line (mirroring web_search's 240-char
+# snippet render budget) and the total interface chars; persistence keeps
+# only the rendered subset (see execute below).
+_MAX_REQUEST_LINE = 200
+_MAX_RENDER_LINE = 240
+_MAX_INTERFACE_CHARS = 8000
+_MAX_PERSIST_MATCHES = 25
+
+
+def _req_line(value) -> str:
+    text = str(value or "")
+    if len(text) <= _MAX_REQUEST_LINE:
+        return text
+    return text[:_MAX_REQUEST_LINE] + f"... ({len(text)} chars)"
+
+
+def _cap_line(value, cap: int = _MAX_RENDER_LINE) -> str:
+    text = str(value or "")
+    if len(text) <= cap:
+        return text
+    return text[:cap] + f"... ({len(text)} chars)"
+
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
@@ -130,19 +155,35 @@ def generate_memory_search_interface(
     if result is None:
         result = params.get("result") or params.get("last_result")
 
-    query = params.get("query") or (result or {}).get("query") or ""
+    # Issue #274: prefer the already-capped search query over raw params so
+    # the pre-execute render cannot echo an unbounded model string.
+    query = (result or {}).get("query") or params.get("query") or ""
     tiers = (result or {}).get("tiers") or params.get("tiers") or "all"
     if query:
-        lines.append(f"  Query: {query}" + (f"  Tiers: {tiers}" if tiers and tiers != "all" else ""))
+        lines.append(f"  Query: {_req_line(query)}" + (f"  Tiers: {tiers}" if tiers and tiers != "all" else ""))
     else:
         lines.append("  Tiers: " + str(tiers))
 
     if result and result.get("success"):
         lines.append(f"  Matches: {result.get('match_count', 0)}"
                      + (f" (showing {result.get('returned_count', 0)})" if result.get("truncated") else ""))
+        match_lines = []
         for m in result.get("matches", []):
-            lines.append(f"  [{m.get('tier', '?')}] {m.get('label', '')}")
-            lines.append(f"    {m.get('snippet', '')}")
+            match_lines.append(f"  [{m.get('tier', '?')}] {_req_line(m.get('label', ''))}")
+            match_lines.append(f"    {_cap_line(m.get('snippet', ''))}")
+        # Issue #278: total character budget over the match list, not just a
+        # line count — every line's width is model-controlled.
+        budget = _MAX_INTERFACE_CHARS - len("\n".join(lines))
+        used = 0
+        kept = []
+        for ln in match_lines:
+            if kept and used + len(ln) + 1 > budget:
+                break
+            kept.append(ln)
+            used += len(ln) + 1
+        lines.extend(kept)
+        if len(kept) < len(match_lines):
+            lines.append(f"  ... ({len(match_lines) - len(kept)} more lines hidden by interface budget)")
         if not result.get("matches"):
             lines.append("  (no matches)")
     elif result:
@@ -180,6 +221,20 @@ class MemorySearchHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            # Issue #278: persist only the rendered subset of matches plus the
+            # counts, not the full (up to ~60KB) list — tab params are
+            # re-read on every context rebuild. Snippets are shaped to the
+            # same render cap so stored text matches displayed text. The full
+            # list stays in the in-turn execute result.
+            matches = stored.get("matches") or []
+            shaped = []
+            for m in matches[:_MAX_PERSIST_MATCHES]:
+                m = dict(m)
+                m["snippet"] = _cap_line(m.get("snippet", ""))
+                shaped.append(m)
+            if len(matches) > _MAX_PERSIST_MATCHES:
+                stored["truncated"] = True
+            stored["matches"] = shaped
             result["_update_tabs"] = [{
                 "app_id": "memory_search",
                 "tab_label": tab_label,

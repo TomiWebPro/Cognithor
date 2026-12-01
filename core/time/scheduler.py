@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time as _time
 from typing import TYPE_CHECKING, Optional
+
+from core.agent.command_input import scheduler_wake_observation
 
 if TYPE_CHECKING:
     from secure_db_service import SecureDbService
@@ -35,12 +38,20 @@ class AlarmScheduler:
         agent_mgr: Optional = None,
         interval: float = 1.0,
         on_alarm: Optional = None,
+        past_actions_svc=None,
     ):
         self._svc = svc
         self._time_svc = time_svc
         self._agent_mgr = agent_mgr
         self._interval = interval
         self._on_alarm = on_alarm
+        # Issue #276: the idle->active flip happens outside tabs, so the
+        # simulator can neither drive nor observe it. Recording a compact
+        # wake row makes the transition visible in the rebuilt world through
+        # the shared __past_actions__ tier on both dispatch paths. Optional
+        # so manager-less callers keep working; a record failure is logged
+        # and never kills the scheduler loop.
+        self._past_actions_svc = past_actions_svc
         self._running = False
         self._thread: Optional[threading.Thread] = None
 
@@ -104,6 +115,18 @@ class AlarmScheduler:
                         "Woke agent %s from idle due to alarm %s",
                         agent_id, alarm_id,
                     )
+                    if self._past_actions_svc is not None:
+                        try:
+                            self._past_actions_svc.record_action(
+                                agent_id, "assistant",
+                                json.dumps(scheduler_wake_observation(alarm_id)),
+                                time_svc=self._time_svc,
+                            )
+                        except Exception:
+                            logger.exception(
+                                "Scheduler wake record failed for agent %s",
+                                agent_id,
+                            )
 
             # Issue #342: hand the fired alarm to the wake-run outbox. The
             # callback is enqueue-only and is wrapped so a queue/DB failure

@@ -97,6 +97,11 @@ def test_open_execute_observe_close(local_search_server: str, monkeypatch) -> No
             mod = type(handler).execute.__globals__
             monkeypatch.setitem(mod, "_SEARCH_URL", local_search_server)
             monkeypatch.setitem(mod, "_check_redirect_target", lambda url, **kw: None)
+            # Issue #268: connections are pinned to the validated IP, so the
+            # loopback fixture must also stub the pinning resolver.
+            monkeypatch.setitem(
+                mod, "_pinned_ip_for", lambda url, timeout_seconds=None: ("127.0.0.1", None)
+            )
 
             opened = result_of(dispatch(services, agent_id, {
                 "command": "open",

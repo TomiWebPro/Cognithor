@@ -1,6 +1,6 @@
 # [P1] `access_token_expire_minutes="nan"` passes the TTL validator and permanently locks out all logins
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -80,3 +80,4 @@ and #322/#194/#290 (encryption toggle, revocation and `ver` claim).
    #108/#152/#153/#182/#194/#198 applies.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

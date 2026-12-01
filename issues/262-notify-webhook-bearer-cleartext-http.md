@@ -1,6 +1,6 @@
 # [P1] `notify` sends the configured webhook bearer token over cleartext HTTP
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -73,3 +73,4 @@ App-shaped, no core edits; one session:
    uncredentialed `http://` webhook still works if policy allows.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

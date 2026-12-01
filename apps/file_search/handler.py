@@ -10,7 +10,18 @@ from core.app.app_manager import AppHandler
 
 # Issue #065: tab params are persisted and the interface rebuilt every turn,
 # so store only the match preview the renderer actually shows.
-_PERSIST_MATCH_CAP = 20
+_PERSIST_MATCH_CAP = 5
+
+# Issue #274: the model-supplied query/root are re-rendered verbatim on every
+# rebuild. Cap the echoed lines; full values stay in params/result.
+_MAX_REQUEST_LINE = 200
+
+
+def _req_line(value) -> str:
+    text = str(value or "")
+    if len(text) <= _MAX_REQUEST_LINE:
+        return text
+    return text[:_MAX_REQUEST_LINE] + f"... ({len(text)} chars)"
 
 
 def _coerce_int(value, default: int, *, min_value: int | None = None) -> int:
@@ -215,13 +226,13 @@ def generate_file_search_interface(
 
     query = params.get("query", "")
     if query:
-        lines.append(f"  Query: {query}" + (" (case-sensitive)" if params.get("case_sensitive") else ""))
-        lines.append(f"  Root: {os.path.abspath(os.path.expanduser(params.get('path', '.')))}")
+        lines.append(f"  Query: {_req_line(query)}" + (" (case-sensitive)" if params.get("case_sensitive") else ""))
+        lines.append(f"  Root: {_req_line(os.path.abspath(os.path.expanduser(params.get('path', '.'))))}")
 
     if result and result.get("success"):
         if not query:
-            lines.append(f"  Query: {result.get('query', '')}" + (" (case-sensitive)" if result.get("case_sensitive") else ""))
-            lines.append(f"  Root: {result.get('search_root', '')}")
+            lines.append(f"  Query: {_req_line(result.get('query', ''))}" + (" (case-sensitive)" if result.get("case_sensitive") else ""))
+            lines.append(f"  Root: {_req_line(result.get('search_root', ''))}")
         lines.append(f"  Matches: {result.get('match_count', 0)}")
         if result.get("truncated"):
             lines.append(f"  (showing first {result.get('returned_count', len(result.get('matches', [])))})")

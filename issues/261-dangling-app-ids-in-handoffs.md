@@ -1,6 +1,6 @@
 # [P1] Consolidated apps still emit ready-to-paste handoffs to ~19 deleted app ids
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -79,3 +79,4 @@ App-shaped, no core edits; one session per small batch of apps:
    tab; confirm `launch_decision` score mode can reach `ready` with defaults.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.

@@ -1,6 +1,6 @@
 # [P2] source_rank post-execute tab replays up to 12 ranked rows every turn (~547 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -59,3 +59,4 @@ a populated tab (`12` distinct domains) and re-counting interface tokens; run
 `python3 -m pytest tests/test_apps_source_rank.py -q`.
 
 ## Builder notes
+post-execute tab replays top 3 ranked rows. batch-e1 65668e6.

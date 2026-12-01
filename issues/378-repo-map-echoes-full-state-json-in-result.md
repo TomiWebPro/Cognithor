@@ -1,6 +1,6 @@
 # [P2] repo_map echoes the full capped state_json into every labeled execute result
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -71,3 +71,4 @@ and by a tab-less execute (field still present). Run
 `python3 -m pytest tests/test_apps_repo_map.py -q`.
 
 ## Builder notes
+pop state_json from labeled-tab result; tab-less shape unchanged. batch-e1 65668e6.

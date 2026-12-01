@@ -333,11 +333,12 @@ def _build_concerns(
 def _no_diagnosis_result(diag: dict, params: dict) -> dict:
     """Succeed honestly without fabricating a fix when no diagnosis was given."""
     source = params.get("source") if isinstance(params.get("source"), str) else ""
-    hint = "First build a diagnosis with bug_repro and pass its result as diagnosis_json."
+    hint = "First build a diagnosis with diagnose (repro mode) and pass its result as diagnosis_json."
     if source.strip():
         capped, trunc, _ = truncate_text(source, max_chars=2000)
         hint = json.dumps({
-            "app_id": "bug_repro",
+            "app_id": "diagnose",
+            "mode": "repro",
             "exception_type": diag["exception_type"] or "Exception",
             "line": diag["focus_line"] or 1,
             "source": capped,
@@ -494,7 +495,7 @@ def generate_patch_sketch_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Execute with {"op": "build", "diagnosis_json": <bug_repro result>, "source": "..."}.',
+        'Not executed yet. Execute with {"op": "build", "diagnosis_json": <diagnose repro result>, "source": "..."}.',
     )
     capped, _, _, _ = truncate_lines(
         interface, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,

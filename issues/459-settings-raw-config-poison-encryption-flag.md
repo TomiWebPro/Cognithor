@@ -1,6 +1,6 @@
 # [P1] `PUT /settings` lets any JWT holder poison `database_encryption_enabled` and brick startup / fake encryption state
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -50,3 +50,4 @@ Not a duplicate of #322 (that is `PUT /settings/security` actually declassifying
 3. Observe, don't assert: with a fresh plaintext DB, call `PUT /settings {"database_encryption_enabled":"true"}`, confirm the request is rejected (or has no effect), then restart and watch `/health` plus `GET /settings` and `GET /settings/security` agree that the DB is plain-text. Repeat the inverse on an encrypted DB.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

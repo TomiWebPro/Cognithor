@@ -1,6 +1,6 @@
 # [P2] text_diff post-execute tab replays up to 50 diff lines every turn (~350 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -70,3 +70,4 @@ the execute result and tab params. Observe with a simulator open+execute of
 `+`/`-` lines plus the `N more` marker, and the execute result is unchanged.
 
 ## Builder notes
+post-execute tab shows one-line diff marker. batch-e1 65668e6.

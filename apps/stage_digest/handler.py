@@ -27,7 +27,7 @@ _INTERFACE_LINES = 50
 
 _RECIPE_STAGES = {
     "search_read_edit_test": ["file_search", "read_from_file", "edit_file", "terminal"],
-    "research": ["web_search", "fetch_url", "html_to_text", "source_notebook"],
+    "research": ["web_search", "fetch_url", "html_to_text", "evidence_synth"],
 }
 _SUMMARY_KEYS = (
     "success", "status", "error", "match_count", "returned_count", "path",
@@ -270,7 +270,6 @@ def generate_stage_digest_interface(
 
     def success_lines(res: dict):
         lines = [
-            f"  Recipe: {res.get('recipe', recipe)}",
             f"  Tabs: {res.get('tab_count', 0)}" + (" (capped)" if res.get("truncated") else ""),
             f"  Present: {','.join(res.get('present', [])) or '(none)'}",
             f"  Missing: {','.join(res.get('missing', [])) or '(none)'}",
@@ -321,6 +320,9 @@ class StageDigestHandler(AppHandler):
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
+            # Tab is authoritative; tab-less/offline callers keep tabs/handoff_json.
+            result.pop("tabs", None)
+            result.pop("handoff_json", None)
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
             result["_update_tabs"] = [{
                 "app_id": "stage_digest",

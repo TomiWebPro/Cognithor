@@ -1,6 +1,6 @@
 # [P1] Password rotation does not revoke outstanding JWTs (`token_version` never bumped)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:
@@ -62,4 +62,5 @@ API/simulator that the old bearer token is rejected with the superseded-token
 error and a fresh login works. Keep `GET /settings` redaction (#153) unchanged.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

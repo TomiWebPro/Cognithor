@@ -1,6 +1,6 @@
 # [P2] `git` post-execute tab replays up to 50 output lines every turn (~289–851 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -73,3 +73,4 @@ Verify with `python3 -m pytest tests/test_apps_git.py` and by rendering a
 the execute result still carries all 50 capped lines.
 
 ## Builder notes
+post-execute tab replays 8 lines + lever hint. batch-e1 65668e6.

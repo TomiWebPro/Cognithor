@@ -1,6 +1,6 @@
 # [P2] `csv_table` post-execute tab replays up to 30 preview rows every turn (~2,260 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -76,4 +76,5 @@ Verify with `python3 -m pytest tests/test_apps_csv_table.py` and by rendering a
 marker, while the execute result still carries all 83 capped rows.
 
 ## Builder notes
+post-execute tab replays 8-row preview. batch-e1 65668e6.
 

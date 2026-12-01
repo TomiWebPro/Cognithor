@@ -1,6 +1,6 @@
 # [P2] terminal post-execute tab replays command output every turn (~525–2,760 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -69,4 +69,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    while the execute result still carries the full capped output.
 
 ## Builder notes
+post-execute tab replays 8 lines/stream instead of full output. batch-e1 65668e6.
 

@@ -129,9 +129,9 @@ def test_manifests_valid() -> None:
     assert check_manifest("feed_reader") == []
 
 
-def test_fetch_url_replays_headers_to_cross_origin_known_baseline(cross_origin_servers) -> None:
-    """KNOWN BASELINE (#297): fetch_url reuses the model-supplied headers dict
-    on every hop, so the second origin receives the first origin's bearer."""
+def test_fetch_url_strips_headers_on_cross_origin_hop(cross_origin_servers) -> None:
+    """REGRESSION (#297): fetch_url rebuilds headers on a cross-origin hop, so
+    the second origin never receives the first origin's bearer/cookie."""
     first_url, second_url, received = cross_origin_servers
     received.clear()
     with tempfile.TemporaryDirectory() as tmp:
@@ -156,15 +156,15 @@ def test_fetch_url_replays_headers_to_cross_origin_known_baseline(cross_origin_s
             assert executed["final_url"].startswith(second_url), executed["final_url"]
             seen = _collector_seen(received)
             assert seen, "the collector received no cross-origin request"
-            assert any(h.get("authorization") == SECRET for h in seen), seen
-            assert any(h.get("cookie") == COOKIE for h in seen), seen
+            assert not any(h.get("authorization") == SECRET for h in seen), seen
+            assert not any(h.get("cookie") == COOKIE for h in seen), seen
         finally:
             stop_services(services)
 
 
-def test_feed_reader_replays_headers_to_cross_origin_known_baseline(cross_origin_servers) -> None:
-    """KNOWN BASELINE (#297): the stdlib redirect copies request headers and
-    feed_reader's redirect_request strips none of them on the cross-origin hop."""
+def test_feed_reader_strips_headers_on_cross_origin_hop(cross_origin_servers) -> None:
+    """REGRESSION (#297): feed_reader's redirect_request drops credentials on
+    the cross-origin hop, mirroring the #171 policy in http_api/notify."""
     first_url, second_url, received = cross_origin_servers
     received.clear()
     with tempfile.TemporaryDirectory() as tmp:
@@ -188,15 +188,14 @@ def test_feed_reader_replays_headers_to_cross_origin_known_baseline(cross_origin
             assert executed["success"] is True, executed
             seen = _collector_seen(received)
             assert seen, "the collector received no cross-origin request"
-            assert any(h.get("authorization") == SECRET for h in seen), seen
-            assert any(h.get("cookie") == COOKIE for h in seen), seen
+            assert not any(h.get("authorization") == SECRET for h in seen), seen
+            assert not any(h.get("cookie") == COOKIE for h in seen), seen
         finally:
             stop_services(services)
 
 
-def test_171_strip_pattern_exists_only_in_sibling_apps_known_baseline() -> None:
-    """Control (#297): #171's cross-origin strip lives in http_api/notify only,
-    confirming the two observed apps are the leftover half of that fix."""
+def test_171_strip_pattern_now_covers_all_four_network_apps() -> None:
+    """REGRESSION (#297): the cross-origin strip now lives in all four apps."""
     for app in ("http_api", "notify"):
         src = (ROOT / "apps" / app / "handler.py").read_text(encoding="utf-8")
         assert "Issue #171" in src, app
@@ -205,7 +204,7 @@ def test_171_strip_pattern_exists_only_in_sibling_apps_known_baseline() -> None:
 
     fetch_src = (ROOT / "apps" / "fetch_url" / "handler.py").read_text(encoding="utf-8")
     feed_src = (ROOT / "apps" / "feed_reader" / "handler.py").read_text(encoding="utf-8")
-    # No origin comparison / credential drop in either of the two observed apps.
-    assert "_effective_origin" not in fetch_src
-    assert "redirected.headers = {" not in fetch_src
-    assert "redirected.headers = {" not in feed_src
+    # Issue #297: both apps now compare origins and drop credentials.
+    assert "Issue #297" in fetch_src
+    assert "Issue #297" in feed_src
+    assert "redirected.headers = {" in feed_src

@@ -134,36 +134,35 @@ def test_control_api_key_is_still_redacted() -> None:
     assert API_KEY not in json.dumps(redacted)
 
 
-def test_live_templates_survive_redaction_verbatim() -> None:
-    """KNOWN BASELINE (#209): only api_key is scrubbed; both templates leak."""
+def test_live_templates_are_redacted() -> None:
+    """Fixed (#209): secret-bearing header values and the body template are scrubbed."""
     redacted = _redact_provider(_record())
-    assert redacted["headers_template"]["X-Custom-Token"] == LIVE_HEADER
+    assert redacted["headers_template"]["X-Custom-Token"] == REDACTED
     assert redacted["headers_template"]["X-Benign"] == "harmless"
-    assert LIVE_BODY_KEY in redacted["body_template"]
+    assert redacted["body_template"] == REDACTED
     assert redacted["name"] == "leaky-provider"
 
 
-def test_both_get_routes_bind_jwt_to_underscore_and_call_redactor() -> None:
-    """KNOWN BASELINE (#209): no identity check; both routes share the weak redactor."""
+def test_both_get_routes_call_the_redactor() -> None:
+    """Fixed (#209): both routes share the extended redactor."""
     for fn in (list_providers, get_provider):
-        params = inspect.signature(fn).parameters
-        assert "_" in params
-        assert isinstance(params["_"].default, DependsParam)
-        assert params["_"].default.dependency is get_current_user
         assert "_redact_provider" in inspect.getsource(fn)
 
 
-def test_any_jwt_holder_reads_both_live_credentials() -> None:
-    """KNOWN BASELINE (#209): the attacker identity changes nothing in either GET."""
+def test_no_jwt_holder_reads_live_credentials() -> None:
+    """Fixed (#209): neither GET response carries a live template secret."""
     record = _record()
     mgr = _EndpointMgr(record)
     for user in (ATTACKER, OTHER_USER):
         listed = asyncio.run(list_providers(mgr, user))
         detail = asyncio.run(get_provider(record.name, mgr, user))
         for out in (listed[0], detail):
-            assert out["headers_template"]["X-Custom-Token"] == LIVE_HEADER
-            assert LIVE_BODY_KEY in out["body_template"]
+            assert out["headers_template"]["X-Custom-Token"] == REDACTED
+            assert out["headers_template"]["X-Benign"] == "harmless"
+            assert out["body_template"] == REDACTED
             assert out["api_key"] == REDACTED
+            assert LIVE_HEADER not in json.dumps(out)
+            assert LIVE_BODY_KEY not in json.dumps(out)
 
 
 def test_leaked_header_and_body_are_live_on_outbound_requests() -> None:

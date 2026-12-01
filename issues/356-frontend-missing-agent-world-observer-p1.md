@@ -1,6 +1,6 @@
 # [P1] Cognithorin lacks an Agent World observer with communication controls
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -36,3 +36,4 @@ Add an **Agent World** route with:
 Acceptance: a user can open an agent, watch a live run, inspect every state pane, send a message through the existing communication path, see the agent receive/reply, and observe file/command/tool activity without being given duplicate controls for those non-communication actions.
 
 ## Builder notes
+Done interim via #355 RunEventPoller observer wired into Agent World live lane. Same backend-streaming caveat. Cognithorin 7ea4205.

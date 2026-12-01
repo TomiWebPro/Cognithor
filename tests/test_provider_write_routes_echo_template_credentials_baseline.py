@@ -104,57 +104,54 @@ def test_control_api_key_redaction_is_still_intact() -> None:
     assert API_KEY not in json.dumps(redacted)
 
 
-def test_templates_survive_the_redactor_verbatim_known_baseline() -> None:
-    """KNOWN BASELINE (#282): only api_key is scrubbed; both templates leak."""
+def test_templates_are_redacted_in_write_responses() -> None:
+    """Fixed (#282): the shared redactor now scrubs templates everywhere."""
     redacted = _redact_provider(_record())
-    assert redacted["headers_template"]["Authorization"] == LIVE_HEADER
+    assert redacted["headers_template"]["Authorization"] == REDACTED
     assert redacted["headers_template"]["X-Benign"] == "harmless"
-    assert LIVE_BODY_KEY in redacted["body_template"]
+    assert redacted["body_template"] == REDACTED
     assert redacted["name"] == NAME
 
 
-def test_write_routes_discard_jwt_and_call_the_weak_redactor_known_baseline() -> None:
-    """KNOWN BASELINE (#282): no identity check; both writes use _redact_provider."""
+def test_write_routes_use_the_shared_redactor() -> None:
+    """Fixed (#282): both writes route through the extended _redact_provider."""
     for fn in (create_provider, update_provider):
-        params = inspect.signature(fn).parameters
-        assert "_" in params
-        assert isinstance(params["_"].default, DependsParam)
-        assert params["_"].default.dependency is get_current_user
-        assert "current_user" not in params
         src = inspect.getsource(fn)
         assert "_redact_provider(record)" in src
         assert "headers_template" in src
         assert "body_template" in src
 
 
-def test_post_write_response_echoes_both_live_credentials_known_baseline() -> None:
-    """KNOWN BASELINE (#282): POST hands the stored templates straight back."""
+def test_post_write_response_redacts_both_templates() -> None:
+    """Fixed (#282): POST stores live values but echoes only redacted copies."""
     mgr = _EndpointMgr()
     out = asyncio.run(create_provider(_payload(), mgr, ATTACKER))
     assert out["api_key"] == REDACTED
-    assert out["headers_template"]["Authorization"] == LIVE_HEADER
+    assert out["headers_template"]["Authorization"] == REDACTED
     assert out["headers_template"]["X-Benign"] == "harmless"
-    assert LIVE_BODY_KEY in out["body_template"]
+    assert out["body_template"] == REDACTED
+    assert LIVE_HEADER not in json.dumps(out)
+    assert LIVE_BODY_KEY not in json.dumps(out)
 
 
-def test_put_write_response_echoes_both_live_credentials_known_baseline() -> None:
-    """KNOWN BASELINE (#282): PUT hands the stored templates straight back."""
+def test_put_write_response_redacts_both_templates() -> None:
+    """Fixed (#282): PUT stores live values but echoes only redacted copies."""
     existing = _record()
     mgr = _EndpointMgr(existing)
     out = asyncio.run(update_provider(NAME, _payload(), mgr, ATTACKER))
     assert out["api_key"] == REDACTED
-    assert out["headers_template"]["Authorization"] == LIVE_HEADER
-    assert LIVE_BODY_KEY in out["body_template"]
+    assert out["headers_template"]["Authorization"] == REDACTED
+    assert out["body_template"] == REDACTED
 
 
-def test_any_jwt_holder_gets_the_same_leak_known_baseline() -> None:
-    """KNOWN BASELINE (#282): the caller identity never changes the echo."""
+def test_no_caller_gets_the_live_templates_back() -> None:
+    """Fixed (#282): the caller identity never changes the redacted echo."""
     outputs = []
     for user in (ATTACKER, OTHER_USER):
         outputs.append(asyncio.run(create_provider(_payload(), _EndpointMgr(), user)))
     for out in outputs:
-        assert out["headers_template"]["Authorization"] == LIVE_HEADER
-        assert LIVE_BODY_KEY in out["body_template"]
+        assert out["headers_template"]["Authorization"] == REDACTED
+        assert out["body_template"] == REDACTED
 
 
 def test_stored_record_keeps_real_credentials_control() -> None:

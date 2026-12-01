@@ -1,6 +1,6 @@
 # [P2] AlarmScheduler wakes idle agents by mutating `agent.status` outside tabs — the simulator cannot drive or observe it
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -25,4 +25,5 @@ VISION.md:35-36 — "anything a human can't observe via the simulator" is a visi
 Prefer a tab-shaped fix: when the scheduler wakes an agent, emit a bounded, canonical line into the agent's context (e.g. in `__time__`) and a compact past-action row through the same shared path in both runner and simulator, so the wake is visible in the rebuilt world. Alternatively, add an `idle`/`wake` command pair to both `AgentRunner` and simulator `_dispatch` so a human can reproduce the transition. Any core change should stay in `core/time/scheduler.py` plus the shared renderer; do not add app-owned scheduler state (that would repeat #133). Verify by observing a simulated idle → alarm fires → wake sequence in `tests/sim_observe.py`.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

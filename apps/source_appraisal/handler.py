@@ -398,7 +398,8 @@ def _execute_appraise(params: dict, config: dict, state: dict, caps: dict, promo
         "app": "claim_verdict", "params": {"action": "weigh", "evidence": verdict_rows},
     })
     answer_hint, tr2 = _handoff({
-        "app": "answer_draft",
+        "app": "answer",
+        "stage": "draft",
         "params": {
             "guidance": "attribute or hedge claims resting on promotional/COI sources",
             "low_credibility": low[:max_rows],
@@ -411,7 +412,7 @@ def _execute_appraise(params: dict, config: dict, state: dict, caps: dict, promo
         search_hint, tr3 = _handoff({
             "app": "web_search",
             "params": {"query": "independent primary sources corroboration"},
-            "alt": {"app": "query_planner", "params": {"action": "add_query", "query": "independent corroboration"}},
+            "alt": {"app": "research_loop", "mode": "plan", "params": {"goal": "independent corroboration", "query": "independent corroboration"}},
             "note": "no independent high-credibility source — find corroboration before answering",
         })
 

@@ -122,8 +122,13 @@ def test_nonpositive_context_budget_never_compacts() -> None:
 
                 mgr.context_char_budget = 1000
                 compacted = mgr.get_agent_context(agent_id)
-                assert "[compacted:" in compacted
+                # Issue #259: the budget first compacts bodies, then drops
+                # whole low-priority sections behind a hidden-tabs marker when
+                # headers alone still exceed it. Either way the full text is
+                # gone and the result stays bounded.
                 assert "x" * 6000 not in compacted
+                assert ("[compacted:" in compacted
+                        or "hidden by context budget" in compacted)
             finally:
                 mgr.context_char_budget = original
         finally:

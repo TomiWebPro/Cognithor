@@ -460,13 +460,13 @@ def generate_code_outline_interface(
             lines.append("  (no rows)")
             return lines
         preview, pre_trunc, _, _ = truncate_lines(
-            "\n".join(shown),
-            max_lines=_INTERFACE_MAX_LINES,
+            "\n".join(shown[:8]),
+            max_lines=8,
             max_chars=_INTERFACE_MAX_CHARS,
         )
         lines.extend("  " + line for line in preview.splitlines())
-        if pre_trunc:
-            lines.append("  ... (preview truncated)")
+        if len(shown) > 8 or pre_trunc:
+            lines.append(f"  ... ({len(shown) - 8 if len(shown) > 8 else 0} more rows in execute result — raise max_symbols/max_imports/max_files)")
         return lines
 
     return build_interface(

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import secrets
 import sys
+import threading
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -28,12 +31,51 @@ DEFAULT_CONFIG: dict[str, Optional[str]] = {
 }
 
 
+def _bcrypt_input(password: str) -> bytes:
+    """Map an arbitrary-length password onto a fixed 44-byte bcrypt input.
+
+    Issue #236: bcrypt rejects passwords longer than 72 bytes with
+    ``ValueError``. Pre-hashing with SHA-256 (then base64) keeps every input
+    under the limit without silent truncation — distinct passwords stay
+    distinct. The 44-byte output always satisfies the 72-byte bound.
+    """
+    digest = hashlib.sha256(password.encode("utf-8")).digest()
+    return base64.b64encode(digest)
+
+
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    return bcrypt.hashpw(_bcrypt_input(password), bcrypt.gensalt()).decode("utf-8")
 
 
 def verify_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    try:
+        if bcrypt.checkpw(_bcrypt_input(password), hashed.encode("utf-8")):
+            return True
+    except (ValueError, TypeError):
+        pass
+    # Legacy fallback: hashes written before the #236 pre-hash migration used
+    # raw bcrypt. Accept them so existing accounts keep working; any new hash
+    # written by hash_password() uses the pre-hashed form above.
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    except (ValueError, TypeError):
+        return False
+
+
+# Issue #520: a fixed dummy hash so unknown-user logins pay the same bcrypt
+# work factor as known-user logins (kills the timing oracle). Lazily
+# initialized to keep module import fast.
+_dummy_hash_lock = threading.Lock()
+_DUMMY_HASH: Optional[str] = None
+
+
+def _get_dummy_hash() -> str:
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        with _dummy_hash_lock:
+            if _DUMMY_HASH is None:
+                _DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
+    return _DUMMY_HASH
 
 
 class ApiConfigManager:
@@ -238,8 +280,18 @@ class ApiConfigManager:
             (username,),
         )
         if row is None:
+            # Issue #520: burn the same bcrypt work factor as the hit path
+            # before returning False, so unknown vs known usernames are
+            # indistinguishable by response time.
+            try:
+                verify_password(password, _get_dummy_hash())
+            except Exception:
+                pass
             return False
-        return verify_password(password, row["hashed_password"])
+        try:
+            return verify_password(password, row["hashed_password"])
+        except Exception:
+            return False
 
     def user_exists(self, username: str) -> bool:
         row = self._svc.query_one(

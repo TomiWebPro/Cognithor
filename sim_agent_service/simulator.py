@@ -20,7 +20,11 @@ from rich.text import Text
 from rich import box as rich_box
 from cli_service.display import console, print_banner, print_error, print_warning, print_hint
 
-from core.time.alarm_service import collect_alarm_notification
+from core.time.alarm_service import (
+    collect_alarm_notification,
+    collect_alarm_notification_with_ids,
+    render_alarm_notification,
+)
 from core.agent.command_input import (
     app_not_found_error as _app_not_found_error,
     array_element_error as _array_element_error,
@@ -53,6 +57,9 @@ from core.agent.command_input import (
     normalize_item as _normalize,
     note_result as _note_result,
     RECOGNIZED_COMMANDS as _RECOGNIZED_COMMANDS_SHARED,
+    NOTE_MAX_INTERACTIONS_CAP as _NOTE_MAX_INTERACTIONS_CAP,
+    clamp_note_lifetime as _clamp_note_lifetime,
+    truncate_note_title as _truncate_note_title,
     resolve_context_window,
     target_from_raw as _target_from_raw,
     past_actions_error,
@@ -173,7 +180,8 @@ def _init_services(
     diary_svc = DiaryService(svc=svc)
     time_svc = TimeService(svc=svc)
     alarm_svc = AlarmService(svc=svc, time_svc=time_svc)
-    alarm_scheduler = AlarmScheduler(svc=svc, time_svc=time_svc, agent_mgr=agent_mgr)
+    alarm_scheduler = AlarmScheduler(svc=svc, time_svc=time_svc, agent_mgr=agent_mgr,
+                                     past_actions_svc=past_actions_svc)
     alarm_scheduler.start()
     app_tab_mgr.register_handler("__diary__", DiaryHandler(diary_svc, time_svc))
     app_tab_mgr.register_handler("__time__", TimeHandler(time_svc, alarm_svc))
@@ -460,7 +468,7 @@ def _dispatch(
     # Issue #116: fire due alarms and build the ringing banner once per
     # dispatch (production AgentRunner does this once per run()), so every
     # context emitted in this batch mirrors what the model would actually see.
-    # Issue #484: a caller that already collected the banner for the startup
+    # #484: a caller that already collected the banner for the startup
     # panel passes it in, so the first dispatch does not consume the same due
     # alarm a second time and downgrade the banner to the compact reminder.
     # Issue #289: collection is stateful (check_alarms marks rows triggered),
@@ -478,6 +486,11 @@ def _dispatch(
             _alarm_scope = frozenset(a["id"] for a in alarm_svc.list_alarms(agent_id))
         except Exception:
             _alarm_scope = None
+    # Issue #248: the banner is re-rendered from current DB state after an
+    # in-turn acknowledge, so keep it in a holder plus the fresh ids captured
+    # at collect time. A caller-supplied banner (#484) is already final.
+    _banner: list = [alarm_notification or ""]
+    alarm_fresh_ids: set = set()
     _alarm_cache: dict = {
         "collected": alarm_notification is not None,
         "banner": alarm_notification or "",
@@ -489,9 +502,12 @@ def _dispatch(
     def _get_alarm() -> str:
         if not _alarm_cache["collected"]:
             _alarm_cache["collected"] = True
-            _alarm_cache["banner"] = (
-                collect_alarm_notification(
-                    alarm_svc, agent_id, only_ids=_alarm_scope) or "")
+            banner, fresh = collect_alarm_notification_with_ids(
+                alarm_svc, agent_id, only_ids=_alarm_scope)
+            _banner[0] = banner
+            alarm_fresh_ids.clear()
+            alarm_fresh_ids.update(fresh)
+            _alarm_cache["banner"] = banner
         return _alarm_cache["banner"]
 
     def _peek_alarm() -> str:
@@ -534,7 +550,8 @@ def _dispatch(
 
     # Advance note lifetimes/state once per submitted interaction (batch/command),
     # not on every context render.
-    services["app_tab_mgr"].advance_turn(agent_id, notes_manager=notes_manager)
+    services["app_tab_mgr"].advance_turn(agent_id, notes_manager=notes_manager,
+                                         show_notes=flags["show_notes"])
 
     # Issue #232: whole-input quote unescaping is a shared normalization with
     # the production runner (core.agent.command_input), not a simulator-only
@@ -871,16 +888,11 @@ def _dispatch(
             else:
                 # Issue #118: mirror AgentRunner's str coercion of note
                 # payload values so identical JSON leaves identical state.
-                title = str(item.get("title", "") or "")
+                # Issue #251: bound the stored title like tab labels; #258:
+                # clamp the lifetime ceiling so notes cannot be made immortal.
+                title = _truncate_note_title(item.get("title", ""))
                 content = str(item.get("content", "") or "")
-                # Issue #137: mirror AgentRunner's int() coercion + fallback so
-                # a malformed value cannot be bound raw into the SQLite INTEGER
-                # column and detonate the next context rebuild.
-                max_int = item.get("max_interactions", 10)
-                try:
-                    max_int = int(max_int)
-                except (TypeError, ValueError):
-                    max_int = 10
+                max_int = _clamp_note_lifetime(item.get("max_interactions", 10))
                 note_id = notes_manager.create_note(agent_id, title=title, content=content, max_interactions=max_int)
                 services["app_tab_mgr"].open_app(
                     agent_id, "__note__",
@@ -925,9 +937,10 @@ def _dispatch(
                         err = {"error": f"Note '{note_id}' not found"}
                         results.append({"type": "error", "data": err})
                     else:
-                        # Issue #118: runner str-coerces edit content (title is
-                        # deliberately left raw on both paths).
-                        notes_manager.update_note(note_id, content=str(content), title=title, agent_id=agent_id)
+                        # Issue #118: runner str-coerces edit content. Issue
+                        # #251: bound the stored title identically on both
+                        # paths (None still means "don't change").
+                        notes_manager.update_note(note_id, content=str(content), title=(_truncate_note_title(title) if title is not None else None), agent_id=agent_id)
                         result = _note_result("updated", note_id)
                         results.append({"type": "result", "command": "edit_note", "data": result})
                         # No past action: main's runner records none for notes.
@@ -952,8 +965,10 @@ def _dispatch(
                     # Issue #137: same coercion as AgentRunner — an invalid
                     # value becomes None and the command is consumed as a no-op
                     # instead of reaching the SQLite bind or notes handler.
+                    # Issue #258: clamp the ceiling so lifetimes cannot be
+                    # made immortal.
                     try:
-                        max_int = int(max_int)
+                        max_int = min(int(max_int), _NOTE_MAX_INTERACTIONS_CAP)
                     except (TypeError, ValueError):
                         max_int = None
                 if max_int is None:
@@ -1132,6 +1147,11 @@ def _dispatch(
                     if alarm_svc.acknowledge_alarm(alarm_id, agent_id):
                         result = {"success": True, "alarm_id": alarm_id, "status": "acknowledged"}
                         results.append({"type": "result", "command": "acknowledge_alarm", "data": result})
+                        # Issue #248: the row is gone — re-render the banner
+                        # from current DB state so later contexts in this batch
+                        # (and the saved snapshot) no longer ring for it.
+                        _banner[0] = render_alarm_notification(
+                            alarm_svc, agent_id, alarm_fresh_ids)
                     else:
                         err = error_result(f"Alarm '{alarm_id}' not found")
                         results.append({"type": "error", "data": err})

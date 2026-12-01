@@ -230,23 +230,15 @@ def generate_text_diff_interface(
 
     def success_lines(res: dict):
         lines = [
-            f"  {res.get('a_label', 'before')} -> {res.get('b_label', 'after')}",
             f"  Changed: {res.get('changed')}  (+{res.get('lines_added', 0)}/-{res.get('lines_removed', 0)}, "
             f"{res.get('hunk_count', 0)} hunk(s))",
         ]
         if res.get("truncated"):
             lines.append("  (input/output truncated)")
-        diff = res.get("diff") or ""
-        shown, out_trunc, total_lines, total_chars = truncate_lines(
-            diff, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS
-        )
-        lines.append("")
-        if shown.strip():
-            lines.extend("  " + line for line in shown.splitlines())
+        if (res.get("diff") or "").strip():
+            lines.append("  ... (full diff in execute result; re-run text_diff to refresh)")
         else:
             lines.append("  (no changes)")
-        if out_trunc:
-            lines.append(f"  ... (diff truncated: {total_lines} lines, {total_chars} chars)")
         return lines
 
     return build_interface(

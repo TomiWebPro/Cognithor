@@ -652,9 +652,9 @@ def run_ingest(params, cfg, max_findings, max_chars, floor):
     safe = not spans
     clean_text, clean_tr = _redact("\n".join(lines), kept, max_chars)
     truncated = truncated or len(spans) > max_findings or clean_tr
-    next_hint = ("Quarantine source: do not hand this text to claim_extract/source_notebook " "until reviewed; re-scan after redaction." if not safe else "")
+    next_hint = ("Quarantine source: do not hand this text to evidence_synth " "until reviewed; re-scan after redaction." if not safe else "")
     if safe:
-        next_hint = _capstr(json.dumps({"app_id": "claim_extract", "action": {"text": clean_text}}, ensure_ascii=False), 600)
+        next_hint = _capstr(json.dumps({"app_id": "evidence_synth", "action": {"mode": "extract", "text": clean_text}}, ensure_ascii=False), 600)
     return {"success": True, "mode": "ingest", "clean": safe, "ready": safe, "safe": safe, "findings": findings, "finding_count": len(findings), "severity_counts": _counts(findings), "rules_fired": rules, "clean_text": clean_text, "next_hint": next_hint, "truncated": truncated, "past_action_summary": _summary("ingest", safe=str(safe).lower(), findings=len(findings), rules=len(rules), truncated=str(truncated).lower())}
 def _norm_file(file):
     s = str(file or "").strip().replace("\\", "/")
@@ -676,7 +676,7 @@ def _handler_hint(sev, rule, apps):
     if rule in ("placeholder", "no_assert", "trivial", "broad_raises", "untested", "partial", "syntax") \
             or "assert" in src or "error_path" in src:
         return "edit_plan+test_selector"
-    return "task_board"
+        return "run_control"
 def _impact(top, max_chars):
     if not top: return ""
     return _capstr(json.dumps({"app_id": "edit_plan", "action": {"target": top.get("file") or top.get("symbol") or "", "issue": top.get("message") or top.get("reason") or "", "severity": top.get("severity") or "medium"}}, ensure_ascii=False), max_chars)

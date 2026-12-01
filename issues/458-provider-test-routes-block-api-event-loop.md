@@ -1,6 +1,6 @@
 # [P1] Provider "test" routes are async but run blocking HTTP — any JWT holder can freeze the whole API
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -41,3 +41,4 @@ This is distinct from #227 (which is about the agent-turn LLM call starving the 
 3. Observe with a local stub provider that accepts the connection and dribbles one byte every few seconds: while a test request is in flight, `/health` and `/token` must still respond promptly; with a deadline configured, the test result must report the timeout rather than hang.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

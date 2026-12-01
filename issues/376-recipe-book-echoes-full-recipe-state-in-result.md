@@ -1,6 +1,6 @@
 # [P2] recipe_book echoes full recipe_state into every execute result despite authoritative tab
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -45,4 +45,5 @@ Verify by executing `save`/`list` on an open labeled tab and confirming
 that a tab-less call still returns the field.
 
 ## Builder notes
+pop recipe_state from labeled-tab result (tab-authoritative); tab-less shape unchanged. batch-e1 65668e6.
 
