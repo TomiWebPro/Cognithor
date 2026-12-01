@@ -33,6 +33,20 @@ _DEFAULT_MAX_WAIT = 300
 _MAX_MAX_WAIT = 3600
 _MAX_INTERFACE_LINES = 50
 
+# Issue #266: the same alarm message is already rendered (capped at 80 chars)
+# in the always-open __time__ tab. Re-rendering it at full length here (up to
+# 2000 chars x 25 rows) duplicates that content and defeats the per-turn
+# budget. Cap both message sites to the same 80-char preview; full text stays
+# in storage, execute results and list actions.
+_MESSAGE_PREVIEW_CHARS = 80
+
+
+def _preview_message(message) -> str:
+    text = str(message or "")
+    if len(text) <= _MESSAGE_PREVIEW_CHARS:
+        return text
+    return text[:_MESSAGE_PREVIEW_CHARS] + f"... ({len(text)} chars)"
+
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
@@ -326,7 +340,7 @@ def generate_reminder_interface(
     fired = params.get("fired") or (result or {}).get("fired")
     if fired:
         f = fired[0] if isinstance(fired, list) else fired
-        lines.append(f"  Due: {f.get('message', '')}  at {f.get('fired_at', '')}")
+        lines.append(f"  Due: {_preview_message(f.get('message', ''))}  at {f.get('fired_at', '')}")
         lines.append(f"  alarm_id={f.get('alarm_id', '')}  due_at={f.get('due_at', '')}")
         lines.append('  Acknowledge: {"command": "acknowledge_alarm", "alarm_id": "..."}')
         return join_lines(lines[:_MAX_INTERFACE_LINES])
@@ -338,7 +352,7 @@ def generate_reminder_interface(
         lines.append(f"  Reminders: {len(reminders)}")
         for r in reminders:
             flag = " (fired)" if r.get("triggered") else ""
-            lines.append(f"  {r.get('alarm_id', '')} {r.get('message', '')}{flag}")
+            lines.append(f"  {r.get('alarm_id', '')} {_preview_message(r.get('message', ''))}{flag}")
             lines.append(f"    due={r.get('due_at', '')}")
     else:
         lines.append("  No reminders. Set with "

@@ -114,57 +114,50 @@ def test_control_encrypted_database_preserves_the_audit_file(tmp_path: Path) -> 
     assert _RecordingSecureDbService.instances[0].errors == []
 
 
-def test_plaintext_default_deletes_the_encrypted_audit_log_known_baseline(tmp_path: Path) -> None:
-    """KNOWN BASELINE (#300): the default (plaintext) LogDatabase turns a
-    recoverable 'not a database' error into an unlink + plaintext rebuild.
+def test_plaintext_against_encrypted_file_fails_closed_fix(tmp_path: Path) -> None:
+    """#300 fixed: a plaintext open against an encrypted file raises instead
+    of unlinking — the audit file survives byte-identical.
     """
+    from log_service.database import LogDatabaseCorruptedError
+
     path = _encrypted_file(tmp_path)
 
-    LogDatabase(db_path=path)  # use_encryption defaults to False
+    with pytest.raises(LogDatabaseCorruptedError):
+        LogDatabase(db_path=path)  # use_encryption defaults to False
 
-    assert not path.read_bytes().startswith(SENTINEL)
-    assert path.read_bytes().startswith(PLAINTEXT_MARKER)
-    assert len(_RecordingSecureDbService.instances) == 2
-    first, rebuilt = _RecordingSecureDbService.instances
-    assert first.use_encryption is False
-    assert first.errors == ["file is not a database"]
-    assert rebuilt.use_encryption is False
-    assert len(rebuilt.scripts) == 1  # schema recreated in the clear
+    assert path.read_bytes().startswith(SENTINEL)
+    assert len(_RecordingSecureDbService.instances) == 1
 
 
-def test_recover_unlinks_without_operator_confirmation_known_baseline() -> None:
-    """KNOWN BASELINE (#300): _recover deletes the file outright — no key
-    diagnostic, no fail-closed exception, no explicit operator action.
+def test_recover_fails_closed_on_a_present_file_fix() -> None:
+    """#300 fixed: _recover raises on a present file — no unlink, no
+    silent plaintext rebuild.
     """
     src = inspect.getsource(LogDatabase._recover)
-    assert "self.db_path.unlink()" in src
-    assert "raise" not in src
-    assert "input(" not in src
+    assert "self.db_path.unlink()" not in src
+    assert "LogDatabaseCorruptedError" in src
+    assert "raise" in src
 
 
-def test_provider_instances_never_receive_the_encrypted_logger_known_baseline() -> None:
-    """KNOWN BASELINE (#300): EndpointManager builds an encryption-aware
-    logger but instantiate a bare HttpProvider, which falls back to a fresh
-    plaintext LogService — the downgrade path from the issue.
+def test_provider_instances_receive_the_manager_logger_fix() -> None:
+    """#300 fixed: cached provider instances share the manager's logger, so
+    a first chat turn cannot open a plaintext logger on the encrypted path.
     """
-    mgr_src = inspect.getsource(EndpointManager.__init__)
-    assert "LogDatabase(use_encryption=svc.use_encryption)" in mgr_src
-
     get_src = inspect.getsource(EndpointManager._get_provider_instance)
-    assert "HttpProvider(record)" in get_src
-    assert "log_service" not in get_src
+    assert "HttpProvider(record, log_service=self.log)" in get_src
 
     provider_src = inspect.getsource(HttpProvider.__init__)
     assert "self.log = log_service or LogService()" in provider_src
 
 
-def test_onboarding_status_probes_plaintext_first_known_baseline() -> None:
-    """KNOWN BASELINE (#300): the read-only status command tries plain-text
-    access first (and constructs LogDatabase with no path / no flag), so it
-    repeats the destructive probe before ever attempting encryption.
+def test_onboarding_status_detects_encryption_without_plaintext_probe_fix() -> None:
+    """#300 fixed: status detects encryption from the SQLite header magic and
+    constructs the log DB exactly once with the matching flag — no
+    plaintext-first probe that could unlink the encrypted audit log.
     """
     src = inspect.getsource(onboarding.cmd_status)
-    assert "for try_enc in [False, True]:" in src
+    assert "for try_enc in [False, True]:" not in src
+    assert "SQLite format 3" in src
     check_src = src.split("def _check_log_db", 1)[1].split("def _check_endpoint_db", 1)[0]
     assert "LogDatabase(use_encryption=use_encryption)" in check_src
     assert "db_path=" not in check_src

@@ -1,6 +1,6 @@
 # [P1] Frontend defaults to plaintext HTTP and sends credentials over non-loopback connections
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -26,3 +26,4 @@ HTTP is reasonable for loopback development, but the client also accepts arbitra
 5. Test that a non-loopback HTTP URL is blocked or requires explicit confirmation before credentials are sent.
 
 ## Builder notes
+Done: lib/services/connection_policy.dart (isLoopbackHost, requiresInsecureHttpConfirmation) + per-session opt-in dialog in connect_screen.dart before any credential-bearing probe/login over non-loopback plaintext HTTP. Cognithorin 7ea4205.

@@ -80,11 +80,10 @@ def test_daemon_flips_idle_status_on_due_alarm() -> None:
 
 
 def test_wake_records_no_past_action_known_baseline() -> None:
-    """KNOWN BASELINE (#276): the idle->active wake leaves no recorded row.
+    """FIXED (#276): the idle->active wake records a compact wake row.
 
-    Production and the simulator share one ``past_actions`` store, so a wake
-    that records nothing is invisible to both. A fix that emits the wake through
-    the shared tab/past-action path adds a row here; flip this assertion then.
+    Production and the simulator share one ``past_actions`` store, so the
+    scheduler-emitted wake row is visible to both in the rebuilt world.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -98,6 +97,7 @@ def test_wake_records_no_past_action_known_baseline() -> None:
 
             after = [(r.role, r.content, r.app_id) for r in _rows(services, aid)]
             assert services["agent_mgr"].get_agent(aid).status == "active"
-            assert after == before  # no wake row, no tab update, no trace
+            assert len(after) == len(before) + 1
+            assert '"wake"' in after[-1][1] or "wake" in after[-1][1]
         finally:
             stop_services(services)

@@ -95,7 +95,7 @@ def test_open_execute_observe_close() -> None:
             assert analyzed["duplicate_ids"] == ["s2"]
             assert analyzed["clean"] is False
             assert "source_rank" in analyzed["focus_hint"]
-            assert "query_planner" in analyzed["search_hint"]
+            assert "research_loop" in analyzed["search_hint"]
 
             closed = result_of(dispatch(services, agent_id, {
                 "command": "close",

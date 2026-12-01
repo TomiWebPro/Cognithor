@@ -14,9 +14,33 @@ import xml.etree.ElementTree as ET
 from typing import Optional
 
 from apps._lib.interface import app_header, join_lines, status_open, tab_result
+from apps._lib.output import truncate_text
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 from core.app.app_manager import AppHandler
 from apps._lib.output import mark_truncated
+
+
+def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
+    """Read at most ``max_bytes + 1`` with wall-clock deadline checks (#471/#472).
+
+    Same rationale as the ``http_api`` copy: the socket timeout is idle-only,
+    so chunk the read and check the shared per-call ``deadline`` after each
+    chunk. Raises ``TimeoutError`` on exhaustion.
+    """
+    buf = bytearray()
+    while len(buf) <= max_bytes:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Response read timed out (per-call deadline exhausted)")
+        try:
+            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+        except TimeoutError:
+            raise
+        except Exception:
+            break
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
 
 _DEFAULT_TIMEOUT = 10
 _MAX_TIMEOUT = 30
@@ -94,6 +118,11 @@ def _host_matches_allowlist(hostname: str, allowed_hosts: set[str]) -> bool:
 # Issue #333: destination policy lives in apps/_lib/net_guard.py so every
 # network app blocks the same ranges (including 100.64.0.0/10).
 _DNS_TIMEOUT_CAP = 5.0
+# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
+# lookups cannot strand an unbounded number of daemon threads inside
+# getaddrinfo. Saturation returns None (the existing resolve-failure
+# path) instead of spawning another worker.
+_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
 
 
 def _getaddrinfo_bounded(hostname: str, port: int,
@@ -111,12 +140,21 @@ def _getaddrinfo_bounded(hostname: str, port: int,
 
     def worker():
         try:
-            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        except Exception as exc:
-            box["error"] = exc
+            try:
+                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            except Exception as exc:
+                box["error"] = exc
+        finally:
+            _DNS_WORKER_SEMAPHORE.release()
 
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
+    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+    except Exception:
+        _DNS_WORKER_SEMAPHORE.release()
+        return None
     budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
         float(timeout_seconds), _DNS_TIMEOUT_CAP
     )
@@ -297,8 +335,16 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         # before following Location, defeating the advertised byte cap. Drain
         # at most the cap, close, then let the stdlib do its URL/loop checks and
         # call redirect_request() for destination validation.
+        # Issue #471: respect the per-call deadline while draining so a
+        # trickling 3xx body surfaces as a bounded error instead of hanging.
         try:
-            fp.read(self.max_bytes + 1)
+            _read_bounded(fp, self.max_bytes, self.deadline)
+        except TimeoutError as e:
+            try:
+                fp.close()
+            except Exception:
+                pass
+            raise urllib.error.URLError(f"Redirect body drain timed out: {e}")
         except Exception:
             pass
         finally:
@@ -317,7 +363,31 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         err = _validate_destination(newurl, self.allowed_hosts)
         if err:
             raise urllib.error.URLError(err)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        # Issue #297: urllib copies caller-supplied headers into the redirected
+        # Request, so an Authorization/Cookie supplied for the trusted first
+        # hop would be replayed to an unrelated public redirect target.
+        # Mirror the #171 policy in http_api/notify: drop credentials whenever
+        # the hop leaves the previous hop's origin.
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        old_origin = (
+            (old.scheme or "").lower(), (old.hostname or "").lower(),
+            old.port or (443 if old.scheme == "https" else 80),
+        )
+        new_origin = (
+            (new.scheme or "").lower(), (new.hostname or "").lower(),
+            new.port or (443 if new.scheme == "https" else 80),
+        )
+        if new_origin != old_origin:
+            drop = {"authorization", "proxy-authorization", "cookie"}
+            redirected.headers = {
+                k: v for k, v in redirected.headers.items()
+                if k.lower() not in drop
+            }
+        return redirected
 
 
 def _localname(tag: str) -> str:
@@ -488,11 +558,12 @@ def execute_feed_reader(
             if k is not None and v is not None:
                 req_headers[str(k)] = str(v)
     req = urllib.request.Request(url, headers=req_headers, method="GET")
+    call_deadline = time.monotonic() + timeout_seconds
     opener = _build_pinned_opener(
         lambda u: _pinned_ip_for(u, allowed_hosts, timeout_seconds),
         _SafeRedirectHandler(
             allowed_hosts, max_bytes=max_bytes,
-            deadline=time.monotonic() + timeout_seconds,
+            deadline=call_deadline,
         ),
     )
     try:
@@ -505,7 +576,16 @@ def execute_feed_reader(
                     "error": final_error,
                     "past_action_summary": f"Feed fetch blocked by destination policy for {url}",
                 }
-            raw = resp.read(max_bytes + 1)
+            # Issue #472: chunk the final body read against the per-call
+            # deadline so a trickling 200 cannot hang the turn.
+            try:
+                raw = _read_bounded(resp, max_bytes, call_deadline)
+            except TimeoutError:
+                return {
+                    "success": False, "ok": False, "url": url, "final_url": final_url,
+                    "error": f"Response read timed out after {timeout_seconds}s",
+                    "past_action_summary": f"Feed fetch timed out reading response for {url}",
+                }
             read_truncated = len(raw) > max_bytes
             body = _decode_body(raw[:max_bytes], resp.headers.get("Content-Type", ""))
         if _has_xml_declarations(body):
@@ -563,7 +643,10 @@ def generate_feed_reader_interface(
     request = []
     url = params.get("url") or (result or {}).get("url") or ""
     if url:
-        request.append(f"  Feed: {url}")
+        # Issue #416: the request echo re-renders every turn — bound what is
+        # rendered, not what is executed.
+        shown_url, _, _ = truncate_text(url, max_chars=200)
+        request.append(f"  Feed: {shown_url}")
     request.append(f"  Max items: {params.get('max_items', _DEFAULT_MAX_ITEMS)}")
 
     if result and result.get("success"):
@@ -574,14 +657,13 @@ def generate_feed_reader_interface(
         lines.append(f"  Items: {result.get('item_count', 0)}"
                      + (" (truncated)" if result.get("truncated") else ""))
         lines.append("")
-        for i, item in enumerate(result.get("items", []), 1):
+        items = result.get("items", [])
+        for i, item in enumerate(items[:3], 1):
             lines.append(f"  {i}. {item.get('title') or '(no title)'}")
             if item.get("link"):
                 lines.append(f"     {item['link']}")
-            if item.get("published"):
-                lines.append(f"     {item['published']}")
-            if item.get("summary"):
-                lines.append(f"     {item['summary']}")
+        if len(items) > 3:
+            lines.append(f"  {len(items) - 3} more items in execute result; re-run with a new url to refresh")
         return join_lines(_cap_lines(lines))
 
     lines = [header, status_open(), ""]
@@ -610,8 +692,19 @@ class FeedReaderHandler(AppHandler):
             allowed_hosts=allowed_hosts,
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label and result.get("success"):
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+        # Issue #557: persist every labeled outcome so a failed execute
+        # replaces stale success rows instead of leaving them replaying.
+        if tab_label:
+            if result.get("success"):
+                stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            else:
+                stored = {
+                    "success": False,
+                    "url": result.get("url", ""),
+                    "final_url": result.get("final_url", ""),
+                    "error": result.get("error", "unknown error"),
+                    "past_action_summary": result.get("past_action_summary", ""),
+                }
             result["_update_tabs"] = [
                 {"app_id": "feed_reader", "tab_label": tab_label,
                  "params": {"result": stored}}

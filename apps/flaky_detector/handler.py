@@ -16,7 +16,7 @@ import re
 from collections import OrderedDict
 from typing import Optional
 
-from apps._lib.interface import build_interface, tab_result
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, mark_truncated
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
@@ -331,15 +331,15 @@ def _build_result(params: dict, cfg: dict) -> dict:
             (r["reason"] for r in rows if r["name"] == target), "assertion failure",
         )
         # Failure snippets are often a single indented source line; strip the
-        # leading indent so bug_repro can parse the pasted source standalone.
+        # leading indent so diagnose (repro mode) can parse the pasted source standalone.
         source = detail.get("snippet", "").strip()
-        # bug_repro.build needs an exception_type and a line for its synthetic
+        # diagnose repro mode needs an exception_type and a line for its synthetic
         # frame; recover the type from a "ValueError: ..." reason when possible.
         match = re.match(r"\s*([A-Za-z_]\w*(?:Error|Exception))\b", message)
         exc_type = match.group(1) if match else "AssertionError"
         diagnose_params = _json_hint(
             {
-                "op": "build",
+                "mode": "repro",
                 "exception_type": exc_type,
                 "message": message,
                 "source": source,
@@ -464,14 +464,10 @@ class FlakyDetectorHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"flaky_detector failed: {result.get('error', 'unknown error')}"
         counts = result.get("counts", {})
-        return (
+        return action_summary(result, "flaky_detector", (
             f"flaky_detector: {result.get('op', 'analyze')} -> "
             f"runs={result.get('run_count', 0)} tests={result.get('test_count', 0)} "
             f"flaky={counts.get('flaky', 0)} "
             f"trustworthy={str(result.get('trustworthy_run', False)).lower()}"
-        )
+        ))

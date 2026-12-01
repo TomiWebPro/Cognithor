@@ -1,6 +1,6 @@
 # [P2] run_control echoes the full capped state_json into every labeled execute result
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -79,4 +79,5 @@ no `state_json`, tab params still do) and by a tab-less execute (field still
 present). Run `python3 -m pytest tests/test_apps_run_control.py -q`.
 
 ## Builder notes
+pop state_json from labeled-tab result (captured before pop so tab params keep it). batch-e1 65668e6.
 

@@ -12,8 +12,18 @@ def truncate_text(text: str | None, max_chars: int = 4000, marker: str = "\n... 
     total = len(text)
     if total <= max_chars:
         return text, False, total
+    # Issue #254: reserve room for the marker *and* the appended suffix so the
+    # returned string honors max_chars. The suffix length depends on keep, so
+    # iterate to a fixed point (lengths stabilize within a digit boundary).
     keep = max(0, max_chars - len(marker))
-    return text[:keep] + marker + f" ({total - keep} more chars)", True, total
+    for _ in range(3):
+        suffix = f" ({total - keep} more chars)"
+        keep = max(0, max_chars - len(marker) - len(suffix))
+    suffix = f" ({total - keep} more chars)"
+    out = text[:keep] + marker + suffix
+    if len(out) > max_chars:
+        out = out[:max_chars]
+    return out, True, total
 
 
 def truncate_lines(text: str | None, max_lines: int = 200, max_chars: int = 8000) -> tuple[str, bool, int, int]:

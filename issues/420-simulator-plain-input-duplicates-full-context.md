@@ -1,6 +1,6 @@
 # [P2] Simulator plain-input observation returns the full rebuilt context twice (`context` + `combined_payload`)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -43,4 +43,5 @@ Simulator-local, one session, no core/app/`_lib` edits:
 3. Observe, don't assert: run `python3 tests/sim_observe.py` and a plain-input step in `python -m cli_service.server -s`, read the full output, and confirm the context appears exactly once.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

@@ -79,11 +79,11 @@ def _write_outputs(mgr: _WriteAppMgr) -> list[dict]:
     ]
 
 
-def test_no_shared_agent_app_redactor_yet() -> None:
-    """KNOWN BASELINE (#255): no shared helper; all three writes use vars()."""
-    assert not hasattr(apps_router, "_redact_agent_app")
+def test_shared_agent_app_redactor_covers_writes() -> None:
+    """REGRESSION (#255): the shared helper redacts all three write echoes."""
+    assert hasattr(apps_router, "_redact_agent_app")
     for fn in WRITE_ROUTES:
-        assert "vars(" in inspect.getsource(fn)
+        assert "_redact_agent_app" in inspect.getsource(fn)
 
 
 def test_write_routes_discard_the_jwt_identity() -> None:
@@ -96,13 +96,13 @@ def test_write_routes_discard_the_jwt_identity() -> None:
         assert "current_user" not in params
 
 
-def test_any_jwt_holder_reads_live_tokens_from_write_responses() -> None:
-    """KNOWN BASELINE (#255): raw config — both sentinels — on all three echoes."""
+def test_no_live_tokens_in_any_write_route_response() -> None:
+    """REGRESSION (#255): config redacted — neither sentinel — on all three echoes."""
     mgr = _WriteAppMgr(_record())
     for out in _write_outputs(mgr):
-        assert out["config"] == RAW_CONFIG
-        assert HTTP_TOKEN in out["config"]
-        assert NOTIFY_TOKEN in out["config"]
+        assert out["config"] == "[redacted]"
+        assert HTTP_TOKEN not in str(out)
+        assert NOTIFY_TOKEN not in str(out)
 
 
 def test_control_config_is_stored_verbatim_and_fields_survive() -> None:

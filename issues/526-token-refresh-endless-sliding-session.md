@@ -1,6 +1,6 @@
 # [P1] `POST /settings/token/refresh` turns a stolen short-lived JWT into a permanent credential-free session
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-29 by cognithor-audit (issue-finder, run #issue-finder-2026-11-29)
 - App/core paths:
@@ -83,3 +83,4 @@ already acknowledged for #108/#152/#182/#194/#198 applies.
    `PUT /settings/users/me/password`.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.

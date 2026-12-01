@@ -163,9 +163,12 @@ def test_embedded_multi_shortcut_object_dispatches_identically() -> None:
             stop_services(services)
 
 
-def test_unknown_command_is_cleanly_rejected_on_the_simulator_path() -> None:
-    """Control: the accepted set is not 'everything' — a bogus command yields a
-    clean error on the simulator and is left untouched (inert) on the runner.
+def test_unknown_command_is_cleanly_rejected_on_both_paths() -> None:
+    """Parity (#580): a bogus command yields the same clean error on both paths.
+
+    The block is consumed on the runner too, the shared ``Unknown command``
+    error is surfaced in-turn and recorded as an assistant past action, and
+    no raw-block ``summary="response"`` row survives on either path.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -180,9 +183,9 @@ def test_unknown_command_is_cleanly_rejected_on_the_simulator_path() -> None:
             response, wait_seconds, visible, _ = _runner(services)._handle_commands_in_order(
                 json.dumps(payload), agent, run_agent)
             assert wait_seconds is None
-            assert visible == []
-            assert _outcome_shapes(services, run_agent) == []
-            # Unrecognized blocks are left in the response for the model, not consumed.
-            assert "definitely_not_a_command" in response
+            assert [v for v in visible if v.get("command") == "error"]
+            assert _outcome_shapes(services, run_agent) == _outcome_shapes(services, sim_agent)
+            # The unrecognized block is consumed: nothing leaks back to the model.
+            assert "definitely_not_a_command" not in response
         finally:
             stop_services(services)

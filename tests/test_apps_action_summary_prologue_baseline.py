@@ -79,23 +79,25 @@ def test_manifest_valid(app_id: str) -> None:
 
 
 @pytest.mark.parametrize("app_id", PROLOGUE_APPS)
-def test_each_app_carries_its_own_prologue_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#279): the passthrough + failure prologue is local to
-    every handler; no shared ``action_summary`` helper is imported.
+def test_each_app_delegates_to_the_shared_helper(app_id: str) -> None:
+    """Parity (#279): every handler delegates its prologue to ``action_summary``.
+
+    The app-specific success string is preserved; only the passthrough +
+    failure boilerplate moved into ``apps/_lib/interface.py``.
     """
     src = _source(app_id)
-    assert 'if result.get("past_action_summary"):' in src, app_id
-    assert 'return result["past_action_summary"]' in src, app_id
-    assert 'if not result.get("success"):' in src, app_id
-    assert "failed: {result.get('error', 'unknown error')}" in src, app_id
+    assert "action_summary(result," in src, app_id
     assert "def action_summary(" not in src, app_id
-    assert "import action_summary" not in src, app_id
+    # No local copy of the prologue remains.
+    assert 'if result.get("past_action_summary"):' not in src, app_id
+    assert "failed: {result.get('error', 'unknown error')}" not in src, app_id
 
 
-def test_no_shared_action_summary_helper_exists_known_baseline() -> None:
-    """KNOWN BASELINE (#279): gate has not landed a shared helper — no
-    ``action_summary`` is defined anywhere in the app tree, and
-    ``apps/_lib/interface.py`` does not offer one.
+def test_shared_action_summary_helper_exists() -> None:
+    """Parity (#279): the shared helper lives in ``apps/_lib/interface.py``.
+
+    Exactly one definition exists, in the gate-owned shared module — no app
+    carries its own copy.
     """
     defined_in = [
         handler.parent.name
@@ -104,13 +106,14 @@ def test_no_shared_action_summary_helper_exists_known_baseline() -> None:
     ]
     assert defined_in == []
     interface = (ROOT / "apps" / "_lib" / "interface.py").read_text(encoding="utf-8")
-    assert "def action_summary(" not in interface
+    assert "def action_summary(" in interface
 
 
 @pytest.mark.parametrize("app_id", PROLOGUE_APPS)
-def test_passthrough_and_failure_line_are_identical_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#279): a supplied ``past_action_summary`` is returned
-    verbatim and every failure renders the same ``<app> failed: <error>`` line.
+def test_passthrough_and_failure_line_are_identical(app_id: str) -> None:
+    """Parity (#279): a supplied ``past_action_summary`` is returned verbatim
+    and every failure renders the same ``<app> failed: <error>`` line — now
+    through the shared helper, so the wording cannot re-diverge.
     """
     cls = load_handler_class(app_id)
     sentinel = cls.get_action_summary(object(), {}, {"past_action_summary": "SENTINEL"})

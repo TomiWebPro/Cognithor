@@ -75,11 +75,11 @@ def _opened_rows(services: dict, agent_id: str):
     return out
 
 
-def test_simulator_open_row_lacks_app_id_known_baseline() -> None:
-    """KNOWN BASELINE (#253): the sim open acknowledgement has no row provenance.
+def test_simulator_open_row_carries_app_id_parity() -> None:
+    """Parity (#253): the sim open acknowledgement tags the row like production.
 
-    The JSON ``content`` still names the app; only the row-level ``app_id``
-    column is missing, so the renderer cannot append ``[<app>]``.
+    The JSON ``content`` names the app and the row-level ``app_id`` column
+    matches, so the renderer appends ``[<app>]`` on both paths.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -96,11 +96,10 @@ def test_simulator_open_row_lacks_app_id_known_baseline() -> None:
             assert len(opened) == 1
             row, payload = opened[0]
             assert payload["app_id"] == APP          # content matches prod
-            assert row.app_id is None                # column does not
+            assert row.app_id == APP                 # column matches too
 
             rendered = services["past_actions_svc"].generate_tab_interface(aid, 50)
-            assert "HARNESS:" in rendered
-            assert f"HARNESS [{APP}]:" not in rendered
+            assert f"HARNESS [{APP}]:" in rendered
         finally:
             stop_services(services)
 
@@ -129,13 +128,13 @@ def test_runner_open_row_carries_app_id_control() -> None:
             stop_services(services)
 
 
-def test_open_record_app_id_kwarg_divergence_known_baseline() -> None:
-    """KNOWN BASELINE (#253): only the runner passes app_id= to record_action."""
+def test_open_record_app_id_kwarg_parity() -> None:
+    """Parity (#253): both paths pass app_id= to record_action for open."""
     sim_src = SIM.read_text(encoding="utf-8")
     sim_open = sim_src.split('if command in ("open",):', 1)[1].split(
         'elif command in ("close",):', 1)[0]
     assert "json.dumps(pa)" in sim_open           # interface stripped, as designed
-    assert "app_id=" not in sim_open              # row provenance omitted
+    assert "app_id=result.get(" in sim_open       # row provenance preserved
 
     runner_src = RUNNER.read_text(encoding="utf-8")
     runner_open = runner_src.split("def _do_open_app", 1)[1].split(

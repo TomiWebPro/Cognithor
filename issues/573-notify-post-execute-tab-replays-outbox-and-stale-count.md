@@ -1,6 +1,6 @@
 # [P2] notify post-execute tab replays the full outbox every turn and shows a stale count after `send`
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit (relay B, app `notify`)
 - App/core paths: `apps/notify/handler.py:493-498` (count from `len(entries)`, one-to-two lines per outbox row), `:46`, `:513-516` (50-line cap only), `:335`, `:347`, `:424` (execute result already carries `outbox_count` + full `outbox`), `:476-517` (`generate_notify_interface`), `core/app/app_manager.py:957` (`refresh_interface` rebuilds every turn)
@@ -62,4 +62,5 @@ Measured 366 → 102 tok/turn at 16 entries (-264), ~1,528 → 102 at 50 entries
 0 for an empty or 1–2-row tab.
 
 ## Builder notes
+post-execute tab replays bounded outbox + stale count fixed. batch-e1 65668e6.
 

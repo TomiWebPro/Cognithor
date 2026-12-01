@@ -49,7 +49,10 @@ def _src(path: Path) -> str:
 
 
 def _handler(app_id: str) -> str:
-    return _src(ROOT / "apps" / app_id / "handler.py")
+    # Split apps keep walkers in modes_*/_shared; scan the dir.
+    return "\n".join(
+        _src(p) for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 def _lib_source() -> str:

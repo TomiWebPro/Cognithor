@@ -1,6 +1,6 @@
 # [P2] `html_to_text` post-execute tab replays a 1,200-char preview and up to ~19 link pairs (~965 tok) every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -88,3 +88,4 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    result" marker, while the execute result still carries all 40 links.
 
 ## Builder notes
+post-execute tab bounded to 200ch preview + 8 links. batch-e1 65668e6.

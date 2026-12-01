@@ -1,6 +1,6 @@
 # [P2] agent_mail echoes the full inbox listing into every execute result despite an authoritative tab
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -80,4 +80,5 @@ App-shaped, one session, no core or `apps/_lib/` edit:
    are separate concerns.
 
 ## Builder notes
+pop messages/message/task_params/reply_params from labeled-tab result; verified via simulator dispatch. batch-e1 65668e6.
 

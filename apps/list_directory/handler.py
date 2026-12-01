@@ -11,6 +11,17 @@ from apps._lib.output import mark_truncated
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 200
 
+# Issue #274: the model-supplied path is re-rendered verbatim on every
+# rebuild. Cap the echoed line; the full value stays in params/result.
+_MAX_REQUEST_LINE = 200
+
+
+def _req_line(value) -> str:
+    text = str(value or "")
+    if len(text) <= _MAX_REQUEST_LINE:
+        return text
+    return text[:_MAX_REQUEST_LINE] + f"... ({len(text)} chars)"
+
 
 def _tab_params_for_result(params: dict, result: dict) -> dict:
     """Keep the requested path alongside a compact result (issue #072).
@@ -20,6 +31,11 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     requested in ``proposals/_lib-requests.md``; builders may not edit ``_lib``.
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
+    entries = stored.get("entries")
+    if isinstance(entries, list) and len(entries) > 50:
+        stored["entries"] = entries[:50]
+        stored["entries_omitted"] = len(entries) - 50
+        stored["params_compacted"] = True
     tab_params = {"result": stored}
     path = params.get("path")
     if path not in (None, ""):
@@ -134,7 +150,7 @@ def generate_list_directory_interface(
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
     path = params.get("path") or (result or {}).get("path", "")
-    request_lines = [f"  Requested path: {path}"] if path else []
+    request_lines = [f"  Requested path: {_req_line(path)}"] if path else []
 
     def success_lines(res: dict):
         out = [
@@ -155,7 +171,7 @@ def generate_list_directory_interface(
             out.append(f"  Showing: {returned} of {res.get('entry_count', returned)}")
         out.append("")
         entries = res.get("entries", [])
-        for entry in entries[:50]:
+        for entry in entries[:5]:
             etype = entry.get("type")
             ic = "+" if etype == "dir" else " " if etype == "file" else "?"
             name = entry.get("name", "")
@@ -168,8 +184,8 @@ def generate_list_directory_interface(
             else:
                 size_str = "-"
             out.append(f"  [{ic}] {name:<30} {size_str:>10}")
-        if len(entries) > 50:
-            out.append(f"  ... and {len(entries) - 50} more entries in this slice")
+        if len(entries) > 5:
+            out.append(f"  ... and {len(entries) - 5} more entries in this slice")
         if res.get("truncated") and res.get("next_offset") is not None:
             out.append(f"  Next slice: run execute with offset={res.get('next_offset')} (limit={res.get('limit', DEFAULT_LIMIT)})")
         return out

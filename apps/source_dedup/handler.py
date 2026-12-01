@@ -376,7 +376,7 @@ def _analyze_batch(sources: list[dict], query: str, caps: dict):
         topic = _cap(topic, max_chars)
         q = f"{topic} - duplicated - syndicated - republished - mirrored"
         search = {
-            "app": "query_planner", "op": "add",
+            "app": "research_loop", "mode": "plan",
             "params": {"goal": _cap(query or topic, max_chars), "query": q},
             "alt": {"app": "web_search", "params": {"query": q}},
         }

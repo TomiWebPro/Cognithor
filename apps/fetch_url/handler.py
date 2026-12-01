@@ -37,6 +37,29 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return n
 
 
+def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
+    """Read at most ``max_bytes + 1`` with wall-clock deadline checks (#472).
+
+    The socket timeout is idle-only, so chunk the read and check the shared
+    per-call ``deadline`` after each chunk. Raises ``TimeoutError`` on
+    exhaustion so the caller returns its bounded failure shape.
+    """
+    buf = bytearray()
+    while len(buf) <= max_bytes:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Response read timed out (per-call deadline exhausted)")
+        try:
+            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+        except TimeoutError:
+            raise
+        except Exception:
+            break
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def _attach_tab_update(
     result: dict,
     params: dict,
@@ -111,6 +134,11 @@ def _host_matches_allowlist(hostname: str, allowed_hosts: set[str]) -> bool:
 # Issue #333: destination policy lives in apps/_lib/net_guard.py so every
 # network app blocks the same ranges (including 100.64.0.0/10).
 _DNS_TIMEOUT_CAP = 5.0
+# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
+# lookups cannot strand an unbounded number of daemon threads inside
+# getaddrinfo. Saturation returns None (the existing resolve-failure
+# path) instead of spawning another worker.
+_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
 
 
 def _getaddrinfo_bounded(hostname: str, port: int,
@@ -128,12 +156,21 @@ def _getaddrinfo_bounded(hostname: str, port: int,
 
     def worker():
         try:
-            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        except Exception as exc:
-            box["error"] = exc
+            try:
+                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            except Exception as exc:
+                box["error"] = exc
+        finally:
+            _DNS_WORKER_SEMAPHORE.release()
 
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
+    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+    except Exception:
+        _DNS_WORKER_SEMAPHORE.release()
+        return None
     budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
         float(timeout_seconds), _DNS_TIMEOUT_CAP
     )
@@ -415,13 +452,37 @@ def execute_fetch_url(
                             "past_action_summary": f"Fetch failed for {url}",
                         }
                     current_url = urllib.parse.urljoin(current_url, location)
+                    # Issue #297: caller-supplied headers (including any
+                    # Authorization/Cookie) must not be replayed to an
+                    # unrelated public redirect target. Same-origin hops keep
+                    # their headers; cross-origin hops are rebuilt with only
+                    # the default User-Agent (mirrors the #171 policy in
+                    # http_api/notify).
+                    old_p = urllib.parse.urlsplit(final_url)
+                    new_p = urllib.parse.urlsplit(current_url)
+                    old_origin = (
+                        (old_p.scheme or "").lower(), (old_p.hostname or "").lower(),
+                        old_p.port or (443 if old_p.scheme == "https" else 80),
+                    )
+                    new_origin = (
+                        (new_p.scheme or "").lower(), (new_p.hostname or "").lower(),
+                        new_p.port or (443 if new_p.scheme == "https" else 80),
+                    )
+                    if new_origin != old_origin:
+                        req_headers = {"User-Agent": "Cognithor/1.0 (+fetch_url)"}
                     continue
 
                 content_type = resp_headers.get("Content-Type", "")
                 body_bytes = b""
                 truncated = False
                 if method != "HEAD":
-                    body_bytes = resp.read(max_bytes + 1)
+                    # Issue #472: chunk the final body read against the shared
+                    # redirect-chain deadline so a trickling 200 cannot hang
+                    # the turn past the advertised timeout.
+                    try:
+                        body_bytes = _read_bounded(resp, max_bytes, deadline)
+                    except TimeoutError:
+                        return _timeout_result(current_url)
                     if len(body_bytes) > max_bytes:
                         truncated = True
                         body_bytes = body_bytes[:max_bytes]

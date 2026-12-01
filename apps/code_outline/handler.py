@@ -4,7 +4,7 @@ import ast
 import os
 from typing import Optional
 
-from apps._lib.interface import build_interface, tab_result
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -452,8 +452,14 @@ def generate_code_outline_interface(
         if not shown:
             lines.append("  (no rows)")
             return lines
-            lines.extend(preview_lines(shown, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
-                         blank=False, marker="  ... (preview truncated)"))
+        preview, pre_trunc, _, _ = truncate_lines(
+            "\n".join(shown[:8]),
+            max_lines=8,
+            max_chars=_INTERFACE_MAX_CHARS,
+        )
+        lines.extend("  " + line for line in preview.splitlines())
+        if len(shown) > 8 or pre_trunc:
+            lines.append(f"  ... ({len(shown) - 8 if len(shown) > 8 else 0} more rows in execute result — raise max_symbols/max_imports/max_files)")
         return lines
 
     return build_interface(
@@ -497,12 +503,8 @@ class CodeOutlineHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"code_outline failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "code_outline", (
             f"code_outline: {result.get('mode', '')} {result.get('path', '')} -> "
             f"{len(result.get('symbols', result.get('imports', result.get('importers', []))))} rows"
             + (" (truncated)" if result.get("truncated") else "")
-        )
+        ))

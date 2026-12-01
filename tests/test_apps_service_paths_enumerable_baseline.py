@@ -47,7 +47,9 @@ def test_shared_path_guard_now_owns_the_service_path_policy() -> None:
     src = _src(GUARD)
     assert "def get_allowed_roots(" in src
     assert "def resolve_fs_path(" in src
-    assert "tempfile.gettempdir()" in src  # default roots include CWD + temp
+    # Issue #449: the shared temp dir is NEVER an implicit root — the
+    # default is workspace-only, so /tmp must not appear in the guard.
+    assert "tempfile.gettempdir()" not in src
     assert "def service_path_error(" in src
     for token in ("cognithor.db", ".git", "apps", "core"):
         assert token in src, token

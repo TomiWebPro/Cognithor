@@ -103,13 +103,12 @@ def test_simulator_labels_handler_execute_error_as_execute() -> None:
             stop_services(services)
 
 
-def test_runner_relabels_the_same_handler_error_as_error() -> None:
-    """KNOWN BASELINE (#418): the runner's label differs, its data does not.
+def test_runner_labels_the_same_handler_error_as_execute() -> None:
+    """Parity (#418): the runner keeps handler results under "execute".
 
-    The handler-produced failure's ``data`` is identical on both paths, but the
-    runner stamps ``command="error"`` where the simulator stamps
-    ``command="execute"``. A fix that carries the handler-result label out of
-    ``_do_execute`` must flip this assertion to ``"execute"`` (parity).
+    The handler-produced failure's ``data`` is identical on both paths, and
+    the runner now stamps ``command="execute"`` like the simulator. Only
+    dispatch-level denials (disabled app / no handler) read as ``"error"``.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -126,7 +125,7 @@ def test_runner_relabels_the_same_handler_error_as_error() -> None:
             # Byte-identical handler-produced payload on both paths ...
             assert run_result["data"] == sim_data
             _assert_handler_error_data(run_result["data"])
-            # ... but the runner re-derives a different command label.
-            assert run_result["command"] == "error"
+            # ... and the same command label (the #418 parity contract).
+            assert run_result["command"] == "execute"
         finally:
             stop_services(services)

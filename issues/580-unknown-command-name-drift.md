@@ -1,6 +1,6 @@
 # [P1] Unrecognized `command` value: simulator emits a bounded `Unknown command` error + assistant past-action; production silently leaves the raw JSON block as free-form prose
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-12-01 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -82,5 +82,6 @@ Checked `ls issues/` (next free number 580) and `grep -l 'Status: open'`. No **o
 - **#299 (open)** shared-`_lib` pipeline: unrelated `apps/_lib` leverage; this finding is drift, not a new shared helper. Not this.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 
 (leave empty; builder fills in what it did + commit)

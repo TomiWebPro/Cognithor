@@ -1,6 +1,7 @@
 """Filesystem path guard for Cognithor apps.
 
 Default policy: paths must resolve under allowed roots (workspace-only by default).
+The shared system temp directory is never an implicit root (issue #449).
 Symlink escapes are rejected by resolving real paths.
 """
 from __future__ import annotations
@@ -93,17 +94,35 @@ def _split_roots(value: Any) -> list[str]:
 def get_allowed_roots(app_config: Optional[dict] = None, default_root: Optional[str] = None) -> list[str]:
     """Return resolved allowed root directories.
 
-    Per-agent app config may provide `fs_allow_roots` or `allowed_roots` as a
-    comma/newline-separated string or list. Defaults to workspace (cwd) plus
-    the system temp directory so simulator/tests and scratch work function.
-    """
-    import tempfile
+    Default is workspace-only: the process working directory (or
+    `default_root`). The system temp directory is NEVER an implicit root —
+    it is world-writable and shared across users/sessions (issue #449), so
+    granting it by default voided the jail. Widen explicitly with
+    `fs_allow_roots` / `allowed_roots`.
 
+    When the per-agent config carries an `agent_id`, a private scratch
+    directory `<workspace>/.cognithor-scratch/<agent_id>` (created 0700) is
+    added so agents keep a writable scratch area without the shared /tmp.
+    """
     cfg = app_config if isinstance(app_config, dict) else {}
     raw = cfg.get("fs_allow_roots", cfg.get("allowed_roots"))
     roots = _split_roots(raw)
     if not roots:
-        roots = [default_root or os.getcwd(), tempfile.gettempdir()]
+        roots = [default_root or os.getcwd()]
+        agent_id = str(cfg.get("agent_id") or "").strip().replace("/", "_")
+        if agent_id:
+            scratch = os.path.join(
+                roots[0], ".cognithor-scratch", agent_id,
+            )
+            try:
+                os.makedirs(scratch, mode=0o700, exist_ok=True)
+                try:
+                    os.chmod(scratch, 0o700)
+                except OSError:
+                    pass
+                roots.append(scratch)
+            except OSError:
+                pass
     resolved: list[str] = []
     for root in roots:
         try:

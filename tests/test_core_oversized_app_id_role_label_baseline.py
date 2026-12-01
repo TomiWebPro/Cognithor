@@ -101,7 +101,7 @@ def test_runner_persists_oversized_app_id_verbatim_known_baseline():
         try:
             aid = services["agent_mgr"].create_agent(
                 name="big-app-id-run").agent_id
-            err = _runner(services)._do_execute({"app_id": BIG, "action": {}}, aid)
+            _label, err = _runner(services)._do_execute({"app_id": BIG, "action": {}}, aid)
             assert "not installed" in err["error"]
 
             rows = _assistant_rows(services, aid)

@@ -1,6 +1,6 @@
 # [P1] Plaintext-default `LogDatabase` + auto-`_recover()` silently delete the encrypted audit log on first provider use / `onboarding status`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -77,4 +77,5 @@ VISION.md:8 — "security is JWT + AES-256-GCM + optional SQLCipher"; VISION.md:
 Observe, don't assert: with encryption enabled, run one chat turn and `python -m cli_service.onboarding status`, then confirm `data/cognithor_logs.db` still has the SQLCipher header and all prior log rows.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

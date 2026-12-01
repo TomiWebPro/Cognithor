@@ -1,6 +1,6 @@
 # [P1] Unbounded note title renders verbatim in the `__note__` system-tab header on every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -72,4 +72,5 @@ built-in tiers/harness, not apps, and `apps/_lib/` is gate-owned.
    truncation marker, and the body preview must remain bounded.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

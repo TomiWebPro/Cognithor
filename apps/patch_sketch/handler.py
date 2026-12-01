@@ -15,7 +15,7 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, tab_result
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -317,11 +317,12 @@ def _build_concerns(
 def _no_diagnosis_result(diag: dict, params: dict) -> dict:
     """Succeed honestly without fabricating a fix when no diagnosis was given."""
     source = params.get("source") if isinstance(params.get("source"), str) else ""
-    hint = "First build a diagnosis with bug_repro and pass its result as diagnosis_json."
+    hint = "First build a diagnosis with diagnose (repro mode) and pass its result as diagnosis_json."
     if source.strip():
         capped, trunc, _ = truncate_text(source, max_chars=2000)
         hint = json.dumps({
-            "app_id": "bug_repro",
+            "app_id": "diagnose",
+            "mode": "repro",
             "exception_type": diag["exception_type"] or "Exception",
             "line": diag["focus_line"] or 1,
             "source": capped,
@@ -478,7 +479,7 @@ def generate_patch_sketch_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Execute with {"op": "build", "diagnosis_json": <bug_repro result>, "source": "..."}.',
+        'Not executed yet. Execute with {"op": "build", "diagnosis_json": <diagnose repro result>, "source": "..."}.',
     )
     capped, _, _, _ = truncate_lines(
         interface, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
@@ -517,11 +518,7 @@ class PatchSketchHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"patch_sketch failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "patch_sketch", (
             f"patch_sketch: {result.get('op', 'build')} -> {result.get('focus', '')} "
             f"ready={str(result.get('ready', False)).lower()} concerns={len(result.get('concerns', []))}"
-        )
+        ))

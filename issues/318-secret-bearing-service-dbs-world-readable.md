@@ -1,6 +1,6 @@
 # [P1] Secret-bearing service DBs and plaintext migration dumps are created world-readable (0644)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -65,4 +65,5 @@ Infrastructure/security fix, one session; no app-dir work involved:
    same secret.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

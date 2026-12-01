@@ -1,6 +1,6 @@
 # [P2] list_directory persists the full 200-entry slice in tab params while rendering only 50
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b
 - App/core paths:
@@ -59,3 +59,4 @@ App-shaped, one session, in `apps/list_directory/handler.py` only:
    hold 50 entries and `entries_omitted: 150`.
 
 ## Builder notes
+tab params compacted: 5-row slice + entries_omitted. batch-e1 65668e6.

@@ -1,6 +1,6 @@
 # [P2] Simulator `config` / `set_alarm` rejection branches emit no refreshed context, so saved state diverges from production
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -82,3 +82,4 @@ Verify by observation (not assertion): script `_dispatch` with an invalid
 present immediately, with no wording snapshots.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

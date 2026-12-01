@@ -194,11 +194,19 @@ Returns authenticated username. Encrypted response.
 ### Providers
 
 All provider endpoints require authentication and use encrypted payloads.
-Reads (`GET`) require any valid JWT and redact `api_key`. Provider mutations —
-`POST`/`PUT`/`DELETE` and both `POST /providers/{name}/test*` routes (they
-persist routing state) — require the admin account (`api_users.is_admin`, the
-seeded `admin` operator); ordinary users receive `403`. This prevents a
-low-privilege JWT from repointing the gateway and replaying a stored key.
+Reads (`GET`) require any valid JWT and redact secrets: `api_key` is always
+redacted, `headers_template` values whose header name looks secret-bearing
+(`authorization`, `api-key`, `token`, `secret`, `password`, `credential`) are
+redacted, and `body_template` is redacted wholesale (it may embed any
+secret). Redaction is response-only — stored config keeps the live values so
+chat keeps working. Error strings on the test routes are likewise scrubbed of
+embedded URL credentials (sensitive query-string values). The test routes are
+read-only health probes: they never rewrite routing state. Provider
+mutations — `POST`/`PUT`/`DELETE` (delete also drops the cached client) and
+both `POST /providers/{name}/test*` routes — require the admin account
+(`api_users.is_admin`, the seeded `admin` operator); ordinary users receive
+`403`. This prevents a low-privilege JWT from repointing the gateway and
+replaying a stored key.
 
 | Method | Path | Description |
 |---|---|---|

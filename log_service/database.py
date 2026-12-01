@@ -17,6 +17,10 @@ DB_PATH = DB_DIR / DB_NAME
 logger = logging.getLogger(__name__)
 
 
+class LogDatabaseCorruptedError(RuntimeError):
+    """Refusing to open or recreate a log DB that may be encrypted (#300)."""
+
+
 class LogDatabase:
     def __init__(
         self,
@@ -41,9 +45,18 @@ class LogDatabase:
         self._init_db()
 
     def _recover(self) -> None:
+        # Issue #300: NEVER delete the file. A "not a database" error on a
+        # present file almost always means wrong key / wrong driver for an
+        # ENCRYPTED log — unlinking would permanently destroy the audit
+        # trail. Fail closed and require an explicit operator action.
         if self.db_path.exists():
-            logger.warning("Log database corrupted, deleting and recreating: %s", self.db_path)
-            self.db_path.unlink()
+            raise LogDatabaseCorruptedError(
+                f"Log database {self.db_path} cannot be opened with "
+                f"use_encryption={self._svc_kwargs['use_encryption']}: it may "
+                "be encrypted with a different key/driver. Refusing to delete "
+                "it — back it up, then remove it explicitly if a fresh log is "
+                "really intended."
+            )
         self._svc = SecureDbService(**self._svc_kwargs)
 
     def _init_db(self) -> None:
@@ -172,9 +185,12 @@ class LogDatabase:
         except Exception as e:
             err = str(e).lower()
             if "not a database" in err or "file is not a database" in err:
-                self._recover()
-                self._init_db()
-                return self._svc.toggle_encryption(enable, progress_callback)
+                # Issue #300: _recover() now fails closed on a present file;
+                # a partially-toggleable state must surface, not self-heal
+                # by wiping the log.
+                raise LogDatabaseCorruptedError(
+                    f"Cannot toggle log encryption on {self.db_path}: {e}"
+                ) from e
             raise
 
     def vacuum(self) -> None:

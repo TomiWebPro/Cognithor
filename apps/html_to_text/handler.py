@@ -5,7 +5,7 @@ import urllib.parse
 from html.parser import HTMLParser
 from typing import Optional
 
-from apps._lib.interface import build_interface, join_lines, tab_result
+from apps._lib.interface import build_interface, join_lines, tab_result, action_summary
 from apps._lib.output import truncate_text, mark_truncated
 from core.app.app_manager import AppHandler
 
@@ -216,7 +216,10 @@ def generate_html_to_text_interface(
 
     request_lines: list[str] = []
     if source_url:
-        request_lines.append(f"  Source: {source_url}")
+        # Issue #416: the request echo re-renders every turn — bound what is
+        # rendered, not what is executed.
+        shown_source, _, _ = truncate_text(source_url, max_chars=200, marker="…")
+        request_lines.append(f"  Source: {shown_source}")
 
     def success_lines(res: dict):
         lines: list[str] = []
@@ -227,7 +230,7 @@ def generate_html_to_text_interface(
             + (" (truncated)" if res.get("truncated") else "")
         )
         lines.append(f"  Links: {res.get('link_count', 0)} (shown {len(res.get('links') or [])})")
-        preview, preview_trunc, _ = truncate_text(res.get("text") or "", max_chars=_PREVIEW_CHARS)
+        preview, preview_trunc, _ = truncate_text(res.get("text") or "", max_chars=200)
         if preview.strip():
             lines.append("")
             lines.extend("  " + line for line in preview.splitlines())
@@ -236,10 +239,16 @@ def generate_html_to_text_interface(
         links = res.get("links") or []
         if links:
             lines.append("")
-            for index, link in enumerate(links[:max_links], 1):
+            shown_links = links[:8]
+            for index, link in enumerate(shown_links, 1):
                 label = (link.get("text") or "").strip() or "(no text)"
                 lines.append(f"  [{index}] {label}")
-                lines.append(f"       {link.get('url', '')}")
+                # Issue #416: link hrefs are attacker-influenced text rendered
+                # every turn — bound the rendered line.
+                shown_href, _, _ = truncate_text(link.get("url", ""), max_chars=200, marker="…")
+                lines.append(f"       {shown_href}")
+            if len(links) > len(shown_links):
+                lines.append(f"  ... ({len(links) - len(shown_links)} more links in execute result)")
         return lines
 
     rendered = build_interface(
@@ -285,11 +294,7 @@ class HtmlToTextHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"html_to_text failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "html_to_text", lambda: (
             f"html_to_text: {params.get('source_url', '')} -> "
             f"{result.get('char_count', 0)} chars, {result.get('link_count', 0)} links"
-        )
+        ))

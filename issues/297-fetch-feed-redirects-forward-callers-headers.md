@@ -1,6 +1,6 @@
 # [P1] fetch_url / feed_reader forward caller-supplied credentials across cross-origin redirects — #171 was fixed in only two of four network apps
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -48,4 +48,5 @@ App-local, no core or `apps/_lib/` edits (gate owns `_lib/`; net dept owns both 
 3. Observe (don't assert) via `python -m cli_service.server -s`: a local endpoint that 302s to a second host must show the second host receiving no `Authorization`/`Cookie` in both apps, while same-host redirects and ordinary fetches are unchanged. Keep destination policy, pinning, byte caps and result shapes byte-identical.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

@@ -1050,19 +1050,23 @@ def generate_workflow_interface(
         request_lines.append(f"  stepsJson: {_clean_str(params.get('stepsJson'), 120)}")
 
     def success_lines(res: dict):
-        lines = [
-            f"  Recipe: {res.get('recipe', recipe)}",
-            f"  Tabs opened: {res.get('opened_tabs', 0)}" + ("  (truncated)" if res.get("truncated") else ""),
-            "  Stages:",
-        ]
-        for step in res.get("steps", []):
-            lines.append(f"    {step['index']}. {step['app_id']}  ({step.get('tab_label', '')})")
-        for rej in res.get("rejected", []):
-            lines.append(
-                f"    {rej.get('index', '?')}. {rej.get('app_id') or '(invalid app_id)'}  "
-                f"(rejected: {rej.get('reason', 'policy')})"
-            )
+        steps = res.get("steps", [])
+        rejected = res.get("rejected", [])
         plan = res.get("plan", "")
+        lines = [
+            f"  Tabs opened: {res.get('opened_tabs', 0)}" + ("  (truncated)" if res.get("truncated") else ""),
+        ]
+        if plan:
+            lines.append(f"  Stages: {len(steps)} selected, {len(rejected)} rejected (see plan)")
+        else:
+            lines.append("  Stages:")
+            for step in steps:
+                lines.append(f"    {step['index']}. {step['app_id']}  ({step.get('tab_label', '')})")
+            for rej in rejected:
+                lines.append(
+                    f"    {rej.get('index', '?')}. {rej.get('app_id') or '(invalid app_id)'}  "
+                    f"(rejected: {rej.get('reason', 'policy')})"
+                )
         if plan:
             lines.append("")
             for line in plan.splitlines()[:14]:

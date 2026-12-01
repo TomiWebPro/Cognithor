@@ -1,6 +1,6 @@
 # [P1] Simulator records every command as a `YOU:` (user-role) past action; production records none — rehearsed history diverges
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -50,3 +50,4 @@ Decide the contract, then make both paths match (simulator-side fix is app-shape
 Verify by observation in `python -m cli_service.server -s`: run the same open/execute/wait/note sequence in the simulator and on a live agent and compare the rendered `__past_actions__` rows line-for-line.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

@@ -56,20 +56,19 @@ def test_host_allowlist_accepts_any_subdomain_known_baseline() -> None:
     assert mod._host_is_allowed("evil.example.org") is False
 
 
-def test_search_request_uses_unpinned_default_opener_known_baseline() -> None:
-    """KNOWN BASELINE (#268): the fixed POST target is never policy-checked,
-    urllib's default (unpinned) opener makes the connection, and the final
-    URL check skips resolution. No pinned-request helper exists in this app.
+def test_search_request_uses_pinned_opener_with_initial_check() -> None:
+    """REGRESSION (#268): the fixed POST target is policy-checked and every
+    hop — including the initial request — connects to a pinned validated IP.
     """
     src = _source()
     assert '_SEARCH_URL = "https://lite.duckduckgo.com/lite/"' in src
     assert re.search(r"urllib\.request\.Request\(\s*_SEARCH_URL,", src), "POST target"
-    assert re.search(r"_check_redirect_target\(_SEARCH_URL", src) is None, "initial check"
-    assert "opener = urllib.request.build_opener(_SafeRedirectHandler(" in src
+    assert re.search(r"_check_redirect_target\(_SEARCH_URL", src) is not None, "initial check"
+    assert "_build_pinned_opener(" in src
     assert "with opener.open(req, timeout=timeout_seconds) as resp:" in src
     assert "_check_redirect_target(resp.geturl(), resolve=False)" in src
-    for helper in ("_PinnedHTTPSConnection", "_single_pinned_request", "_resolve_public_ips"):
-        assert helper not in src, helper
+    for helper in ("_PinnedHTTPSConnection", "_PinnedHTTPSHandler", "_pinned_ip_for"):
+        assert helper in src, helper
 
 
 def test_redirect_hands_hostname_back_for_second_resolution_known_baseline() -> None:

@@ -1,6 +1,6 @@
 # [P1] `show_notes=False` still feeds every note body to the model via per-note tabs
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -77,3 +77,4 @@ identical (agent.md testing rule #3). One session:
    is byte-for-byte unchanged.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.

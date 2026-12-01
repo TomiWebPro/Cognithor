@@ -1,6 +1,6 @@
 # [P1] HttpProvider has no total wall-clock deadline; a trickling provider hangs every agent turn
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -68,3 +68,4 @@ the commit.
    deadline rather than run forever, and the error must be visible in the simulator.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

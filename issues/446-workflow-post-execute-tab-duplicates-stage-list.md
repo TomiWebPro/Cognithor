@@ -1,6 +1,6 @@
 # [P2] workflow post-execute tab duplicates the stage list and Recipe line every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (relay node B)
 - App/core paths: `apps/workflow/handler.py:258,266-284` (`generate_workflow_interface`), `apps/workflow/handler.py:324-333` (state write-back)
@@ -61,4 +61,5 @@ App-shaped, no core change, no interface semantics lost. One smoke test
 drops from ~236 to ~176 tok and every stage/rejection is still shown once.
 
 ## Builder notes
+duplicate Recipe + stage loop removed when plan present. batch-e1 65668e6.
 (leave empty; builder fills in what it did + commit)

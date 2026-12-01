@@ -134,14 +134,19 @@ def _normalize_row(item: dict, query: str, canonical: str, max_url_chars: int, m
     snippet, s_cap = _cap_ex(item.get("snippet"), max_url_chars)
     date, d_cap = _cap_ex(item.get("date"), _DATE_CHARS)
     label, q_cap = _cap_ex(query, max_chars)
-    row = {"url": canonical, "query": label or "(no query)"}
+    # Issue #417: `max_url_chars` names the URL but never capped it. Bound the
+    # stored row URL so pooled sources, tab params and renders stay bounded.
+    # Hard cut (no count suffix); the returned flag signals the cut.
+    url = canonical if len(canonical) <= max_url_chars else canonical[:max_url_chars]
+    u_cap = url != canonical
+    row = {"url": url, "query": label or "(no query)"}
     if title:
         row["title"] = title
     if snippet:
         row["snippet"] = snippet
     if date:
         row["date"] = date
-    return row, (t_cap or s_cap or d_cap or q_cap)
+    return row, (t_cap or s_cap or d_cap or q_cap or u_cap)
 
 
 def _parse_sets(raw, max_sets: int):

@@ -21,7 +21,7 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, tab_result
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, mark_truncated
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
@@ -374,14 +374,14 @@ def _build_result(params: dict, cfg: dict, handler: Optional[AppHandler]) -> dic
             out["success"] = True
             out.pop("error", None)
             out["capture_hint"] = _cap(
-                "No before/after results: capture a failing run with test_report, "
+                "No before/after results: capture a failing run with diagnose (report mode), "
                 "apply the fix, capture an after run, then execute analyze.",
                 max_chars * 2,
             )[0]
             out["next_action"] = out["capture_hint"]
             out["snapshot_names"] = sorted(state.get("snapshots", {}))
             out["past_action_summary"] = (
-                "regression_proof: analyze -> no data (capture before/after with test_report)"
+                "regression_proof: analyze -> no data (capture before/after with diagnose report mode)"
             )
             return out
         raw_before = snapshot.get("before", [])
@@ -408,10 +408,10 @@ def _build_result(params: dict, cfg: dict, handler: Optional[AppHandler]) -> dic
     test_scaffold_params = ""
     bug_repro_params = ""
     if verified:
-        results = {"test_report": {"ok": True}}
+        results = {"diagnose": {"ok": True}}
         if fix.get("files"):
-            results["scope_guard"] = {"clean": True, "detail": {"file": str(fix["files"]).split(",")[0].strip()}}
-        change_scorecard_params = _json_hint({"op": "score", "results": results}, max_chars * 3)
+            results["code_gate"] = {"clean": True, "detail": {"file": str(fix["files"]).split(",")[0].strip()}}
+        change_scorecard_params = _json_hint({"app_id": "launch_decision", "mode": "score", "results_json": results}, max_chars * 3)
         subject = str(fix.get("focus") or "fix: verified regression proof")
         git_hint = _json_hint(
             {"command": "execute", "app_id": "git",
@@ -424,7 +424,7 @@ def _build_result(params: dict, cfg: dict, handler: Optional[AppHandler]) -> dic
         )
     else:
         if counts["still_red"]:
-            bug = {"op": "build"}
+            bug = {"mode": "repro"}
             if diagnosis:
                 for key in ("exception_type", "message", "source", "line", "traceback_json"):
                     if key in diagnosis:
@@ -442,7 +442,7 @@ def _build_result(params: dict, cfg: dict, handler: Optional[AppHandler]) -> dic
             "not verified: no fail->pass proof"
             + (f" ({counts['still_red']} still red)" if counts["still_red"] else "")
             + (f" ({counts['regressed']} regressed)" if counts["regressed"] else "")
-            + " — re-test with test_report, then bug_repro / test_scaffold before retrying.",
+            + " — re-test with diagnose (report), then diagnose (repro) / test_scaffold before retrying.",
             max_chars * 2,
         )[0]
 
@@ -644,14 +644,10 @@ class RegressionProofHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"regression_proof failed: {result.get('error', 'unknown error')}"
         counts = result.get("counts", {})
-        return (
+        return action_summary(result, "regression_proof", (
             f"regression_proof: {result.get('op', 'analyze')} -> "
             f"proven={counts.get('regression_proven', 0)} "
             f"red={counts.get('still_red', 0)} "
             f"verified={str(result.get('verified', False)).lower()}"
-        )
+        ))

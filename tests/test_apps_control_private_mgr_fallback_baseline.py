@@ -54,19 +54,23 @@ def test_private_manager_fallback_target_is_dead() -> None:
 
 @pytest.mark.parametrize("app_id", ["run_control", "run_compose"])
 def test_live_tabs_fault_is_silently_swallowed(app_id: str) -> None:
-    """KNOWN BASELINE (#273): an accessor fault becomes an empty, silent tab view."""
+    """FIXED (#273): no dead private fallback — an accessor fault propagates.
+
+    The human rehearsing in the simulator now sees the error instead of a
+    silent empty tab view.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
             ctx = _FaultingContext(services["agent_app_mgr"])
 
-            live = _live_tabs_for(app_id)(ctx, aid)
+            live = None
+            with pytest.raises(RuntimeError, match="transient list_open_tabs fault"):
+                live = _live_tabs_for(app_id)(ctx, aid)
 
-            # The sanctioned path was attempted once; the dead private fallback
-            # raised AttributeError, which was swallowed into an empty result.
-            # No error is surfaced to the human rehearsing in the simulator.
+            # The sanctioned path was attempted once and the fault surfaced.
             assert ctx.calls == 1
-            assert live == []
+            assert live is None
         finally:
             stop_services(services)

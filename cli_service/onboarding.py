@@ -73,10 +73,13 @@ def cmd_init(use_encryption: bool, verbose: bool) -> None:
     # and exposes it once via _bootstrap_admin_password — never fall back to
     # creating the documented admin/admin credential here.
     bootstrap_pw = getattr(config_mgr, "_bootstrap_admin_password", None)
+    bootstrap_file = getattr(config_mgr, "_bootstrap_password_file", None)
     if bootstrap_pw:
-        _log(f"Created admin user: {DEFAULT_ADMIN_USER} (random password shown once below)")
+        _log(f"Created admin user: {DEFAULT_ADMIN_USER} (random password in one-time file)")
         _log("  Store it securely, then rotate via PUT /settings/users/me/password")
-        print(f"  admin password: {bootstrap_pw}")
+        # Issue #306: stdout carries the file path, never the credential.
+        print(f"  admin one-time credential file: {bootstrap_file or '(write failed — see server log)'}\n"
+              "  Read it, store the password securely, then DELETE the file.")
 
     print(f"Done — {len(DB_FILES)} database(s) created in {DATA_DIR}/")
 
@@ -129,6 +132,16 @@ def cmd_status() -> None:
 
     sys.path.insert(0, str(PROJECT_ROOT))
 
+    def _log_db_is_encrypted(path) -> bool:
+        # Issue #300: never probe with a plaintext LogDatabase first — its
+        # _init_db unlinks ("recovers") an encrypted file on "not a
+        # database". SQLCipher files lack the SQLite magic header.
+        try:
+            with open(path, "rb") as fh:
+                return fh.read(16) != b"SQLite format 3\x00"
+        except OSError:
+            return False
+
     def _check_log_db(use_encryption: bool) -> int:
         from log_service import LogDatabase
         log_db = LogDatabase(use_encryption=use_encryption)
@@ -144,21 +157,20 @@ def cmd_status() -> None:
         providers = tracker.list_providers()
         return len(providers), providers
 
-    for try_enc in [False, True]:
-        if try_enc and not any(f.exists() for f in DB_FILES):
-            break
+    log_db_file = DATA_DIR / "cognithor_logs.db"
+    log_encrypted = _log_db_is_encrypted(log_db_file) if log_db_file.exists() else False
+    for try_enc in [log_encrypted]:
         print(f"  (trying {'encrypted' if try_enc else 'plain-text'} access …)")
         try:
             cnt = _check_log_db(try_enc)
             print(f"  log_entries table: {cnt} row(s)")
             break
         except Exception as exc:
-            if try_enc:
-                print(f"  log_entries table: error — {exc}")
+            print(f"  log_entries table: error — {exc}")
 
-    for try_enc in [False, True]:
-        if try_enc and not any(f.exists() for f in DB_FILES):
-            break
+    main_db_file = DATA_DIR / "cognithor.db"
+    main_encrypted = _log_db_is_encrypted(main_db_file) if main_db_file.exists() else False
+    for try_enc in [main_encrypted]:
         print(f"  (trying {'encrypted' if try_enc else 'plain-text'} endpoint access …)")
         try:
             n, providers = _check_endpoint_db(try_enc)
@@ -167,8 +179,7 @@ def cmd_status() -> None:
                 print(f"    · {p.name}  (active={p.is_active}, models={p.models})")
             break
         except Exception as exc:
-            if try_enc:
-                print(f"  providers table: error — {exc}")
+            print(f"  providers table: error — {exc}")
 
 
 def main() -> None:
@@ -181,7 +192,7 @@ def main() -> None:
     parser.add_argument(
         "--no-encrypt",
         action="store_true",
-        help="Use plain-text (non-encrypted) SQLite databases instead of pysqlcipher3",
+        help="Use plain-text (non-encrypted) SQLite databases instead of SQLCipher",
     )
     parser.add_argument(
         "--verbose", "-v",

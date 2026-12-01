@@ -395,7 +395,7 @@ def generate_context_audit_interface(
         request_lines,
         res if res else None,
         success_lines,
-        'Not executed yet. Run execute with {"tabs_json":"[{\\"id\\":\\"t1\\",\\"label\\":\\"Draft\\",\\"app_id\\":\\"answer_draft\\",\\"chars\\":1200,\\"updated_turn\\":1}]", "current_turn": 6}',
+        'Not executed yet. Run execute with {"tabs_json":"[{\\"id\\":\\"t1\\",\\"label\\":\\"Draft\\",\\"app_id\\":\\"answer\\",\\"chars\\":1200,\\"updated_turn\\":1}]", "current_turn": 6}',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
     out = finalize_interface(out, was_truncated)

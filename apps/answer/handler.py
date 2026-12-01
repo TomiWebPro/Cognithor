@@ -810,9 +810,10 @@ class AnswerHandler(AppHandler):
 
         result = execute_answer(params, config=config, state=state)
         new_state = result.pop("_state", {})
-        result = commit_tab_state(result, params, app_id=_APP_ID, state_key="answer_state",
-                                  new_state=new_state, state_map=_STATE)
-
+        result = commit_tab_state(result, params, app_id=_APP_ID, state_key="answer_state", new_state=new_state,
+                                  state_map=_STATE, extra_params={"agent_id": agent_id},
+                                  drop_keys=("fix", "outline", "claims", "draft", "sources", "sections",
+                                             "issues", "gaps", "goals", "uncovered"))
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:

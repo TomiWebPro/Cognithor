@@ -347,7 +347,10 @@ def generate_relevance_score_interface(params: dict, tab_label: Optional[str] = 
     append_request_tail(request_lines, truncated)
 
     def success_lines(res: dict):
-        lines = _render_rows(res.get("rows", []))
+        rows = res.get("rows", [])
+        lines = []
+        if rows:
+            lines.append(f"  full ranking in execute result; re-run with a new goal to re-score ({len(rows)} rows)")
         if res.get("error"):
             lines.append(f"  Error: {res['error']}")
         if res.get("fetch_params"):

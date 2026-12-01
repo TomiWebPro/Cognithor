@@ -15,7 +15,7 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, tab_result
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from core.app.app_manager import AppHandler
 
@@ -587,12 +587,8 @@ class EditPlanHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"edit_plan failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "edit_plan", (
             f"edit_plan: target={result.get('target', '')} "
             f"steps={result.get('done_count', 0)}/{result.get('step_count', 0)} "
             f"next={(result.get('next') or {}).get('id', '-')}"
-        )
+        ))

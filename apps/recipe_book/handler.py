@@ -358,6 +358,8 @@ class RecipeBookHandler(AppHandler):
         # Cache for tab-less calls only; a labeled tab re-reads its own params.
         _ledger_set(key, {"recipes": state_out})
         if tab_label and result.get("success"):
+            # Tab is authoritative; tab-less/offline callers still get recipe_state.
+            result.pop("recipe_state", None)
             stored = {
                 k: v for k, v in result.items()
                 if not k.startswith("_") and k != "recipe_state"

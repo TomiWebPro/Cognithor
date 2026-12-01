@@ -51,7 +51,11 @@ FIELD_APPS = (
 
 
 def _handler(app_id: str) -> str:
-    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep accessors in modes_*/_shared; scan the dir.
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 def _func_source(app_id: str, name: str) -> str:

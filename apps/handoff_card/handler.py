@@ -391,6 +391,8 @@ class HandoffCardHandler(AppHandler):
             agent_id=agent_id,
         )
         if tab_label and result.get("success"):
+            # Tab is authoritative; tab-less/offline callers still get cards_state.
+            cards = result.pop("cards_state", {})
             stored = {
                 k: v for k, v in result.items()
                 if not k.startswith("_") and k != "cards_state"
@@ -400,7 +402,7 @@ class HandoffCardHandler(AppHandler):
                 "tab_label": tab_label,
                 "params": {
                     "result": stored,
-                    "cards_state": result["cards_state"],
+                    "cards_state": cards,
                     "agent_id": agent_id,
                 },
             }]

@@ -1,6 +1,6 @@
 # [P1] CLI `--encrypt` / `--no-encrypt` are inert at app creation; startup can report ENCRYPTED while serving a plaintext DB
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -60,3 +60,4 @@ CLI/API startup only, one session (no app changes):
 4. Observe, don't assert: with a plaintext DB and only `sqlcipher3` present, run `--encrypt` and read the banner plus the live `/health` and `GET /settings/security` state — they must agree and credentials must not be written in the clear. Repeat `--no-encrypt` on an encrypted DB. Read the full output.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).

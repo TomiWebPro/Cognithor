@@ -1,6 +1,6 @@
 # [P2] reminder / cron_job render full uncapped alarm messages every turn, duplicating already-capped __time__ rows
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -64,4 +64,5 @@ App-shaped, no core edits:
    growth across turns. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

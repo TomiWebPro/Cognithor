@@ -1,6 +1,6 @@
 # [P1] `DELETE /providers/{name}` leaves a cached `HttpProvider` alive — revoked providers keep serving with their API key
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -73,4 +73,5 @@ failing closed — not silently reusing the cached key. Keep the existing 404 be
 for an unknown name.
 
 ## Builder notes
+Batch-A (0659bbe/23da763, merged e412e46): fix + regression test (tests/test_batch_a_auth_hardening_fix.py or flipped baseline). Targeted 113 green.
 

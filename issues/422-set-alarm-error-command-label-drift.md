@@ -1,6 +1,6 @@
 # [P1] Simulator tags invalid-time `set_alarm` error `command="set_alarm"`; runner emits `command="error"` (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -40,3 +40,4 @@ Core-local, one branch, no app-dir or `apps/_lib/` edit:
 4. Do not edit `issues/239`'s or `issues/172`'s status or Builder notes — both are done; this is a residual gap they left behind.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

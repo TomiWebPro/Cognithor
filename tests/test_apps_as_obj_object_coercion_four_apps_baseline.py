@@ -47,9 +47,12 @@ def test_four_apps_each_own_a_local_object_coercer_known_baseline() -> None:
 
     # Each handler imports it instead of defining a local copy.
     for name in _ALL:
-        handler_src = (ROOT / "apps" / name / "handler.py").read_text(encoding="utf-8")
-        assert "def _as_obj(raw):" not in handler_src, name
-        assert "from apps._lib.params import as_obj_result as _as_obj" in handler_src, name
+        app_src = "\n".join(
+            f.read_text(encoding="utf-8")
+            for f in sorted((ROOT / "apps" / name).glob("*.py"))
+        )
+        assert "def _as_obj(raw):" not in app_src, name
+        assert "from apps._lib.params import as_obj_result as _as_obj" in app_src, name
 
     # The shared helper has landed in the gate-owned _lib dir.
     assert (_LIB / "params.py").exists()

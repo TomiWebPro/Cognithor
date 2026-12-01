@@ -65,7 +65,11 @@ MALFORMED_LIST_APPS = {
 
 
 def _source(app_id: str) -> str:
-    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep coercion in modes_*/_shared modules; scan the dir.
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 def _handler(app_id: str):
@@ -79,7 +83,12 @@ def _handler(app_id: str):
 
 def _call_as_list(module, raw):
     """answer/diagnose label their errors; the other seven do not."""
-    fn = module._as_list
+    fn = getattr(module, "_as_list", None)
+    if fn is None:
+        # Split shims dropped the local: the app now routes through the
+        # shared canonical contract (label "items").
+        from apps._lib.params import as_list_result
+        return as_list_result(raw, "items")
     if fn.__code__.co_argcount >= 2:
         return fn(raw, "items")
     return fn(raw)

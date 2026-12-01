@@ -13,6 +13,7 @@ import urllib.request
 from typing import Optional
 
 from apps._lib.interface import app_header, join_lines, status_open, tab_result
+from apps._lib.output import truncate_text
 from core.app.app_manager import AppHandler
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 
@@ -32,6 +33,32 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         n = default
     return max(lo, min(hi, n))
+
+
+def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
+    """Read at most ``max_bytes + 1`` with wall-clock deadline checks (#471/#472).
+
+    The socket timeout is an *idle* timeout that resets on every byte, so a
+    server that trickles one byte at a time keeps ``read(n)`` alive forever.
+    Reading in small chunks and checking the shared per-call ``deadline``
+    after each chunk bounds total time as well as total bytes. Raises
+    ``TimeoutError`` when the budget is exhausted so the caller can return
+    its bounded failure shape instead of hanging the turn.
+    """
+    buf = bytearray()
+    while len(buf) <= max_bytes:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Response read timed out (per-call deadline exhausted)")
+        try:
+            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+        except TimeoutError:
+            raise
+        except Exception:
+            break
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def _decode_body(data: bytes, content_type: str) -> str:
@@ -99,6 +126,11 @@ def _effective_origin(url: str) -> tuple[str, str, int]:
 # Issue #333: destination policy lives in apps/_lib/net_guard.py so every
 # network app blocks the same ranges (including 100.64.0.0/10).
 _DNS_TIMEOUT_CAP = 5.0
+# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
+# lookups cannot strand an unbounded number of daemon threads inside
+# getaddrinfo. Saturation returns None (the existing resolve-failure
+# path) instead of spawning another worker.
+_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
 
 
 def _getaddrinfo_bounded(hostname: str, port: int,
@@ -116,12 +148,21 @@ def _getaddrinfo_bounded(hostname: str, port: int,
 
     def worker():
         try:
-            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        except Exception as exc:
-            box["error"] = exc
+            try:
+                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            except Exception as exc:
+                box["error"] = exc
+        finally:
+            _DNS_WORKER_SEMAPHORE.release()
 
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
+    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+    except Exception:
+        _DNS_WORKER_SEMAPHORE.release()
+        return None
     budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
         float(timeout_seconds), _DNS_TIMEOUT_CAP
     )
@@ -306,8 +347,18 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         # endless) intermediate body defeats the advertised byte cap. Drain at
         # most the cap, close the body, then hand back to the stdlib for its
         # URL/loop checks and redirect_request() destination validation.
+        # Issue #471: the drain itself must respect the per-call deadline — a
+        # server that trickles one byte at a time would otherwise keep the
+        # idle-timeout read alive forever. A deadline expiry surfaces as a
+        # URLError so the execute path returns its bounded failure shape.
         try:
-            fp.read(self.max_bytes + 1)
+            _read_bounded(fp, self.max_bytes, self.deadline)
+        except TimeoutError as e:
+            try:
+                fp.close()
+            except Exception:
+                pass
+            raise urllib.error.URLError(f"Redirect body drain timed out: {e}")
         except Exception:
             pass
         finally:
@@ -430,12 +481,13 @@ def execute_http_api(
     data, req_headers = _prepare_body(body, req_headers)
 
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    call_deadline = time.monotonic() + timeout_seconds
     opener = _build_pinned_opener(
         lambda u: _pinned_ip_for(u, allowed_hosts, timeout_seconds),
         _SafeRedirectHandler(
             allowed_hosts, trusted_origin=trusted_origin,
             secret_headers=secret_headers, max_bytes=max_bytes,
-            deadline=time.monotonic() + timeout_seconds,
+            deadline=call_deadline,
         ),
     )
     try:
@@ -450,7 +502,18 @@ def execute_http_api(
                     "past_action_summary": f"HTTP API blocked by destination policy for {url}",
                 }
             content_type = resp.headers.get("Content-Type", "")
-            raw = resp.read(max_bytes + 1)
+            # Issue #472: the final body read must respect the per-call
+            # deadline, not just the idle socket timeout — a trickling 200
+            # would otherwise hang the turn indefinitely.
+            try:
+                raw = _read_bounded(resp, max_bytes, call_deadline)
+            except TimeoutError:
+                return {
+                    "success": False, "ok": False, "method": method,
+                    "url": url, "final_url": final_url,
+                    "error": f"Response read timed out after {timeout_seconds}s",
+                    "past_action_summary": f"HTTP API {method} {url} timed out reading response",
+                }
             truncated = len(raw) > max_bytes
             body_bytes = raw[:max_bytes]
             text = _decode_body(body_bytes, content_type)
@@ -515,14 +578,18 @@ def generate_http_api_interface(
     if not url:
         base = params.get("base_url", "")
         url = _build_url(base, params.get("path", ""), params.get("query")) if base else ""
-    request.append(f"  {method} {url}" if url else f"  {method} (no request yet)")
+    # Issue #416: the request echo is re-rendered every turn, so bound what
+    # is *rendered* (execution still uses the full URL).
+    shown_url, _, _ = truncate_text(url, max_chars=200)
+    request.append(f"  {method} {shown_url}" if url else f"  {method} (no request yet)")
 
     lines = [header, status_open(), ""]
     lines.extend(request)
     if result and result.get("success"):
         lines.append(f"  HTTP: {result.get('status')} (ok={result.get('ok')})")
         if result.get("final_url") and result.get("final_url") != url:
-            lines.append(f"  Final URL: {result['final_url']}")
+            shown_final, _, _ = truncate_text(result["final_url"], max_chars=200)
+            lines.append(f"  Final URL: {shown_final}")
         if result.get("content_type"):
             lines.append(f"  Content-Type: {result['content_type']}")
         lines.append(f"  Body bytes: {result.get('body_bytes_read', 0)}"
@@ -532,8 +599,13 @@ def generate_http_api_interface(
         body = result.get("body") or ""
         if body:
             lines.append("")
-            for line in body.splitlines()[:40]:
+            preview = body[:1200]
+            if len(body) > 1200:
+                preview = preview + "\n  ... (body truncated)"
+            for line in preview.splitlines()[:8]:
                 lines.append(f"  {line}")
+            if len(body.splitlines()) > 8:
+                lines.append(f"  ... ({len(body.splitlines()) - 8} more lines in execute result)")
         return join_lines(_cap_lines(lines))
 
     if result:
@@ -578,12 +650,17 @@ class HttpApiHandler(AppHandler):
             }
 
         trusted_hosts = _normalize_allowed_hosts(app_config.get("trusted_hosts"))
+        # Issue #337: `trusted_hosts` is documented as extra *hosts* that may
+        # receive the configured secret headers, so it resolves with an exact
+        # match only. The suffix predicate stays for `allowed_hosts` (network
+        # policy where subdomain matching is intended); reusing it here would
+        # attach the bearer secret to any model-chosen sibling subdomain.
         same_trust_zone = bool(configured_host) and (
             scheme == configured_scheme
             and port == configured_port
             and (
                 effective_host == configured_host
-                or _host_matches_allowlist(effective_host, trusted_hosts)
+                or effective_host in trusted_hosts
             )
         )
         config_headers = _parse_config_headers(app_config.get("headers")) if same_trust_zone else {}
@@ -612,9 +689,23 @@ class HttpApiHandler(AppHandler):
             secret_headers=set(config_headers) if config_headers else None,
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label and result.get("success"):
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
-            stored["agent_id"] = agent_id
+        # Issue #557: persist every labeled outcome, not just successes — a
+        # failed execute must replace the stale success world, not leave the
+        # tab replaying old rows. Failures store a compact snapshot (no body).
+        if tab_label:
+            if result.get("success"):
+                stored = {k: v for k, v in result.items() if not k.startswith("_")}
+                stored["agent_id"] = agent_id
+            else:
+                stored = {
+                    "success": False,
+                    "method": result.get("method", params.get("method", "GET")),
+                    "url": result.get("url", ""),
+                    "final_url": result.get("final_url", ""),
+                    "error": result.get("error", "unknown error"),
+                    "agent_id": agent_id,
+                    "past_action_summary": result.get("past_action_summary", ""),
+                }
             result["_update_tabs"] = [
                 {"app_id": "http_api", "tab_label": tab_label,
                  "params": {"result": stored}}

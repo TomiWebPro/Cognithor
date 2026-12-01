@@ -1,19 +1,16 @@
-"""terminal / git fully buffer child output before applying the render cap (#305).
+"""terminal / git read child output through a bounded reader (#305).
 
-`terminal.execute_command` reads the child to EOF (`subprocess.Popen` +
-`communicate()`) and only then runs `_cap_output` — the 4000-char cap bounds the
-*rendered tab*, not the bytes held in the service process. `git._run_git` has
-the same shape: `capture_output=True` materialises the whole stream and
-`truncate_lines` runs later in the caller. Since `cat` and `ls` are allowlisted
-inside a workspace-wide jail, an agent can force multi-megabyte buffers before
-any truncation happens.
+`terminal.execute_command` no longer `communicate()`s the child to EOF: two
+reader threads each take at most `max_output_chars + 1` chars per stream, and
+when the bound is hit the whole process group is killed so no further bytes
+are produced or held. `git._run_git` has the same shape with a byte bound.
+`_cap_output` still renders the capped text; `*_chars` report the bounded
+volume actually observed, and `*_truncated` flags the early kill.
 
-Observation smokes: drive the real handlers with recording `Popen` / `run`
-stand-ins returning an oversized result, and READ what reaches the result (full
-`*_chars` counters, capped rendered text). Structural checks pin the absent
-bounded reader. KNOWN BASELINE for the still-open #305: the process-group
-hardening changed the spawn API, not the buffering behaviour. No app/core edits
-beyond the handler's existing spawn call.
+Observation smokes: drive the real handlers with recording `Popen` stand-ins
+returning an oversized result, and READ what reaches the result (bounded
+chars, capped rendered text, truncated flag). Structural checks pin the
+bounded reader. No app/core edits beyond the two handlers.
 """
 
 from __future__ import annotations
@@ -23,24 +20,24 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
-import pytest
-
 from apps.git import handler as git_handler
 from apps.terminal import handler as terminal_handler
 
 BIG_OUTPUT = "x" * 50_001
 
 
-def _fake_run(seen: dict):
-    def run(argv, **kwargs):
-        seen["argv"] = argv
-        seen["kwargs"] = kwargs
-        return SimpleNamespace(
-            stdout=BIG_OUTPUT,
-            stderr=BIG_OUTPUT,
-            returncode=0,
-        )
-    return run
+class _BoundedFakeStream:
+    """Mimics a pipe: read(n) returns at most n chars, then EOF."""
+
+    def __init__(self, data: str) -> None:
+        self._data = data
+
+    def read(self, n: int = -1):
+        chunk, self._data = self._data[:n], self._data[n:]
+        return chunk
+
+    def close(self) -> None:
+        pass
 
 
 class _FakePopen:
@@ -49,71 +46,84 @@ class _FakePopen:
 
     def __init__(self, seen: dict) -> None:
         self._seen = seen
+        self.stdout = _BoundedFakeStream(BIG_OUTPUT)
+        self.stderr = _BoundedFakeStream(BIG_OUTPUT)
+        self.killed = False
 
-    def communicate(self, timeout=None):
-        self._seen["communicate_timeout"] = timeout
-        return BIG_OUTPUT, BIG_OUTPUT
+    def wait(self, timeout=None):
+        self._seen["wait_timeout"] = timeout
+        return 0
 
     def kill(self) -> None:
-        pass
+        self.killed = True
 
 
 def _fake_popen(seen: dict):
     def popen(argv, **kwargs):
         seen["argv"] = argv
         seen["kwargs"] = kwargs
-        return _FakePopen(seen)
+        fake = _FakePopen(seen)
+        seen["proc"] = fake
+        return fake
     return popen
 
 
-def test_control_full_child_output_is_materialised_before_capping() -> None:
-    """Control (#305): capture_output reads the child to EOF into parent
-    memory; _cap_output only shortens the string afterwards.
-    """
-    result = subprocess.run(
-        [sys.executable, "-c", "print('x' * 50000)"],
-        capture_output=True,
-        text=True,
-    )
-    assert len(result.stdout) >= 50_000  # no OS-level byte bound
-
-    capped, total, truncated = terminal_handler._cap_output(result.stdout, 4000)
-    assert total == len(result.stdout)
-    assert truncated is True
-    assert len(capped) < len(result.stdout)
-    assert "[truncated]" in capped
-
-
-def test_terminal_result_counts_full_output_but_renders_only_a_cap_known_baseline(
-    monkeypatch,
-) -> None:
-    """KNOWN BASELINE (#305): terminal reports the uncapped char count while
-    the tab carries a capped copy — proof the buffer came first.
-    """
+def test_terminal_result_is_bounded_before_capping_fix(monkeypatch) -> None:
+    """#305 fixed: the parent never holds the full stream; counts are bounded."""
     seen: dict = {}
     monkeypatch.setattr(terminal_handler.subprocess, "Popen", _fake_popen(seen))
+    monkeypatch.setattr(terminal_handler.os, "getpgid", lambda pid: 999999)
+    monkeypatch.setattr(terminal_handler, "_kill_process_group", lambda pgid, proc: None)
 
-    result = terminal_handler.execute_command("echo baseline-305")
+    result = terminal_handler.execute_command("echo fix-305")
 
-    # The child is read to EOF through pipes; no bounded reader is in play.
     assert seen["kwargs"]["stdout"] is subprocess.PIPE
     assert seen["kwargs"]["stderr"] is subprocess.PIPE
-    assert "communicate_timeout" in seen
-    assert result["stdout_chars"] == len(BIG_OUTPUT)
-    assert result["stderr_chars"] == len(BIG_OUTPUT)
+    # Bounded: observed volume is max_output_chars + 1, not the 50k stream.
+    assert result["stdout_chars"] == terminal_handler._DEFAULT_MAX_OUTPUT_CHARS + 1
+    assert result["stderr_chars"] == terminal_handler._DEFAULT_MAX_OUTPUT_CHARS + 1
     assert len(result["stdout"]) < len(BIG_OUTPUT)
     assert "[truncated]" in result["stdout"]
     assert result["stdout_truncated"] is True
+    assert result["success"] is True
 
 
-def test_git_runner_captures_the_full_stream_without_a_byte_bound_known_baseline(
-    monkeypatch, tmp_path
-) -> None:
-    """KNOWN BASELINE (#305): git's runner also captures everything before
-    the caller's line / char truncation can see it.
-    """
+class _BoundedFakeByteStream:
+    """Mimics a binary pipe for the git runner: read(n) takes at most n bytes."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self, n: int = -1):
+        chunk, self._data = self._data[:n], self._data[n:]
+        return chunk
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeGitPopen(_FakePopen):
+    def __init__(self, seen: dict) -> None:
+        super().__init__(seen)
+        payload = BIG_OUTPUT.encode()
+        self.stdout = _BoundedFakeByteStream(payload)
+        self.stderr = _BoundedFakeByteStream(payload)
+
+
+def _fake_git_popen(seen: dict):
+    def popen(argv, **kwargs):
+        seen["argv"] = argv
+        seen["kwargs"] = kwargs
+        fake = _FakeGitPopen(seen)
+        seen["proc"] = fake
+        return fake
+    return popen
+
+
+def test_git_runner_is_byte_bounded_fix(monkeypatch, tmp_path) -> None:
+    """#305 fixed: git's runner reads at most _RESULT_MAX_CHARS + 1 bytes."""
     seen: dict = {}
-    monkeypatch.setattr(subprocess, "run", _fake_run(seen))
+    monkeypatch.setattr(git_handler.subprocess, "Popen", _fake_git_popen(seen))
 
     completed = git_handler._run_git(
         repo=str(tmp_path),
@@ -122,23 +132,19 @@ def test_git_runner_captures_the_full_stream_without_a_byte_bound_known_baseline
         timeout_seconds=5,
     )
 
-    assert seen["kwargs"]["capture_output"] is True
-    assert "stdout=PIPE" not in seen["kwargs"]
-    assert completed.stdout == BIG_OUTPUT  # whole stream in parent RAM
+    assert seen["kwargs"]["stdout"] is subprocess.PIPE
+    assert "capture_output" not in seen["kwargs"]
+    assert len(completed.stdout) == git_handler._RESULT_MAX_CHARS + 1
+    assert len(completed.stdout) < len(BIG_OUTPUT)
 
 
-def test_bounded_reader_pattern_is_absent_known_baseline() -> None:
-    """KNOWN BASELINE (#305): neither call site has the bounded-read +
-    terminate/close pattern a memory-safe fix would introduce.
-    """
-    term_src = inspect.getsource(terminal_handler.execute_command)
-    assert "subprocess.Popen(" in term_src
-    assert "stdout=subprocess.PIPE" in term_src
-    assert term_src.index("communicate(") < term_src.index("_cap_output(")
-    assert ".read(" not in term_src
-    assert "terminate()" not in term_src
+def test_bounded_reader_pattern_is_present_fix() -> None:
+    """#305 fixed: both call sites bound reads and kill the producer."""
+    assert "_communicate_bounded" in inspect.getsource(terminal_handler)
+    helper_src = inspect.getsource(terminal_handler._communicate_bounded)
+    assert ".read(limit)" in helper_src
+    assert "_kill_process_group" in helper_src
 
     git_src = inspect.getsource(git_handler._run_git)
-    assert "capture_output=True" in git_src
-    assert ".read(" not in git_src
-    assert "terminate()" not in git_src
+    assert "capture_output" not in git_src
+    assert ".read(limit)" in git_src

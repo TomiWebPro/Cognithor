@@ -327,8 +327,6 @@ def generate_agent_mail_interface(
             lines.append(f"  {m.get('id', '')} {m.get('from', '')} \u2192 {m.get('subject', '')} "
                          f"[{str(m.get('thread', ''))[:8]}] ({m.get('status', '')})")
 
-    if result and result.get("task_params"):
-        lines.append(f"  Next: task_board.add {result['task_params'][:160]}")
     if result and result.get("reply_params"):
         lines.append(f"  Next: reply {result['reply_params'][:160]}")
     if result and not result.get("success"):
@@ -364,6 +362,9 @@ class AgentMailHandler(AppHandler):
         result = execute_agent_mail(ctx, params.get("agent_id", ""), params, config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
+            # Tab is authoritative; tab-less/offline callers keep the full rows.
+            for _k in ("messages", "message", "task_params", "reply_params"):
+                result.pop(_k, None)
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,

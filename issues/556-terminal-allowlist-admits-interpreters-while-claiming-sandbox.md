@@ -1,6 +1,6 @@
 # [P1] `terminal` allowlist admits shells/interpreters while still reporting `sandbox=true`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -63,4 +63,5 @@ Stay inside `apps/terminal` (no core edits, no `apps/_lib/` edits):
 4. Verify by observation, not assertion (`agent.md` rule 1): in `python -m cli_service.server -s`, configure `extra_binaries=bash` in safe mode, run `bash -c id`, and read the rebuilt tab — it must show a rejection with `sandbox=false`/no bogus claim; confirm jailed `echo`/`ls` still work and that #454's jailed `head <workspace file>` case still behaves as fixed.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

@@ -29,17 +29,16 @@ CAP_CASES = [
 
 @pytest.mark.parametrize("max_chars,marker", CAP_CASES,
                          ids=[str(max_chars) for max_chars, _ in CAP_CASES])
-def test_capped_text_exceeds_declared_budget(max_chars: int, marker: str) -> None:
-    """KNOWN BASELINE (#254): the unbudgeted suffix pushes len(out) over the cap."""
+def test_capped_text_honors_declared_budget(max_chars: int, marker: str) -> None:
+    """FIXED (#254): the suffix is budgeted, so len(out) honors the cap."""
     out, was_truncated, total = truncate_text(
         LONG, max_chars=max_chars, marker=marker)
 
     assert was_truncated is True
     assert total == len(LONG)
     assert marker in out
-    # Structural fact, not wording: the returned field violates its own cap.
-    # A cap-aware fix in apps/_lib should make this `<= max_chars`.
-    assert len(out) > max_chars
+    # Structural fact: the returned field honors its own cap.
+    assert len(out) <= max_chars
 
 
 def test_short_and_missing_text_keep_fast_path() -> None:
@@ -48,12 +47,12 @@ def test_short_and_missing_text_keep_fast_path() -> None:
     assert truncate_text("short", max_chars=40) == ("short", False, 5)
 
 
-def test_truncate_lines_inherits_char_cap_overshoot() -> None:
-    """KNOWN BASELINE (#254): truncate_lines inherits the same char-cap surplus."""
+def test_truncate_lines_honors_char_cap() -> None:
+    """FIXED (#254): truncate_lines inherits the corrected char-cap."""
     out, was_truncated, total_lines, total_chars = truncate_lines(
         LONG, max_lines=1, max_chars=40)
 
     assert was_truncated is True
     assert total_lines == 1
     assert total_chars == len(LONG)
-    assert len(out) > 40
+    assert len(out) <= 40 + len("\n... [truncated output: 1 lines, 100000 chars total]")

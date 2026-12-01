@@ -362,7 +362,7 @@ def test_scan_severity_model():
     assert SC.scan_summary("code_gate", "run", a=1) == "code_gate run: a=1"
 
     from apps.code_gate.handler import _norm_severity as cg_norm
-    from apps.code_scan.handler import _norm_severity as cs_norm
+    from apps.code_scan._shared import _norm_severity as cs_norm
     assert cg_norm("severe") == ("critical", True)
     assert cg_norm("fatal") == ("high", True)
     assert cs_norm("fatal") == ("critical", True)
@@ -373,19 +373,20 @@ def test_scan_severity_model():
 
 def test_read_from_file_result_is_bounded():
     from apps.read_from_file.handler import execute_read_file
-    import tempfile, os
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+    import tempfile, os, shutil
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "big.txt")
+    with open(path, "w") as fh:
         fh.write("0123456789\n" * 3000)
-        path = fh.name
     try:
-        res = execute_read_file(path)
+        res = execute_read_file(path, app_config={"fs_allow_roots": [d]})
         assert res.get("success") is True
         blob = json.dumps(res)
         assert len(blob) < 30000
         assert "content" in res
         assert res.get("truncated") is True
     finally:
-        os.unlink(path)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def test_list_directory_result_is_paginated():
@@ -394,7 +395,8 @@ def test_list_directory_result_is_paginated():
     with tempfile.TemporaryDirectory() as d:
         for i in range(10):
             open(os.path.join(d, f"f{i}.txt"), "w").write("x")
-        res = execute_list_directory(d, offset=0, limit=3)
+        res = execute_list_directory(d, offset=0, limit=3,
+                                     app_config={"fs_allow_roots": [d]})
         assert res.get("success") is True
         assert res.get("returned_count") == 3
         assert res.get("truncated") is True

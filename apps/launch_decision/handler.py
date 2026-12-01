@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from apps._lib.interface import build_interface, tab_result
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
@@ -44,17 +44,19 @@ _MARKS = {"met": "v", "unmet": "x", "unknown": "?", "pass": "v", "fail": "x",
           "warn": "!", "block": "x", "missing": "-", "warn_row": "!"}
 
 # ---- score mode (from change_scorecard) -------------------------------------
+# Issue #261: the gate names must be live app ids — the consolidation removed
+# test_report/lint_report/secret_scan/diff_review/scope_guard/dep_guard/
+# assertion_audit/error_path_audit. The survivors and their pass flags:
+# diagnose(report).ok, code_scan(clean), code_gate(clean), flaky_detector
+# (trustworthy_run), api_diff(safe), test_coverage_map (generic flags).
 _EXTRACTION = {
-    "test_report": ("ok",), "flaky_detector": ("trustworthy_run",),
-    "lint_report": ("ok",), "secret_scan": ("ok",), "diff_review": ("ready",),
-    "scope_guard": ("clean",), "dep_guard": ("clean",), "api_diff": ("safe",),
-    "assertion_audit": ("trustworthy",), "test_coverage_map": ("ok",),
-    "error_path_audit": ("clean",),
+    "diagnose": ("ok",), "flaky_detector": ("trustworthy_run",),
+    "code_scan": ("clean",), "code_gate": ("clean",),
+    "api_diff": ("safe",), "test_coverage_map": ("ok",),
 }
 _GENERIC_FLAGS = ("ok", "ready", "clean", "safe", "pass", "done")
 _REQUIRED_DEFAULT = (
-    "test_report", "flaky_detector", "lint_report", "secret_scan",
-    "diff_review", "scope_guard", "dep_guard", "api_diff",
+    "diagnose", "flaky_detector", "code_scan", "code_gate", "api_diff",
 )
 _STATUS_RANK = {"fail": 0, "unknown": 1, "pass": 2}
 
@@ -300,17 +302,20 @@ def _eval_condition(op: str, observed, expected):
 
 
 def _next_hint(on_unmet: str, unmet_ids: list, goal: dict, header: str, max_chars: int) -> str:
+    # Issue #261: every emitted next action must target a live app id.
     if on_unmet == "resume":
-        return _json_line({"app_id": "run_checkpoint", "params": {
-            "op": "resume", "goal_id": goal.get("id", "")}}, max_chars)
+        return _json_line({"app_id": "run_control", "params": {
+            "mode": "checkpoint", "op": "resume",
+            "run_id": goal.get("id", "")}}, max_chars)
     if on_unmet == "refine_question":
-        return _json_line({"app_id": "query_planner", "params": {
-            "op": "add_query", "query": goal.get("text", "")}}, max_chars)
+        return _json_line({"app_id": "research_loop", "params": {
+            "mode": "plan", "goal": goal.get("text", "")}}, max_chars)
     if on_unmet == "report":
         return _json_line({"app_id": "notify", "params": {
-            "op": "send", "message": header}}, max_chars)
-    return _json_line({"app_id": "plan_dryrun", "params": {
-        "issues": unmet_ids, "goal_id": goal.get("id", "")}}, max_chars)
+            "action": "send", "message": header}}, max_chars)
+    return _json_line({"app_id": "plan_rehearsal", "params": {
+        "mode": "readiness", "goal_id": goal.get("id", ""),
+        "issues": unmet_ids}}, max_chars)
 
 
 def _outcome(params: dict, state: dict, op: str, max_rows: int, max_chars: int,
@@ -556,7 +561,7 @@ def _score_mode(params: dict, max_rows: int, max_chars: int, agent_id: str) -> d
     ready = not blocking
     score = f"{passed}/{len(rows)}"
 
-    secret_ok = any(r["gate"] == "secret_scan" and r["status"] == "pass" for r in rows)
+    secret_ok = any(r["gate"] == "code_scan" and r["status"] == "pass" for r in rows)
     res["task_hint"] = _json_line({
         "text": diff_stats.get("diff_text") or diff_stats.get("text") or "",
         "secret_ok": secret_ok, "scope": diff_stats.get("scope") or "",
@@ -825,8 +830,4 @@ class LaunchDecisionHandler(AppHandler):
         return res
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"{_APP_ID} failed: {result.get('error', 'unknown error')}"
-        return f"{_APP_ID}: {result.get('mode', '?')} ran"
+        return action_summary(result, _APP_ID, f"{_APP_ID}: {result.get('mode', '?')} ran")

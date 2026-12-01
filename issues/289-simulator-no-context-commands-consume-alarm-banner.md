@@ -1,6 +1,6 @@
 # [P1] Simulator consumes a due alarm on commands that emit no context; production always shows the banner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -92,4 +92,5 @@ for the same alarm first. Repeat with `quit`-like unknown commands and a
 `set_alarm` missing-time error.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

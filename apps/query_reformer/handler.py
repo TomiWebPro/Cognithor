@@ -3,7 +3,7 @@
 Extension-only: imports are limited to AppHandler + apps._lib.*. From capped
 dead-end queries it applies a fixed, documented set of rewrite strategies (no
 I/O, no network, no execution) and emits ranked reformulations, strategy counts,
-an unrecoverable list and ready-to-paste web_search/query_planner params. The
+an unrecoverable list and ready-to-paste web_search/research_loop params. The
 last report is echoed into this app's own tab via _update_tabs under the same
 _tab_label so it survives the per-turn context rebuild (tab-authoritative —
 issue #115; the module-local _STATE map is a fallback only). Stdlib json/re only;
@@ -291,8 +291,8 @@ def _next_actions(rows: list[dict], max_chars: int):
         "hints": f"source_query={r['source_query']};strategy={r['strategy']}",
     } for r in rows]
     planner, pt = _handoff({
-        "app": "query_planner", "op": "add_query",
-        "params": {"query": _cap(top, max_chars), "hints": pending[0]["hints"]},
+        "app": "research_loop", "mode": "plan",
+        "params": {"goal": _cap(top, max_chars), "query": _cap(top, max_chars), "hints": pending[0]["hints"]},
         "more": pending,
     })
     return search, planner, (st or pt)

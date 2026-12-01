@@ -45,7 +45,11 @@ OWN_TAB_STATE_APPS = (
 
 
 def _source(app_id: str) -> str:
-    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep readers in modes_*/_shared; scan the dir.
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 @pytest.mark.parametrize("app_id", OWN_TAB_STATE_APPS)

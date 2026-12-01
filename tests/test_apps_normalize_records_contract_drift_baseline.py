@@ -73,7 +73,11 @@ def test_manifest_valid(app_id: str) -> None:
 @pytest.mark.parametrize("app_id", sorted(CARRIERS))
 def test_each_carrier_owns_a_local_composition_known_baseline(app_id: str) -> None:
     """KNOWN BASELINE (#312): the composition is local; no shared helper exists."""
-    src = (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep the local in modes_*/_shared; scan the dir.
+    src = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
     assert f"def {CARRIERS[app_id][0]}(" in src, app_id
     assert "normalize_records" not in src, app_id
 

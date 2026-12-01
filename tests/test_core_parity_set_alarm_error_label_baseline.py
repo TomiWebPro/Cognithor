@@ -60,9 +60,9 @@ def _runner(services: dict) -> AgentRunner:
 
 def _sim_error_result(results: list[dict]) -> dict:
     for r in results:
-        if r.get("type") == "error" and r.get("command") == "set_alarm":
+        if r.get("type") == "error" and "command" not in r:
             return r
-    raise AssertionError(f"no set_alarm error result in {results!r}")
+    raise AssertionError(f"no unlabeled error result in {results!r}")
 
 
 def _run_error_result(visible: list[dict]) -> dict:
@@ -78,26 +78,29 @@ def _assert_bounded_time_error(data: dict) -> None:
     assert "not-a-date" in data["error"]
 
 
-def test_simulator_labels_invalid_set_alarm_error_as_set_alarm() -> None:
-    """Control: the sim path keeps the stray command label on the error."""
+def test_simulator_invalid_set_alarm_error_carries_no_label() -> None:
+    """Parity (#422): the sim error carries no stray command label.
+
+    The bounded ``error`` data is unchanged; the result reads as the error
+    kind (``type="error"`` with no ``command`` key), matching the runner's
+    ``command="error"`` and every other simulator error result.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
             result = _sim_error_result(dispatch(services, aid, RAW))
-            assert result["command"] == "set_alarm"
+            assert "command" not in result
             _assert_bounded_time_error(result["data"])
         finally:
             stop_services(services)
 
 
-def test_runner_labels_the_same_error_as_error_known_baseline() -> None:
-    """KNOWN BASELINE (#422): data is identical, only the label diverges.
+def test_runner_labels_the_same_error_as_error() -> None:
+    """Control (#422, unchanged): the runner uses the error kind as its label.
 
-    The bounded ``error`` payload is byte-identical on both paths, but the
-    runner stamps ``command="error"`` where the simulator stamps
-    ``command="set_alarm"``. A fix that removes the simulator's stray label can
-    flip the simulator assertion to ``"error"`` (parity).
+    The bounded ``error`` payload is byte-identical on both paths; the
+    simulator test above now asserts the matching unlabeled shape.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -111,7 +114,7 @@ def test_runner_labels_the_same_error_as_error_known_baseline() -> None:
             # Identical bounded error data on both paths ...
             assert run_result["data"] == sim_data
             _assert_bounded_time_error(run_result["data"])
-            # ... but the runner uses the canonical error kind as its label.
+            # ... and the canonical error kind as the label on both.
             assert run_result["command"] == "error"
         finally:
             stop_services(services)

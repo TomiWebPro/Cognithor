@@ -1,6 +1,6 @@
 # [P1] Uncapped model-supplied request fields are re-rendered verbatim in app tabs on every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -34,4 +34,5 @@ VISION.md:24-25 — "every wasted token in `generate_interface()` is paid on EVE
 One session, app-local (no core edit): add a small request-line cap (e.g. existing `apps/_lib/output.py::truncate_text` to ~200 chars plus a `...` marker) to the request echoes in `web_search`, `file_search`, `memory_search`, `list_directory` and `terminal`. In `memory_search`, prefer the already-capped `result["query"]` over raw `params["query"]`. Keep the full value in `params` if downstream execute needs it; only bound what is rendered. Append a `_lib` request for a shared `request_line()` helper if the copies would otherwise drift. Verify by observation in `python -m cli_service.server -s`: open a tab with an oversized query and confirm the interface shows one bounded line, both before and after execute.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

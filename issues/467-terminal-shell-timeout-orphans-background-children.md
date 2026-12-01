@@ -1,6 +1,6 @@
 # [P1] `allow_shell` timeout leaves backgrounded children running unjailed past the reported deadline
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -58,3 +58,4 @@ App-local, one session; do not change the allowlist, metacharacter filter, cwd/p
 Not a duplicate of open #305 (buffers child output in RAM before the cap — process lifetime is untouched by a bounded reader), #227 (HTTP provider wall-clock deadline, not subprocess children), #431 / #454 / #425 / #424 (env inheritance, `extra_binaries` jail, `sandbox_filesystem` in unrestricted, and the path-qualified `date` guard — all disable confinement rather than outliving the timeout), or done #002 / #069 (hardened the default `shell=False` path; the `allow_shell` branch did not exist then).
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).

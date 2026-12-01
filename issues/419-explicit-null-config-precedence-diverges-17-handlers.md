@@ -1,6 +1,6 @@
 # [P2] Explicit `null` config precedence diverges across 17 handlers — configured caps silently revert to built-in defaults
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -46,4 +46,5 @@ App-shaped and local — do **not** depend on the stalled `_lib` pipeline (#299)
 4. Observe one smoke per touched app: with `_app_config` setting `max_rows`/`max_chars`, send both an absent key and an explicit `null` and confirm the rendered result matches the chosen policy. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

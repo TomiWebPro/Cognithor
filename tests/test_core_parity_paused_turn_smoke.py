@@ -157,13 +157,8 @@ def test_failed_paused_turn_records_bounded_telemetry() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    reason="known drift: paused simulator records user+assistant past actions, "
-           "production run() refuses before any past-action write",
-    strict=True,
-)
 def test_paused_turn_past_action_trace_parity() -> None:
-    """The refused turn should leave the same past-action trace on both paths."""
+    """Parity (#464): the refused turn leaves the same (empty) trace on both."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:

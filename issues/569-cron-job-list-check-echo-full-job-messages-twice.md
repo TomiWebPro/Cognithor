@@ -1,6 +1,6 @@
 # [P2] cron_job list/check results echo full job messages twice via `_update_tabs`
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app audit relay)
 - App/core paths:
@@ -82,4 +82,5 @@ App-shaped, no core edits:
    and that `python3 tests/test_apps_cron_job.py` still passes.
 
 ## Builder notes
+80-char message preview in _job_summary; firing check drops jobs echo when tabbed. batch-e1 65668e6.
 

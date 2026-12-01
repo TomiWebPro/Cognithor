@@ -334,11 +334,11 @@ def generate_pdf_reader_interface(
         ]
         if res.get("timeout_exceeded"):
             lines.append("  Note: soft timeout reached before all pages were read")
-        body = truncate_text(res.get("text", ""), max_chars=_PREVIEW_CHARS)[0]
+        body = truncate_text(res.get("text", ""), max_chars=1200)[0]
         if body:
             lines.append("")
             lines.append("  Text preview:")
-            for line in body.splitlines()[:40]:
+            for line in body.splitlines()[:8]:
                 lines.append(f"  {line}")
         else:
             lines.append("  Text preview: (empty)")

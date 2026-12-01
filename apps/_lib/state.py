@@ -106,7 +106,8 @@ def commit_tab_state(result: dict, params: dict, *, app_id: str, state_key: str,
                      new_state: dict, state_map: dict,
                      ok: Optional[Callable[[dict], bool]] = None,
                      extra_params: Optional[dict] = None,
-                     fallback_state: Optional[dict] = None) -> dict:
+                     fallback_state: Optional[dict] = None,
+                     drop_keys: tuple = ()) -> dict:
     """Commit ``new_state`` on success; preserve prior state on failure.
 
     On success (``ok(result)`` true, default ``result.get("success")``) stores
@@ -114,6 +115,8 @@ def commit_tab_state(result: dict, params: dict, *, app_id: str, state_key: str,
     labeled tab is open. On failure the stored state is left untouched and the
     echoed copy is ``fallback_state`` (usually the working state the op saw)
     or the stored state when omitted, plus ``has_executed``/``last_error``.
+    ``drop_keys`` are popped from the labeled-tab result (tab-authoritative
+    state echo; tab-less callers keep the full shape).
     """
     ok_fn = ok or (lambda r: bool(r.get("success")))
     agent_id = params.get("agent_id", "")
@@ -135,4 +138,6 @@ def commit_tab_state(result: dict, params: dict, *, app_id: str, state_key: str,
         result["_update_tabs"] = [{
             "app_id": app_id, "tab_label": tab_label, "params": tab_params,
         }]
+        for _k in drop_keys:
+            result.pop(_k, None)
     return result

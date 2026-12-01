@@ -1,6 +1,6 @@
 # [P1] `memory_search` renders ~15 KB of model-sized snippets per turn behind a 50-*line*-only cap, and persists the full result
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -43,3 +43,4 @@ One session, app-local (no core edit):
 3. Verify by observation in `python -m cli_service.server -s`: open the tab with `max_results=100, snippet_chars=600`, execute, and confirm the interface stays under a fixed character budget and the same interface is shown after reopen.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.

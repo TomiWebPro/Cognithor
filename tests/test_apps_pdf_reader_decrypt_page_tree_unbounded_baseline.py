@@ -90,7 +90,14 @@ def test_execute_runs_decrypt_and_page_tree_inline_known_baseline(tmp_path) -> N
     original = pdf_handler._run_bounded
     pdf_handler._run_bounded = spy_bounded
     try:
-        result = execute_pdf_reader(str(pdf), password="pw", timeout_seconds=1)
+        # Issue #449: the default jail is workspace-only; declare the temp
+        # dir explicitly (same deliberate widening a production config sets).
+        result = execute_pdf_reader(
+            str(pdf),
+            password="pw",
+            timeout_seconds=1,
+            app_config={"fs_allow_roots": [str(tmp_path)]},
+        )
     finally:
         pdf_handler._run_bounded = original
 

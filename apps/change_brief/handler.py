@@ -4,8 +4,8 @@ Extension-only: imports are limited to AppHandler + apps._lib.*. Capped diff,
 impact, test and gate evidence plus a free-text ``why`` are joined into a fixed
 risk heuristic, a deterministic verdict (unknown / blocked / needs_tests /
 needs_gates / ready_to_review), untested-symbol and residual-risk lists, a
-compact five-section brief and ready-to-paste commit_message / change_scorecard /
-run_report / test_selector hand-offs. The last result (registry + brief +
+compact five-section brief and ready-to-paste commit_message / launch_decision /
+test_selector hand-offs. The last result (registry + brief +
 hand-offs) is echoed to this app's own tab via _update_tabs under the same
 _tab_label so it survives the per-turn context rebuild (the change_scorecard /
 replan tab-authoritative pattern — issue #115; the module-local _STATE map is a
@@ -317,10 +317,12 @@ def _assemble(params: dict, config: dict, max_changes: int, max_tests: int,
         "scope": changes[0]["path"].split("/")[0] if changes else "",
     }, ensure_ascii=False), _HINT_CAP)
     scorecard_hint = _cap(json.dumps({
-        "op": "score",
-        "gates": [{"name": g["name"], "ok": g["verdict"] not in _FAIL_VERDICTS}
-                  for g in gate_rows],
-        "required": required,
+        "app_id": "launch_decision", "mode": "score",
+        "results_json": {
+            "gates": [{"name": g["name"], "ok": g["verdict"] not in _FAIL_VERDICTS}
+                      for g in gate_rows],
+            "required": required,
+        },
     }, ensure_ascii=False), _HINT_CAP)
     report_hint = _cap(json.dumps({
         "op": "build",

@@ -1,6 +1,6 @@
 # [P2] `terminal`/`git` fully buffer child stdout+stderr before applying the output cap
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -46,4 +46,5 @@ App-local, one session; no core or `_lib` edit required:
 3. Observe, don't assert: in `python -m cli_service.server -s`, run a command that emits more than 4000 chars (e.g. `cat data/cognithor.db`) and READ the rebuilt context. The tab must show the same truncated text as today, the command must exit promptly, and the service process must never hold the full output. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-B (8af15d5/7296401, merged 003aa26): fix + regression test; 91 targeted green, sim_observe green. Encrypted-DB live paths structurally covered (no SQLCipher driver on box).
 

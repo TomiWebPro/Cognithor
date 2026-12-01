@@ -61,6 +61,11 @@ from apps._lib.schedule import iso_seconds as _fmt
 
 
 _DNS_TIMEOUT_CAP = 5.0
+# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
+# lookups cannot strand an unbounded number of daemon threads inside
+# getaddrinfo. Saturation returns None (the existing resolve-failure
+# path) instead of spawning another worker.
+_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
 
 
 def _getaddrinfo_bounded(hostname: str, port: int,
@@ -78,12 +83,21 @@ def _getaddrinfo_bounded(hostname: str, port: int,
 
     def worker():
         try:
-            box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-        except Exception as exc:
-            box["error"] = exc
+            try:
+                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            except Exception as exc:
+                box["error"] = exc
+        finally:
+            _DNS_WORKER_SEMAPHORE.release()
 
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
+    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+    except Exception:
+        _DNS_WORKER_SEMAPHORE.release()
+        return None
     budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
         float(timeout_seconds), _DNS_TIMEOUT_CAP
     )
@@ -240,8 +254,16 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         # malicious webhook stream an unbounded intermediate response. Drain at
         # most the body cap, close, then let the stdlib run its URL/loop checks
         # and call redirect_request() for destination validation.
+        # Issue #471: respect the flush deadline while draining — a trickling
+        # 3xx body must surface as a bounded error, not hang the flush.
         try:
-            fp.read(self.max_bytes + 1)
+            _read_bounded(fp, self.max_bytes, self.deadline)
+        except TimeoutError as e:
+            try:
+                fp.close()
+            except Exception:
+                pass
+            raise urllib.error.URLError(f"Redirect body drain timed out: {e}")
         except Exception:
             pass
         finally:
@@ -351,6 +373,29 @@ def _list(store, agent_id: str, limit: int, config: Optional[dict] = None) -> di
     }
 
 
+def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
+    """Read at most ``max_bytes + 1`` with wall-clock deadline checks (#471/#472).
+
+    Same rationale as the ``http_api`` copy: the socket timeout is idle-only,
+    so chunk the read and check the shared flush ``deadline`` after each
+    chunk. Raises ``TimeoutError`` on exhaustion.
+    """
+    buf = bytearray()
+    while len(buf) <= max_bytes:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("Response read timed out (flush deadline exhausted)")
+        try:
+            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+        except TimeoutError:
+            raise
+        except Exception:
+            break
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def _flush(store, agent_id: str, config: dict, max_body: int,
            max_queue: int, max_flush: int, timeout: int, allow_private: bool,
            now: datetime.datetime) -> dict:
@@ -361,13 +406,38 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
     rows.sort(key=lambda r: str(r.get("created_at") or ""))
     rows = rows[:max_flush]
     api_key = str(config.get("api_key", "") or "")
+    # Issue #262: never send the configured bearer token over cleartext HTTP.
+    # An http:// webhook with an api_key configured is refused with an
+    # observable error (mirrors the http_api https→http credential policy).
+    # Uncredentialed http webhooks — and loopback testing via allow_private
+    # with no api_key — keep working.
+    if api_key and urllib.parse.urlsplit(url).scheme == "http" and not allow_private:
+        return {
+            "success": False,
+            "action": "flush",
+            "agent_id": agent_id,
+            "delivered": 0,
+            "failed": 0,
+            "error": "refusing to send configured bearer token over cleartext http; use an https webhook_url",
+            "past_action_summary": "Flush blocked by credential policy (cleartext http webhook with api_key)",
+        }
     delivered = 0
     failed = 0
+    timed_out = False
+    skipped = 0
     # Issue #208: one wall-clock budget for the whole flush, shared by every
     # delivery and every redirect hop, so an endless 3xx chain cannot multiply
     # the timeout by the number of queued messages.
     deadline = time.monotonic() + timeout
     for row in rows:
+        # Issue #283: stop starting new deliveries once the flush budget is
+        # gone; report the skip observably instead of blocking for
+        # max_flush × timeout.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            skipped += 1
+            continue
         payload = json.dumps({
             "id": str(row.get("id") or ""),
             "title": str(row.get("title") or ""),
@@ -377,8 +447,12 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        # Issue #283: every per-message step shares the flush budget — DNS,
+        # open and response re-validation all get the remainder, not a fresh
+        # full timeout, so queued messages cannot multiply the wall clock.
+        remaining = max(0.0, deadline - time.monotonic())
         opener = _build_pinned_opener(
-            lambda u: _pinned_ip_for(u, allow_private, timeout),
+            lambda u: _pinned_ip_for(u, allow_private, remaining),
             _SafeRedirectHandler(allow_private, max_bytes=max_body,
                                  deadline=deadline),
         )
@@ -390,10 +464,19 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
             with opener.open(req, timeout=max(0.0, deadline - time.monotonic())) as resp:  # guarded by _validate_url + redirect handler
                 status = f"HTTP {resp.status}"
                 final_url = resp.geturl()
-                _, final_err = _validate_url(final_url, allow_private, timeout)
+                _, final_err = _validate_url(
+                    final_url, allow_private,
+                    max(0.0, deadline - time.monotonic()),
+                )
                 if final_err:
                     raise urllib.error.URLError(final_err)
-                raw = resp.read(max_body + 1)
+                # Issue #472: chunk the final body read against the flush
+                # deadline so a trickling 200 cannot hang the whole flush.
+                try:
+                    raw = _read_bounded(resp, max_body, deadline)
+                except TimeoutError:
+                    timed_out = True
+                    raise
                 response, truncated, _ = truncate_text(
                     raw.decode("utf-8", errors="replace"),
                     max_chars=max_body, marker="…[truncated]",
@@ -415,16 +498,23 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
             delivered += 1
         else:
             failed += 1
+    # Issue #283: surface flush-budget exhaustion observably so the simulator
+    # turn ends with a visible outcome instead of silently dropping rows.
+    summary = f"Flushed outbox: {delivered} delivered, {failed} failed"
+    if timed_out:
+        summary += f" (timed_out, {skipped} skipped)"
     return {
         "success": True,
         "action": "flush",
         "agent_id": agent_id,
         "delivered": delivered,
         "failed": failed,
+        "timed_out": timed_out,
+        "skipped": skipped,
         "outbox": _outbox_rows(store, agent_id, min(max_queue, _MAX_INTERFACE_LINES)),
         "outbox_count": _outbox_count(store, agent_id),
         "webhook_configured": True,
-        "past_action_summary": f"Flushed outbox: {delivered} delivered, {failed} failed",
+        "past_action_summary": summary,
     }
 
 
@@ -491,12 +581,15 @@ def generate_notify_interface(
     entries = (result or {}).get("outbox") if result else None
     if entries is None:
         entries = params.get("outbox", [])
-    lines.append(f"  Outbox: {len(entries)} entry/entries")
-    for e in entries:
+    count = result.get("outbox_count", len(entries)) if result else len(entries)
+    lines.append(f"  Outbox: {count} entry/entries")
+    for e in entries[:3]:
         flag = "" if e.get("status") == "delivered" else f" [{e.get('status', 'pending')}]"
-        lines.append(f"  {e.get('id', '')}{flag} {str(e.get('message', ''))[:80]}")
+        lines.append(f"  {e.get('id', '')}{flag} {str(e.get('message', ''))[:60]}")
         if e.get("delivered_at"):
             lines.append(f"    delivered={e['delivered_at']}")
+    if len(entries) > 3:
+        lines.append(f"  ... {len(entries) - 3} more in execute result; re-run with {{'action':'list'}} to refresh.")
 
     if result and result.get("success") and result.get("action") == "flush":
         lines.append("")

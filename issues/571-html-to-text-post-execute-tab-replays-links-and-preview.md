@@ -1,6 +1,6 @@
 # [P2] html_to_text post-execute tab replays full preview + up to 40 link rows every turn (~778 tok)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -66,4 +66,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    result still carries all 40 capped links.
 
 ## Builder notes
+post-execute tab replays bounded links + preview. batch-e1 65668e6.
 

@@ -1,6 +1,6 @@
 # [P1] Handler-exception `execute` emits a refreshed context in the simulator but not in the runner
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -44,4 +44,5 @@ A core change is unavoidable — the divergence lives in the two dispatch branch
 Do not change the bounded error result or the past action — those already match. Verify by observation with `tests/sim_observe.py`: force a faulting handler and confirm the simulator and a direct `AgentRunner.run()` produce the same result sequence.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

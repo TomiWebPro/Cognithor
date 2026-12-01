@@ -69,26 +69,63 @@ def build_alarm_notification(
     return ""
 
 
-def collect_alarm_notification(alarm_svc, agent_id: str) -> str:
+def collect_alarm_notification(alarm_svc, agent_id: str, only_ids=None) -> str:
     """Fire due alarms and return the context notification for ``agent_id``.
 
     ``check_alarms`` is authoritative: it marks newly-due alarms triggered.
     Anything already triggered but unacknowledged becomes the compact reminder
     (never re-banner the same alarm on every context rebuild). Returns "" when
     there is no alarm service or nothing to report (issue #116).
+
+    ``only_ids`` scopes the firing to a snapshot of alarm ids (issue #289):
+    the simulator collects lazily on the first emitted context, but alarms
+    *created* mid-dispatch must not fire in the same dispatch — production
+    collects once at turn start and fires those on the next turn. ``None``
+    (the production call shape) fires everything due.
+    """
+    notification, _fresh_ids = collect_alarm_notification_with_ids(alarm_svc, agent_id)
+    return notification
+
+
+def collect_alarm_notification_with_ids(alarm_svc, agent_id: str, only_ids=None) -> tuple[str, set[str]]:
+    """Like :func:`collect_alarm_notification` but also returns fresh ids.
+
+    Issue #248: the ids fired at turn start are needed to re-render the banner
+    after in-turn commands (an ``acknowledge_alarm`` deletes the row, so a
+    later rebuild must not re-prepend the stale pre-captured string).
     """
     if alarm_svc is None:
-        return ""
-    fresh = alarm_svc.check_alarms(agent_id)
+        return "", set()
+    fresh = alarm_svc.check_alarms(agent_id, only_ids=only_ids)
     fresh_ids = {a["id"] for a in fresh}
-    # Issue #215: the compact reminder renders only three ids. Fetch just
-    # those (with exclusions applied in SQL *before* the LIMIT) plus a cheap
-    # exact count, instead of materializing every triggered row every turn.
     previous_ids = alarm_svc.get_triggered_alarm_ids(
         agent_id, limit=3, exclude_ids=fresh_ids
     )
     previous_count = alarm_svc.count_triggered_alarms(
         agent_id, exclude_ids=fresh_ids
+    )
+    return build_alarm_notification(fresh, previous_ids, previous_count=previous_count), fresh_ids
+
+
+def render_alarm_notification(alarm_svc, agent_id: str, fresh_ids=()) -> str:
+    """Re-render the banner from current DB state without firing (issue #248).
+
+    Never calls ``check_alarms``: ids in ``fresh_ids`` that are still triggered
+    keep the full ringing banner; acknowledged ids vanished from the triggered
+    set, so their banner becomes empty. All other triggered ids render as the
+    compact reminder, exactly like the first snapshot.
+    """
+    if alarm_svc is None:
+        return ""
+    keep = {str(i) for i in fresh_ids}
+    triggered = alarm_svc.get_triggered_alarms(agent_id)
+    by_id = {a["id"]: a for a in triggered}
+    fresh = [by_id[i] for i in keep if i in by_id]
+    previous_ids = alarm_svc.get_triggered_alarm_ids(
+        agent_id, limit=3, exclude_ids=keep
+    )
+    previous_count = alarm_svc.count_triggered_alarms(
+        agent_id, exclude_ids=keep
     )
     return build_alarm_notification(fresh, previous_ids, previous_count=previous_count)
 
@@ -149,14 +186,32 @@ class AlarmService:
         )
         return alarm_id
 
-    def check_alarms(self, agent_id: str) -> list[dict]:
+    def check_alarms(self, agent_id: str, only_ids=None) -> list[dict]:
         now = self._time_svc.now().isoformat()
-        rows = self._svc.query(
-            """SELECT * FROM agent_alarms
-             WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
-             ORDER BY alarm_time ASC""",
-            (agent_id, now),
-        )
+        # Issue #289: ``only_ids`` scopes the firing to alarms that existed
+        # when the dispatch started, so a lazily-collected simulator context
+        # cannot fire an alarm another command in the same batch just created
+        # (production fires those on the next turn). ``None`` keeps the
+        # unscoped production shape; an empty snapshot fires nothing.
+        if only_ids is None:
+            rows = self._svc.query(
+                """SELECT * FROM agent_alarms
+                 WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
+                 ORDER BY alarm_time ASC""",
+                (agent_id, now),
+            )
+        elif not only_ids:
+            return []
+        else:
+            scope = [str(i) for i in only_ids]
+            ph = ",".join("?" for _ in scope)
+            rows = self._svc.query(
+                f"""SELECT * FROM agent_alarms
+                 WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
+                 AND id IN ({ph})
+                 ORDER BY alarm_time ASC""",
+                (agent_id, now, *scope),
+            )
         results = []
         for r in rows:
             self._svc.execute(

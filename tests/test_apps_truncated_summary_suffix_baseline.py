@@ -72,7 +72,12 @@ _SUFFIX_IDIOM = ' + (" (truncated)" if truncated else "")'
 
 
 def _source(app_id: str) -> str:
-    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps (diagnose/code_scan/evidence_synth/run_diagnose) keep the
+    # render in modes_*/_shared modules; scan the whole app dir.
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 @pytest.mark.parametrize("app_id", CANONICAL_APPS)
