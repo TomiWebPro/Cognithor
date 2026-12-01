@@ -341,6 +341,30 @@ def strip_reserved_action_keys(action: dict) -> dict:
     }
 
 
+# Issue #364: output-state keys a model must never seed through ``open``.
+# Handlers treat ``params["result"]`` as authoritative execution output, so a
+# forged ``result`` on open renders a success that never ran and persists an
+# unbounded body past every execute-time cap.
+OPEN_FORGED_RESULT_KEYS = frozenset({"result", "last_result"})
+
+
+def strip_open_forged_params(params) -> dict:
+    """Strip harness-owned AND forged output-state keys from open params.
+
+    Model-facing ``open`` paths (runner, simulator) and the ``open_app`` choke
+    point call this instead of bare ``strip_reserved_action_keys`` (issue
+    #364). Non-dict input becomes ``{}``; trusted non-model callers never pass
+    ``result`` keys through ``open_app`` (they write execution output via
+    ``_update_tabs``), so dropping them here loses no legitimate flow.
+    """
+    if not isinstance(params, dict):
+        return {}
+    cleaned = strip_reserved_action_keys(params)
+    for key in OPEN_FORGED_RESULT_KEYS:
+        cleaned.pop(key, None)
+    return cleaned
+
+
 # Bounds for the `config max_past_actions` command. The context is rebuilt every
 # turn, so an unbounded history window inflates every prompt. Both the simulator
 # (the contract) and the production runner enforce these from this single
@@ -675,7 +699,9 @@ def clamp_note_lifetime(value, default: int = 10) -> int:
         number = int(value)
     except (TypeError, ValueError):
         return default
-    return min(number, NOTE_MAX_INTERACTIONS_CAP)
+    # Issue #562: floor at 1 — a zero/negative lifetime makes
+    # count >= max_int true and silently deletes the note next turn.
+    return max(1, min(number, NOTE_MAX_INTERACTIONS_CAP))
 
 
 def resolve_context_window(value):

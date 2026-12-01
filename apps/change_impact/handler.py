@@ -21,7 +21,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
-from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 
 _APP_ID = "change_impact"
@@ -162,6 +163,9 @@ def _dotted_module(rel: str) -> str:
 
 def _read_source(fp: str, byte_cap: int) -> tuple[Optional[str], bool, bool]:
     """Return (utf-8 text or None, binary_skip, oversized)."""
+    # Issue #534: deny service-owned/credential paths before any byte read.
+    if service_path_error(os.path.realpath(fp)):
+        return None, True, False
     try:
         if os.path.getsize(fp) > byte_cap:
             return None, False, True
@@ -250,6 +254,12 @@ def _collect_files(raw, cfg: dict, base: str, file_glob: str,
         except Exception as exc:
             issues.append({"file": os.path.basename(fp),
                            "reason": _clean_str(str(exc), 200)})
+            return
+        # Issue #534: deny service-owned/credential paths for collected files.
+        _denied = service_path_error(resolved)
+        if _denied:
+            issues.append({"file": os.path.basename(fp),
+                           "reason": _clean_str(_denied, 200)})
             return
         seen.add(resolved)
         files.append(resolved)

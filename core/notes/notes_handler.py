@@ -81,7 +81,7 @@ class NotesManager:
         # dispatch-path input caps.
         title = _truncate_note_title(title)
         try:
-            max_interactions = min(int(max_interactions), _NOTE_LIFETIME_CAP)
+            max_interactions = max(1, min(int(max_interactions), _NOTE_LIFETIME_CAP))
         except (TypeError, ValueError):
             max_interactions = 10
         note_id = self._generate_note_id()
@@ -163,10 +163,12 @@ class NotesManager:
         agent_id: Optional[str] = None,
     ) -> None:
         # Issue #258: clamp the ceiling at the storage choke point too.
+        # Issue #562: floor at 1 and fall back to 10 (not silent no-op) so a
+        # poisoned REST value cannot wedge or silently kill the note.
         try:
-            max_interactions = min(int(max_interactions), _NOTE_LIFETIME_CAP)
+            max_interactions = max(1, min(int(max_interactions), _NOTE_LIFETIME_CAP))
         except (TypeError, ValueError):
-            return
+            max_interactions = 10
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if agent_id is None:
             self._svc.execute(
@@ -208,8 +210,17 @@ class NotesManager:
             )
         if row is None:
             return True
-        max_int = int(row["max_interactions"] or 10)
-        count = int(row["interaction_count"] or 0)
+        # Issue #562: tolerate legacy poisoned rows (e.g. "oops" written
+        # via REST before validation) with the default instead of wedging
+        # every context rebuild. New writes are validated at the router.
+        try:
+            max_int = max(1, int(row["max_interactions"] or 10))
+        except (TypeError, ValueError):
+            max_int = 10
+        try:
+            count = int(row["interaction_count"] or 0)
+        except (TypeError, ValueError):
+            count = 0
         if count >= max_int:
             self.delete_note(note_id, agent_id)
             return True
@@ -279,8 +290,17 @@ class NoteTabHandler(AppHandler):
 
         title = _truncate_note_title(row["title"]) or "untitled"
         content = row["content"] or "(empty)"
-        max_int = int(row["max_interactions"] or 10)
-        count = int(row["interaction_count"] or 0)
+        # Issue #562: tolerate legacy poisoned rows (e.g. "oops" written
+        # via REST before validation) with the default instead of wedging
+        # every context rebuild. New writes are validated at the router.
+        try:
+            max_int = max(1, int(row["max_interactions"] or 10))
+        except (TypeError, ValueError):
+            max_int = 10
+        try:
+            count = int(row["interaction_count"] or 0)
+        except (TypeError, ValueError):
+            count = 0
         remaining = max_int - count
 
         # Issue #199: render only a bounded preview of the body. Notes are

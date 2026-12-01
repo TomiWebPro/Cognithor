@@ -95,38 +95,36 @@ def test_control_create_alarm_still_requires_a_jwt() -> None:
     assert params["_"].default.dependency is get_current_user
 
 
-def test_long_message_is_persisted_verbatim_known_baseline() -> None:
-    """KNOWN BASELINE (#310): the REST path stores all 5000 chars, not 500."""
+def test_long_message_is_clamped_at_the_route() -> None:
+    """FIXED (#310): the REST path stores the 500-char clamp like dispatch."""
     result, stored = _drive({"time": FUTURE_TIME, "message": LONG_MESSAGE})
 
-    assert len(stored["message"]) == 5000  # dispatch paths would store 500
-    assert stored["message"] == LONG_MESSAGE
-    assert result["message"] == LONG_MESSAGE
+    assert len(stored["message"]) == 500
+    assert stored["message"] == LONG_MESSAGE[:500]
+    assert result["message"] == LONG_MESSAGE[:500]
 
 
-def test_non_string_message_is_forwarded_raw_known_baseline() -> None:
-    """KNOWN BASELINE (#310): a list message reaches set_alarm uncoerced."""
+def test_non_string_message_is_coerced_and_clamped() -> None:
+    """FIXED (#310): a list message is coerced to str and clamped at 500."""
     payload_message = ["first", "second"]
-    _result, stored = _drive({"time": FUTURE_TIME, "message": payload_message})
+    result, stored = _drive({"time": FUTURE_TIME, "message": payload_message})
 
-    assert stored["message"] == payload_message  # no str(...) coercion
-    assert isinstance(stored["message"], list)
+    assert isinstance(stored["message"], str)
+    assert len(stored["message"]) <= 500
+    assert result["message"] == stored["message"]
 
 
-def test_time_type_is_not_normalized_known_baseline() -> None:
-    """KNOWN BASELINE (#310): an arbitrary time_type is forwarded untouched."""
+def test_time_type_is_normalized() -> None:
+    """FIXED (#310): an arbitrary time_type falls back to agent."""
     _result, stored = _drive(
         {"time": FUTURE_TIME, "message": "tick", "time_type": "bogus-type"}
     )
-    assert stored["time_type"] == "bogus-type"  # neither "agent" nor "real"
+    assert stored["time_type"] == "agent"
 
 
-def test_route_source_has_no_clamp_or_normalizer_known_baseline() -> None:
-    """KNOWN BASELINE (#310): no caller-side bound exists at this call site."""
+def test_route_source_clamps_and_normalizes() -> None:
+    """FIXED (#310): the caller-side bound mirrors the dispatch clamp."""
     src = inspect.getsource(create_alarm)
-    assert 'payload.get("message", "")' in src
     assert "alarm_svc.set_alarm(" in src
-    assert "[:500]" not in src
-    assert "str(message" not in src
-    assert "normalize_time_type" not in src
-    assert "time_svc" not in src
+    assert "[:500]" in src
+    assert "str(message" in src

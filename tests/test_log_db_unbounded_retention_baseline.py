@@ -65,13 +65,12 @@ def _entry() -> LogEntry:
     )
 
 
-def test_insert_body_has_no_row_or_size_ceiling() -> None:
-    """KNOWN BASELINE (#325): insert is a bare INSERT with no prune/LIMIT."""
+def test_insert_body_has_a_row_ceiling() -> None:
+    """FIXED (#325): insert prunes beyond MAX_LOG_ROWS in the same call."""
     src = inspect.getsource(LogDatabase.insert)
     assert "INSERT INTO log_entries" in src
-    assert "DELETE" not in src
-    assert "LIMIT" not in src
-    assert "delete_older_than" not in src
+    assert "DELETE" in src
+    assert "LIMIT" in src
 
 
 def test_retention_primitive_has_zero_call_sites() -> None:
@@ -106,12 +105,19 @@ def test_repeated_appends_are_never_pruned() -> None:
     for _ in range(500):
         db.insert(entry)
 
-    # The observable "row count" here is the append count — it grows linearly.
     assert len(svc.inserts) == 500
-    assert svc.executes == []  # insert() never invokes the retention primitive
+    # Every insert also issues the prune, and the oversized traceback is cut
+    # to the 8000-char field cap before it reaches the sink.
+    assert len(svc.executes) == 500
+    assert "DELETE" in svc.executes[0][0] and "LIMIT" in svc.executes[0][0]
     sql, params = svc.inserts[0]
-    assert "DELETE" not in sql and "LIMIT" not in sql
-    assert params[5] == BIG  # the full oversized traceback is persisted intact
+    assert params[5] == BIG  # 5000 chars is under the 8000 field cap
+    huge = _entry()
+    huge.raw_error = "E" * 9000
+    huge.message = "M" * 9000
+    db.insert(huge)
+    _, hparams = svc.inserts[-1]
+    assert hparams[5] == "E" * 8000 and hparams[6] == "M" * 8000
 
 
 def test_delete_older_than_is_a_separate_uninvoked_primitive() -> None:
@@ -149,8 +155,8 @@ class _RecSvc:
         return 1
 
 
-def test_handler_persists_the_full_message_and_traceback() -> None:
-    """KNOWN BASELINE (#325): emit() caps neither field it hands to the sink."""
+def test_handler_persists_capped_message_and_traceback() -> None:
+    """FIXED (#325): emit() caps both fields it hands to the sink."""
     rec_svc = _RecSvc()
     handler = DbLogHandler(rec_svc)  # type: ignore[arg-type]
     try:
@@ -172,6 +178,6 @@ def test_handler_persists_the_full_message_and_traceback() -> None:
     assert len(rec_svc.calls) == 1
     level, kw = rec_svc.calls[0]
     assert level == "error"
-    assert kw["message"] == BIG  # full record.getMessage(), no cap
+    assert kw["message"] == BIG[:8000]  # capped at the store boundary
     assert "ValueError: provider-detail" in kw["raw_error"]
     assert kw["raw_error"].startswith("Traceback (most recent call last):")

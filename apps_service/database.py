@@ -4,7 +4,7 @@ import datetime
 import importlib.util
 import json
 import logging
-import random
+import secrets
 import string
 from pathlib import Path
 from typing import Optional
@@ -28,7 +28,8 @@ def validate_icon(icon: str) -> bool:
 
 def generate_app_id() -> str:
     chars = string.ascii_lowercase + string.digits
-    return ''.join(random.choices(chars, k=8))
+    # Issue #487: CSPRNG draw (was random.choices — guessable). Same alphabet/length.
+    return ''.join(secrets.choice(chars) for _ in range(8))
 
 
 def _manifest_from_module(module) -> AppManifest:

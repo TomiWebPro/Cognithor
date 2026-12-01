@@ -27,8 +27,8 @@ from apps.pdf_reader import handler as pdf_handler
 from apps.pdf_reader.handler import execute_pdf_reader
 
 
-def test_decrypt_and_page_count_bypass_the_bounded_worker_known_baseline() -> None:
-    """KNOWN BASELINE (#450): the two main-thread calls are not wrapped."""
+def test_decrypt_and_page_count_use_the_bounded_worker() -> None:
+    """FIXED (#450): decrypt() and the page-tree walk run through _run_bounded."""
     src = (ROOT / "apps" / "pdf_reader" / "handler.py").read_text(encoding="utf-8")
     lines = inspect.getsource(execute_pdf_reader).splitlines()
 
@@ -37,12 +37,8 @@ def test_decrypt_and_page_count_bypass_the_bounded_worker_known_baseline() -> No
     assert "lambda i=idx: reader.pages[i].extract_text()" in src  # page text bounded
     assert src.count("_run_bounded(") >= 3  # constructor + text + helper def
 
-    decrypt_lines = [ln for ln in lines if "reader.decrypt(" in ln]
-    page_len_lines = [ln for ln in lines if "len(reader.pages)" in ln]
-    assert decrypt_lines and page_len_lines  # both unbounded sites are present
-    for ln in decrypt_lines + page_len_lines:
-        assert "_run_bounded" not in ln
-        assert "deadline - time.monotonic()" not in ln
+    assert "lambda: reader.decrypt(password or" in src  # decrypt bounded
+    assert "lambda: len(reader.pages)" in src  # page-tree walk bounded
 
     # The helper a fix would route these through already exists locally (#154/#234).
     assert "def _run_bounded(fn, timeout_seconds: float):" in src
@@ -50,8 +46,8 @@ def test_decrypt_and_page_count_bypass_the_bounded_worker_known_baseline() -> No
     assert pdf_handler._HARD_FILE_BYTES == 100 * 1024 * 1024
 
 
-def test_execute_runs_decrypt_and_page_tree_inline_known_baseline(tmp_path) -> None:
-    """KNOWN BASELINE (#450): only 2 of 4 blocking calls use the worker."""
+def test_execute_runs_decrypt_and_page_tree_in_the_worker(tmp_path) -> None:
+    """FIXED (#450): all 4 blocking calls go through the bounded worker."""
     main_thread = threading.current_thread()
     seen = {"decrypt": [], "page_len": [], "bounded": []}
 
@@ -82,6 +78,10 @@ def test_execute_runs_decrypt_and_page_tree_inline_known_baseline(tmp_path) -> N
         calls["n"] += 1
         if calls["n"] == 1:  # PdfReader(abs_path)
             return _Reader(), False
+        if calls["n"] == 2:  # reader.decrypt(password) — do not run inline
+            return 1, False
+        if calls["n"] == 3:  # len(reader.pages) — do not run inline
+            return 1, False
         return "page text", False  # reader.pages[i].extract_text()
 
     pdf = tmp_path / "doc.pdf"
@@ -104,9 +104,8 @@ def test_execute_runs_decrypt_and_page_tree_inline_known_baseline(tmp_path) -> N
     assert result["success"] is True
     assert result["page_count"] == 1
 
-    # decrypt() and the page-tree length ran inline on the main thread, not in
-    # a bounded worker — a crafted input there ignores the deadline entirely.
-    assert seen["decrypt"] == [main_thread]
-    assert seen["page_len"] and all(t is main_thread for t in seen["page_len"])
-    # Only the constructor and one page text call went through _run_bounded.
-    assert len(seen["bounded"]) == 2
+    # decrypt() ran through the bounded worker, not inline on the main thread.
+    assert seen["decrypt"] == []
+    assert seen["page_len"] == []
+    # Constructor + decrypt + page-tree walk + one page text = 4 bounded calls.
+    assert len(seen["bounded"]) == 4

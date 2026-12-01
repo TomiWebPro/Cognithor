@@ -78,15 +78,16 @@ def test_no_dispatch_layer_reads_either_safety_flag_known_baseline() -> None:
             assert flag not in src, f"{path.name} reads {flag}"
 
 
-def test_flags_are_advertised_persisted_and_rest_settable_known_baseline() -> None:
-    """KNOWN BASELINE (#479): the guarantee is promised and stored, not enforced."""
+def test_flags_are_no_longer_advertised_as_guarantees() -> None:
+    """FIXED (#479): the unenforced flags are documented as advisory only."""
     cli = _src(CLI)
-    assert "Requires Confirm:" in cli
-    assert "Timeout:" in cli
+    assert "Requires Confirm:" not in cli
+    assert "Timeout:" not in cli
 
     doc = _src(DOC)
     for flag in FLAGS:
         assert flag in doc
+    assert "advisory" in doc.lower() or "Informational" in doc
 
     db = _src(DB)
     for flag in FLAGS:

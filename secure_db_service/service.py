@@ -10,9 +10,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
-_request_cnx: contextvars.ContextVar[sqlite3.Connection | None] = (
+_request_cnx: contextvars.ContextVar[tuple | None] = (
     contextvars.ContextVar("_secure_db_request_cnx", default=None)
 )
+# Stored value is (owner_service, sqlite3.Connection): connection() reuses it
+# only when the owner IS self, so a LogDatabase insert can never run on the
+# main-DB handle the API middleware pinned (issue #461).
 
 from .key_manager import (
     DEFAULT_KEY_ENV_VAR,
@@ -244,9 +247,19 @@ class SecureDbService:
     @contextmanager
     def connection(self) -> sqlite3.Connection:
         existing = _request_cnx.get()
+        # Issue #461: reuse the pinned handle only when it belongs to this
+        # service (same db file). A different service's handle (e.g. the
+        # tracker's main-DB connection seen by LogDatabase) must not be used.
         if existing is not None:
-            yield existing
-            return
+            # Unpack defensively: only a (owner, conn) pair from
+            # request_connection() is trusted; anything else is ignored.
+            try:
+                owner, conn = existing
+            except (TypeError, ValueError):
+                owner, conn = None, None
+            if owner is self:
+                yield conn
+                return
         conn = self.connect()
         try:
             yield conn
@@ -260,7 +273,7 @@ class SecureDbService:
     @contextmanager
     def request_connection(self) -> sqlite3.Connection:
         conn = self.connect()
-        token = _request_cnx.set(conn)
+        token = _request_cnx.set((self, conn))
         try:
             yield conn
             conn.commit()
