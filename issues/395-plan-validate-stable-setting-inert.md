@@ -1,6 +1,6 @@
 # [P2] plan_validate `stable` setting is inert
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (plan_validate app-usefulness review)
 - App/core paths: `apps/plan_validate/manifest.py:88-93`, `:143`; `apps/plan_validate/handler.py:608`, `:793`, `:329-350`
@@ -53,3 +53,4 @@ Prefer (2) if there is no meaningful alternative tie-break; it is a three-file
 deletion.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

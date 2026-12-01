@@ -1,6 +1,6 @@
 # [P2] change_brief op=clear ignores `name` and wipes all named briefs
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit (relay node A)
 - App/core paths: apps/change_brief/manifest.py:17, apps/change_brief/handler.py:403,409-412
@@ -49,3 +49,4 @@ drop one brief. Add a test in `tests/test_apps_change_brief.py` asserting that
 clearing one named brief leaves the others intact. App-shaped; no core change.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.

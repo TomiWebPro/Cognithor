@@ -1,6 +1,6 @@
 # [P2] code_scan reads `fail_on` and `working_dir` from app config but exposes neither in `config_schema`
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a
 - App/core paths:
@@ -64,4 +64,5 @@ fields; a scan with admin-config `fail_on=["critical"]` and no per-call
 tests/test_apps_code_scan.py`.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 

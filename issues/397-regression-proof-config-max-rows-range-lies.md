@@ -1,6 +1,6 @@
 # [P2] regression_proof config_schema advertises max_rows 1-100 but handler clamps to 60
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit (relay A)
 - App/core paths: `apps/regression_proof/manifest.py:48`, `apps/regression_proof/manifest.py:24`, `apps/regression_proof/handler.py:33,377-378`
@@ -34,3 +34,4 @@ description from `"Max transition rows kept (1-100)."` to
 narrower, code-matching fix is preferred.)
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
