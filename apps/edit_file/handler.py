@@ -59,8 +59,9 @@ def execute_edit_file(
         return {"success": False, "error": "filePath is required"}
     if old_string is None or old_string == "":
         return {"success": False, "error": "oldString is required and must be non-empty"}
+    # Issue #413: a missing newString must fail loudly, never delete silently.
     if new_string is None:
-        new_string = ""
+        return {"success": False, "error": "newString is required"}
     if old_string == new_string:
         return {"success": False, "error": "newString must differ from oldString"}
 
@@ -240,7 +241,7 @@ class EditFileHandler(AppHandler):
         result = execute_edit_file(
             params.get("filePath", ""),
             params.get("oldString", ""),
-            params.get("newString", ""),
+            params.get("newString"),
             replace_all=bool(params.get("replaceAll", False)),
             app_config=params.get("_app_config"),
         )

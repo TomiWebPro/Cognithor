@@ -43,5 +43,6 @@ MANIFEST = {
         {"name": "max_field_chars", "type": "integer", "label": "Max Field Chars", "description": "Per derived-value/flag char cap (max 200).", "required": False, "default": 80},
         {"name": "concentration_threshold", "type": "string", "label": "Concentration Threshold", "description": "Top-value share that fires a flag (0-1, default 0.5).", "required": False, "default": "0.5"},
         {"name": "max_gaps", "type": "integer", "label": "Max Gaps", "description": "Maximum gap rows emitted (1-20).", "required": False, "default": 8},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per gap-query/Next-line char cap (1-1000).", "required": False, "default": 300},
     ],
 }

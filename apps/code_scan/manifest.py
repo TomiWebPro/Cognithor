@@ -86,5 +86,9 @@ MANIFEST = {
          "description": "Per message/snippet/reason char cap (1-1000).", "required": False, "default": 240},
         {"name": "severity_floor", "type": "string", "label": "Severity Floor",
          "description": "Only emit findings at or above low|medium|high|critical.", "required": False, "default": "low"},
+        {"name": "fail_on", "type": "string", "label": "Fail On",
+         "description": "Comma-separated severities that force clean=false (per-mode default when omitted).", "required": False, "default": ""},
+        {"name": "working_dir", "type": "string", "label": "Working Dir",
+         "description": "Base dir for relative path/paths (default runner working_dir).", "required": False, "default": ""},
     ],
 }

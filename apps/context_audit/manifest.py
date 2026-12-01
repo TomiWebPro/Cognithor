@@ -45,5 +45,8 @@ MANIFEST = {
         {"name": "stale_turns", "type": "integer", "label": "Stale Turns", "description": "Turns without update before a tab is stale (1-100).", "required": False, "default": 3},
         {"name": "oversized_chars", "type": "integer", "label": "Oversized Chars", "description": "Char count above which a tab is oversized (100-20000).", "required": False, "default": 8000},
         {"name": "max_close", "type": "integer", "label": "Max Close", "description": "Maximum close_list ids emitted (1-50).", "required": False, "default": 20},
+        {"name": "include_fresh", "type": "boolean", "label": "Include Fresh", "description": "Include freshly-updated tabs in the audit.", "required": False, "default": False},
+        {"name": "max_tabs", "type": "integer", "label": "Max Tabs", "description": "Maximum tab descriptors scanned (1-100).", "required": False, "default": 60},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per-reason char cap (1-1000).", "required": False, "default": 300},
     ],
 }
