@@ -69,31 +69,38 @@ def test_control_fresh_install_still_generates_a_random_admin_password(
     assert 'self.create_user("admin", password)' in src
 
 
-def test_seed_defaults_prints_the_live_password_to_stdout_known_baseline(
-    monkeypatch, capsys
+def test_seed_defaults_never_prints_the_live_password_fix(
+    monkeypatch, capsys, tmp_path
 ) -> None:
-    """KNOWN BASELINE (#306): the freshly generated login credential is
-    echoed to stdout on every fresh install — in headless mode that is the
-    service log, not a one-time operator view.
+    """#306 fixed: the credential goes to a 0600 one-time file; stdout
+    carries the file path only, never the password.
     """
+    import stat as _stat
+
     created: list = []
     _record_create_user(monkeypatch, created)
     monkeypatch.setattr("api_service.database.secrets.token_urlsafe", lambda n: GENERATED)
+    monkeypatch.setenv("COGNITHOR_BOOTSTRAP_FILE", str(tmp_path / "bootstrap-admin-password"))
 
-    ApiConfigManager(svc=_stub_svc())
+    mgr = ApiConfigManager(svc=_stub_svc())
 
     out = capsys.readouterr().out
     assert created[0][1] == GENERATED
-    assert GENERATED in out
-    assert "password=" in out
+    assert GENERATED not in out
+    assert "password=" not in out
     assert "[BOOTSTRAP]" in out
+    cred_file = tmp_path / "bootstrap-admin-password"
+    assert cred_file.exists()
+    assert _stat.S_IMODE(cred_file.stat().st_mode) == 0o600
+    assert GENERATED in cred_file.read_text(encoding="utf-8")
+    assert mgr._bootstrap_password_file == str(cred_file)
 
 
-def test_cmd_init_prints_the_bootstrap_password_a_second_time_known_baseline(
+def test_cmd_init_prints_the_credential_file_path_not_the_password_fix(
     monkeypatch, capsys, tmp_path
 ) -> None:
-    """KNOWN BASELINE (#306): the CLI init path re-prints the same credential,
-    so a single fresh install leaks it through two independent log channels.
+    """#306 fixed: the CLI init path prints the one-time file path, never
+    the credential itself.
     """
     import endpoint
     import log_service
@@ -125,23 +132,26 @@ def test_cmd_init_prints_the_bootstrap_password_a_second_time_known_baseline(
     onboarding.cmd_init(use_encryption=False, verbose=False)
 
     out = capsys.readouterr().out
-    assert SECOND_SITE in out
-    assert "admin password:" in out
+    assert SECOND_SITE not in out
+    assert "credential file" in out
 
 
-def test_cmd_init_print_site_is_structurally_present_known_baseline() -> None:
-    """KNOWN BASELINE (#306): both print sites and the warn-and-continue
-    branch (default admin/admin still serves) are present in source.
+def test_credential_never_reaches_stdout_structurally_fix(monkeypatch) -> None:
+    """#306 fixed: no print interpolates the password; admin/admin never
+    authenticates even when the row still verifies.
     """
     src = inspect.getsource(ApiConfigManager._seed_defaults)
-    assert 'password={password}' in src
-    assert "print(" in src
+    assert "username=admin password=" not in src  # no print interpolates it
+
 
     cli_src = inspect.getsource(onboarding.cmd_init)
-    assert "_bootstrap_admin_password" in cli_src
-    assert 'print(f"  admin password: {bootstrap_pw}")' in cli_src
+    assert 'admin password: {bootstrap_pw}' not in cli_src
+    assert "bootstrap-admin-password" in cli_src or "credential file" in cli_src
 
-    # Aggravating factor: a pre-existing default credential only warns.
-    assert 'elif self.verify_user("admin", "admin"):' in src
-    assert "file=sys.stderr" in src
-    assert "sys.exit" not in src
+    verify_src = inspect.getsource(ApiConfigManager.verify_user)
+    assert 'username == "admin" and password == "admin"' in verify_src
+
+    created: list = []
+    _record_create_user(monkeypatch, created)
+    mgr = ApiConfigManager.__new__(ApiConfigManager)
+    assert mgr.verify_user("admin", "admin") is False

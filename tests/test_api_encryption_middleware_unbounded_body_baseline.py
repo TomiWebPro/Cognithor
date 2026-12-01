@@ -22,7 +22,18 @@ import inspect
 import json
 from types import SimpleNamespace
 
-from api_service.encryption import decrypt_payload, derive_key
+from api_service.encryption import decrypt_payload, derive_key, request_aad
+
+
+SECRET_223 = "test-transport-secret-223"
+
+
+def _key():
+    return derive_key(JWT, SECRET_223)
+
+
+def _aad(path: str):
+    return request_aad("", path)
 from api_service.middleware import (
     EXACT_EXCLUDED,
     EncryptionMiddleware,
@@ -59,13 +70,19 @@ class _Resp:
 
 
 def _dispatch(path, body, chunks, bearer=True):
-    mw = EncryptionMiddleware(lambda scope, receive, send: None)
-    request = _Req(path, body, bearer=bearer)
+    import api_service.middleware as _mw
+    _real = _mw.load_server_key
+    _mw.load_server_key = lambda: SECRET_223
+    try:
+        mw = EncryptionMiddleware(lambda scope, receive, send: None)
+        request = _Req(path, body, bearer=bearer)
 
-    async def call_next(_req):
-        return _Resp(chunks)
+        async def call_next(_req):
+            return _Resp(chunks)
 
-    result = asyncio.run(mw.dispatch(request, call_next))
+        result = asyncio.run(mw.dispatch(request, call_next))
+    finally:
+        _mw.load_server_key = _real
     return request, result
 
 

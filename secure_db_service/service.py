@@ -129,6 +129,15 @@ class SecureDbService:
         self.degraded_reason = ""
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # Issue #318: secret-bearing DBs must be owner-only regardless of the
+        # host umask. The dir holds the JWT signing secret, password hashes
+        # and provider keys; the file is created 0644 by default otherwise.
+        try:
+            os.chmod(self.db_path.parent, 0o700)
+        except OSError:
+            logger.warning(
+                "Could not chmod data dir %s to 0700", self.db_path.parent
+            )
 
     def is_degraded(self) -> bool:
         return self.degraded
@@ -184,6 +193,15 @@ class SecureDbService:
         for attempt in range(self.retry_attempts):
             try:
                 conn = driver.connect(str(self.db_path))
+                # Issue #318: harden the file itself — SQLite creates it 0644
+                # under a standard umask, exposing the signing secret to any
+                # local user. Owner-only, right after creation.
+                try:
+                    os.chmod(self.db_path, 0o600)
+                except OSError:
+                    logger.warning(
+                        "Could not chmod database file %s to 0600", self.db_path
+                    )
 
                 if encryption_key:
                     conn.execute(f"PRAGMA key = '{_sql_escape(encryption_key)}'")
@@ -369,6 +387,16 @@ class SecureDbService:
             import time as _time
             temp_path = self.db_path.with_suffix(f".{int(_time.time())}.tmp")
             backup_path = self.db_path.with_suffix(".bak")
+            # Issue #318: the migration dump is a full plaintext copy of the
+            # live DB (signing secret included). Pre-create it owner-only
+            # before any bytes land, and guarantee no world-readable remnant
+            # survives a failed toggle.
+            fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(fd)
+            try:
+                os.chmod(temp_path, 0o600)
+            except OSError:
+                logger.warning("Could not chmod migration temp %s to 0600", temp_path)
 
             old_use_encryption = self.use_encryption
             old_cipher_module = self._cipher_module
@@ -402,8 +430,24 @@ class SecureDbService:
 
             if backup_path.exists():
                 backup_path.unlink()
-            os.replace(self.db_path, backup_path)
-            os.replace(temp_path, self.db_path)
+            try:
+                os.replace(self.db_path, backup_path)
+                os.replace(temp_path, self.db_path)
+            finally:
+                # Issue #318: a failed enable/disable must never leave the
+                # plaintext migration dump behind. After a successful swap
+                # temp_path no longer exists, so this is a no-op then.
+                try:
+                    if temp_path.exists():
+                        temp_path.unlink()
+                except OSError:
+                    pass
+            # The live file was just replaced; keep it owner-only regardless
+            # of umask (#318).
+            try:
+                os.chmod(self.db_path, 0o600)
+            except OSError:
+                logger.warning("Could not chmod database file %s to 0600", self.db_path)
 
             for suffix in ("-wal", "-shm"):
                 stale = self.db_path.with_name(self.db_path.name + suffix)
@@ -419,12 +463,32 @@ class SecureDbService:
         self.execute("VACUUM")
 
     def backup(self, target_path: str | Path) -> None:
+        # Issue #463: the destination must mirror the source's driver and key.
+        # sqlite3.Connection.backup() copies DECRYPTED pages, so opening the
+        # target with stock sqlite3 silently wrote a plaintext, world-readable
+        # copy of an encrypted DB (JWT signing secret included).
         target = Path(target_path)
         target.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            logger.warning("Could not chmod backup file %s to 0600", target)
+        driver = self._get_driver()
+        encryption_key = self._get_encryption_key()
+        if self.use_encryption and not encryption_key:
+            raise NoEncryptionKeyError(
+                "Encryption requested but no encryption key is available. "
+                f"Set {DEFAULT_KEY_ENV_VAR} or store a key in the system "
+                "keyring; refusing to write a plaintext backup."
+            )
         src_conn = self.connect()
         try:
-            dst_conn = sqlite3.connect(str(target))
+            dst_conn = driver.connect(str(target))
             try:
+                if encryption_key:
+                    dst_conn.execute(f"PRAGMA key = '{_sql_escape(encryption_key)}'")
                 src_conn.backup(dst_conn)
                 dst_conn.commit()
             finally:

@@ -24,12 +24,30 @@ BIG_LINE = "A" * 200000
 WIDTH_SENTINEL = "A" * 3900  # comfortably wider than the per-line cap
 
 
+class _BigOutputStream:
+    """Pipe stand-in: read(n) takes at most n chars of the 200k line."""
+
+    def __init__(self, data: str) -> None:
+        self._data = data
+
+    def read(self, n: int = -1):
+        chunk, self._data = self._data[:n], self._data[n:]
+        return chunk
+
+    def close(self) -> None:
+        pass
+
+
 class _BigOutputPopen:
     pid = 424242
     returncode = 0
 
-    def communicate(self, timeout=None):
-        return BIG_LINE, ""
+    def __init__(self) -> None:
+        self.stdout = _BigOutputStream(BIG_LINE)
+        self.stderr = _BigOutputStream("")
+
+    def wait(self, timeout=None):
+        return 0
 
     def kill(self) -> None:
         pass
@@ -41,7 +59,9 @@ def test_render_bounds_each_line_width() -> None:
     assert terminal_handler._RENDER_LINE_CHARS == 300
 
     src = inspect.getsource(terminal_handler.generate_terminal_interface)
-    assert "stream_lines[:_MAX_RENDER_LINES]" in src
+    # Batch-e1 tightened the stream preview to 8 lines (stricter than the
+    # original _MAX_RENDER_LINES slice); the width cap still applies per line.
+    assert "stream_lines[:8]" in src
     assert "_cap_render_line(line)" in src
     assert "line truncated" in terminal_handler._RENDER_LINE_MARKER
 
@@ -88,7 +108,12 @@ def test_long_line_is_bounded_through_the_tab_on_every_rebuild(
 
         result = TerminalHandler().execute({"command": "echo big", "_tab_label": "Long"})
         assert result["success"] is True
-        assert result["stdout_chars"] == len(BIG_LINE)
+        # Issue #305: the parent never holds the 200k line — the observed
+        # volume is the per-stream cap + 1, and the render bound (#468) still
+        # clips the rebuilt tab on every turn.
+        assert result["stdout_chars"] == (
+            terminal_handler._DEFAULT_MAX_OUTPUT_CHARS + 1
+        )
         assert result["stdout_truncated"] is True
 
         # Apply the app-emitted tab update exactly as runner/simulator do, then

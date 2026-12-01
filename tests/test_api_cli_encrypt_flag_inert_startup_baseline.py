@@ -1,19 +1,17 @@
-"""CLI ``--encrypt`` / ``--no-encrypt`` only repaint the banner (#475).
+"""CLI ``--encrypt`` / ``--no-encrypt`` reach the served app (#475).
 
-Issue #475: the normal (non-interactive) launch path computes ``use_encryption``
-from the flags at ``cli_service/server.py:224-234`` but that value is used only
-for the status banner (and a throwaway config manager). The app uvicorn serves
-is the import-time ``api_service.main.app``, built from
-``detect_db_encryption()`` at ``api_service/main.py:151-155`` — the flags never
-reach app creation. The startup guard also probes only ``pysqlcipher3``
-(``server.py:35-40``) although ``secure_db_service`` accepts ``sqlcipher3`` too,
-so ``--encrypt`` silently downgrades to plaintext on a sqlcipher3-only host.
+The non-interactive launch path builds the app explicitly from the resolved
+``use_encryption`` value (like the interactive branch) and serves that object
+instead of the import-time ``api_service.main:app`` — the banner and the
+served app can no longer disagree. The startup guard probes the same driver
+set ``secure_db_service`` accepts (``pysqlcipher3`` or ``sqlcipher3``) and
+fails closed when ``--encrypt`` is requested but no driver is present, instead
+of silently serving plaintext.
 
 Observation smokes (agent.md rule 1: observe, don't assert wording): drive the
 real ``server.main()`` with the display/config/uvicorn edges stubbed and READ
-what the banner claims versus which app object uvicorn is handed. Structural
-pins show the driver-set drift and that the import-time app ignores the flags.
-Pinned as a KNOWN BASELINE so a fix flips these pins. No API/CLI/core edits.
+which app object uvicorn is handed versus the banner. Structural pins show the
+shared driver probe and the fail-closed guard.
 """
 
 from __future__ import annotations
@@ -21,11 +19,10 @@ from __future__ import annotations
 import inspect
 import sys
 import types
-from pathlib import Path
 
-import api_service.database as dbmod
 import pytest
 
+import api_service.database as dbmod
 from app_check import ROOT
 from cli_service import server
 
@@ -49,15 +46,15 @@ class _StubConfig:
     degraded_reason = ""
 
 
-def _drive(monkeypatch, flags, detected):
+def _drive(monkeypatch, flags, detected, cipher_available=True):
     """Run the real non-interactive main() and capture its observable edges."""
-    seen = {"banner": None, "status": [], "warnings": [], "target": None,
-            "target_is_string": None}
+    seen = {"banner": None, "status": [], "warnings": [], "errors": [],
+            "target": None, "target_is_string": None, "created_with": []}
+    real_create_app = None
 
     monkeypatch.setattr(sys, "argv", ["cli_service.server", *flags])
-    # Simulate a host where a supported driver is present so the stale guard
-    # does not downgrade before we can observe the flag/banner path.
     monkeypatch.setattr(server, "PYSQLCIPHER_AVAILABLE", True, raising=False)
+    monkeypatch.setattr(server, "CIPHER_AVAILABLE", cipher_available, raising=False)
     monkeypatch.setattr(server, "detect_db_encryption", lambda: detected)
     monkeypatch.setattr(server, "print_banner",
                         lambda subtitle="": seen.__setitem__("banner", subtitle))
@@ -65,13 +62,19 @@ def _drive(monkeypatch, flags, detected):
                         lambda items: seen.__setitem__("status", list(items)))
     monkeypatch.setattr(server, "print_warning",
                         lambda msg: seen["warnings"].append(msg))
+    monkeypatch.setattr(server, "print_error",
+                        lambda msg: seen["errors"].append(msg))
     monkeypatch.setattr(server, "print_empty", lambda: None)
     monkeypatch.setattr(dbmod, "ApiConfigManager", _StubConfig)
 
-    # Import-time app: a sentinel module so no real api_service.main is built.
-    fake_main = types.ModuleType("api_service.main")
-    fake_main.app = object()
-    monkeypatch.setitem(sys.modules, "api_service.main", fake_main)
+    import api_service.main as api_main
+    real_create_app = api_main.create_app
+
+    def recording_create_app(**kwargs):
+        seen["created_with"].append(kwargs)
+        return object()
+
+    monkeypatch.setattr(api_main, "create_app", recording_create_app)
 
     def fake_run(target, host=None, port=None):
         seen["target"] = target
@@ -82,47 +85,55 @@ def _drive(monkeypatch, flags, detected):
     monkeypatch.setitem(sys.modules, "uvicorn", fake_uvicorn)
 
     server.main()
-    return seen, fake_main
+    return seen
 
 
-def test_flag_honored_in_banner_but_served_app_ignores_it_known_baseline(monkeypatch):
-    """KNOWN BASELINE (#475): --encrypt relabels, uvicorn serves import-time app."""
-    seen, fake_main = _drive(monkeypatch, ["--encrypt"], detected=False)
+def test_encrypt_flag_reaches_the_served_app_fix(monkeypatch):
+    """#475 fixed: --encrypt builds use_encryption=True and serves it."""
+    seen = _drive(monkeypatch, ["--encrypt"], detected=False)
 
     assert "encrypted" in (seen["banner"] or "")
     assert ("Encryption", "ENCRYPTED") in seen["status"]
-    # The served target is the import-time module app, never an app object
-    # built from the CLI's use_encryption value.
-    assert seen["target"] == "api_service.main:app"
-    assert seen["target_is_string"] is True
-    assert fake_main.app is not seen["target"]
+    assert seen["target_is_string"] is False
+    assert seen["created_with"] == [{"use_encryption": True}]
+    assert seen["target"] is not None
 
 
-def test_no_encrypt_reverse_case_also_only_relabels_known_baseline(monkeypatch):
-    """KNOWN BASELINE (#475): --no-encrypt on an encrypted DB says plain-text."""
-    seen, _ = _drive(monkeypatch, ["--no-encrypt"], detected=True)
+def test_no_encrypt_flag_reaches_the_served_app_fix(monkeypatch):
+    """#475 fixed: --no-encrypt on an encrypted DB serves a plaintext app."""
+    seen = _drive(monkeypatch, ["--no-encrypt"], detected=True)
 
     assert "plain-text" in (seen["banner"] or "")
     assert ("Encryption", "plain-text") in seen["status"]
-    assert seen["target"] == "api_service.main:app"
+    assert seen["target_is_string"] is False
+    assert seen["created_with"] == [{"use_encryption": False}]
 
 
-def test_driver_probe_and_import_time_app_contract_known_baseline():
-    """KNOWN BASELINE (#475): single-driver probe; app built from DB state."""
+def test_no_flag_still_follows_detection_fix(monkeypatch):
+    """#475 fixed: without flags the served app follows detect_db_encryption."""
+    seen = _drive(monkeypatch, [], detected=True)
+    assert seen["created_with"] == [{"use_encryption": True}]
+    seen = _drive(monkeypatch, [], detected=False)
+    assert seen["created_with"] == [{"use_encryption": False}]
+
+
+def test_encrypt_without_driver_fails_closed_fix(monkeypatch):
+    """#475 fixed: --encrypt with no SQLCipher driver exits, never downgrades."""
+    with pytest.raises(SystemExit) as exc:
+        _drive(monkeypatch, ["--encrypt"], detected=False, cipher_available=False)
+    assert exc.value.code == 2
+
+
+def test_driver_probe_matches_service_layer_fix():
+    """#475 fixed: one shared driver set — CLI no longer probes pysqlcipher3 only."""
     cli_src = (ROOT / "cli_service" / "server.py").read_text()
-    assert "from pysqlcipher3 import dbapi2 as _pysqlcipher" in cli_src
-    # The wider supported driver set never reaches the CLI probe.
-    assert "from sqlcipher3" not in cli_src
-    assert "import sqlcipher3" not in cli_src
+    assert "_import_cipher_driver" in cli_src
+    assert "CIPHER_AVAILABLE = _cipher_driver_available()" in cli_src
+    assert "Falling back to plain-text SQLite" not in cli_src
+    assert "sys.exit(2)" in cli_src
 
     from secure_db_service.service import _import_cipher_driver
     assert "from sqlcipher3 import dbapi2" in inspect.getsource(_import_cipher_driver)
 
-    main_src = (ROOT / "api_service" / "main.py").read_text()
-    assert "use_enc = detect_db_encryption()" in main_src
-    assert "app = create_app(use_encryption=use_enc)" in main_src
-
-    start = cli_src.index("if args.no_encrypt:")
-    body = cli_src[start:cli_src.index("import uvicorn", start)]
-    assert "create_app(" not in body  # flags never build the served app
-    assert 'uvicorn.run(\n        "api_service.main:app"' in cli_src
+    assert 'uvicorn.run(\n        _app,' in cli_src
+    assert '"api_service.main:app"' not in cli_src

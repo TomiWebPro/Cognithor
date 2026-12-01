@@ -81,6 +81,12 @@ _JAIL_INCOMPATIBLE_BINARIES = frozenset({
     "python", "python2", "python3", "perl", "ruby", "node", "nodejs",
     "php", "lua", "tclsh", "busybox", "awk", "gawk", "mawk", "nawk",
     "env", "xargs", "nice", "nohup", "timeout", "stdbuf", "sudo", "doas",
+    # Issue #345/#556: build runners execute recipes/scripts/plug-ins, so
+    # they read/write/execute outside any argument-level inspection. They run
+    # in mode=unrestricted (jail honestly reported as off), never jailed.
+    "make", "cmake", "ninja", "npm", "yarn", "pnpm", "pip", "pipx",
+    "poetry", "uv", "cargo", "go", "rustc", "gradle", "mvn", "ant",
+    "pytest", "tox", "nox", "bundle", "rake", "dotnet",
 })
 # Issue #454: binaries whose non-flag tokens may name filesystem paths. Every
 # path-like token is resolved through the shared guard; binaries outside this
@@ -437,6 +443,79 @@ def _cap_output(s: str, max_chars: int) -> tuple[str, int, bool]:
     return capped, total, truncated
 
 
+def _communicate_bounded(
+    proc: "subprocess.Popen[str]",
+    pgid: int,
+    max_chars: int,
+    timeout_seconds: float,
+) -> tuple[str, str, bool, bool]:
+    """Read at most `max_chars + 1` chars per stream (issue #305).
+
+    `communicate()` buffers both streams to EOF in parent RAM before any cap
+    is applied, so `cat` on a multi-MB in-jail file OOMs the shared service.
+    Two reader threads each stop after the limit; when either stream hits it
+    the whole process group is killed so no further bytes are produced. The
+    `+1` char is the overshoot that distinguishes "exactly at cap" from
+    "truncated". Returns (stdout, stderr, timed_out, hit_cap).
+    """
+    import threading
+
+    limit = max_chars + 1
+    out: list[str] = ["", ""]
+    hit_cap = False
+
+    def _read(idx: int, stream: Any) -> None:
+        try:
+            out[idx] = stream.read(limit) or ""
+        except Exception:
+            out[idx] = ""
+
+    threads = [
+        threading.Thread(target=_read, args=(0, proc.stdout), daemon=True),
+        threading.Thread(target=_read, args=(1, proc.stderr), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    try:
+        proc.wait(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(pgid, proc)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        for t in threads:
+            t.join(timeout=2)
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except Exception:
+                pass
+        return "", "", True, False
+    # The direct child is done: reap anything it backgrounded BEFORE joining
+    # the readers. A descendant holding a pipe open must neither keep the
+    # result hostage (issue #467) nor stall the join below — and a thread
+    # blocked on read() wakes as soon as the group dies and the pipes close.
+    _kill_process_group(pgid, proc)
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    for t in threads:
+        t.join(timeout=5)
+    stdout, stderr = out
+    if len(stdout) > max_chars or len(stderr) > max_chars:
+        # Capped output reached: the producer was already killed above, so no
+        # further bytes can arrive — just mark the truncation (#305).
+        hit_cap = True
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            stream.close()
+        except Exception:
+            pass
+    return stdout[:limit], stderr[:limit], False, hit_cap
+
+
 def _cap_render_line(line: str, width: int = _RENDER_LINE_CHARS) -> str:
     """Bound one rendered line (issue #468)."""
     if len(line) <= width:
@@ -549,13 +628,13 @@ def execute_command(
         except (ProcessLookupError, PermissionError, OSError):
             pgid = proc.pid
         try:
-            raw_stdout, raw_stderr = proc.communicate(timeout=timeout_seconds)
+            raw_stdout, raw_stderr, timed_out, hit_cap = _communicate_bounded(
+                proc, pgid, policy["max_output_chars"], timeout_seconds
+            )
         except subprocess.TimeoutExpired:
-            _kill_process_group(pgid, proc)
-            try:
-                proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
+            timed_out, hit_cap = True, False
+            raw_stdout, raw_stderr = "", ""
+        if timed_out:
             result = _error_result(
                 command,
                 f"Command timed out after {timeout_ms}ms "
@@ -566,13 +645,23 @@ def execute_command(
             result["timed_out"] = True
             result["process_group_killed"] = True
             return result
-        # Reap anything the direct child left behind in its group. A command
-        # that exits cleanly but backgrounds a watcher must not outlive the
-        # reported result.
-        _kill_process_group(pgid, proc)
+        # The group was already reaped inside _communicate_bounded (both the
+        # timeout and the clean-exit branches kill the session group, #467);
+        # only the reporting is left: bounded volume on a cap hit (#305),
+        # exact counts otherwise.
         max_chars = policy["max_output_chars"]
-        stdout, stdout_chars, stdout_truncated = _cap_output(raw_stdout or "", max_chars)
-        stderr, stderr_chars, stderr_truncated = _cap_output(raw_stderr or "", max_chars)
+        if hit_cap:
+            # The producer was killed at the bound; the parent never held the
+            # full stream, so report the bound as the observed volume (#305).
+            stdout, _, _ = _cap_output(raw_stdout, max_chars)
+            stderr, _, _ = _cap_output(raw_stderr, max_chars)
+            stdout_chars = len(raw_stdout)
+            stderr_chars = len(raw_stderr)
+            stdout_truncated = len(raw_stdout) > max_chars
+            stderr_truncated = len(raw_stderr) > max_chars
+        else:
+            stdout, stdout_chars, stdout_truncated = _cap_output(raw_stdout or "", max_chars)
+            stderr, stderr_chars, stderr_truncated = _cap_output(raw_stderr or "", max_chars)
         return {
             "success": True,
             "command": command,

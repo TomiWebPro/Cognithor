@@ -8,3 +8,16 @@ cannot collect them. They are excluded here and meant to be run directly:
 """
 
 collect_ignore = ["test_key_manager.py", "test_secure_db.py"]
+
+import os
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _bootstrap_credential_in_tmp(tmp_path, monkeypatch):
+    """Issue #306: the one-time bootstrap credential must never land in the
+    developer's real $HOME during tests. Redirect it per test."""
+    monkeypatch.setenv(
+        "COGNITHOR_BOOTSTRAP_FILE", str(tmp_path / "bootstrap-admin-password")
+    )

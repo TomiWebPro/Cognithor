@@ -90,6 +90,10 @@ def make_services(tmp_dir: Path) -> tuple[dict, str]:
         log_db_path=tmp_dir / "cognithor_logs.db",
     )
     agent = services["agent_mgr"].create_agent(name="test-agent")
+    # Issue #449: the FS jail is workspace-only by default. Remember the
+    # test workspace so install_app() can declare it explicitly — the same
+    # deliberate widening a production operator performs.
+    services["_tmp_root"] = str(tmp_dir)
     return services, agent.agent_id
 
 
@@ -100,9 +104,21 @@ def stop_services(services: dict) -> None:
         pass
 
 
-def install_app(services: dict, agent_id: str, app_id: str) -> None:
+def install_app(services: dict, agent_id: str, app_id: str, config: dict | None = None) -> None:
+    """Install + enable an app, optionally seeding per-agent config JSON.
+
+    Issue #449: the FS jail is workspace-only by default, so smoke tests that
+    operate on a temp dir pass ``{"fs_allow_roots": [str(tmp)]}`` explicitly —
+    the same deliberate widening a production operator performs.
+    """
+    import json as _json
+
     mgr = services["agent_app_mgr"]
-    assert mgr.install_app(agent_id=agent_id, app_id=app_id) is not None, f"install {app_id} failed"
+    if config is None and services.get("_tmp_root"):
+        # Default the test workspace as this install's explicit roots.
+        config = {"fs_allow_roots": [services["_tmp_root"]]}
+    cfg = _json.dumps(config) if config is not None else None
+    assert mgr.install_app(agent_id=agent_id, app_id=app_id, config=cfg) is not None, f"install {app_id} failed"
     assert mgr.enable_app(agent_id, app_id) is not None, f"enable {app_id} failed"
 
 

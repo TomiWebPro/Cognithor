@@ -10,9 +10,15 @@ MANIFEST = {
                    "mode=safe keeps the hardened v1 behavior: allowlist (cat, date, echo, ls, pwd, uname, whoami), "
                    "shlex tokenization, shell=False, no metacharacters/chaining/redirection, and a filesystem jail for cwd and cat/ls "
                    "path arguments (rooted at allowed_roots/fs_allow_roots, default workspace + temp). "
-                   "mode=extended keeps the jail but adds extra_binaries (e.g. git, pytest, python3, make); "
-                   "mode=unrestricted accepts any binary, enables a real /bin/sh by default and disables the path jail "
-                   "(once arbitrary binaries or a shell are allowed, argument-level path inspection cannot be enforced). "
+                   "mode=extended keeps the jail and adds extra_binaries path-confined file readers "
+                   "(e.g. git, head, grep, sed — every path operand is resolved inside the jail); "
+                   "shells, interpreters and build runners (bash, python3, pytest, make, npm, cargo, go, ...) "
+                   "cannot be confined by argument inspection and are refused while the jail is on (#556). "
+                   "Development commands (#345: pytest, linters, compilers, build tools) run in "
+                   "mode=unrestricted, which accepts any binary, enables a real /bin/sh by default and reports "
+                   "the path jail as off (truthfully — sandbox:false on every result). Scope them with working_dir, "
+                   "max_timeout_ms / max_output_chars caps, and confirmation for state-changing commands; "
+                   "the result and the tab always report mode/shell/sandbox so the operator sees the boundary. "
                    "Every knob is tunable: allow_shell, sandbox_filesystem, working_dir, max_output_chars, max_timeout_ms. "
                    "Guardrails: command/arg limits per mode, timeout capped (default 60000ms, max 600000ms), stdout/stderr capped (default 4000 chars).",
     "version": "2.0.0",
@@ -96,7 +102,7 @@ MANIFEST = {
             "name": "allowed_binaries",
             "type": "string",
             "label": "Allowed Binaries",
-            "description": "Comma/space-separated names (or absolute paths) that REPLACE the built-in safe allowlist. Ignored in unrestricted mode. Example: git,pytest,python3.",
+            "description": "Comma/space-separated names (or absolute paths) that REPLACE the built-in safe allowlist. Ignored in unrestricted mode. Example: git,head,grep. Shells/interpreters/build runners (bash, python3, pytest, make, ...) cannot be jailed — use mode=unrestricted for those.",
             "required": False,
             "default": "",
         },
@@ -104,7 +110,7 @@ MANIFEST = {
             "name": "extra_binaries",
             "type": "string",
             "label": "Extra Binaries",
-            "description": "Comma/space-separated binaries ADDED to the allowlist in safe/extended mode. Example: git,pytest,make,npm.",
+            "description": "Comma/space-separated binaries ADDED to the allowlist in safe/extended mode. Example: git,head,grep,sed. Build runners and interpreters cannot be jailed — use mode=unrestricted for those.",
             "required": False,
             "default": "",
         },
@@ -120,7 +126,7 @@ MANIFEST = {
             "name": "sandbox_filesystem",
             "type": "boolean",
             "label": "Sandbox Filesystem",
-            "description": "Confine cwd and cat/ls path arguments to allowed_roots/fs_allow_roots. Default true (false in unrestricted). Forced off when allow_shell=true.",
+            "description": "Confine cwd and path arguments to allowed_roots/fs_allow_roots (default: workspace-only). Default true, forced off when allow_shell=true or mode=unrestricted — the result then truthfully reports sandbox:false, never a jail that is not applied.",
             "required": False,
             "default": True,
         },

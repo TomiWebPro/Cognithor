@@ -43,7 +43,11 @@ class EndpointManager:
             record = self.tracker.get_provider(name)
             if record is None:
                 raise ValueError(f"Unknown provider: {name}")
-            self._instances[name] = HttpProvider(record)
+            # Issue #300: the provider must share the manager's logger.
+            # A default-constructed LogService opens the same path WITHOUT
+            # encryption and its _init_db unlinks ("recovers") the encrypted
+            # audit log on first use.
+            self._instances[name] = HttpProvider(record, log_service=self.log)
         return self._instances[name]
 
     def _drop_provider_instance(self, name: str) -> None:

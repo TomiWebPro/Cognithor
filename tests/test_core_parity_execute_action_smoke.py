@@ -103,6 +103,10 @@ def _captured_actions(services: dict, aid: str, path: str, payload) -> list[dict
     action = dict(recorder.actions[0])
     assert action.get("agent_id") == aid  # trusted id stamped, never the forgery
     action.pop("agent_id")
+    # Issue #449: the harness seeds per-install fs_allow_roots; the trusted
+    # config must be present and the forged one must be gone on both paths.
+    assert action.get("_app_config") != {"allowed_hosts": "evil.example"}
+    action.pop("_app_config", None)
     return [action]
 
 

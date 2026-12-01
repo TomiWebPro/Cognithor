@@ -131,8 +131,29 @@ async def update_security_settings(
             await run_in_threadpool(config_mgr.toggle_encryption, enable)
 
             endpoint_mgr = app_state.endpoint_mgr if app_state is not None else None
+            # Issue #300: every LogDatabase on the same path must follow the
+            # toggle — the manager log, the tracker log and every cached
+            # provider instance — or the flag and the on-disk state diverge
+            # and the next plaintext open wipes the encrypted audit log.
+            seen: set[int] = set()
+
+            def _toggle_db(db: object) -> None:
+                if db is None or id(db) in seen:
+                    return
+                toggle = getattr(db, "toggle_encryption", None)
+                if callable(toggle):
+                    seen.add(id(db))
+                    toggle(enable)
+
+            def _toggle_all() -> None:
+                _toggle_db(getattr(endpoint_mgr.log, "db", None))
+                tracker = getattr(endpoint_mgr, "tracker", None)
+                _toggle_db(getattr(getattr(tracker, "log", None), "db", None))
+                for instance in list(getattr(endpoint_mgr, "_instances", {}).values()):
+                    _toggle_db(getattr(getattr(instance, "log", None), "db", None))
+
             if endpoint_mgr is not None:
-                await run_in_threadpool(endpoint_mgr.log.db.toggle_encryption, enable)
+                await run_in_threadpool(_toggle_all)
 
             normalized["database_encryption_enabled"] = str(enable).lower()
         finally:

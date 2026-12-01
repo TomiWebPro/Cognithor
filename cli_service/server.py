@@ -32,12 +32,27 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 DB_PATH = PROJECT_ROOT / "data" / "cognithor.db"
 
+
+def _cipher_driver_available() -> bool:
+    """Shared driver probe (issue #475): whatever `secure_db_service`
+    accepts (`pysqlcipher3` or `sqlcipher3`) counts — the two surfaces must
+    not drift apart again."""
+    try:
+        from secure_db_service.service import _import_cipher_driver
+    except ImportError:
+        return False
+    return _import_cipher_driver() is not None
+
+
 PYSQLCIPHER_AVAILABLE = False
 try:
     from pysqlcipher3 import dbapi2 as _pysqlcipher
     PYSQLCIPHER_AVAILABLE = True
 except ImportError:
     pass
+# Issue #475: the startup guard must accept every driver the service layer
+# accepts; a host with only `sqlcipher3` used to silently downgrade.
+CIPHER_AVAILABLE = _cipher_driver_available()
 
 
 def _check_config_encryption(svc) -> Optional[bool]:
@@ -63,7 +78,7 @@ def detect_db_encryption() -> bool:
     the API can still boot.
     """
     if not DB_PATH.exists():
-        return PYSQLCIPHER_AVAILABLE
+        return CIPHER_AVAILABLE
 
     import sqlite3
     from secure_db_service import SecureDbService
@@ -199,12 +214,12 @@ def main() -> None:
     parser.add_argument(
         "--no-encrypt",
         action="store_true",
-        help="Force plain-text SQLite (no pysqlcipher3 encryption)",
+        help="Force plain-text SQLite (no SQLCipher encryption)",
     )
     parser.add_argument(
         "--encrypt",
         action="store_true",
-        help="Force encrypted SQLite (requires pysqlcipher3)",
+        help="Force encrypted SQLite (requires a SQLCipher driver)",
     )
     parser.add_argument(
         "-s", "--simulate",
@@ -258,10 +273,16 @@ def main() -> None:
     else:
         use_encryption = detect_db_encryption()
 
-    if use_encryption and not PYSQLCIPHER_AVAILABLE:
-        print_warning("Encryption requested but pysqlcipher3 not installed.")
-        print_warning("Falling back to plain-text SQLite.")
-        use_encryption = False
+    if use_encryption and not CIPHER_AVAILABLE:
+        # Issue #475: fail closed. Silently serving plaintext after the
+        # operator explicitly asked for encryption is the exact downgrade
+        # #219 removed from the service layer.
+        print_error(
+            "Encryption requested but no SQLCipher driver is installed "
+            "(neither pysqlcipher3 nor sqlcipher3). Refusing to fall back "
+            "to plain-text SQLite."
+        )
+        sys.exit(2)
 
     print_banner(subtitle=f"API Server ({'encrypted' if use_encryption else 'plain-text'} DB)")
 
@@ -290,11 +311,20 @@ def main() -> None:
     print_empty()
 
     # Import app to trigger create_app before uvicorn starts
-    from api_service.main import app as _app
+    # Issue #475: the CLI flags must reach the served app. The module-level
+    # `api_service.main:app` was built at import time from
+    # `detect_db_encryption()` and ignored --encrypt/--no-encrypt entirely
+    # (only the banner reflected the flag). Build explicitly and serve the
+    # object, like the interactive branch already does.
+    from api_service.main import create_app
+    _app = create_app(use_encryption=use_encryption)
+    api_main = sys.modules.get("api_service.main")
+    if api_main is not None:
+        api_main.app = _app
 
     import uvicorn
     uvicorn.run(
-        "api_service.main:app",
+        _app,
         host=host,
         port=port,
     )

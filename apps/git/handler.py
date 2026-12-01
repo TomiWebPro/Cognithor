@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
-from typing import Optional
+import threading
+from typing import Any, Optional
 
 from apps._lib.output import truncate_lines
 from apps._lib.interface import action_summary
@@ -306,15 +308,55 @@ def _run_git(repo: str, gitdir: str, args: list[str], timeout_seconds: int) -> s
     for override in _GIT_SAFE_OVERRIDES:
         cmd.extend(["-c", override])
     cmd.extend(args)
-    return subprocess.run(
+    # Issue #305: never buffer unbounded child output in parent RAM. Read at
+    # most _RESULT_MAX_CHARS + 1 bytes per stream, then kill the child; the
+    # existing truncate_lines render cap below stays byte-identical.
+    limit = _RESULT_MAX_CHARS + 1
+    proc = subprocess.Popen(
         cmd,
         shell=False,
         cwd=repo,
         env=_GIT_ENV,
-        capture_output=True,
-        text=True,
-        timeout=timeout_seconds,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
     )
+    out: list[bytes] = [b"", b""]
+
+    def _read(idx: int, stream: Any) -> None:
+        try:
+            out[idx] = stream.read(limit) or b""
+        except Exception:
+            out[idx] = b""
+
+    threads = [
+        threading.Thread(target=_read, args=(0, proc.stdout), daemon=True),
+        threading.Thread(target=_read, args=(1, proc.stderr), daemon=True),
+    ]
+    for t in threads:
+        t.start()
+    try:
+        proc.wait(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    for t in threads:
+        t.join(timeout=5)
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            stream.close()
+        except Exception:
+            pass
+    stdout = out[0][:limit].decode("utf-8", errors="replace")
+    stderr = out[1][:limit].decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 def execute_git(

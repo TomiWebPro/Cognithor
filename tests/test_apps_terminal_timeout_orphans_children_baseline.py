@@ -33,14 +33,25 @@ def test_timeout_path_creates_and_kills_a_process_group() -> None:
     assert "subprocess.Popen(" in src
     assert "start_new_session=True" in src
     assert "subprocess.run(" not in src
-    assert "_kill_process_group(pgid, proc)" in src
+    # The group kill lives in the bounded-reader helper, which runs on both
+    # the timeout and the clean-exit branches (#467); execute_command only
+    # interprets its (stdout, stderr, timed_out, hit_cap) verdict.
+    assert "_communicate_bounded(" in src
+    assert "proc.communicate(" not in src
+    helper = inspect.getsource(terminal_handler._communicate_bounded)
+    assert "_kill_process_group(pgid, proc)" in helper
 
     killer = inspect.getsource(terminal_handler._kill_process_group)
     assert "os.killpg(pgid, signal.SIGKILL)" in killer
 
 
 def test_background_command_descendant_is_killed_at_the_deadline(tmp_path) -> None:
-    """The issue's `sleep &` scenario leaves no process in the group."""
+    """The issue's `sleep &` scenario leaves no process in the group.
+
+    The shell itself exits at once, so the bounded reader returns promptly
+    with success — the guarantee is that the backgrounded descendant is
+    reaped as a tree (no stall, no orphan), not a timeout error.
+    """
     pidfile = tmp_path / "pgid.txt"
     command = f"echo $$ > {pidfile}; sleep 30 &"
     started = time.monotonic()
@@ -57,13 +68,9 @@ def test_background_command_descendant_is_killed_at_the_deadline(tmp_path) -> No
     )
     elapsed = time.monotonic() - started
 
-    assert result["success"] is False
-    assert "timed out" in result["error"]
-    assert "200" in result["error"]
-    assert "process group killed" in result["error"]
-    assert result["timed_out"] is True
-    assert result["process_group_killed"] is True
-    assert elapsed < 5  # bounded by the deadline, not the 30s sleep
+    assert result["success"] is True, result
+    assert result.get("timed_out", False) is False
+    assert elapsed < 5  # prompt return, not the 30s sleep
 
     pgid = int(pidfile.read_text().strip())
     deadline = time.monotonic() + 3
@@ -107,15 +114,29 @@ def test_forced_timeout_reports_the_group_kill(monkeypatch: pytest.MonkeyPatch) 
     """A TimeoutExpired produces a timeout result that names the group kill."""
     calls: dict = {}
 
+    class _FakeStream:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def read(self, n=-1):
+            raise subprocess.TimeoutExpired("cmd", 0.2)
+
+        def close(self) -> None:
+            self.closed = True
+
     class _FakePopen:
         pid = 515151
         returncode = -9
         killed = False
 
-        def communicate(self, timeout=None):
+        def __init__(self) -> None:
+            self.stdout = _FakeStream()
+            self.stderr = _FakeStream()
+
+        def wait(self, timeout=None):
             if not self.killed:
                 raise subprocess.TimeoutExpired("cmd", timeout)
-            return "", ""
+            return 0
 
         def kill(self) -> None:
             self.killed = True
