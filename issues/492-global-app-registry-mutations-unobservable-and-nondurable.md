@@ -1,6 +1,6 @@
 # [P2] Global app-registry `DELETE`/`PUT` silently reshapes every agent's tab world, then is reverted on the next startup scan
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -60,3 +60,4 @@ Keep the REST endpoints (they are operator tooling) but make their effect durabl
 3. Verify by observation (`agent.md:27-42`): disable one app via `PUT /apps/{id}`, confirm the simulator's `[Available Apps]` tab drops it with a visible cause, restart both API and `python -m cli_service.server -s` and confirm `is_available=False` and the cause persist. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-final (7fccdae, merged d253857): fix + regression test; targeted + sim_observe green.

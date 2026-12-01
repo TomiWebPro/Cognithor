@@ -1,6 +1,6 @@
 # [P1] `PUT /time/config` is the only clock control — global, REST-only, with no command or cause line
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -51,3 +51,4 @@ Frozen-`api_service` exception (as used by #310/#319/#320/#332), one session:
 5. Verify by observation: jump the clock in the simulator and confirm the rebuilt context shows the cause line and the same alarm/note consequences as the REST route. Run `tests/sim_observe.py` and the alarm-ring smoke tests, and read the full output.
 
 ## Builder notes
+Batch-final (7fccdae, merged d253857): fix + regression test; targeted + sim_observe green.
