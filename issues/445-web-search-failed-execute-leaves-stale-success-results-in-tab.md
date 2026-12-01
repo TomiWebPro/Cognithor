@@ -1,6 +1,6 @@
 # [P1] web_search failed execute leaves stale success results in the labeled tab
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -72,4 +72,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    `:418-428` (that is #444) in this fix.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

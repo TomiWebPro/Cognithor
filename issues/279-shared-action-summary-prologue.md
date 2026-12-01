@@ -1,6 +1,6 @@
 # [P2] `get_action_summary()` passthrough + failure-line prologue copy-pasted across 24 apps — belongs in `apps/_lib/`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -35,3 +35,4 @@ VISION.md:34 — "missing shared helpers in `apps/_lib/` that N apps reimplement
 3. Verify by observation in `python -m cli_service.server -s`: for a success and a forced-failure execute on two migrated apps, confirm the rendered `__past_actions__` line is byte-identical before and after.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

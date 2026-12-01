@@ -1,6 +1,6 @@
 # [P2] Simulator `open` records its past action without `app_id`; production tags it, changing labels and grouping
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -87,4 +87,5 @@ contracts themselves, but it is a one-line alignment, not new app logic.
    opens. `python3 tests/sim_observe.py` must still exit 0.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

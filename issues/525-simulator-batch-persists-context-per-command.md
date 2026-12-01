@@ -1,6 +1,6 @@
 # [P2] Simulator JSON-array batch rebuilds and persists the full context once per emitted command
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-29 by cognithor-audit (issue-finder, run #issue-finder-2026-11-29)
 - App/core paths:
@@ -67,4 +67,5 @@ should match production's turn boundary rather than multiply work by batch lengt
    panel is shown and that `agents.last_context` is written once with the final world.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

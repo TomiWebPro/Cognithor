@@ -1,6 +1,6 @@
 # [P2] Non-object element in a JSON-array batch: simulator records a structured error, runner persists the raw element as junk history
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -48,3 +48,4 @@ Core-local, one session — the simulator side is already correct; make the runn
 3. Observe, don't assert: rehearse `[{"command":"wait","duration":1}, 5]` via `python -m cli_service.server -s` (and `tests/sim_observe.py`), read the full `__past_actions__` context on both paths, and confirm both show the explicit error pair with no `[, 5]` junk line; confirm a single command and a well-formed batch still behave identically. No wording snapshots.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

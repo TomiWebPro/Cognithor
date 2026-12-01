@@ -1,6 +1,6 @@
 # [P1] Uncoerced non-string command fields (`tab_label`, `execute` `app_id`) escape both dispatch paths as uncaught exceptions and kill the turn
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -84,3 +84,4 @@ Core change is unavoidable only in the sense that `command_input.py` and
 involved.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

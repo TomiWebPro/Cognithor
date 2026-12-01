@@ -1,6 +1,6 @@
 # [P1] Paused-turn refusal: simulator writes two past actions and trims history, production writes none
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -56,3 +56,4 @@ Simulator-side only, one session, no frozen-core change:
 Not a duplicate of done #225 (it filed the *missing gate*; its builder notes claim a "matching assistant past action" but never compared against `run()`'s zero writes — this is the residue that fix left behind), open #335 (REST pause visibility; proposes a new `set_status` command, says nothing about simulator history), open #363 (stale cached agent), open #276 (AlarmScheduler status mutation) or open #277 (user-role rows on *executed* commands). No open issue names the paused-turn branch's history writes.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.

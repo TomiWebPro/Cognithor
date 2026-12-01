@@ -1,6 +1,6 @@
 # [P1] Handler `execute` returning a non-dict bypasses #047 fault-isolation and aborts the whole turn on both dispatch paths
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-12-01 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -59,4 +59,5 @@ No wording snapshots. Drive a throwaway app whose `execute` returns `None`, `[]`
 Checked `issues/` (`ls`, `grep -riE "non-dict.*(execute|handler) result|execute result.*non-dict|handler returns non-dict|result not a dict|non-dict result"`, `grep -i non-dict`, `grep compact_for_past_action`, `grep trim_actions`); no open/done issue names a **non-dict `result` itself** reaching `process_tab_operations`. Not `#047` (handler raises; this is handler returns wrong type), `#260` (non-dict **entry in `_update_tabs`**; `result` still a dict; `result.get("_update_tabs", [])` itself unguarded), `#566` (non-dict **entry in `_open_tabs`**; `result` still a dict; per-entry guard not yet landed), `#180`/`#309`/`#418` (result presence/error label for a **dict** result), `#546` (shared tab-result rehydration helper for dicts), `#507` (tab-update cause hidden in past actions). The shared `apps/_lib.output.compact_for_past_action` non-dict branch exists but is ordered after the crash; `#527` shared-failure-result-builder is about a shared `_fail(...)`, not a dispatch-boundary type guard.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 (leave empty; builder fills in what it did + commit)

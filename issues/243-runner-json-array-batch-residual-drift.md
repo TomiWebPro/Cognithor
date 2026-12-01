@@ -1,6 +1,6 @@
 # [P1] JSON-array batch input leaves "[,]" residue in production past actions and response
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -85,4 +85,5 @@ rewrite, while the simulator side is already correct.
    context; do not add wording snapshots.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 

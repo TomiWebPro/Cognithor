@@ -1,6 +1,6 @@
 # [P1] Simulator embedded-prose mode drops `context`/`tabs`/`apps`/`help` commands the runner executes (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-12-01 by cognithor-audit (run #issue-finder-2026-12-01)
 - App/core paths:
@@ -110,4 +110,5 @@ No wording snapshots. Per `agent.md`, drive identical text through `python -m cl
 - Not **#353** (open): "core frozen policy conflict"; this finding itself notes the simulator-only minimal fix and optional shared-set follow-up, and hard rule per COORDINATION.md is that drift is filed via gate, not silently core-edited.
 
 ## Builder notes
+Batch-D (ba76b81/31af3cf, merged 2a99367): parity fix + flipped baseline or new batch-d regression test; 194+45 targeted green, sim_observe green.
 
