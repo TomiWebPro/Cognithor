@@ -1,24 +1,23 @@
-"""HttpProvider has no total wall-clock deadline (#227).
+"""HttpProvider carries one total wall-clock deadline over idle timeouts (#227).
 
-``_build_client`` (``endpoint/providers.py:207-211``) sets only httpx's
-per-operation *idle* timeouts (connect/read/write/pool, clamped to 120 s);
-httpx has no overall request deadline.  ``chat`` opens a stream and
-``_parse_streaming`` loops ``for raw_line in resp.iter_lines()``, checking only
-cumulative bytes.  Each SSE line resets the read-idle clock, so a provider that
-dribbles one line every few seconds forever never trips the cap.  There is no
-``time.monotonic()`` deadline anywhere in the path — ``perf_counter`` is used
-only to report ``duration_ms`` after the fact.
+``_build_client`` (``endpoint/providers.py``) sets httpx's per-operation *idle*
+timeouts (connect/read/write/pool, clamped to 120 s); httpx has no overall
+request deadline. ``chat`` therefore computes
+``deadline = time.monotonic() + _resolved_timeout_seconds()`` once per request
+and both ``_parse_streaming`` and ``_read_bounded_bytes`` fail with the existing
+bounded ``RuntimeError`` shape when it is exhausted — so a provider that
+dribbles one line every few seconds forever fails at the deadline instead of
+hanging the turn. ``perf_counter`` is still used only to report ``duration_ms``
+after the fact.
 
-Observation smokes: a real client built by the provider exposes only idle
-timeouts (no ``total``); a fake trickling response is consumed line-by-line with
-no time bound and only stops at the byte cap.  The current behavior is pinned as
-a KNOWN BASELINE so adding a deadline flips these assertions; controls prove the
-idle timeout is clamped and the existing byte guard still fires.
+FIXED (#227): the deadline assertions pin the guard; the controls prove the
+idle timeout is still clamped and the byte guard still fires with no deadline.
 """
 
 from __future__ import annotations
 
 import inspect
+import time
 
 import pytest
 from httpx import Client
@@ -63,6 +62,10 @@ class _TrickleResp:
         for _ in range(self.lines):
             yield LINE
 
+    def iter_bytes(self):
+        for _ in range(self.lines):
+            yield LINE
+
 
 def test_built_client_has_only_idle_timeouts_not_a_total_deadline() -> None:
     """KNOWN BASELINE (#227): httpx exposes no overall request deadline."""
@@ -87,7 +90,7 @@ def test_resolved_timeout_is_clamped_to_max_and_min() -> None:
 
 
 def test_no_monotonic_deadline_in_the_request_path() -> None:
-    """KNOWN BASELINE (#227): the request loop has no elapsed-time guard."""
+    """FIXED (#227): the request loop fails at one wall-clock deadline."""
     src = "".join(
         inspect.getsource(fn)
         for fn in (
@@ -97,9 +100,8 @@ def test_no_monotonic_deadline_in_the_request_path() -> None:
             HttpProvider._read_bounded_bytes,
         )
     )
-    assert "monotonic" not in src
-    assert "fail_after" not in src
-    assert "deadline" not in src
+    assert "monotonic" in src
+    assert "deadline" in src
     # perf_counter exists only to report duration_ms, never to bound the call
     chat_src = inspect.getsource(HttpProvider.chat)
     assert "perf_counter" in chat_src
@@ -107,14 +109,27 @@ def test_no_monotonic_deadline_in_the_request_path() -> None:
 
 
 def test_trickled_lines_are_consumed_without_any_time_bound() -> None:
-    """KNOWN BASELINE (#227): an unbounded trickle is fully read, no deadline."""
+    """Control (#227): with no deadline passed, only the byte cap binds."""
     n = 500
     content, usage, total = _provider()._parse_streaming(
         _TrickleResp(n), max_bytes=10_000_000
     )
-    assert len(content) == n  # every line consumed, however long it took
+    assert len(content) == n  # every line consumed when no deadline is set
     assert usage == {}
     assert total > 0
+
+
+def test_expired_deadline_fails_the_same_trickle() -> None:
+    """FIXED (#227): an exhausted deadline fails instead of hanging the turn."""
+    past = time.monotonic() - 1
+    with pytest.raises(RuntimeError, match=r"timed out"):
+        _provider()._parse_streaming(
+            _TrickleResp(20), max_bytes=10_000_000, deadline=past
+        )
+    with pytest.raises(RuntimeError, match=r"timed out"):
+        _provider()._read_bounded_bytes(
+            _TrickleResp(20), max_bytes=10_000_000, deadline=past
+        )
 
 
 def test_control_byte_cap_stops_the_same_trickle() -> None:

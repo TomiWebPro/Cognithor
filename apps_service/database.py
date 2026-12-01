@@ -224,7 +224,9 @@ class AppRegistry:
         self._invalidate_cache(app_id)
         return self.get_app(app_id)
 
-    def scan_apps_directory(self, apps_dir: str) -> list[AppRecord]:
+    def scan_apps_directory(
+        self, apps_dir: str, *, refresh_managed: bool = False,
+    ) -> list[AppRecord]:
         registered: list[AppRecord] = []
         apps_path = Path(apps_dir)
         self.last_reconciliation = {"removed": [], "skipped": False}
@@ -269,18 +271,38 @@ class AppRegistry:
                 scanned_dirs.add(entry.resolve())
                 existing = self.get_app(manifest.app_id)
                 if existing is not None:
-                    self.update_app(
-                        app_id=existing.app_id,
-                        name=manifest.name,
-                        description=manifest.description,
-                        version=manifest.version,
-                        icon=manifest.icon,
-                        is_available=True,
-                        manifest=_manifest_to_json(manifest),
-                        requires_confirmation=manifest.requires_confirmation,
-                        timeout_seconds=manifest.timeout_seconds,
-                        directory=str(entry),
-                    )
+                    if refresh_managed:
+                        # Intentional reset path (see
+                        # reset_apps_to_manifest_defaults): restore every
+                        # column from the manifest. Never the boot default.
+                        self.update_app(
+                            app_id=existing.app_id,
+                            name=manifest.name,
+                            description=manifest.description,
+                            version=manifest.version,
+                            icon=manifest.icon,
+                            is_available=True,
+                            manifest=_manifest_to_json(manifest),
+                            requires_confirmation=manifest.requires_confirmation,
+                            timeout_seconds=manifest.timeout_seconds,
+                            directory=str(entry),
+                        )
+                    else:
+                        # Issue #492: the registry is authoritative over the
+                        # startup scan. Operator-managed columns (name,
+                        # description, icon, is_available,
+                        # requires_confirmation, timeout_seconds — all
+                        # writable via PUT /apps/{app_id}) survive a reboot;
+                        # only genuinely derived manifest metadata is
+                        # refreshed (the manifest JSON blob, the version it
+                        # carries, and the scanned directory). A deliberately
+                        # disabled app stays disabled across restarts.
+                        self.update_app(
+                            app_id=existing.app_id,
+                            version=manifest.version,
+                            manifest=_manifest_to_json(manifest),
+                            directory=str(entry),
+                        )
                     registered.append(existing)
                 else:
                     record = self.register_app(manifest, directory=str(entry))
@@ -293,6 +315,22 @@ class AppRegistry:
             apps_root, scanned_dirs
         )
         return registered
+
+    def reset_apps_to_manifest_defaults(self, apps_dir: str) -> list[AppRecord]:
+        """Intentionally restore every registry row from on-disk manifests.
+
+        Issue #492: the boot scan no longer rewrites operator-managed columns
+        as a side effect, so reverting to manifest defaults is a deliberate
+        operator action through this method — never an implicit consequence of
+        restarting. Deleted-directory pruning (#348) still applies.
+
+        Note on deleted rows: a hard-deleted row whose directory still holds a
+        valid manifest is re-discovered (a present directory is a present app;
+        distinguishing an operator delete from a never-registered app would
+        need a tombstone table). To durably remove an app, delete its directory
+        (pruned by reconciliation) or set is_available=False (now durable).
+        """
+        return self.scan_apps_directory(apps_dir, refresh_managed=True)
 
     def _reconcile_missing_apps(
         self, apps_root: Path, scanned_dirs: set[Path]

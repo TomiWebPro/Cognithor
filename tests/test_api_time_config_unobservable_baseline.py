@@ -1,23 +1,18 @@
-"""The simulated clock is a command-less, cause-less global REST mutation (#334).
+"""The simulated clock was a command-less, cause-less global REST mutation (#334).
 
 ``PUT /time/config`` (``api_service/routers/time_router.py:29-55``) is the only
-writer of the shared ``TimeService``. Its storage table
-(``core/time/time_service.py:50-56``) has only ``key, value`` — no ``agent_id`` —
-so one call warps every agent's clock. ``set_config`` mutates memory + DB and
-nothing else; ``api_service/`` contains zero ``record_action`` calls, so no past
-action row explains the jump. Neither ``AgentRunner`` nor ``simulator._dispatch``
-accepts a time-setting command: the only ``config`` command handles
-``max_past_actions``. The ``__time__`` tab re-renders the new value but never a
-cause line, so a human cannot step through "the moment the clock jumped" even
-though it fires alarms, changes the diary date and ages notes.
+REST writer of the shared ``TimeService``. Its storage table
+(``core/time/time_service.py:50-56``) has only ``key, value`` — no ``agent_id``
+(step 4, per-agent scoping, remains future work). ``set_config`` mutates memory
++ DB and records the applied values in ``TimeService.last_change``; both
+dispatch paths accept a ``set_time`` command delegating to it with one bounded
+outcome row each, and the ``__time__`` tab renders one canonical
+``Last change:`` line — so a human can step through "the moment the clock
+jumped" even though it fires alarms, changes the diary date and ages notes.
 
-COORDINATION.md:23 freezes ``api_service`` and ``core`` for builders and the
-issue's suggested fix lives there, so this file only *observes* the shipped
-route/services — no code under those paths is edited. Observation smokes, no
-wording snapshots: structural facts (global key/value table, no cause writer,
-no dispatch command, no cause line) and one functional flip showing the world
-changes while the past-action ledger stays empty. Pinned as a KNOWN BASELINE so
-a fix that adds a ``set_time`` command / cause row flips these.
+FIXED pins: the command exists on both paths, the tab names the last change,
+and a bare flip still writes no past-action row (the REST cause row comes from
+``record_global_mutation`` in the route, api_service is frozen).
 """
 
 from __future__ import annotations
@@ -62,44 +57,41 @@ def test_clock_is_global_rest_only_and_records_no_cause() -> None:
     assert "record_global_mutation" in src
     assert "past_actions_svc" in src
 
-    # Still no brace command in either dispatch path: replayability is the
-    # documented remainder.
-    for parts in (("core", "agent", "runner.py"), ("sim_agent_service", "simulator.py")):
-        text = Path(ROOT).joinpath(*parts).read_text(encoding="utf-8")
-        for token in ("set_time", "time_config", "real_epoch", "agent_epoch"):
-            assert token not in text, (parts, token)
+    # FIXED (#334): replayability landed — both dispatch paths accept a
+    # set_time command delegating to the shared TimeService. The table stays
+    # global (per-agent clock is explicit future work, step 4).
+    from core.agent.command_input import RECOGNIZED_COMMANDS
 
-    # No brace command in either dispatch path can set or jump the clock.
+    assert "set_time" in RECOGNIZED_COMMANDS
     for parts in (("core", "agent", "runner.py"), ("sim_agent_service", "simulator.py")):
         text = Path(ROOT).joinpath(*parts).read_text(encoding="utf-8")
-        for token in ("set_time", "time_config", "real_epoch", "agent_epoch"):
-            assert token not in text, (parts, token)
+        assert "set_time" in text, parts
+        assert "time_svc.set_config(" in text, parts
 
 
 def test_only_config_command_handles_max_past_actions() -> None:
-    """KNOWN BASELINE (#334): the shared command surface has no clock control."""
+    """FIXED (#334): the shared command surface includes set_time clock control."""
     runner_src = inspect.getsource(AgentRunner._handle_commands_in_order)
     assert 'if command == "config":' in runner_src
     assert 'raw_max = cmd_obj.get("max_past_actions")' in runner_src
-    assert "set_time" not in runner_src
+    assert 'elif command == "set_time":' in runner_src
 
-    sim_src = inspect.getsource(simulator._dispatch)
+    sim_src = inspect.getsource(simulator._dispatch_inner)
     assert 'elif command in ("config",):' in sim_src
     assert 'new_max = item.get("max_past_actions")' in sim_src
-    assert "set_time" not in sim_src
+    assert 'elif command in ("set_time",):' in sim_src
 
 
 def test_time_tab_renders_the_value_but_no_cause_line() -> None:
-    """KNOWN BASELINE (#334): the rebuilt __time__ tab explains no clock jump."""
+    """FIXED (#334): the rebuilt __time__ tab names the last clock change."""
     src = inspect.getsource(time_handler.TimeHandler.generate_interface)
     assert 'f"  Now: {time_str}"' in src
     assert 'f"  Agent time: {time_str} ({speed} than human)"' in src
-    assert "set_time" not in src
-    assert "cause" not in src.lower()
+    assert "Last change:" in src
 
 
 def test_clock_flip_changes_world_with_no_past_action_or_cause() -> None:
-    """KNOWN BASELINE (#334): a bare set_config warps the world unreplayably."""
+    """FIXED (#334): a set_config flip changes the world with a tab cause line."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -107,11 +99,12 @@ def test_clock_flip_changes_world_with_no_past_action_or_cause() -> None:
             cols = [r["name"] for r in services["svc"].query(
                 "PRAGMA table_info(time_config)"
             )]
-            assert cols == ["key", "value"]  # no per-agent scoping
+            assert cols == ["key", "value"]  # no per-agent scoping (step 4)
 
             time_svc = services["time_svc"]
             mgr = services["app_tab_mgr"]
             past_svc = services["past_actions_svc"]
+            assert time_svc.get_last_change() is None  # nothing changed yet
             cfg_before = time_svc.get_config()
             ctx_before = mgr.get_agent_context(agent_id)
             count_before = past_svc.count_actions(agent_id)
@@ -126,9 +119,11 @@ def test_clock_flip_changes_world_with_no_past_action_or_cause() -> None:
             ctx_after = mgr.get_agent_context(agent_id)
             assert ctx_after != ctx_before
             assert "2.0x faster than human" in ctx_after
-            # The value is visible but the cause never is, and nothing was kept.
+            # The bare service write still records no past action row — but
+            # the cause is no longer invisible: the tab carries the change.
             assert past_svc.count_actions(agent_id) == count_before
-            for token in ("set_time", "time_config", "2030-01-01", "Cause:"):
-                assert token not in ctx_after, token
+            assert "Last change:" in ctx_after
+            assert "2030-01-01" in ctx_after
+            assert time_svc.get_last_change()["ratio"] == 2.0
         finally:
             stop_services(services)

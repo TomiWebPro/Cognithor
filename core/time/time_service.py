@@ -68,6 +68,13 @@ class TimeService:
         self._svc = svc
         self._init_db()
         self._load_config()
+        # Issue #334: in-memory record of the last successful set_config call
+        # (applied values only). REST + both set_time commands all funnel
+        # through set_config, so this one write covers every clock mutation
+        # and the __time__ tab can render the cause. Never persisted: the
+        # values themselves live in time_config; this is only the "what
+        # changed last" line. Starts empty — no change has happened yet.
+        self.last_change: Optional[dict] = None
 
     def _init_db(self) -> None:
         self._svc.execute_script_once('time', """
@@ -156,8 +163,19 @@ class TimeService:
         self._set_cfg("real_epoch", self._real_epoch.isoformat())
         self._set_cfg("agent_epoch", self._agent_epoch.isoformat())
         self._set_cfg("ratio", str(self._ratio))
+        # Issue #334: record the applied values for the __time__ tab's
+        # Last change line (covers REST + both set_time commands).
+        self.last_change = {
+            "real_epoch": self._real_epoch.isoformat(),
+            "agent_epoch": self._agent_epoch.isoformat(),
+            "ratio": self._ratio,
+        }
 
         return self.get_config()
+
+    def get_last_change(self) -> Optional[dict]:
+        """The applied values of the last successful set_config, if any."""
+        return dict(self.last_change) if self.last_change is not None else None
 
     def set_ratio(self, ratio: float) -> None:
         self.set_config(ratio=ratio)

@@ -68,14 +68,79 @@ def test_global_registry_delete_put_write_no_cause_row_known_baseline() -> None:
 
 
 def test_startup_scan_overwrites_operator_managed_flags_known_baseline() -> None:
-    """KNOWN BASELINE (#492): scan re-registers deleted rows and resets flags."""
+    """FIXED (#492): the boot scan preserves operator-managed columns.
+
+    The unconditional flag overwrite survives only behind the intentional
+    ``refresh_managed`` reset path; the default boot scan refreshes genuinely
+    derived metadata (manifest JSON / version / directory) and leaves the
+    operator's ``is_available`` / ``requires_confirmation`` /
+    ``timeout_seconds`` / name / description / icon alone. Discovery still
+    registers manifests with no row yet (a present directory is a present
+    app — see reset_apps_to_manifest_defaults for the tombstone rationale).
+    """
     db_src = (Path(ROOT) / "apps_service" / "database.py").read_text(encoding="utf-8")
     i = db_src.index("def scan_apps_directory(")
     scan = db_src[i:db_src.rindex("return registered", i)]
-    assert "is_available=True" in scan  # an operator's False is reverted
-    assert "requires_confirmation=manifest.requires_confirmation" in scan
-    assert "timeout_seconds=manifest.timeout_seconds" in scan
-    assert "self.register_app(manifest" in scan  # deleted rows reappear
+    assert "refresh_managed" in scan  # intentional reset, never boot default
+    assert "def reset_apps_to_manifest_defaults" in db_src
+    assert "self.register_app(manifest" in scan  # discovery of new dirs stays
+
+
+def test_startup_scan_preserves_operator_flags_and_reset_restores_defaults() -> None:
+    """FIXED (#492): disable/tighten/rename survives a rescan; reset reverts."""
+    from apps_service.database import AppRegistry
+
+    manifest = (
+        "MANIFEST = {\n"
+        "    'app_id': 'probe_flags',\n"
+        "    'name': 'Probe Flags',\n"
+        "    'description': 'flag durability probe',\n"
+        "    'version': '1.0.0',\n"
+        "    'author': 'test',\n"
+        "    'icon': 'P',\n"
+        "    'parameters': [],\n"
+        "    'outputs': [],\n"
+        "}\n"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        services, _agent_id = make_services(Path(tmp))
+        try:
+            services["alarm_scheduler"].stop()
+            apps_dir = Path(tmp) / "apps"
+            app_dir = apps_dir / "probe_flags"
+            app_dir.mkdir(parents=True)
+            (app_dir / "manifest.py").write_text(manifest, encoding="utf-8")
+
+            registry = AppRegistry(svc=services["svc"])
+            registry.scan_apps_directory(str(apps_dir))
+            row = registry.get_app("probe_flags")
+            assert row is not None and row.is_available is True
+
+            # Operator intent via the PUT-equivalent writer.
+            registry.update_app(
+                "probe_flags", name="Custom Name", description="custom desc",
+                icon="Q", is_available=False,
+                requires_confirmation=True, timeout_seconds=999,
+            )
+            # A reboot (startup scan) must not revert any of it.
+            registry.scan_apps_directory(str(apps_dir))
+            kept = registry.get_app("probe_flags")
+            assert kept.name == "Custom Name"
+            assert kept.description == "custom desc"
+            assert kept.icon == "Q"
+            assert kept.is_available is False
+            assert kept.requires_confirmation is True
+            assert kept.timeout_seconds == 999
+
+            # The intentional reset restores manifest defaults wholesale.
+            registry.reset_apps_to_manifest_defaults(str(apps_dir))
+            reset = registry.get_app("probe_flags")
+            assert reset.name == "Probe Flags"
+            assert reset.is_available is True
+            assert reset.requires_confirmation is False
+            assert reset.timeout_seconds == 30
+        finally:
+            stop_services(services)
 
 
 def test_deleted_app_vanishes_with_no_cause_then_revives_on_rescan_known_baseline() -> None:
