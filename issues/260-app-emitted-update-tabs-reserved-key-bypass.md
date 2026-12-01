@@ -1,6 +1,6 @@
 # [P0] App-emitted `_update_tabs` params bypass the harness-key guard and persist forged `agent_id` / `_app_config`
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -79,4 +79,43 @@ Core-unavoidable (the guard lives in `AppTabManager`; no app can patch it):
    `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+
+Fixed in one commit on `p0/exec` (`fix: 260 guard app-emitted _update_tabs harness keys`).
+
+What changed (`core/app/app_manager.py`):
+- `process_tab_operations` `_update_tabs` loop: non-dict entries and non-dict
+  `params` are logged and skipped, so a malformed spec cannot abort later valid
+  updates in the batch. Valid params are filtered against
+  `RESERVED_ACTION_KEYS` (`agent_id`, `_app_config`, `_tab_label`) and the
+  trusted acting `agent_id` is re-stamped before `update_tab_params`, mirroring
+  `open_app` (#146).
+- `update_tab_params`: defence in depth for every caller — `dict(params)` is
+  filtered against the same reserved-key set before the merge. `dict(params)`
+  deliberately keeps the existing pair-list contract and still raises the same
+  `TypeError`/`ValueError` for scalar garbage at the low-level API (pinned by
+  `test_core_tab_ops_type_edges_smoke.py`); the funnel rejects those earlier.
+- Deliberate deviation from the issue's "use `strip_reserved_action_keys`":
+  that helper drops **all** `_`-prefixed keys, which would erase app-owned tab
+  state such as terminal's `_last_stdout`/`_last_exit_code` and break the
+  app-composition contract. Only the three actual harness keys are removed, so
+  terminal-style state still persists (covered by a regression test).
+
+Evidence (observed):
+- `python3 -m pytest -q tests/test_core_tab_ops_update_tabs_harness_keys_fix.py`
+  → 11 passed: forged `agent_id`/`_app_config` are dropped from stored params,
+  trusted `agent_id` wins, `None`/str/int/list params and a string `_update_tabs`
+  entry are skipped while a later valid update in the same batch applies, app
+  `_last_*` state survives, and direct `update_tab_params` filters the keys.
+- `python3 -m pytest -q $(ls tests/test_core_tab_ops_*.py)` → 166 passed,
+  7 xfailed, 4 xpassed; only the four pre-existing auditor baseline assertions
+  in `tests/test_core_tab_ops_update_forged_key_baseline.py` (which pin the bug)
+  are red, by the repo's KNOWN-BASELINE convention.
+- `tests/test_core_tab_ops_update_hardening_smoke.py` xfails now XPASS, and
+  `test_nondict_update_tabs_spec_raises_without_mutating` was renamed/updated to
+  the documented post-fix expectation (clean skip, no mutation).
+- `tests/test_apps_terminal.py` and the tab/app-manager smoke set pass, so
+  terminal tab state and open/execute/close composition are intact.
+
+Commit: `fix: 260 guard app-emitted _update_tabs harness keys` (hash reported in
+the task summary).
 

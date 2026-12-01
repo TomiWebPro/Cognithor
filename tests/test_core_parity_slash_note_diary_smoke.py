@@ -112,7 +112,7 @@ def test_leading_slash_same_domain_state(payload: dict) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #110 revert: simulator records an 'Unknown command' assistant past action for slash-prefixed names; runner records none", strict=False)
+@pytest.mark.xfail(reason="known drift #110 revert: simulator records an 'Unknown command' assistant past action for slash-prefixed names; runner records none", strict=True)
 def test_leading_slash_same_recorded_outcome() -> None:
     """The observable past-action trace should agree for a slash-prefixed name."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -171,7 +171,6 @@ def test_reset_note_lifetime_param_coercion_same_state(max_int) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator forwards raw non-string edit_note content to SQLite where the runner str-coerces it", strict=False)
 def test_edit_note_nonstring_content_same_state() -> None:
     """A dict content should coerce to the same stored note on both paths."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -194,7 +193,6 @@ def test_edit_note_nonstring_content_same_state() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator appends an empty diary entry when content is absent; runner skips it", strict=False)
 def test_write_diary_missing_content_same_state() -> None:
     """An absent diary content should leave the same diary on both paths."""
     with tempfile.TemporaryDirectory() as tmp:

@@ -71,13 +71,15 @@ def test_update_agent_accepts_world_flags_without_a_cause_writer_known_baseline(
 
 def test_no_replayable_command_sets_the_world_flags_known_baseline() -> None:
     """KNOWN BASELINE (#489): ``config`` ignores the three other flags."""
-    sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
-    help_line = next(line for line in sim_src.splitlines() if '"apps": {' in line)
-    config_line = next(line for line in sim_src.splitlines() if '"config": {' in line)
+    # The command catalog moved to the shared helper (#280); read it from there.
+    from core.agent.command_input import help_catalog
+
+    catalog = help_catalog()
+    config_line = catalog["config"]["usage"]
     assert "max_past_actions" in config_line
     for token in ("show_time", "context_window", "agent_can_change_max_past_actions"):
         assert token not in config_line, token
-    assert "List available apps" in help_line  # the observation label is unchanged
+    assert catalog["apps"]["description"] == "List available apps"  # unchanged label
 
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))

@@ -9,6 +9,9 @@ The auditor (`cognithor-audit` job) writes issues here. The builder
   next free number (check `ls issues/` first).
 - Never duplicate an open issue — read the directory before writing.
 - Never edit another run's file except to flip its Status when YOU do the work.
+- Frontend-companion findings are tracked here until Cognithorin has its own
+  issue pipeline; paths under `/home/tomi/Cognithorin` or `../Cognithorin`
+  refer to that repository's `main` branch unless stated otherwise.
 
 ## Template
 

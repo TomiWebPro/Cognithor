@@ -104,19 +104,19 @@ def test_explicit_cap_builds_window_on_both_paths(cap: int) -> None:
             stop_services(services)
 
 
-def test_simulator_null_cap_raises_known_baseline() -> None:
-    """KNOWN BASELINE (#361): the simulator passes ``None`` into ``max_tokens > 0``.
+def test_simulator_null_cap_resolves_to_the_default_after_fix() -> None:
+    """#361 fixed: the simulator resolves ``None`` exactly like production.
 
-    Production resolves this same agent record to the 4096 default below. A
-    shared resolver used on both paths must flip this to a successful build.
+    The shared ``resolve_context_window`` maps only ``None`` to 4096, so the
+    same agent record builds successfully and persists the 4096 default.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             aid = _new_agent(services, "null-cap-sim", None)
             agent = services["agent_mgr"].get_agent(aid)
-            with pytest.raises(TypeError, match="NoneType"):
-                _dispatch(CONTEXT, services, aid, agent=agent)
+            _dispatch(CONTEXT, services, aid, agent=agent)
+            assert _stored_max_tokens(services, aid) == 4096
         finally:
             stop_services(services)
 

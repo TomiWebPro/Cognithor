@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 from typing import Optional
 
 from core.app.app_manager import AppHandler
+from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 
 _DEFAULT_MAX_RESULTS = 5
 _MAX_MAX_RESULTS = 10
@@ -89,17 +90,8 @@ class _DestinationBlocked(Exception):
     """Raised when a redirect target fails the web_search destination policy."""
 
 
-def _is_blocked_ip(ip) -> bool:
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
-
-
+# Issue #333: destination policy lives in apps/_lib/net_guard.py so every
+# network app blocks the same ranges (including 100.64.0.0/10).
 def _host_is_allowed(hostname: str) -> bool:
     host = (hostname or "").lower().rstrip(".")
     return any(host == h or host.endswith("." + h) for h in _ALLOWED_REDIRECT_HOSTS)

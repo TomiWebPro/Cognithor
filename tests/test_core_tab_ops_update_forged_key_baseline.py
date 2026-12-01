@@ -1,23 +1,15 @@
-"""App-emitted `_update_tabs` persists forged harness keys into tab params (#260).
+"""Post-fix regression pins for #260: app-emitted `_update_tabs` respects harness keys.
 
-`process_tab_operations` guards two of its three tab mutators: `_open_tabs`
-goes through `open_app`, which strips reserved action keys and re-stamps the
-trusted `agent_id` (`core/app/app_manager.py:658-671`), and `execute` is covered
-by #107. The third mutator, `_update_tabs`, forwards raw `tab_spec["params"]`
-straight to `update_tab_params` (`:943-951`), whose blind
-`merged.update(params)` (`:1317-1319`) has no reserved-key filter and no type
-guard. A handler that reflects model-controlled values into `_update_tabs` can
-therefore overwrite the trusted `agent_id` and persist a forged `_app_config`
-that every render-time jail / destination guard reads back.
+`process_tab_operations` validates every `_update_tabs` entry and
+`update_tab_params` filters the harness-owned keys (`agent_id`, `_app_config`,
+`_tab_label`) from every caller, then the funnel re-stamps the trusted acting
+`agent_id`. A handler that reflects model-controlled values can therefore no
+longer persist a forged scoping/authority marker. Malformed entries are skipped
+one by one, so a bad spec no longer aborts the rest of the batch.
 
-The same loop has no error boundary: non-dict `params` raises inside
-`merged.update`, aborting every later valid update in the batch. Both dispatch
-paths funnel through `process_tab_operations` (`core/agent/runner.py:800`,
-`sim_agent_service/simulator.py:277-278,633`), so this is also a parity gap.
-The repository's own xfail smoke pins both behaviours as unfixed product bugs;
-this file records them as KNOWN BASELINES with a benign control, observing
-only state we control (stored params), never rendered wording or timestamps.
-No product code is touched — COORDINATION.md:23 freezes `core/` for builders.
+Observation is limited to state we control (stored params), never rendered
+wording or timestamps. The `_open_tabs` control shows the sibling funnel applies
+the same guard.
 """
 
 from __future__ import annotations
@@ -65,8 +57,8 @@ def test_manifest_valid() -> None:
     assert check_manifest(APP) == []
 
 
-def test_update_tabs_persists_forged_agent_id_and_app_config() -> None:
-    """KNOWN BASELINE (#260): the update funnel skips the reserved-key guard."""
+def test_update_tabs_drops_forged_harness_keys_fixed() -> None:
+    """The update funnel keeps the trusted agent_id and drops `_app_config`."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -81,38 +73,41 @@ def test_update_tabs_persists_forged_agent_id_and_app_config() -> None:
             }, agent_id)
 
             params = _stored_params(services, agent_id, tab_id)
-            assert params["agent_id"] == "FORGED"
-            assert params["_app_config"] == {"evil": True}
+            assert params["agent_id"] == agent_id
+            assert "_app_config" not in params
+            assert "_tab_label" not in params
             assert params["marker"] == "v2"
         finally:
             stop_services(services)
 
 
-@pytest.mark.parametrize("bad_params", [None, "bad", 7], ids=["none", "str", "int"])
-def test_malformed_update_aborts_the_rest_of_the_batch(bad_params) -> None:
-    """KNOWN BASELINE (#260): one bad entry aborts later valid updates."""
+@pytest.mark.parametrize(
+    "bad_params", [None, "bad", 7, ["x"]], ids=["none", "str", "int", "list"]
+)
+def test_malformed_update_is_skipped_and_batch_continues_fixed(bad_params) -> None:
+    """One bad entry is skipped; the following valid update still applies."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, APP)
-            _open_labeled_tab(services, agent_id, "Bad")
+            bad_tab = _open_labeled_tab(services, agent_id, "Bad")
             good_tab = _open_labeled_tab(services, agent_id, "Good")
 
-            with pytest.raises((TypeError, ValueError)):
-                services["app_tab_mgr"].process_tab_operations({
-                    "_update_tabs": [
-                        {"app_id": APP, "tab_label": "Bad", "params": bad_params},
-                        {"app_id": APP, "tab_label": "Good", "params": {"marker": "ok"}},
-                    ],
-                }, agent_id)
+            services["app_tab_mgr"].process_tab_operations({
+                "_update_tabs": [
+                    {"app_id": APP, "tab_label": "Bad", "params": bad_params},
+                    {"app_id": APP, "tab_label": "Good", "params": {"marker": "ok"}},
+                ],
+            }, agent_id)
 
-            assert _stored_params(services, agent_id, good_tab)["marker"] == "v1"
+            assert _stored_params(services, agent_id, bad_tab)["marker"] == "v1"
+            assert _stored_params(services, agent_id, good_tab)["marker"] == "ok"
         finally:
             stop_services(services)
 
 
 def test_control_open_tabs_funnel_strips_forged_keys() -> None:
-    """Control (#260): the `_open_tabs` funnel *does* apply the harness guard."""
+    """Control (#260): the `_open_tabs` funnel applies the same harness guard."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:

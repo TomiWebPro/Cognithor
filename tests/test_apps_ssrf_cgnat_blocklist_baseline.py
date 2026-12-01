@@ -1,38 +1,32 @@
-"""Network apps' SSRF blocklist silently permits 100.64.0.0/10 (CGNAT / Tailscale) (#333).
+"""Post-fix regression pins for #333: CGNAT / Tailscale is not a public destination.
 
-Every network app gates destinations through the same predicate — a chain of
-``is_private / is_loopback / is_link_local / is_multicast / is_reserved /
-is_unspecified`` flags (``apps/fetch_url/handler.py:110-118``,
-``apps/http_api/handler.py:98-106``, ``apps/feed_reader/handler.py:92-100``,
-``apps/web_search/handler.py:92-100``; two inline copies in
-``apps/notify/handler.py:115-118`` and ``:204-209``). On Python 3.14 none of
-those flags covers RFC 6598 shared address space, so a literal tailnet IP like
-``100.64.63.118`` passes every check — including ``notify``'s redirect hop
-(``_SafeRedirectHandler.redirect_request`` re-runs ``_validate_url``). This box
-really has ``100.64.63.118`` on its Tailscale interface and the API binds
-``0.0.0.0:4464``, so the gap is a live read/write SSRF against the tailnet.
-
-COORDINATION.md:23 freezes ``api_service`` for builders and the issue's fix
-belongs to the net dept's app dirs, so this file only *observes* the shipped
-predicates — no app code is edited. Observation smokes, no wording snapshots:
-structural facts (the shared chain, no global-ness or CGNAT test, redirect
-re-validation) and functional calls proving CGNAT destinations are accepted
-while the ranges the guard knows are still blocked. Pinned as a KNOWN BASELINE
-so a fix that adopts ``not ip.is_global or ip.is_multicast`` flips these.
+Every network app delegates its destination decision to
+``apps/_lib/net_guard.is_blocked_ip`` (``not ip.is_global or ip.is_multicast``),
+so RFC 6598 shared address space (100.64.0.0/10) is blocked together with
+loopback, private, link-local and documentation ranges. Structural checks pin
+the shared delegation, functional calls pin the accepted/rejected sets and the
+notify redirect hop. No resolver or socket is touched: literal addresses only.
 """
 
 from __future__ import annotations
 
-import ipaddress
 import inspect
+import ipaddress
+import urllib.error
+import urllib.request
 from pathlib import Path
 
+import pytest
+
 from app_check import ROOT
+from apps._lib import net_guard
 from apps.feed_reader import handler as feed_reader_handler
 from apps.fetch_url import handler as fetch_url_handler
 from apps.http_api import handler as http_api_handler
 from apps.notify import handler as notify_handler
 from apps.web_search import handler as web_search_handler
+
+from pathlib import Path
 
 
 def _src(*parts: str) -> str:
@@ -47,33 +41,44 @@ _PREDICATE_MODS = (
     web_search_handler,
 )
 _CGNAT = ("100.64.0.1", "100.127.255.255", "::ffff:100.64.0.1")
-_KNOWN_BLOCKED = ("127.0.0.1", "169.254.169.254", "10.0.0.1")
+_KNOWN_BLOCKED = (
+    "127.0.0.1",
+    "169.254.169.254",
+    "10.0.0.1",
+    "192.0.2.1",
+    "::ffff:127.0.0.1",
+)
 _PUBLIC = "8.8.8.8"
 
 
-def test_network_handlers_share_the_incomplete_predicate() -> None:
-    """KNOWN BASELINE (#333): six flags, never a global-ness or CGNAT test."""
-    for app_id in _PREDICATE_APPS:
+def test_network_handlers_delegate_to_the_shared_net_guard_fixed() -> None:
+    """No app keeps a local predicate: every one aliases the shared guard, and
+    the guard implements the global/multicast test.
+    """
+    assert "not ip.is_global or ip.is_multicast" in inspect.getsource(
+        net_guard.is_blocked_ip
+    )
+    for app_id, mod in zip(_PREDICATE_APPS, _PREDICATE_MODS):
         src = _src("apps", app_id, "handler.py")
-        assert "def _is_blocked_ip(" in src, app_id
-        for flag in ("is_private", "is_loopback", "is_link_local",
-                     "is_multicast", "is_reserved", "is_unspecified"):
-            assert f"ip.{flag}" in src, (app_id, flag)
-        assert "is_global" not in src, app_id
-        assert "100.64" not in src and "CGNAT" not in src, app_id
+        assert "from apps._lib.net_guard import is_blocked_ip" in src, app_id
+        assert "def _is_blocked_ip(" not in src, app_id
+        assert "ip.is_private" not in src, app_id
+        assert mod._is_blocked_ip is net_guard.is_blocked_ip, app_id
 
-    # notify carries two inline copies of the very same decision.
+    # notify carries two inline call sites, both on the shared guard.
     notify_src = _src("apps", "notify", "handler.py")
-    assert notify_src.count("ip.is_private") >= 2
-    assert "is_global" not in notify_src
-    assert "100.64" not in notify_src
+    assert "from apps._lib.net_guard import is_blocked_ip" in notify_src
+    assert notify_src.count("_is_blocked_ip(ip)") >= 2
+    assert "ip.is_private" not in notify_src
 
 
-def test_cgnat_addresses_pass_every_blocked_ip_predicate() -> None:
-    """KNOWN BASELINE (#333): shared address space allowed, known ranges blocked."""
+def test_cgnat_addresses_are_blocked_by_every_app_predicate_fixed() -> None:
+    """Shared address space is rejected while the known ranges stay blocked and
+    public unicast stays reachable.
+    """
     for mod in _PREDICATE_MODS:
         for literal in _CGNAT:
-            assert mod._is_blocked_ip(ipaddress.ip_address(literal)) is False, (
+            assert mod._is_blocked_ip(ipaddress.ip_address(literal)) is True, (
                 mod.__name__, literal,
             )
         for literal in _KNOWN_BLOCKED:
@@ -83,23 +88,40 @@ def test_cgnat_addresses_pass_every_blocked_ip_predicate() -> None:
         assert mod._is_blocked_ip(ipaddress.ip_address(_PUBLIC)) is False
 
 
-def test_fetch_url_and_notify_accept_literal_cgnat_destinations() -> None:
-    """KNOWN BASELINE (#333): literal tailnet IPs reach the request layer."""
+def test_fetch_url_and_notify_reject_literal_cgnat_destinations_fixed() -> None:
+    """Literal tailnet IPs no longer reach the request layer."""
     tailnet = "http://100.64.63.118:4464/settings"
-    assert fetch_url_handler._validate_destination(
+    error = fetch_url_handler._validate_destination(
         "http://100.64.0.1/latest/meta-data/"
-    ) is None
-    assert notify_handler._validate_url(tailnet, False) == (tailnet, None)
-    assert notify_handler._pinned_ip_for(tailnet, False) == ("100.64.63.118", None)
+    )
+    assert error and "not public" in error
 
-    # Controls: the ranges the predicate does know are still rejected.
+    _, error = notify_handler._validate_url(tailnet, False)
+    assert error and "non-public" in error
+    assert notify_handler._pinned_ip_for(tailnet, False)[0] is None
+
+    # Controls: the known ranges stay blocked, public unicast stays usable.
     assert fetch_url_handler._validate_destination("http://127.0.0.1/health")
-    _, err = notify_handler._validate_url("http://127.0.0.1:4464/settings", False)
-    assert err and "non-public" in err
+    assert fetch_url_handler._validate_destination("http://8.8.8.8/health") is None
+    _, error = notify_handler._validate_url("http://127.0.0.1:4464/settings", False)
+    assert error and "non-public" in error
+    assert notify_handler._validate_url("http://8.8.8.8/hook", False) == (
+        "http://8.8.8.8/hook", None,
+    )
 
 
-def test_notify_redirect_guard_inherits_the_same_gap() -> None:
-    """KNOWN BASELINE (#333): every redirect hop re-runs the flawed predicate."""
+def test_notify_redirect_guard_rechecks_cgnat_hops_fixed() -> None:
+    """Every redirect hop re-runs the shared policy, so a public webhook cannot
+    bounce the POST to a tailnet/CGNAT address.
+    """
     src = inspect.getsource(notify_handler._SafeRedirectHandler.redirect_request)
     assert "_validate_url(newurl, self.allow_private)" in src
-    assert "is_global" not in inspect.getsource(notify_handler)
+
+    req = urllib.request.Request("http://public.example/start")
+    handler = notify_handler._SafeRedirectHandler(allow_private=False)
+    with pytest.raises(urllib.error.URLError) as excinfo:
+        handler.redirect_request(
+            req, None, 302, "Found", {},
+            "http://100.64.63.118:4464/next",
+        )
+    assert "non-public" in str(excinfo.value)

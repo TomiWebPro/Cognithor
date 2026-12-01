@@ -1,19 +1,19 @@
 """terminal / git fully buffer child output before applying the render cap (#305).
 
-`terminal.execute_command` calls `subprocess.run(..., capture_output=True)`
-and only then runs `_cap_output` on `result.stdout` / `result.stdout` — the
-4000-char cap bounds the *rendered tab*, not the bytes held in the service
-process. `git._run_git` has the same shape: `capture_output=True` materialises
-the whole stream and `truncate_lines` runs later in the caller. Since `cat`
-and `ls` are allowlisted inside a workspace-wide jail, an agent can force
-multi-megabyte buffers before any truncation happens.
+`terminal.execute_command` reads the child to EOF (`subprocess.Popen` +
+`communicate()`) and only then runs `_cap_output` — the 4000-char cap bounds the
+*rendered tab*, not the bytes held in the service process. `git._run_git` has
+the same shape: `capture_output=True` materialises the whole stream and
+`truncate_lines` runs later in the caller. Since `cat` and `ls` are allowlisted
+inside a workspace-wide jail, an agent can force multi-megabyte buffers before
+any truncation happens.
 
-Observation smokes: drive the real handlers with a recording `subprocess.run`
-stand-in returning an oversized `CompletedProcess`, and READ what reaches the
-result (full `*_chars` counters, capped rendered text). A real two-step
-subprocess + `_cap_output` observation confirms the ordering. Structural
-checks pin the absent bounded reader. KNOWN BASELINE so an app-local fix
-flips these assertions. No app/core edits.
+Observation smokes: drive the real handlers with recording `Popen` / `run`
+stand-ins returning an oversized result, and READ what reaches the result (full
+`*_chars` counters, capped rendered text). Structural checks pin the absent
+bounded reader. KNOWN BASELINE for the still-open #305: the process-group
+hardening changed the spawn API, not the buffering behaviour. No app/core edits
+beyond the handler's existing spawn call.
 """
 
 from __future__ import annotations
@@ -43,6 +43,29 @@ def _fake_run(seen: dict):
     return run
 
 
+class _FakePopen:
+    pid = 616161
+    returncode = 0
+
+    def __init__(self, seen: dict) -> None:
+        self._seen = seen
+
+    def communicate(self, timeout=None):
+        self._seen["communicate_timeout"] = timeout
+        return BIG_OUTPUT, BIG_OUTPUT
+
+    def kill(self) -> None:
+        pass
+
+
+def _fake_popen(seen: dict):
+    def popen(argv, **kwargs):
+        seen["argv"] = argv
+        seen["kwargs"] = kwargs
+        return _FakePopen(seen)
+    return popen
+
+
 def test_control_full_child_output_is_materialised_before_capping() -> None:
     """Control (#305): capture_output reads the child to EOF into parent
     memory; _cap_output only shortens the string afterwards.
@@ -54,7 +77,7 @@ def test_control_full_child_output_is_materialised_before_capping() -> None:
     )
     assert len(result.stdout) >= 50_000  # no OS-level byte bound
 
-    capped, total, truncated = terminal_handler._cap_output(result.stdout)
+    capped, total, truncated = terminal_handler._cap_output(result.stdout, 4000)
     assert total == len(result.stdout)
     assert truncated is True
     assert len(capped) < len(result.stdout)
@@ -68,12 +91,14 @@ def test_terminal_result_counts_full_output_but_renders_only_a_cap_known_baselin
     the tab carries a capped copy — proof the buffer came first.
     """
     seen: dict = {}
-    monkeypatch.setattr(subprocess, "run", _fake_run(seen))
+    monkeypatch.setattr(terminal_handler.subprocess, "Popen", _fake_popen(seen))
 
     result = terminal_handler.execute_command("echo baseline-305")
 
-    assert seen["kwargs"]["capture_output"] is True
-    assert "stdout=PIPE" not in seen["kwargs"]
+    # The child is read to EOF through pipes; no bounded reader is in play.
+    assert seen["kwargs"]["stdout"] is subprocess.PIPE
+    assert seen["kwargs"]["stderr"] is subprocess.PIPE
+    assert "communicate_timeout" in seen
     assert result["stdout_chars"] == len(BIG_OUTPUT)
     assert result["stderr_chars"] == len(BIG_OUTPUT)
     assert len(result["stdout"]) < len(BIG_OUTPUT)
@@ -107,8 +132,9 @@ def test_bounded_reader_pattern_is_absent_known_baseline() -> None:
     terminate/close pattern a memory-safe fix would introduce.
     """
     term_src = inspect.getsource(terminal_handler.execute_command)
-    assert "capture_output=True" in term_src
-    assert term_src.index("capture_output=True") < term_src.index("_cap_output(")
+    assert "subprocess.Popen(" in term_src
+    assert "stdout=subprocess.PIPE" in term_src
+    assert term_src.index("communicate(") < term_src.index("_cap_output(")
     assert ".read(" not in term_src
     assert "terminate()" not in term_src
 

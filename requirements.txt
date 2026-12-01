@@ -26,6 +26,7 @@ pyasn1==0.6.3
 pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
+pypdf==6.20.0
 pysqlcipher3==1.2.0
 python-dotenv==1.2.2
 python-jose==3.5.0

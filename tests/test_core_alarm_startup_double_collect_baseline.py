@@ -92,11 +92,11 @@ def _runner(services: dict) -> AgentRunner:
     )
 
 
-def test_simulator_startup_banner_consumes_alarm_before_first_dispatch() -> None:
-    """The startup panel sees the full banner; the first dispatch does not.
+def test_simulator_startup_banner_is_reused_by_the_first_dispatch() -> None:
+    """#484 fixed: the startup banner is passed into the first dispatch.
 
-    This is the setup half of #484 — the same due alarm is reported twice, and
-    the second report is the weaker one the human actually rehearses.
+    ``simulation_main`` collects once for the panel and hands that value to the
+    first ``_dispatch``, so the same due alarm is not consumed twice.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -109,24 +109,25 @@ def test_simulator_startup_banner_consumes_alarm_before_first_dispatch() -> None
             assert "[Alarm Ringing!]" in startup_banner
             assert MESSAGE in startup_banner
 
-            # The first submitted command collects it again — now only "previous".
+            # The first submitted command reuses that banner (no second collect).
             agent = services["agent_mgr"].get_agent(aid)
             results = _dispatch(
-                json.dumps({"command": "context"}), services, aid, agent=agent)
+                json.dumps({"command": "context"}), services, aid, agent=agent,
+                alarm_notification=startup_banner)
             context = next(r["content"] for r in results if r.get("type") == "context")
-            assert "[Alarm Ringing!]" not in context
-            assert MESSAGE not in context
-            assert "awaiting acknowledgement" in context
+            assert "[Alarm Ringing!]" in context
+            assert MESSAGE in context
+            assert "awaiting acknowledgement" not in context
         finally:
             stop_services(services)
 
 
-def test_simulator_first_dispatch_saves_downgraded_context_known_baseline() -> None:
-    """KNOWN BASELINE (#484): the saved context keeps the compact reminder.
+def test_simulator_first_dispatch_saves_full_banner_after_fix() -> None:
+    """#484 fixed: the saved context keeps the full ringing banner.
 
-    Production would save the full ``[Alarm Ringing!]`` block from its single
-    collect; a fix that feeds the startup banner into the first dispatch makes
-    the saved context carry the ringing message instead.
+    Production saves the full ``[Alarm Ringing!]`` block from its single
+    collect; feeding the startup banner into the first dispatch makes the saved
+    context carry the ringing message instead of the compact reminder.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -134,13 +135,15 @@ def test_simulator_first_dispatch_saves_downgraded_context_known_baseline() -> N
             services["alarm_scheduler"].stop()
             _insert_due_alarm(services, aid)
 
-            collect_alarm_notification(services["alarm_svc"], aid)  # startup panel
+            startup_banner = collect_alarm_notification(services["alarm_svc"], aid)
             agent = services["agent_mgr"].get_agent(aid)
-            _dispatch(json.dumps({"command": "context"}), services, aid, agent=agent)
+            _dispatch(json.dumps({"command": "context"}), services, aid, agent=agent,
+                      alarm_notification=startup_banner)
 
             saved = services["agent_mgr"].get_agent(aid).last_context or ""
-            assert "[Alarm Ringing!]" not in saved
-            assert "awaiting acknowledgement" in saved
+            assert "[Alarm Ringing!]" in saved
+            assert MESSAGE in saved
+            assert "awaiting acknowledgement" not in saved
         finally:
             stop_services(services)
 

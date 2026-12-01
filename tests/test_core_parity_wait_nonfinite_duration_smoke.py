@@ -111,12 +111,6 @@ def test_finite_duration_same_outcome_on_both_paths(duration) -> None:
 
 @pytest.mark.parametrize("duration", NONFINITE,
                          ids=["nan-str", "NaN-str", "nan-float", "inf-str", "Inf-str", "inf-float"])
-@pytest.mark.xfail(
-    strict=False,
-    reason=("known drift #189: simulator's `duration <= 0` accepts NaN while "
-            "AgentRunner's `duration > 0` rejects it, so the two paths record "
-            "different wait outcomes for the same command"),
-)
 def test_nonfinite_duration_same_outcome_on_both_paths(duration) -> None:
     """NaN (and friends) must leave the same recorded decision on both paths."""
     with tempfile.TemporaryDirectory() as tmp:

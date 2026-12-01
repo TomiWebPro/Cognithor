@@ -107,7 +107,7 @@ def test_pause_gate_has_no_replayable_command() -> None:
     assert "set_status" not in runner_src
 
     sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
-    assert "if is_paused(turn_agent):" in sim_src
+    assert "if is_paused(agent):" in sim_src
     assert "paused_error(agent_id)" in sim_src
     assert "set_status" not in sim_src
     assert "set_status" not in inspect.getsource(simulator._dispatch)

@@ -117,7 +117,6 @@ def test_wait_until_missing_time_records_one_error_on_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(strict=False, reason="drift: sim drops the rejected-wait outcome (simulator.py:916-918)")
 @pytest.mark.parametrize("payload", [
     {"command": "wait"},
     {"command": "wait", "duration": 0},

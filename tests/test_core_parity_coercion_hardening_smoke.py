@@ -3,7 +3,7 @@
 agent.md (Testing rules) makes ``sim_agent_service._dispatch`` the contract: a
 command driven through it and through ``AgentRunner`` must leave the same
 observable state. The sim-side coercion fixes for #118/#137 now XPASS in older
-files, but xfail(strict=False) XPASSes do not fail a suite — so those fixes are
+files, but xfail(strict=True) XPASSes do not fail a suite — so those fixes are
 not actually protected. Sibling ``test_core_parity_coercion_regression_guard.py``
 guards part of them; this file closes the remaining gaps: bool edit content,
 non-numeric ``reset_note_lifetime`` bounds, container titles and falsy note

@@ -2,21 +2,38 @@ MANIFEST = {
     "app_id": "workflow",
     "name": "Workflow",
     "description": (
-        "Compose a multi-app pipeline and fan it out into staged tabs via "
-        "_open_tabs. The built-in 'search -> read -> edit -> test' recipe opens "
-        "one tab per stage (file_search, read_from_file, edit_file, terminal) "
-        "pre-filled with the agent's arguments so a human can step through the "
-        "whole chain in the simulator. Custom step lists are also accepted. "
-        "Step count, string lengths and interface size are capped."
+        "Compose a multi-app pipeline. mode='stage' (default) fans the steps out "
+        "into staged tabs via _open_tabs for human rehearsal (built-in "
+        "'search -> read -> edit -> test' recipe, or custom stepsJson). "
+        "mode='run' is an explicit bounded executor: recipe=custom steps run "
+        "sequentially in order through the already-installed app handlers, "
+        "earlier results bind into later params via {{label.field}} or "
+        "{{step_index.field}}, and every step reports status/summary/duration. "
+        "Run mode is sequential (no parallel), never recurses into workflow, "
+        "never applies a step's nested _open_tabs/_update_tabs (only the "
+        "workflow tab records capped outcomes), never touches shell/core, and "
+        "caps steps, strings, rows and time."
     ),
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "system",
     "icon": "🔗",
     "parameters": [
         {
+            "name": "mode",
+            "type": "string",
+            "description": (
+                "'stage' (default) opens one tab per step for human rehearsal; "
+                "'run' executes the step list in order and binds earlier outputs "
+                "into later params. 'run' requires recipe='custom'."
+            ),
+            "required": False,
+            "default": "stage",
+            "enum": ["stage", "run"],
+        },
+        {
             "name": "recipe",
             "type": "string",
-            "description": "Named recipe to run, or 'custom' to use stepsJson",
+            "description": "Named recipe to run, or 'custom' to use stepsJson (required for mode=run)",
             "required": False,
             "default": "search_read_edit_test",
             "enum": ["search_read_edit_test", "custom"],
@@ -66,14 +83,26 @@ MANIFEST = {
         {
             "name": "stepsJson",
             "type": "string",
-            "description": "Custom steps as a JSON list of {app_id, tab_label?, params?} (recipe=custom)",
+            "description": (
+                "JSON list of {app_id, params?, label?} steps in run order. "
+                "mode='run' binds earlier results with {{label.field}} or "
+                "{{step_index.field}} tokens (1-based; unresolved tokens fail "
+                "the step). In stage mode 'tab_label' is accepted as the label."
+            ),
             "required": False,
             "default": "",
         },
         {
+            "name": "stopOnError",
+            "type": "boolean",
+            "description": "mode=run: stop and skip the remaining steps after the first failure (default true)",
+            "required": False,
+            "default": True,
+        },
+        {
             "name": "maxSteps",
             "type": "integer",
-            "description": "Maximum tabs to fan out (hard cap 8)",
+            "description": "Maximum steps to stage or execute (hard cap 8)",
             "required": False,
             "default": 8,
         },
@@ -87,21 +116,30 @@ MANIFEST = {
         {
             "name": "timeout_seconds",
             "type": "integer",
-            "description": "Soft wall-clock budget for building the fan-out in seconds (hard cap 60)",
+            "description": (
+                "Soft wall-clock budget in seconds (hard cap 60). Stage mode "
+                "bounds plan building; run mode checks it before each step "
+                "(a handler already running is not interrupted)."
+            ),
             "required": False,
             "default": 10,
         },
     ],
     "outputs": [
-        {"name": "success", "type": "boolean", "description": "True when the recipe was fanned out", "required": True},
+        {"name": "success", "type": "boolean", "description": "True when the recipe was fanned out (stage) or every executed step succeeded (run)", "required": True},
+        {"name": "mode", "type": "string", "description": "Present in run results: 'run'", "required": False},
         {"name": "recipe", "type": "string", "description": "Recipe that was run", "required": False},
-        {"name": "steps", "type": "array", "description": "List of {index, app_id, tab_label} opened", "required": False},
-        {"name": "rejected", "type": "array", "description": "Custom stages rejected by config/validation, each {index, app_id, reason}", "required": False},
-        {"name": "step_count", "type": "integer", "description": "Number of tabs opened", "required": False},
-        {"name": "opened_tabs", "type": "integer", "description": "Number of tabs opened (same as step_count)", "required": False},
+        {"name": "steps", "type": "array", "description": "Stage: {index, app_id, tab_label} staged. Run: {index, label, app_id, status(ok|error|skipped), result_summary, duration_ms}", "required": False},
+        {"name": "executed_count", "type": "integer", "description": "Run: steps actually attempted (ok + error)", "required": False},
+        {"name": "first_failure", "type": "object", "description": "Run: first failing step {index, label, app_id, error}, or null", "required": False},
+        {"name": "next_step_hints", "type": "array", "description": "Run: capped ready-to-paste {kind, index, label, command, app_id, action} hints for retry/next", "required": False},
+        {"name": "rejected", "type": "array", "description": "Steps rejected by config/validation, each {index, app_id, reason}", "required": False},
+        {"name": "step_count", "type": "integer", "description": "Number of steps staged/executed", "required": False},
+        {"name": "opened_tabs", "type": "integer", "description": "Stage: number of tabs opened (same as step_count)", "required": False},
+        {"name": "dropped_steps", "type": "integer", "description": "Run: steps not attempted because maxSteps truncated the list", "required": False},
         {"name": "plan", "type": "string", "description": "Compact, tab-readable recipe plan", "required": False},
-        {"name": "truncated", "type": "boolean", "description": "Whether the fan-out/plan was capped", "required": False},
-        {"name": "error", "type": "string", "description": "Error message when the recipe could not be built", "required": False},
+        {"name": "truncated", "type": "boolean", "description": "Whether steps/strings/time budget were capped", "required": False},
+        {"name": "error", "type": "string", "description": "Error message when the recipe could not be built or a run failed", "required": False},
     ],
     "config_schema": [
         {

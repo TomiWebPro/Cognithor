@@ -3,7 +3,7 @@
 agent.md (Testing rules) makes the simulator the contract: a command driven
 through ``_dispatch`` and through ``AgentRunner`` must surface the same
 observation, not merely leave the same domain state. Older sibling tests still
-mark these four result cases ``xfail(strict=False)`` and now XPASS, so a future
+mark these four result cases ``xfail(strict=True)`` and now XPASS, so a future
 regression would not fail the suite. ``test_core_parity_command_results_smoke.py``
 only compares command *names*; this file compares the stable result fields too
 (ignoring per-run generated ids), so a silently empty or reshaped payload is

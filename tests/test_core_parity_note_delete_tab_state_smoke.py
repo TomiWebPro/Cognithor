@@ -161,7 +161,7 @@ def test_command_level_corrupt_tab_runner_skips_the_tab() -> None:
     reason="drift: simulator.py:877 json.loads on corrupt __note__ params is "
            "unguarded and escapes _dispatch; runner.py:555-556 skips it. "
            "Not reachable via a full turn (advance_turn corrupts first on both).",
-    strict=False,
+    strict=True,
 )
 def test_command_level_corrupt_tab_same_outcome_on_both_paths() -> None:
     """The command-handler contract should agree even on a corrupt tab."""

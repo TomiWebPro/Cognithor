@@ -90,6 +90,15 @@ class AgentManager:
             )
         except Exception:
             logger.info("Column last_context_updated_at already exists or could not be added", exc_info=True)
+        # Issue #214: every agent belongs to the API user that created it.
+        # Existing rows stay NULL (the single admin/operator can still access
+        # them); new API-created rows always carry the JWT identity.
+        try:
+            self._svc.execute(
+                "ALTER TABLE agents ADD COLUMN owner TEXT"
+            )
+        except Exception:
+            logger.info("Column owner already exists or could not be added", exc_info=True)
 
     def _ensure_unique_id(self) -> str:
         for _ in range(100):
@@ -114,15 +123,16 @@ class AgentManager:
         show_diary: bool = True,
         show_time: bool = True,
         status: str = "active",
+        owner: Optional[str] = None,
     ) -> AgentRecord:
         max_past_actions = max(3, max_past_actions)
         agent_id = self._ensure_unique_id()
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self._svc.execute(
             """INSERT INTO agents
-                (agent_id, name, context_window, model_ref, backup_model_ref, max_past_actions, show_context_window, agent_can_change_max_past_actions, show_notes, show_diary, show_time, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (agent_id, name, context_window, model_ref, backup_model_ref, max_past_actions, int(show_context_window), int(agent_can_change_max_past_actions), int(show_notes), int(show_diary), int(show_time), status, now, now),
+                (agent_id, name, context_window, model_ref, backup_model_ref, max_past_actions, show_context_window, agent_can_change_max_past_actions, show_notes, show_diary, show_time, status, owner, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (agent_id, name, context_window, model_ref, backup_model_ref, max_past_actions, int(show_context_window), int(agent_can_change_max_past_actions), int(show_notes), int(show_diary), int(show_time), status, owner, now, now),
         )
         row = self._svc.query_one("SELECT * FROM agents WHERE agent_id = ?", (agent_id,))
         return self._row_to_record(row)
@@ -135,8 +145,13 @@ class AgentManager:
             return None
         return self._row_to_record(row)
 
-    def list_agents(self) -> list[AgentRecord]:
-        rows = self._svc.query("SELECT * FROM agents ORDER BY name")
+    def list_agents(self, owner: Optional[str] = None) -> list[AgentRecord]:
+        if owner is None:
+            rows = self._svc.query("SELECT * FROM agents ORDER BY name")
+        else:
+            rows = self._svc.query(
+                "SELECT * FROM agents WHERE owner = ? ORDER BY name", (owner,)
+            )
         return [self._row_to_record(r) for r in rows]
 
     def update_agent(
@@ -234,10 +249,15 @@ class AgentManager:
             last_context_updated_at = row["last_context_updated_at"]
         except (IndexError, KeyError, TypeError):
             last_context_updated_at = None
+        try:
+            owner = row["owner"]
+        except (IndexError, KeyError, TypeError):
+            owner = None
         return AgentRecord(
             id=row["id"],
             agent_id=row["agent_id"],
             name=row["name"],
+            owner=owner,
             context_window=row["context_window"],
             model_ref=row["model_ref"],
             backup_model_ref=row["backup_model_ref"],

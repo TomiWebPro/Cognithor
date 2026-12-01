@@ -1,6 +1,6 @@
 # [P0] Runner ignores the shared SHORTCUTS observation commands that the simulator executes (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -68,3 +68,30 @@ Core/sim-local, one session. The core edit is unavoidable — the drift lives in
 
 ## Builder notes
 
+Took the preferred contract: execute the shared shortcut observation commands
+in production too. `core/agent/runner.py` now lists `context`, `tabs`, `apps`,
+`help`, `quit`, `exit` in `recognized` and has branches mirroring the simulator:
+- `context` builds the same canonical context and exposes it in-turn while
+  persisting only the compact `context_observation()` marker;
+- `tabs` / `apps` emit the same data lists and persist `tabs_observation()` /
+  `apps_observation()`;
+- `help` renders `help_catalog()` and persists `help_observation(count)`;
+- `quit`/`exit` consume the block with no durable state (production has no REPL
+  to exit) so the raw shortcut can never become a past action.
+
+All builders moved to `core/agent/command_input.py` and the simulator's
+branches (including its inline help catalog) now call the same functions, so
+the result/past-action shapes cannot re-diverge.
+
+Evidence: `{"list_tabs":1}`, `{"context":1}`, `{"list_apps":1}`, `{"help":1}`
+and `{"quit":1}` driven through `_handle_commands_in_order` now return an empty
+response, surface the canonical observation in `visible_results`, and persist a
+compact assistant row whose JSON key set matches the simulator's. No raw
+shortcut block reaches `__past_actions__` on either path. The old
+`test_core_shortcut_observation_commands_runner_drift_baseline.py` now asserts
+the fixed result.
+
+Regression test: `tests/test_core_shortcut_observation_commands_fix.py`
+(5 shortcut cases; `pytest -q` 9 passed with the updated baseline).
+Commit: `fix: 280 execute shared shortcut observation commands in runner`
+(this commit; `git log --grep 'fix: 280'`).

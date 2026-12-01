@@ -1,6 +1,6 @@
 # [P0] Agent-writable `apps/` source tree gives in-process code execution on handler re-import
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -95,4 +95,56 @@ rescan (menu option 7) must report no new app. Also confirm ordinary scratch
 writes still work.
 
 ## Builder notes
+
+Fixed in one commit on `p0/exec` (`fix: 288 block agent write/import of app source`).
+
+What changed:
+- Write boundary (`apps/_lib/path_guard.py`): added the shared
+  `service_path_error()` / `SERVICE_WRITE_DENIED`. It is evaluated on the
+  realpath returned by `resolve_fs_path` and is independent of `app_config`, so
+  no `fs_allow_roots` value can override it. Denied: `apps/`, `core/`,
+  `endpoint/`, `api_service/`, `apps_service/`, `cli_service/`,
+  `sim_agent_service/`, `secure_db_service/`, `log_service/`,
+  `agents_service/`, root-level `.py` files, `data/`, `.git/`, the #231 secret
+  file names, and key/cert suffixes.
+- `apps/write_to_file/handler.py`, `apps/edit_file/handler.py`,
+  `apps/patch_apply/handler.py`: their three byte-identical #231 stand-ins were
+  replaced by imports of the shared helper. `patch_apply` records the denial in
+  `failed_files`, which makes `clean` false and prevents the atomic write.
+- Import boundary (`apps_service/source_guard.py`, new): both discovery paths
+  (`AppTabManager.scan_app_handlers`, `AppRegistry.scan_apps_directory`) now
+  refuse to `exec_module` an app directory that is a symlink or resolves
+  outside the scanned apps root, and refuse a symlinked source or one that
+  resolves outside its own app directory. Each refusal is logged and skipped,
+  so one bad directory cannot abort discovery of the rest.
+
+Evidence (observed):
+- `python3 -m pytest -q tests/test_apps_source_import_rce_fix.py` → 9 passed:
+  `apps/evil/handler.py` write denied and directory not created; the same
+  through `edit_file` and `patch_apply` (file unchanged, `written=False`);
+  ordinary scratch writes still succeed; a normal in-root app still registers;
+  a symlinked handler and a symlinked manifest are refused with no import-time
+  side effect; an out-of-root app dir is rejected. `path_guard._PROJECT_ROOT` is
+  monkeypatched to a temp repo, so the real tree is untouched.
+- `python3 -m pytest -q tests/test_apps_write_to_file.py
+  tests/test_apps_edit_file.py tests/test_apps_patch_apply.py
+  tests/test_core_tab_ops_discovery_cap_smoke.py
+  tests/test_core_tab_ops_discovery_render_smoke.py` → 20 passed.
+- The older auditor pins in
+  `tests/test_apps_agent_writable_source_import_rce_baseline.py` assert the
+  pre-fix behavior (write succeeds / no trust check) and are expected to flip
+  red under the repo's KNOWN-BASELINE convention; the new regression file is
+  the authoritative pin.
+
+Residual risk (documented, not half-done): a source file already planted
+*inside* `apps/` before this change still resolves in-root and would be
+imported; distinguishing it from operator-installed code needs operator-signed
+trust metadata (hashes/ownership) and a deploy-time reseed, which is
+deployment/gate work. Writers other than the three deny-listed apps (e.g. the
+terminal shell's own jail) are tracked by their own issues (#556, #152). The
+shared deny-list plus the import boundary close the reported
+`write_to_file`/`edit_file`/`patch_apply` → rescan RCE chain.
+
+Commit: `fix: 288 block agent write/import of app source` (hash reported in the
+task summary).
 

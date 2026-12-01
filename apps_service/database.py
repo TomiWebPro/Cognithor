@@ -13,6 +13,7 @@ from secure_db_service import SecureDbService
 from secure_db_service.cache import TtlCache
 
 from .models import AppManifest, AppParameter, AppRecord, AgentAppRecord
+from .source_guard import source_file_import_error
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,9 @@ class AppRegistry:
     def __init__(self, svc: SecureDbService, cache_ttl: float = 60.0):
         self._svc = svc
         self._cache = TtlCache(ttl_seconds=cache_ttl)
+        # Result of the last scan_apps_directory() reconciliation (#348):
+        # {"removed": [app_id, ...], "skipped": bool}.
+        self.last_reconciliation: dict = {"removed": [], "skipped": False}
         self._init_db()
 
     def _init_db(self) -> None:
@@ -189,6 +193,7 @@ class AppRegistry:
         manifest: Optional[str] = None,
         requires_confirmation: Optional[bool] = None,
         timeout_seconds: Optional[int] = None,
+        directory: Optional[str] = None,
     ) -> Optional[AppRecord]:
         existing = self.get_app(app_id, use_cache=False)
         if existing is None:
@@ -206,13 +211,14 @@ class AppRegistry:
                 manifest = COALESCE(?, manifest),
                 requires_confirmation = COALESCE(?, requires_confirmation),
                 timeout_seconds = COALESCE(?, timeout_seconds),
+                directory = COALESCE(?, directory),
                 updated_at = ?
              WHERE app_id = ?""",
             (name, description, version, icon,
              int(is_available) if is_available is not None else None,
              manifest,
              int(requires_confirmation) if requires_confirmation is not None else None,
-             timeout_seconds, now, app_id),
+             timeout_seconds, directory, now, app_id),
         )
         self._invalidate_cache(app_id)
         return self.get_app(app_id)
@@ -220,9 +226,15 @@ class AppRegistry:
     def scan_apps_directory(self, apps_dir: str) -> list[AppRecord]:
         registered: list[AppRecord] = []
         apps_path = Path(apps_dir)
+        self.last_reconciliation = {"removed": [], "skipped": False}
         if not apps_path.is_dir():
+            # A missing/unreadable apps root is a failed scan, not proof that
+            # every app was deleted (#348): leave the registry untouched.
+            self.last_reconciliation["skipped"] = True
             return registered
 
+        apps_root = apps_path.resolve()
+        scanned_dirs: set[Path] = set()
         seen_names: set[str] = set()
 
         for entry in sorted(apps_path.iterdir()):
@@ -230,6 +242,13 @@ class AppRegistry:
                 continue
             manifest_path = entry / "manifest.py"
             if not manifest_path.exists():
+                continue
+            import_error = source_file_import_error(apps_path, entry, "manifest.py")
+            if import_error:
+                logger.warning(
+                    "Refusing to import manifest for app directory %r: %s",
+                    entry.name, import_error,
+                )
                 continue
             try:
                 spec = importlib.util.spec_from_file_location(
@@ -246,6 +265,7 @@ class AppRegistry:
                 if manifest.name in seen_names:
                     logger.warning("Duplicate app name '%s' in %s", manifest.name, entry)
                 seen_names.add(manifest.name)
+                scanned_dirs.add(entry.resolve())
                 existing = self.get_app(manifest.app_id)
                 if existing is not None:
                     self.update_app(
@@ -258,6 +278,7 @@ class AppRegistry:
                         manifest=_manifest_to_json(manifest),
                         requires_confirmation=manifest.requires_confirmation,
                         timeout_seconds=manifest.timeout_seconds,
+                        directory=str(entry),
                     )
                     registered.append(existing)
                 else:
@@ -267,7 +288,41 @@ class AppRegistry:
                 logger.error("Failed to load app from %s", entry, exc_info=True)
                 continue
 
+        self.last_reconciliation["removed"] = self._reconcile_missing_apps(
+            apps_root, scanned_dirs
+        )
         return registered
+
+    def _reconcile_missing_apps(
+        self, apps_root: Path, scanned_dirs: set[Path]
+    ) -> list[str]:
+        """Drop registry rows whose app directory no longer exists (#348).
+
+        Only rows pointing at a directory *inside* the scanned root are
+        candidates. A directory that still exists but whose manifest failed to
+        import is kept, and custom registrations outside this root are never
+        touched, so a transient scan failure cannot wipe a valid registry.
+        """
+        removed: list[str] = []
+        for row in self._svc.query("SELECT app_id, directory FROM apps"):
+            directory = row["directory"]
+            if not directory:
+                continue
+            try:
+                app_path = Path(directory).resolve()
+                if apps_root not in app_path.parents:
+                    continue
+                if app_path in scanned_dirs or app_path.exists():
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            if self.unregister_app(row["app_id"]):
+                removed.append(row["app_id"])
+                logger.warning(
+                    "Removed app '%s' from the registry: directory %r no longer exists",
+                    row["app_id"], directory,
+                )
+        return removed
 
     def _manifest_to_record(self, manifest: AppManifest, directory: Optional[str] = None) -> AppRecord:
         return AppRecord(

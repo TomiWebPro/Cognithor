@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import ast
 import math
+import os
 import re
+import shutil
 import subprocess
 import sys
 from typing import Optional
@@ -34,6 +36,7 @@ _SANDBOX_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
 _BLOCKED_CALL_NAMES = frozenset({
     "getattr", "setattr", "delattr",
     "eval", "exec", "compile", "__import__", "breakpoint",
+    "_getframe", "_current_frames",
 })
 # Attribute callees that turn a plain string into a real attribute lookup or
 # invoke an arbitrary callable (issue #213): the bypass used
@@ -42,6 +45,17 @@ _BLOCKED_ATTR_CALLEES = frozenset({"attrgetter", "itemgetter", "methodcaller"}) 
 # Dunder-looking *string literals* are the #213 gadget payload — the old gate
 # only inspected ast.Attribute nodes, so ag("__globals__") passed straight through.
 _DUNDER_STRING_RE = re.compile(r"^__.*__$")
+# Issue #362: frame/global introspection does not need a dunder name. A
+# generator or coroutine exposes `gi_frame`/`cr_frame`/`ag_frame`, and a frame's
+# `f_globals`/`f_locals`/`f_builtins` reach the trusted runner namespace (which
+# is how `_deny.__code__` was swapped). The user snippet runs through
+# `exec(code, ns, ns)`, but these names are never needed by calculator-style
+# code, so refuse them statically as well.
+_BLOCKED_ATTR_NAMES = frozenset({
+    "gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code",
+    "f_globals", "f_locals", "f_builtins", "f_back", "f_code", "f_trace",
+    "tb_frame", "tb_next", "co_code", "co_consts", "co_names", "co_freevars",
+})
 
 
 def _check_code_policy(code: str) -> Optional[str]:
@@ -64,6 +78,11 @@ def _check_code_policy(code: str) -> Optional[str]:
                 return (
                     f"Blocked: dunder attribute {attr!r} is not allowed "
                     "in python_sandbox (introspection escape)"
+                )
+            if attr in _BLOCKED_ATTR_NAMES:
+                return (
+                    f"Blocked: attribute {attr!r} is not allowed "
+                    "in python_sandbox (frame introspection escape)"
                 )
         elif isinstance(node, ast.Call):
             func = node.func
@@ -123,10 +142,13 @@ _limit(resource.RLIMIT_CORE, 0)
 _limit(getattr(resource, "RLIMIT_NPROC", None), 0, 0)
 
 _ALLOWED = {
-    "math", "json", "re", "statistics", "itertools", "functools", "collections",
-    "datetime", "decimal", "fractions", "string", "textwrap", "heapq",
-    "bisect", "copy",
+    "math", "json", "re", "itertools", "functools", "collections",
+    "datetime", "decimal", "string", "textwrap", "heapq", "bisect", "copy",
 }
+# Issue #362: `statistics` and `fractions` import `sys` into their module
+# namespace. `statistics.sys._getframe(1)` reached the trusted runner globals
+# and neutralized `_deny`; do not expose any module that carries `sys`, frames
+# or runner globals. Pre-importing happens below, before the audit hook.
 _real_import = builtins.__import__
 def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
     if level or name.split(".")[0] not in _ALLOWED:
@@ -205,6 +227,22 @@ code = sys.stdin.read()
 compiled = compile(code, "<python_sandbox>", "exec")
 sys.addaudithook(_deny)
 
+# Issue #362: snapshot the live hook object, its code and globals. Replacing
+# `_deny.__code__` (the observed bypass) is detected below; the OS jail is the
+# actual containment boundary (see execute_python).
+_hook_obj = _deny
+_hook_code = _deny.__code__
+_hook_globals = _deny.__globals__
+_builtins_snapshot = tuple(
+    getattr(builtins, name) for name in (
+        "open", "__import__", "exec", "eval", "compile",
+        "getattr", "setattr", "delattr",
+    )
+)
+# The snippet never needs these names; dropping them from the runner globals
+# removes gadgets from any frame/global access that slips past the AST gate.
+del builtins, importlib, resource
+
 buf = io.StringIO()
 ns = {"__builtins__": _SAFE, "__name__": "__python_sandbox__"}
 failed = False
@@ -214,9 +252,23 @@ with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
     except BaseException as exc:
         failed = True
         buf.write("\n[sandbox error] %s: %s" % (type(exc).__name__, exc))
-# Post-exec integrity check (issue #213): if the snippet reached the real
-# builtins and mutated them or os.path.realpath, do not report a clean success.
-if ns.get("__builtins__") is not _SAFE or _os.path.realpath is not _realpath_snapshot:
+# Post-exec integrity check (issues #213/#362): if the snippet reached the real
+# builtins and mutated them, os.path.realpath, or the registered audit hook,
+# do not report a clean success.
+_mutated = (
+    ns.get("__builtins__") is not _SAFE
+    or _os.path.realpath is not _realpath_snapshot
+    or _deny is not _hook_obj
+    or _hook_obj.__code__ is not _hook_code
+    or _hook_obj.__globals__ is not _hook_globals
+    or _builtins_snapshot != tuple(
+        getattr(__builtins__, name) for name in (
+            "open", "__import__", "exec", "eval", "compile",
+            "getattr", "setattr", "delattr",
+        )
+    )
+)
+if _mutated:
     failed = True
     buf.write("\n[sandbox error] sandbox policy was modified during execution")
 sys.stdout.write(buf.getvalue())
@@ -224,6 +276,80 @@ sys.stdout.flush()
 if failed:
     sys.exit(3)
 '''
+
+
+# Issue #362: the in-process audit hook is defence in depth, not a containment
+# boundary. Where bubblewrap is available, the child runs in an OS-enforced
+# jail: read-only host view (only the interpreter's lib/prefix and executable),
+# no network, dropped capabilities, private PID/IPC/UTS namespaces, no host
+# /home or repo data, and writes confined to a tmpfs /tmp. `/bin` and
+# `/usr/bin` are not exposed, so a hook bypass cannot exec host binaries. When
+# bwrap is unavailable the audit-hook path is used and `result["isolation"]`
+# says so.
+_BWRAP_OK: Optional[bool] = None
+
+
+def _bwrap_binds() -> list[str]:
+    """Read-only bind set for the jail: interpreter libs/prefix + executable."""
+    candidates: list[str] = [
+        "/usr/lib", "/usr/lib64", "/lib", "/lib64",
+        "/usr/local/lib", "/usr/local/lib64",
+    ]
+    for prefix in (getattr(sys, "base_prefix", ""), getattr(sys, "prefix", "")):
+        if prefix and prefix not in ("/", "/usr") and not prefix.startswith("/usr/"):
+            candidates.append(prefix)
+    executable = os.path.realpath(sys.executable)
+    candidates.extend([sys.executable, executable])
+
+    binds: list[str] = []
+    seen: set[str] = set()
+    for path in candidates:
+        if not path or path in seen or not os.path.exists(path):
+            continue
+        seen.add(path)
+        binds.extend(["--ro-bind", path, path])
+    return binds
+
+
+def _bwrap_command(inner: list[str]) -> list[str]:
+    """Wrap *inner* in bubblewrap, or return it unchanged when unavailable."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return inner
+    args = [bwrap, *_bwrap_binds()]
+    args += [
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--unshare-all",
+        "--cap-drop", "ALL",
+        "--die-with-parent",
+        "--new-session",
+        "--chdir", "/tmp",
+    ]
+    return args + inner
+
+
+def _bwrap_supported() -> bool:
+    """Probe the exact jail once; cache the answer for the process lifetime."""
+    global _BWRAP_OK
+    if _BWRAP_OK is not None:
+        return _BWRAP_OK
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        _BWRAP_OK = False
+        return False
+    probe = [sys.executable, "-I", "-S", "-B", "-c", "print('ok')"]
+    try:
+        proc = subprocess.run(
+            _bwrap_command(probe),
+            shell=False, capture_output=True, text=True, timeout=5,
+            env=_SANDBOX_ENV,
+        )
+        _BWRAP_OK = proc.returncode == 0 and proc.stdout.strip() == "ok"
+    except Exception:
+        _BWRAP_OK = False
+    return _BWRAP_OK
 
 
 def _coerce_int(value, default: int, lo: int, hi: int) -> int:
@@ -327,10 +453,16 @@ def execute_python(
         )
 
     cpu_seconds = max(1, math.ceil(timeout_ms / 1000.0))
-    cmd = [
+    inner = [
         sys.executable, "-I", "-S", "-B", "-c", _RUNNER,
         str(cpu_seconds), str(_SANDBOX_MEMORY_BYTES),
     ]
+    if _bwrap_supported():
+        cmd = _bwrap_command(inner)
+        isolation = "bwrap"
+    else:
+        cmd = inner
+        isolation = "audit-hook"
     try:
         proc = subprocess.run(
             cmd,
@@ -369,6 +501,7 @@ def execute_python(
         "timeout_ms": timeout_ms,
         "max_lines": max_lines,
         "max_chars": max_chars,
+        "isolation": isolation,
     }
     if timed_out:
         result["error"] = f"Sandbox timed out after {timeout_ms}ms"

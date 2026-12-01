@@ -1,6 +1,6 @@
 # [P0] csv_table bypasses the service-path deny-list and returns the live JWT signing secret
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -84,3 +84,37 @@ RCE, and #302 concerns dataset persistence; none denies service paths in
 `csv_table`/`text_diff`.
 
 ## Builder notes
+
+Fixed app-locally in `apps/csv_table/handler.py` (media-owned app, no
+core/`_lib` edit, per the issue's "local-guard pattern" instruction).
+
+- Added the byte-identical #182 service-path stand-in
+  (`_service_path_error`, `_PROJECT_ROOT`, `_DENIED_DIRS = ("data", ".git")`,
+  denied filenames/suffixes) next to the existing local copies in
+  `read_from_file`/`sqlite_query`/`write_to_file`/`edit_file`/`patch_apply`.
+- `execute_csv_table()` now calls it immediately after `resolve_fs_path()` and
+  before `open()`. A service-owned file returns an observable
+  `success=false` with `error="Service configuration paths are not accessible
+  to apps (issue #182)"` and a `csv_table denied: ...` past-action summary; no
+  bytes are decoded, so no cells/rows/persisted tab can carry the secret.
+- Covers the resolved real path, so a symlink alias inside the allow-listed
+  root is denied too, and explicit `fs_allow_roots` cannot override it.
+- The companion `text_diff` reader from the same issue is closed separately in
+  the #469 fix/commit.
+
+Evidence (temp root, sentinel `cognithor.db`): pre-fix
+`execute_csv_table(db, delimiter="\x00", has_header=false, head=100,
+max_chars=40000)` returned the sentinel in `rows`; post-fix it returns
+`success=false` with the policy error and the sentinel is absent from the whole
+result. An ordinary `people.csv` still previews, and an alias symlink named
+`innocent.csv` to `cognithor.db` is denied.
+
+Tests: `tests/test_apps_csv_table_service_secret_fix.py` (new regression);
+`tests/test_apps_csv_table_service_path_secret_bypass_baseline.py` flipped
+from known-baseline to fixed expectations (guard present and ordered before
+`open()`; both readers deny); `tests/test_apps_csv_table.py` unchanged and
+passing.
+
+Commit: the single `fix: 338 ...` commit on `p0/secret` that contains this note
+(`git log -1 --format=%h -- issues/338-csv-table-service-db-secret-bypass.md`).
+

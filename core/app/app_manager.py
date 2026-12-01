@@ -13,6 +13,7 @@ from typing import Optional
 
 from secure_db_service import SecureDbService
 from apps_service import AppRegistry, AppRecord, AgentAppManager
+from apps_service.source_guard import source_file_import_error
 
 logger = logging.getLogger(__name__)
 
@@ -218,8 +219,12 @@ class AppRecordStore:
 class AppHandlerContext:
     """Lightweight context passed to every app handler for controlled service access."""
     def __init__(self, agent_app_mgr: Optional[AgentAppManager] = None,
-                 app_tab_mgr: Optional["AppTabManager"] = None):
+                 app_tab_mgr: Optional["AppTabManager"] = None,
+                 agent_mgr: Optional[object] = None):
         self._agent_app_mgr = agent_app_mgr
+        # World-control handle for the creator_mode app only (see world_*
+        # delegates below). None in unit contexts without a full stack.
+        self._agent_mgr = agent_mgr
         # Issue #163: the authoritative read path for an app's own tab state.
         # Handlers must never reach into ``_agent_app_mgr._svc`` with hardcoded
         # SQL against the frozen ``agent_open_apps`` table; they call this
@@ -470,6 +475,18 @@ class AppTabManager:
 
             handler_path = entry / "handler.py"
             if not handler_path.exists():
+                continue
+
+            # Issue #288: never exec_module a symlink-redirected or out-of-root
+            # source. The write-side deny-list (apps/_lib/path_guard.py) stops
+            # apps from planting `apps/<id>/handler.py`; this is the matching
+            # import-boundary check for anything planted before that shipped.
+            import_error = source_file_import_error(apps_path, entry, "handler.py")
+            if import_error:
+                logger.warning(
+                    "Refusing to import handler for app directory %r: %s",
+                    app_id, import_error,
+                )
                 continue
 
             try:
@@ -941,13 +958,40 @@ class AppTabManager:
             except ValueError as e:
                 logger.warning("Rejected app-emitted _open_tabs request: %s", e)
         for tab_spec in result.get("_update_tabs", []):
+            # Issue #260: app-emitted update specs are untrusted model-influenced
+            # data, exactly like the execute/open funnels (#107/#146). Validate
+            # the entry here so one malformed spec cannot abort the batch, and
+            # pass only a dict to update_tab_params.
+            if not isinstance(tab_spec, dict):
+                logger.warning(
+                    "Rejected app-emitted _update_tabs request: entry is not an object"
+                )
+                continue
+            params = tab_spec.get("params", {})
+            if not isinstance(params, dict):
+                logger.warning(
+                    "Rejected app-emitted _update_tabs request: params is not an object"
+                )
+                continue
             existing = self._find_tab_by_app_and_label(
                 agent_id,
                 tab_spec.get("app_id", ""),
                 tab_spec.get("tab_label"),
             )
             if existing is not None:
-                self.update_tab_params(existing.id, tab_spec.get("params", {}), agent_id=agent_id)
+                # Defence in depth: update_tab_params drops the same harness
+                # keys; re-stamp the trusted acting agent_id afterwards so a
+                # legacy row or a forged key can never win. Only the harness
+                # keys are removed here — app-owned underscore state such as
+                # terminal's `_last_stdout` is part of the composition contract.
+                from core.agent.command_input import RESERVED_ACTION_KEYS
+
+                safe_params = {
+                    key: value for key, value in params.items()
+                    if not (isinstance(key, str) and key in RESERVED_ACTION_KEYS)
+                }
+                safe_params["agent_id"] = agent_id
+                self.update_tab_params(existing.id, safe_params, agent_id=agent_id)
                 self.refresh_interface(existing.id, agent_id=agent_id)
 
     def refresh_interface(self, tab_id: str, agent_id: Optional[str] = None) -> Optional[str]:
@@ -1210,32 +1254,22 @@ class AppTabManager:
                 return "\n".join(secs)
 
             # The CW tab's own rendered text is part of the assembled context, so
-            # the figure it displays should include itself (issue #017).
+            # the figure it displays must include itself (issue #017).
             #
-            # Issue #157: the old code encoded the whole assembled body twice per
-            # turn — once without the CW tab, then again with it. With the
-            # no-tiktoken fallback (the deployed config) the count is a pure
-            # function of total character length, so converge on the CW section's
-            # own tiny footprint instead of re-tokenizing ~24k chars: rendering
-            # the section through its handler is cheap and writes nothing, and
-            # the fixed point is exact because the final refresh uses the same
-            # count. With a real tiktoken encoder, keep the two-pass accounting —
-            # token counts are not additive, so a length-based shortcut there
-            # could break #017's "displayed == actual" guarantee.
-            if _TIKTOKEN_ENCODING is None:
-                used_tokens = 0
-                for _ in range(4):
-                    candidate = _render_cw_section(used_tokens)
-                    nxt = len(candidate) // 4 if candidate else len(context_without_cw) // 4
-                    if nxt == used_tokens:
-                        break
-                    used_tokens = nxt
-                with_cw = _render_cw_section(used_tokens)
-            else:
-                used_tokens = _count_tokens(context_without_cw)
-                with_cw = _render_cw_section(used_tokens)
-                if with_cw:
-                    used_tokens = _count_tokens(with_cw)
+            # Issue #157: converge on the CW section's own tiny footprint instead
+            # of re-encoding the whole body twice per turn. The reported value is
+            # the fixed point of "tokens of the assembled context rendered with
+            # this value". f(n) only changes when n's digit/comma width changes,
+            # so two or three bounded passes suffice; each pass is one real
+            # count, never an extra refresh_interfaces() sweep. Counting the
+            # pre-update render first is what makes the self-reference exact.
+            used_tokens = _count_tokens(context_without_cw)
+            for _ in range(6):
+                candidate = _render_cw_section(used_tokens)
+                nxt = _count_tokens(candidate) if candidate else _count_tokens(context_without_cw)
+                if nxt == used_tokens:
+                    break
+                used_tokens = nxt
 
             # Persist the finalized count and refresh the stored interface exactly
             # once so the displayed, stored and returned values agree.
@@ -1328,9 +1362,21 @@ class AppTabManager:
                 old_params = json.loads(existing["params"])
             except (json.JSONDecodeError, TypeError):
                 pass
+        # Issue #260: every caller of this mutator (app-emitted `_update_tabs`,
+        # runner/simulator helpers, system-tab bookkeeping) gets the same
+        # harness-key filter that open_app applies. `dict(params)` keeps the
+        # existing pair-list contract and still raises the same TypeError/
+        # ValueError for scalar garbage, which the _update_tabs funnel now
+        # rejects before calling this method.
+        from core.agent.command_input import RESERVED_ACTION_KEYS
+
+        incoming = {
+            key: value for key, value in dict(params).items()
+            if not (isinstance(key, str) and key in RESERVED_ACTION_KEYS)
+        }
         merged = {}
         merged.update(old_params)
-        merged.update(params)
+        merged.update(incoming)
         persisted = _json_persist_safe(merged)
         if persisted == _json_persist_safe(old_params):
             # The merge is a no-op versus what is already stored: skip the

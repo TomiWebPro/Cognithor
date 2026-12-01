@@ -1,5 +1,7 @@
 # Cognithor App Batch Queue (consumed top-down, one app per builder run)
 
+Scope note: these 86 entries are **capabilities**, not directories. All are delivered by 74 live `apps/*/manifest.py` catalogs; 13 entries were consolidated (4 `answer_*` → `answer`, 9 → `run_diagnose`). `run_diagnose` is newer than this list. The README app table is generated from manifests by `scripts/render_app_catalog.py`.
+
 - [x] edit_file
 - [x] file_search
 - [x] file_watch

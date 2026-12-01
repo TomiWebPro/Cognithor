@@ -1,4 +1,4 @@
-"""The git config gate misses the gpg signing key family (#249).
+"""The git config gate covers the gpg signing key family (#249).
 
 agent.md Testing rule 2 asks for one essential smoke per area, not an
 exhaustive matrix. COORDINATION.md:11 forbids core/_lib edits for builders, so
@@ -6,12 +6,10 @@ this file only *observes* the shipped `apps/git/handler.py` gate and the fixed
 `-c` override list the commit sink uses — it never runs a real git command,
 never writes a repo config, and never executes a signing program.
 
-Pinned as a KNOWN BASELINE: the exact-name/pattern refusal surface (#175/#228)
-does not include `commit.gpgsign` / `gpg.program` / `gpg.format` /
-`gpg.ssh.program`, and `_GIT_SAFE_OVERRIDES` does not neutralize them either, so
-a confirmed `commit` can be turned into command execution from a model-writable
-`.git/config`. A fix that generalizes the refusal or pins those overrides flips
-these assertions; the control test keeps the observation anchored to the real
+Flipped by the #249 fix: the execution-key refusal now matches the final config
+segment (`program`, `external`, `textconv`, `clean`, `smudge`, `process`,
+`command`, `gpgsign`) plus `gpg.format`, and `_GIT_SAFE_OVERRIDES` pins the
+signing family. The control test keeps the observation anchored to the real
 gate so an accidental change of file cannot silently pass.
 """
 
@@ -56,19 +54,19 @@ def test_existing_exec_gate_still_refuses_shipped_keys(git_handler) -> None:
     assert git_handler._is_exec_config_key("status.showStash") is False
 
 
-def test_gpg_exec_keys_are_not_refused_known_baseline(git_handler) -> None:
-    """KNOWN BASELINE (#249): signing keys slip past the exact-name/pattern gate."""
+def test_gpg_exec_keys_are_refused(git_handler) -> None:
+    """Fixed (#249): signing keys are refused by the final-segment gate."""
     for key in GPG_EXEC_KEYS:
-        assert git_handler._is_exec_config_key(key) is False, key
+        assert git_handler._is_exec_config_key(key) is True, key
 
 
-def test_gpg_exec_keys_have_no_safe_override_known_baseline(git_handler) -> None:
-    """KNOWN BASELINE (#249): `_run_git` cannot neutralize the signing family.
+def test_gpg_exec_keys_have_safe_overrides(git_handler) -> None:
+    """Fixed (#249): `_run_git` neutralizes the signing family as well.
 
     The override strings are fed to `git -c` before every subcommand, including
-    `commit`. With no `commit.gpgsign`/`gpg.program` entry here, defense in depth
-    is absent as well as the refusal above.
+    `commit`, so `commit.gpgsign` cannot invoke a model-writable program even if
+    the refusal gate is bypassed.
     """
     overrides = git_handler._GIT_SAFE_OVERRIDES
     for key in GPG_EXEC_KEYS:
-        assert not any(o.lower().startswith(key + "=") for o in overrides), key
+        assert any(o.lower().startswith(key + "=") for o in overrides), key

@@ -114,10 +114,13 @@ def test_deleted_app_vanishes_with_no_cause_then_revives_on_rescan_known_baselin
 def test_simulator_has_no_registry_mutation_command_known_baseline() -> None:
     """KNOWN BASELINE (#492): apps is read-only; no replayable registry edit."""
     sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
-    help_line = next(line for line in sim_src.splitlines() if '"apps": {' in line)
-    assert '"command": "apps"' in help_line  # no mutation arguments
+    # The command catalog moved to the shared helper (#280); read it from there.
+    from core.agent.command_input import help_catalog
+
+    apps_entry = help_catalog()["apps"]
+    assert '"command": "apps"' in apps_entry["usage"]  # no mutation arguments
     for token in ("unregister_app", "delete_app", "update_app("):
-        assert token not in help_line, token
+        assert token not in apps_entry["usage"], token
     i = sim_src.index('command in ("apps",)')
     assert "list_available_apps()" in sim_src[i:i + 300]
 

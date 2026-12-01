@@ -104,8 +104,9 @@ def test_runner_keeps_nonobject_element_as_residual_known_baseline() -> None:
             # Same bounded wait result the simulator produced.
             assert any(r.get("command") == "wait" for r in visible)
             assert not result_only
-            # ...but the non-object element is not explained on this path.
-            assert SCALAR in resp
+            # #509: the consumed turn drops the array wrapper/scalar too.
+            assert SCALAR not in resp
+            assert resp.strip() == ""
             assert not any(ERR_KEY in json.dumps(r) for r in visible)
         finally:
             stop_services(services)

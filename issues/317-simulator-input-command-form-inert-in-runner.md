@@ -1,6 +1,6 @@
 # [P0] Simulator's advertised command-less `input` form is inert in production `AgentRunner` (drift)
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -87,3 +87,31 @@ as #101/#280). Pick one contract and apply it to both paths:
 
 ## Builder notes
 
+Took the preferred contract: behave identically. `AgentRunner.
+_handle_commands_in_order` now observes a JSON object with no ``command``
+through the same builders the simulator uses
+(`input_command_payload` / `input_past_action` / `hidden_context_tabs` in
+`core/agent/command_input.py`), surfaces it in `visible_results` as
+`{"command": "input", "data": {...status, input, context, combined_payload,
+hidden_tabs}}` and persists only the compact `status/input/hidden_tabs` row.
+The simulator's `_handle_input` and its past-action projection now call the
+same helpers, so the shapes cannot drift.
+
+Also hardened the consumed-block splice: it resumes scanning at
+`len(replacement)` instead of `brace_pos`, so an injected result JSON block
+(e.g. the diary marker) can never be re-read as a command-less `input` command
+on the next scan.
+
+Evidence: `{"input": "hello world"}`, `{"input": 5}` and
+`{"input": {"nested": true}}` produce the same `status: received` observation,
+the same `input` value and the same assistant-row key set on both paths, with
+no verbatim `{"input": ...}` row; a diary turn still records exactly one
+`__diary__` row and no spurious input row. The old
+`test_core_input_command_form_inert_runner_baseline.py` now asserts the fixed
+result.
+
+Regression test: `tests/test_core_input_command_form_parity_fix.py`
+(3 parametrized forms + marker-rescan guard; `pytest -q` 9 passed with the
+updated baseline and #250's test).
+Commit: `fix: 317 observe command-less input form in the runner` (this commit;
+`git log --grep 'fix: 317'`).

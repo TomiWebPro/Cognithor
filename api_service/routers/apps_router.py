@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from apps_service import AppRegistry, AgentAppManager, validate_icon
 
-from ..auth import get_current_user
+from ..auth import get_current_user, require_agent_scope
 
-router = APIRouter(tags=["apps"])
+router = APIRouter(tags=["apps"], dependencies=[Depends(require_agent_scope)])
 
 
 def _get_app_registry(request: Request) -> AppRegistry:

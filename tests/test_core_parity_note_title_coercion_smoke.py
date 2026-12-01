@@ -167,7 +167,6 @@ def test_edit_note_container_title_crashes_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #118: simulator binds raw list/dict title (SQLite error) while runner str-coerces it", strict=False)
 @pytest.mark.parametrize("title", [["x"], {"a": 1}])
 def test_create_note_container_title_same_state(title) -> None:
     """A container create_note title should leave the same state on both paths."""

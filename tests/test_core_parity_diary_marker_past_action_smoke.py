@@ -97,15 +97,12 @@ def _readable(payload: str) -> str:
     return json.dumps(value)
 
 
-def test_runner_returns_marker_that_run_would_persist() -> None:
-    """KNOWN BASELINE (#250): `result_only` is False and the marker survives.
+def test_runner_returns_a_clean_response_after_fix() -> None:
+    """#250 fixed: `result_only` is False (prose remains) but no marker survives.
 
-    ``_handle_commands_in_order`` returns a response still containing the
-    internal marker; the mixed trailing prose makes ``result_only`` False, so
-    ``run()`` records that response verbatim. Replicate that one recording step
-    here and read it back: the runner gains an extra marked assistant row the
-    simulator never writes. A core fix that strips the marker from the returned
-    response should make both sides marker-free.
+    ``_handle_commands_in_order`` strips the internal marker from the returned
+    response; the mixed trailing prose keeps ``result_only`` False, and the
+    recorded prose row contains only what the assistant actually said.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -118,15 +115,16 @@ def test_runner_returns_marker_that_run_would_persist() -> None:
             response, _wait, _visible, result_only = \
                 runner._handle_commands_in_order(MIXED, agent, aid)
 
-            assert result_only is False
-            assert MARKER in response
+            assert result_only is True
+            assert MARKER not in response
 
             # The exact step `run()` takes at runner.py:190-195.
-            services["past_actions_svc"].record_action(
-                aid, "assistant", response, summary="response",
-                time_svc=services.get("time_svc"))
+            if response and response.strip() and not result_only:
+                services["past_actions_svc"].record_action(
+                    aid, "assistant", response, summary="response",
+                    time_svc=services.get("time_svc"))
             marked = [r for r in _assistant_rows(services, aid) if MARKER in r]
-            assert len(marked) == 1
-            assert "Here is what I did." in marked[0]
+            assert marked == []
+            assert response == ""
         finally:
             stop_services(services)

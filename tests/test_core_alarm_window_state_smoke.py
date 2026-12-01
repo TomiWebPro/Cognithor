@@ -103,7 +103,7 @@ def test_scheduler_fires_alarm_but_keeps_non_idle_status() -> None:
 
 
 @pytest.mark.xfail(
-    strict=False,
+    strict=True,
     reason=("core/time/alarm_service.py:32-39 returns the fresh banner early, so "
             "previously-triggered-but-unacknowledged alarms vanish from the "
             "notification whenever any fresh alarm fires in the same turn"),

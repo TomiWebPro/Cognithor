@@ -194,6 +194,11 @@ Returns authenticated username. Encrypted response.
 ### Providers
 
 All provider endpoints require authentication and use encrypted payloads.
+Reads (`GET`) require any valid JWT and redact `api_key`. Provider mutations —
+`POST`/`PUT`/`DELETE` and both `POST /providers/{name}/test*` routes (they
+persist routing state) — require the admin account (`api_users.is_admin`, the
+seeded `admin` operator); ordinary users receive `403`. This prevents a
+low-privilege JWT from repointing the gateway and replaying a stored key.
 
 | Method | Path | Description |
 |---|---|---|
@@ -209,6 +214,14 @@ All provider endpoints require authentication and use encrypted payloads.
 
 All agent endpoints require authentication and use encrypted payloads. Each agent is identified by a unique 6-character alphanumeric ID (`agent_id`). Models are linked via `model_ref` in the format `provider::model_name` (e.g. `openai::gpt-4o`).
 
+Agents are owned by the JWT user that created them (`agents.owner`). Every
+per-agent route — agents, notes, diary, alarms, apps and tab persistence —
+returns the same `404` for a foreign agent as for an unknown one, so another
+account cannot read the agent's rebuilt context or inject memory. The admin
+operator keeps access to every agent, including legacy rows created before
+ownership existed. `GET /agents` and `GET /agents/runtime` list only the
+caller's agents (admin: all).
+
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/agents` | List all agents |
@@ -216,6 +229,9 @@ All agent endpoints require authentication and use encrypted payloads. Each agen
 | `POST` | `/agents` | Create agent |
 | `PUT` | `/agents/{agent_id}` | Update agent (context window, model refs, name, toggles) |
 | `DELETE` | `/agents/{agent_id}` | Delete agent |
+| `POST` | `/agents/{agent_id}/runs` | Run a bounded agent goal (multi-turn tool loop) |
+| `GET` | `/agents/{agent_id}/runs/{run_id}` | Get a run record |
+| `POST` | `/agents/{agent_id}/runs/{run_id}/cancel` | Request cancellation of a running run |
 
 **Create agent:**
 ```json
@@ -260,6 +276,77 @@ All agent endpoints require authentication and use encrypted payloads. Each agen
 | `show_diary` | bool | true | Show Diary tab (long-term memory, append-only) |
 | `show_time` | bool | true | Show Time tab (simulated clock, alarm commands, pending alarms) |
 | `status` | string | "active" | Agent status: `"active"` = running, `"idle"` = sleeping (woken by scheduler) |
+
+### Agent runs
+
+`POST /agents/{agent_id}/runs` is the production execution entrypoint. It
+persists the goal as a `user` past action, then drives the existing
+`AgentRunner` turn loop: build context from the live tabs → call the agent's
+provider → execute brace-parsed commands/apps → rebuild context → repeat until
+the model returns a turn with no commands (final answer), a limit is reached,
+or the run is cancelled.
+
+**Request:**
+```json
+{
+  "goal": "Read data/report.csv and write a summary note.",
+  "system_prompt": "",
+  "max_turns": 6,
+  "temperature": 0.7,
+  "max_tokens": null,
+  "timeout_seconds": 120
+}
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `goal` | string | required | User goal, capped at 4000 chars and persisted as a `user` past action |
+| `system_prompt` | string | `""` | Optional extra instructions, capped at 2000 chars |
+| `max_turns` | int | 6 | Model turns, clamped to 1–12 |
+| `temperature` | number | 0.7 | Clamped to 0.0–2.0 |
+| `max_tokens` | int/null | null | Per-call output cap, clamped to 1–8192 |
+| `timeout_seconds` | number | 120 | Wall-clock cap checked between turns, clamped to 1–300 |
+
+**Response** (same shape from `GET /agents/{agent_id}/runs/{run_id}`):
+```json
+{
+  "run_id": "9f1c...",
+  "agent_id": "aB3xK9",
+  "goal": "Read data/report.csv and write a summary note.",
+  "status": "completed",
+  "cancel_requested": false,
+  "error": null,
+  "created_at": "...",
+  "updated_at": "...",
+  "turn_count": 2,
+  "final_response": "Done — summary written.",
+  "turns": [
+    {"response": "", "command_results": [{"command": "execute", "data": {...}}]}
+  ],
+  "usage": {"input_tokens": 0, "output_tokens": 0, "cost": 0.0, "model": "gpt-4o"},
+  "elapsed_seconds": 3.4
+}
+```
+
+`status` is one of `completed`, `max_turns`, `timeout`, `budget`, `cancelled`
+or `failed`. The call is synchronous: the blocking provider/app work runs in a
+worker thread, so the API event loop stays responsive. A paused agent returns
+`409`; an unknown agent or run returns `404`; a missing `goal` returns `422`.
+
+**Frontend example (plaintext; the encryption middleware encrypts bodies
+automatically once the JWT is attached):**
+```js
+const res = await fetch(`/agents/${agentId}/runs`, {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "Authorization": `Bearer ${jwt}`,
+  },
+  body: JSON.stringify({ goal: "Summarize today's diary.", max_turns: 4 }),
+});
+const run = await res.json();
+console.log(run.run_id, run.status, run.final_response);
+```
 
 ### Notes
 
@@ -424,7 +511,7 @@ When toggling database encryption, all three databases (`cognithor.db`, `cognith
 | `GET` | `/settings` | Get all config key-values |
 | `PUT` | `/settings` | Update config key-value pairs |
 | `GET` | `/settings/users` | List users and creation dates |
-| `POST` | `/settings/users` | Create new user |
+| `POST` | `/settings/users` | Create new user (ordinary user; only the seeded `admin` is `is_admin`) |
 | `PUT` | `/settings/users/me/password` | Change own password (requires `old_password` + `new_password`) |
 
 ## Key Implementation Files

@@ -80,14 +80,20 @@ def test_security_put_route_discards_the_jwt_identity() -> None:
     assert "require_admin" not in params
 
 
-def test_no_privilege_signal_exists_in_api_service() -> None:
-    """KNOWN BASELINE (#322): no admin dependency and no is_admin column."""
+def test_admin_signal_exists_but_the_downgrade_route_ignores_it() -> None:
+    """KNOWN BASELINE (#322): #339 added an admin concept, yet this route has
+    no role gate — it still binds the caller identity to ``_``.
+    """
     import api_service.auth as auth
 
-    assert not hasattr(auth, "require_admin")
+    assert hasattr(auth, "require_admin")
     ddl = inspect.getsource(ApiConfigManager._init_tables)
     assert "CREATE TABLE IF NOT EXISTS api_users" in ddl
-    assert "is_admin" not in ddl
+    assert "is_admin" in ddl
+    params = inspect.signature(update_security_settings).parameters
+    assert isinstance(params["_"].default, DependsParam)
+    assert params["_"].default.dependency is get_current_user
+    assert "require_admin" not in params
 
 
 def test_any_jwt_sends_a_confirmation_free_downgrade() -> None:

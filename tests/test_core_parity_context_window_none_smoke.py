@@ -93,15 +93,12 @@ def test_explicit_cap_stored_budget_same(cap: int) -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=("runner.py:82-87 resolves an explicit context_window=None to the "
-            "4096 default, but simulator.py:230-236 keeps None and "
-            "core/context_window/handler.py:18 raises TypeError on "
-            "`None > 0`, so the rehearsal crashes where production builds a window"),
-)
 def test_none_cap_stored_budget_same() -> None:
-    """A NULL cap must resolve to the same stored budget on both paths."""
+    """A NULL cap must resolve to the same stored budget on both paths.
+
+    #361 fixed: ``resolve_context_window`` maps only ``None`` to 4096 on both
+    dispatch paths.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:

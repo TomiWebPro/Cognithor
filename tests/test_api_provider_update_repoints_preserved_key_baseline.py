@@ -1,18 +1,14 @@
-"""A low-privilege JWT repoints a provider while its API key is preserved (#339).
+"""Baseline flipped: provider mutations are admin-only (#339).
 
-`PUT /providers/{name}` (`api_service/routers/providers_router.py:84-123`) is
-gated only by `get_current_user`: the caller identity is discarded. It builds
-the new record from two independent values — a caller-chosen `base_url` and an
-omitted `api_key` that silently falls back to `existing.api_key`. `register_provider`
-persists the repointed record and drops the cached client, so the next chat uses
-the attacker origin with the victim's real bearer still attached.
+This file used to pin the known-baseline bug where ``PUT /providers/{name}``
+was gated only by ``get_current_user`` and a low-privilege JWT could repoint a
+provider while its stored API key was silently preserved.  The #339 fix put
+create/update/delete/test behind ``require_admin`` (the seeded ``admin``
+account is the single administrator).  The end-to-end regression lives in
+``tests/test_api_provider_update_admin_only_fix.py``.
 
-Response redaction (`_redact_provider`) hides the key in the HTTP reply but not
-in storage or on the wire. Structural checks pin the sole JWT gate and the
-credential-replay sites; one functional call drives the real route with a stub
-manager and a low-privilege caller, then READS the stored record. Pinned as a
-KNOWN BASELINE so an admin/owner gate or a fresh-credential-on-origin-change
-fix flips these. No api_service/endpoint edits.
+The last test still pins the credential-replay wiring in ``endpoint/``: it is
+*why* the authorization gate matters, and remains true as defense in depth.
 """
 
 from __future__ import annotations
@@ -20,102 +16,60 @@ from __future__ import annotations
 import asyncio
 import inspect
 
+import pytest
+from fastapi import HTTPException
 from fastapi.params import Depends as DependsParam
 from pathlib import Path
 
-from api_service.auth import get_current_user
-from api_service.routers.providers_router import REDACTED, update_provider
+from api_service.auth import get_current_user, require_admin
+from api_service.routers import providers_router
 from app_check import ROOT
-from endpoint.manager import EndpointManager
 from endpoint.providers import HttpProvider
-from endpoint.models import ProviderRecord
-
-NAME = "victim"
-ORIGINAL_URL = "https://original.invalid"
-ATTACKER_URL = "https://attacker.invalid"
-SECRET = "SUPERSECRET339"
 
 
-class _NullLog:
-    def error(self, *args, **kwargs):
-        pass
+class _Config:
+    def __init__(self, admin: bool) -> None:
+        self._admin = admin
 
-    def info(self, *args, **kwargs):
-        pass
-
-    def warning(self, *args, **kwargs):
-        pass
-
-    def notify(self, *args, **kwargs):
-        pass
+    def is_admin(self, username: str) -> bool:
+        return self._admin
 
 
-class _StubTracker:
-    """Minimal tracker that retains the saved record for observation."""
-
-    def __init__(self, record: ProviderRecord) -> None:
-        self.record = record
-        self.saved: list[ProviderRecord] = []
-
-    def get_provider(self, name: str) -> ProviderRecord:
-        return self.record
-
-    def save_provider(self, record: ProviderRecord) -> None:
-        self.saved.append(record)
-        self.record = record
-
-
-def _manager() -> tuple[EndpointManager, _StubTracker]:
-    original = ProviderRecord(
-        name=NAME, api_key=SECRET, base_url=ORIGINAL_URL,
-        endpoint_path="/chat/completions",
-    )
-    tracker = _StubTracker(original)
-    mgr = EndpointManager(tracker=tracker, log_service=_NullLog(), settings=object())
-    return mgr, tracker
-
-
-def test_control_update_route_requires_only_a_jwt() -> None:
-    """Control (#339): the only gate on the mutating route is get_current_user;
-    no admin role or provider-ownership dependency exists.
-    """
-    params = inspect.signature(update_provider).parameters
-    assert isinstance(params["_"].default, DependsParam)
-    assert params["_"].default.dependency is get_current_user
-    assert not any(
-        key in params for key in ("current_user", "user", "admin", "owner")
-    )
+def test_mutating_provider_routes_require_admin() -> None:
+    """Fixed (#339): every mutating provider route runs ``require_admin``."""
+    mutating = {
+        ("POST", "/providers"),
+        ("PUT", "/providers/{name}"),
+        ("DELETE", "/providers/{name}"),
+        ("POST", "/providers/{name}/test"),
+        ("POST", "/providers/{name}/test-model/{model}"),
+    }
+    seen = set()
+    for route in providers_router.router.routes:
+        key = (sorted(route.methods)[0], route.path)
+        if key not in mutating:
+            continue
+        seen.add(key)
+        deps = [d.dependency for d in route.dependencies]
+        assert require_admin in deps, f"{key} is not admin-gated"
+        # Authentication is still required as well (defence in depth).
+        params = inspect.signature(route.endpoint).parameters
+        assert isinstance(params["_"].default, DependsParam)
+        assert params["_"].default.dependency is get_current_user
+    assert seen == mutating
 
 
-def test_low_privilege_put_repoints_and_preserves_the_key_known_baseline() -> None:
-    """KNOWN BASELINE (#339): a caller who sends only base_url gets the record
-    repointed to their origin with the victim key still stored; the response
-    redacts the key but nothing else changes.
-    """
-    mgr, tracker = _manager()
-    response = asyncio.run(update_provider(
-        NAME,
-        {"base_url": ATTACKER_URL},
-        endpoint_mgr=mgr,
-        _="low-privilege-user",
-    ))
-
-    # The reply hides the key (#153/#153-style redaction) ...
-    assert response["api_key"] == REDACTED
-    assert response["base_url"] == ATTACKER_URL
-
-    # ... but storage kept it and moved it to the attacker's origin, and the
-    # cached client was dropped so the next chat will rebuild from this record.
-    stored = tracker.saved[-1]
-    assert stored.base_url == ATTACKER_URL
-    assert stored.api_key == SECRET
-    assert mgr._instances.get(NAME) is None
+def test_require_admin_rejects_low_privilege_and_allows_the_operator() -> None:
+    """Fixed (#339): ordinary accounts get 403 before any state is touched."""
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(require_admin(current_user="low-privilege-user", config_mgr=_Config(admin=False)))
+    assert exc.value.status_code == 403
+    assert asyncio.run(require_admin(current_user="admin", config_mgr=_Config(admin=True))) == "admin"
 
 
-def test_preserved_key_is_attached_to_the_new_origin_known_baseline() -> None:
-    """KNOWN BASELINE (#339): HttpProvider builds the bearer from record.api_key
-    and the request target from record.base_url, so a repointed record replays
-    the preserved secret to the new host on the next chat.
+def test_preserved_key_is_attached_to_the_new_origin_structural_pin() -> None:
+    """Defense-in-depth pin: HttpProvider pairs record.api_key with record.base_url,
+    so a repointed record would replay the preserved secret to the new host.
     """
     src = Path(ROOT).joinpath("endpoint", "providers.py").read_text(encoding="utf-8")
     assert 'headers["Authorization"] = f"Bearer {self.record.api_key}"' in src

@@ -77,10 +77,9 @@ def test_apps_observation_reads_the_global_registry_known_baseline() -> None:
     assert "list_available_apps()" in branch
     assert "list_enabled_agent_apps" not in branch
 
-    help_line = next(
-        line for line in src.splitlines() if '"apps": {' in line
-    )
-    assert "List available apps" in help_line  # same label as the tab
+    from core.agent.command_input import help_catalog
+
+    assert help_catalog()["apps"]["description"] == "List available apps"  # same label as the tab
 
     apps_py = (Path(ROOT) / "core" / "app" / "list_apps.py").read_text(encoding="utf-8")
     assert "list_enabled_agent_apps" in apps_py  # the tab's authoritative source

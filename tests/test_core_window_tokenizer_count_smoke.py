@@ -1,11 +1,11 @@
-"""Window build: the real-tokenizer branch counts the fully assembled context.
+"""Window build: the token count reflects the encoder actually in use.
 
-``get_agent_context`` (core/app/app_manager.py:1225-1238) has two accounting
-paths: the deployed no-tiktoken fallback iterates on ``len(text) // 4``, while
-an installed encoder takes a two-pass ``_count_tokens`` route. This checkout
-has no tiktoken, so every sibling smoke exercises only the fallback; the
-encoder branch is never observed. A human running with tiktoken must still see
-a ``__context_window__`` count that includes its own rendered section.
+``get_agent_context`` reports the fixed point of "tokens of the assembled
+context rendered with this count". The count goes through ``_count_tokens``:
+a real encoder when tiktoken is importable, otherwise the ``len(text) // 4``
+fallback. A human running either configuration must still see a
+``__context_window__`` count that includes its own rendered section, so these
+smokes pin the branch selection explicitly (the machine may have tiktoken).
 
 Observations are stored numeric params and the length of the returned context
 — never the wording of the tab interface.
@@ -90,12 +90,13 @@ def test_encoder_branch_counts_whole_assembly_and_is_idempotent(monkeypatch) -> 
 
 
 def test_fallback_branch_still_counts_a_quarter_of_the_assembly(monkeypatch) -> None:
-    """Control: without an encoder the same world uses the length/4 fallback."""
+    """Control: with no usable encoder the same world uses len(text)//4."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             _setup(services, aid)
             monkeypatch.setattr(app_manager, "_TIKTOKEN_ENCODING", None)
+            monkeypatch.setattr(app_manager, "_TIKTOKEN_AVAILABLE", False)
             ctx = _build(services, aid)
             used = _stored_used(services, aid)
             assert used > 0

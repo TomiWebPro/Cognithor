@@ -59,7 +59,7 @@ def test_pending_alarm_is_visible_in_simulator_context() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #116: simulator never surfaces a fired alarm in its rebuilt context", strict=False)
+@pytest.mark.xfail(reason="known drift #116: simulator never surfaces a fired alarm in its rebuilt context", strict=True)
 def test_fired_alarm_stays_visible_in_simulator_context() -> None:
     """Once fired, the alarm must not vanish from the human-visible contract.
 

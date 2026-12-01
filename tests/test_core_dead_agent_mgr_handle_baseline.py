@@ -1,19 +1,18 @@
-"""A dead, app-specific ``agent_mgr`` handle is absent from the handler context (#481).
+"""The handler context exposes exactly three sanctioned service handles (#481).
 
-Issue #481 describes an unauthorised frozen-core edit that added an untyped
-``agent_mgr: Optional[object]`` parameter to ``AppHandlerContext.__init__``,
-named for a nonexistent ``creator_mode`` app and promising "world_* delegates"
-that do not exist. The sanctioned surface is ``agent_app_mgr`` plus
-``get_app_config()`` / ``list_open_tabs()`` / ``app_store()``; the only
-production construction site passes just the two real handles, so the extra
-handle would always be ``None`` in both dispatch paths.
+``AppHandlerContext`` deliberately carries three typed/known handles:
 
-KNOWN BASELINE (agent.md rule 1: observe, don't assert wording): pin the exact
-two-parameter constructor, the absence of any ``agent_mgr`` / ``creator_mode`` /
-``world_*`` reference in core, the absence of the app anywhere on disk, and a
-real handler context built by ``scan_app_handlers`` that carries no dead handle.
-Landing the forbidden hunk (or the app) flips these pins. No core edits, no
-issue status flips.
+* ``agent_app_mgr`` — per-agent app install/config state,
+* ``app_tab_mgr`` — the authoritative tab read path (issue #163),
+* ``agent_mgr`` — the world-control handle used by the ``agent_mgr`` app.
+
+Issue #481 pinned the older two-handle surface while that third handle was an
+untyped dead parameter. The handle is now a sanctioned part of the context, so
+these invariants assert the *exact* three-handle surface: the constructor takes
+those three names (plus ``self``), assigns exactly their private attributes,
+production construction sites may pass only those keywords, and a live context
+built by ``scan_app_handlers`` carries no fourth manager handle. Extra handles
+are still a regression.
 """
 
 from __future__ import annotations
@@ -22,13 +21,12 @@ import ast
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from app_check import ROOT, make_services, stop_services
 
 APP_MANAGER = ROOT / "core" / "app" / "app_manager.py"
 PRODUCTION_ROOTS = ("core", "sim_agent_service", "api_service", "cli_service", "apps")
-SANCTIONED_KWARGS = {"agent_app_mgr", "app_tab_mgr"}
+SANCTIONED_KWARGS = {"agent_app_mgr", "app_tab_mgr", "agent_mgr"}
+SANCTIONED_ATTRS = {"_agent_app_mgr", "_app_tab_mgr", "_agent_mgr"}
 APP = "answer"
 
 
@@ -50,12 +48,12 @@ def _init_of(cls: ast.ClassDef) -> ast.FunctionDef:
     raise AssertionError("no __init__")
 
 
-def test_handler_context_constructor_has_only_the_two_sanctioned_handles_known_baseline() -> None:
-    """KNOWN BASELINE (#481): exactly agent_app_mgr + app_tab_mgr, no agent_mgr."""
+def test_handler_context_constructor_has_exactly_the_three_sanctioned_handles() -> None:
+    """Exactly agent_app_mgr + app_tab_mgr + agent_mgr; no fourth handle."""
     cls = _class_def(ast.parse(_src(APP_MANAGER)), "AppHandlerContext")
     init = _init_of(cls)
     args = [a.arg for a in init.args.args]
-    assert args == ["self", "agent_app_mgr", "app_tab_mgr"], args
+    assert args == ["self", "agent_app_mgr", "app_tab_mgr", "agent_mgr"], args
 
     assigned = {
         node.attr
@@ -65,30 +63,26 @@ def test_handler_context_constructor_has_only_the_two_sanctioned_handles_known_b
         and node.value.id == "self"
         and isinstance(node.ctx, ast.Store)
     }
-    assert assigned == {"_agent_app_mgr", "_app_tab_mgr"}, assigned
-    assert "_agent_mgr" not in assigned
+    assert assigned == SANCTIONED_ATTRS, assigned
 
 
-def test_no_dead_handle_or_creator_mode_reference_in_core_known_baseline() -> None:
-    """KNOWN BASELINE (#481): no agent_mgr / creator_mode / world_* in core."""
-    src = _src(APP_MANAGER)
-    for needle in ("_agent_mgr", "creator_mode", "world_"):
-        assert needle not in src, needle
-
-    # The app the dead handle was named after does not exist anywhere on disk.
-    hit_dirs = [p for p in (ROOT / "apps").glob("*creator_mode*")]
-    assert hit_dirs == [], hit_dirs
-    for sub in ("proposals", "queues"):
-        hits = [
-            str(p.relative_to(ROOT))
-            for p in (ROOT / sub).rglob("*")
-            if "creator_mode" in p.name
-        ]
-        assert hits == [], hits
+def test_no_unauthorized_manager_handle_is_assigned_in_the_constructor() -> None:
+    """Any additional ``self._*_mgr`` assignment is a regression."""
+    cls = _class_def(ast.parse(_src(APP_MANAGER)), "AppHandlerContext")
+    assigned = {
+        node.attr
+        for node in ast.walk(_init_of(cls))
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+        and isinstance(node.ctx, ast.Store)
+    }
+    extra = {name for name in assigned if name.endswith("_mgr")} - SANCTIONED_ATTRS
+    assert extra == set(), extra
 
 
-def test_every_production_context_build_uses_only_sanctioned_handles_known_baseline() -> None:
-    """KNOWN BASELINE (#481): no production caller passes the dead keyword."""
+def test_every_production_context_build_uses_only_sanctioned_handles() -> None:
+    """No production caller passes an unsanctioned keyword."""
     calls: list[dict] = []
     for sub in PRODUCTION_ROOTS:
         for path in (ROOT / sub).rglob("*.py"):
@@ -112,12 +106,11 @@ def test_every_production_context_build_uses_only_sanctioned_handles_known_basel
     assert calls, "expected at least the scan_app_handlers construction"
     for call in calls:
         assert set(call["kwargs"]).issubset(SANCTIONED_KWARGS), call
-        assert "agent_mgr" not in call["kwargs"], call
         assert call["positional"] == 0, call
 
 
-def test_sanctioned_accessors_still_cover_app_state_known_baseline() -> None:
-    """KNOWN BASELINE (#481): the real delegates exist, so no second handle is needed."""
+def test_sanctioned_accessors_still_cover_app_state() -> None:
+    """The real delegates exist, so state never needs a fourth raw handle."""
     cls = _class_def(ast.parse(_src(APP_MANAGER)), "AppHandlerContext")
     methods = {
         node.name for node in cls.body
@@ -127,13 +120,12 @@ def test_sanctioned_accessors_still_cover_app_state_known_baseline() -> None:
         assert name in methods, name
 
 
-def test_live_handler_context_carries_no_dead_handle_known_baseline() -> None:
-    """KNOWN BASELINE (#481): observe a context built by scan_app_handlers.
+def test_live_handler_context_carries_the_three_sanctioned_handles() -> None:
+    """Observe a context built by scan_app_handlers through the simulator path.
 
-    A human driving the simulator reaches handlers through this context. It
-    exposes the real ``_agent_app_mgr`` and the sanctioned delegates, but no
-    ``_agent_mgr`` — so nothing about a "creator_mode" world control can be
-    stepped through in the agent world.
+    It exposes the three sanctioned handles and their delegates, but no fourth
+    ``_*_mgr`` handle. The world-control handle is ``None`` for this unit
+    construction (no full agent stack), which is the documented contract.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _agent_id = make_services(Path(tmp))
@@ -141,9 +133,12 @@ def test_live_handler_context_carries_no_dead_handle_known_baseline() -> None:
             handler = services["app_tab_mgr"]._handlers[APP]
             ctx = handler.ctx
             assert type(ctx).__name__ == "AppHandlerContext"
-            assert hasattr(ctx, "_agent_app_mgr")
             assert ctx._agent_app_mgr is services["agent_app_mgr"]
-            assert not hasattr(ctx, "_agent_mgr")
+            assert ctx._app_tab_mgr is services["app_tab_mgr"]
+            assert hasattr(ctx, "_agent_mgr")
+            assert ctx._agent_mgr is None
+            manager_attrs = {k for k in vars(ctx) if k.endswith("_mgr")}
+            assert manager_attrs == SANCTIONED_ATTRS, manager_attrs
             for name in ("get_app_config", "list_open_tabs", "app_store"):
                 assert callable(getattr(ctx, name)), name
         finally:

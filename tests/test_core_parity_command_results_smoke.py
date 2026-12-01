@@ -91,12 +91,6 @@ def test_write_diary_result_same_on_both_paths() -> None:
 
 
 @pytest.mark.parametrize("command,payload", RESULT_CASES, ids=[c for c, _ in RESULT_CASES])
-@pytest.mark.xfail(
-    strict=False,
-    reason=("the simulator emits an in-turn result for these commands but the "
-            "runner populates visible_results only for diary commands "
-            "(runner.py:486, :522), so command_results differ by path"),
-)
 def test_command_result_same_on_both_paths(command: str, payload: dict) -> None:
     """Every command the simulator reports must be reported by the runner too."""
     with tempfile.TemporaryDirectory() as tmp:

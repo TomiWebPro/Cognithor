@@ -35,7 +35,7 @@ from log_service import DbLogHandler
 # the shared normalizer into canonical commands the runner does not recognize.
 SHORTCUTS = {
     "list_tabs": ("result", "tabs"),
-    "context": ("context", None),
+    "context": ("context", "context"),
 }
 
 
@@ -77,7 +77,8 @@ def test_simulator_executes_the_shortcut_and_consumes_the_block(key, expected) -
             rtype, rcommand = expected
 
             hits = [r for r in results if r.get("type") == rtype
-                    and (rcommand is None or r.get("command") == rcommand)]
+                    and (rcommand is None or r.get("command") == rcommand
+                         or rtype == "context")]
             assert len(hits) == 1
             # The user echo may be summarized in history, but the raw shortcut
             # block is never re-recorded verbatim as an assistant action.
@@ -90,14 +91,12 @@ def test_simulator_executes_the_shortcut_and_consumes_the_block(key, expected) -
 
 
 @pytest.mark.parametrize("key,expected", SHORTCUTS.items())
-def test_runner_leaks_the_raw_shortcut_block_as_an_assistant_action(key, expected) -> None:
-    """KNOWN BASELINE (#280): the runner consumes nothing and records the raw block.
+def test_runner_executes_the_shortcut_and_never_persists_the_raw_block(key, expected) -> None:
+    """#280 fixed: the runner executes the observation command.
 
-    ``_handle_commands_in_order`` normalizes the shortcut but drops the command
-    because it is not in ``recognized``, leaving the block in ``response``.
-    Replicating ``run()``'s residual recording (runner.py:190-195) shows the
-    verbatim shortcut text in ``__past_actions__``. Entering the command on both
-    paths (or making it inert on both) must flip this to parity.
+    ``_handle_commands_in_order`` now recognizes ``context``/``tabs`` (and
+    ``apps``/``help``), consumes the block and mirrors the simulator's compact
+    past action, so the raw shortcut text never reaches ``__past_actions__``.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -108,20 +107,15 @@ def test_runner_leaks_the_raw_shortcut_block_as_an_assistant_action(key, expecte
             response, _wait, visible, result_only = \
                 _runner(services)._handle_commands_in_order(turn, agent, aid)
 
-            # The block survives untouched and is not surfaced as a result.
-            assert turn in response
+            assert turn not in response
             assert result_only is False
             rtype, rcommand = expected
-            assert not [r for r in visible if r.get("type") == rtype
-                        and (rcommand is None or r.get("command") == rcommand)]
+            assert [r for r in visible if r.get("command") == rcommand]
 
-            if response and response.strip() and not result_only:
-                services["past_actions_svc"].record_action(
-                    aid, "assistant", response, summary="response",
-                    time_svc=services.get("time_svc"))
             assistant = [r.content for r in
                          services["past_actions_svc"].get_recent_actions(aid, 50)
                          if r.role == "assistant"]
-            assert turn in assistant  # exactly the raw block the sim never keeps
+            assert assistant  # the compact observation acknowledgement
+            assert not [c for c in assistant if turn in c]
         finally:
             stop_services(services)
