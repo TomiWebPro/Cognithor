@@ -48,6 +48,11 @@ async def create_alarm(
         raise HTTPException(status_code=422, detail="Field 'time' is required")
     message = payload.get("message", "")
     time_type = payload.get("time_type", "agent")
+    # Issue #310: mirror the dispatch clamp at the REST boundary; set_alarm
+    # also enforces it authoritatively.
+    message = str(message or "")[:500]
+    if time_type not in ("agent", "real"):
+        time_type = "agent"
     alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
     if alarm_id is None:
         raise HTTPException(status_code=422, detail="Alarm time is in the past")

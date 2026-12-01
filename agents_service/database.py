@@ -1,7 +1,7 @@
 from __future__ import annotations
 import datetime
 import logging
-import random
+import secrets
 import string
 from typing import Optional
 
@@ -14,7 +14,8 @@ from .models import AgentRecord
 
 def generate_agent_id() -> str:
     chars = string.ascii_letters + string.digits
-    return ''.join(random.choices(chars, k=6))
+    # Issue #487: CSPRNG draw (was random.choices — guessable). Same alphabet/length.
+    return ''.join(secrets.choice(chars) for _ in range(6))
 
 
 class AgentManager:

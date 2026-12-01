@@ -5,7 +5,7 @@ import hashlib
 import importlib.util
 import json
 import logging
-import random
+import secrets
 import string
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,6 +91,10 @@ _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 # notes are bounded by lifetime + render cap (#258), persistent tiers are
 # singletons.
 _MAX_EPHEMERAL_TABS_PER_AGENT = 200
+# Issue #364: hard ceiling on serialized open params. Handlers render
+# params["result"] bodies, so an uncapped forged body would persist past every
+# execute-time cap and be re-sent every turn.
+_MAX_OPEN_PARAMS_BYTES = 32 * 1024
 # Issue #258: bound the number of per-note tabs rendered per rebuild; the rest
 # collapse into a single marker so the memory tier cannot defeat the budget.
 _MAX_NOTE_TABS_PER_CONTEXT = 25
@@ -154,7 +158,8 @@ def _json_persist_safe(value, _seen=None):
 
 def generate_tab_id() -> str:
     chars = string.ascii_lowercase + string.digits
-    return ''.join(random.choices(chars, k=6))
+    # Issue #487: CSPRNG draw (was random.choices — guessable). Same alphabet/length.
+    return ''.join(secrets.choice(chars) for _ in range(6))
 
 
 class AppRecordStore:
@@ -719,13 +724,20 @@ class AppTabManager:
         # let a forged agent_id / _app_config win, get persisted in tab params
         # and steer render-time data scoping in handlers. This is the single
         # choke point shared by runner, simulator and process_tab_operations.
+        # Issue #364: also drop forged output-state keys (``result`` /
+        # ``last_result``) — no legitimate open flow seeds them; execution
+        # output is written via _update_tabs, never via open params.
         # Import lazily: core.agent.__init__ imports the runner, which imports
         # this module — a module-level import would close an import cycle.
-        from core.agent.command_input import strip_reserved_action_keys
+        from core.agent.command_input import strip_open_forged_params
 
-        params_dict = strip_reserved_action_keys(params) if isinstance(params, dict) else {}
+        params_dict = strip_open_forged_params(params)
         params_dict["agent_id"] = agent_id
         params_json = json.dumps(_json_persist_safe(params_dict))
+        if len(params_json.encode("utf-8")) > _MAX_OPEN_PARAMS_BYTES:
+            raise ValueError(
+                f"Open params too large (limit {_MAX_OPEN_PARAMS_BYTES} bytes)"
+            )
 
         interface = self._generate_interface(
             app_id, params_dict, tab_label=tab_label, app_record=app_record,

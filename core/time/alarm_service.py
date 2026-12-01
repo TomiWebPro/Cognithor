@@ -158,6 +158,13 @@ class AlarmService:
         time_type: str = "agent",
         message: str = "",
     ) -> Optional[str]:
+        # Issue #310: bound the message at the authoritative layer so every
+        # writer (dispatch, simulator, REST, app accessor) is capped alike.
+        if not isinstance(message, str):
+            message = str(message or "")
+        message = message[:500]
+        if time_type not in ("agent", "real"):
+            time_type = "agent"
         now = self._time_svc.now()
         alarm_dt = datetime.datetime.fromisoformat(alarm_time)
 

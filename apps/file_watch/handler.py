@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 from typing import Optional
 
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.interface import tab_result
 
@@ -85,6 +86,10 @@ def _build_snapshot(
             default=".",
             must_exist=True,
         )
+        # Issues #182/#483: deny service-owned paths before snapshotting.
+        _denied = service_path_error(abs_path)
+        if _denied:
+            return None, _denied, path, False
     except Exception as e:
         err = path_error_result(e, path)
         return None, err.get("error", str(e)), err.get("path", ""), False
@@ -102,6 +107,11 @@ def _build_snapshot(
 
     if recursive:
         for dirpath, dirnames, filenames in os.walk(abs_path, followlinks=False):
+            # Issues #182/#483: never descend into service-owned paths.
+            dirnames[:] = [d for d in dirnames
+                           if not service_path_error(os.path.join(dirpath, d))]
+            filenames = [f for f in filenames
+                         if not service_path_error(os.path.join(dirpath, f))]
             if len(snapshot) >= limit:
                 truncated = True
                 dirnames[:] = []
@@ -136,6 +146,8 @@ def _build_snapshot(
         try:
             with os.scandir(abs_path) as it:
                 for entry in it:
+                    if service_path_error(os.path.join(abs_path, entry.name)):
+                        continue
                     if len(snapshot) >= limit:
                         truncated = True
                         break

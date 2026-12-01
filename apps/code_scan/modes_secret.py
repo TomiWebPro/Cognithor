@@ -9,7 +9,8 @@ import ast, fnmatch, glob, json, math, os, re, sys, time
 from collections import Counter
 from typing import Optional
 from apps._lib.output import truncate_text, truncate_lines
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (path_error_result, resolve_fs_path,
+                                  service_path_error)
 
 from apps.code_scan._shared import *  # noqa: F401,F403
 
@@ -38,6 +39,9 @@ def _secret_lines(params, cfg):
     wd = str(params.get("working_dir") or cfg.get("working_dir", ".") or ".").strip() or "."
     out, issues = [], []
     for fp in _collect_paths(pats, cfg, wd, issues):
+        # Issue #529: belt-and-braces — _collect_paths already denies these.
+        if service_path_error(os.path.realpath(fp)):
+            continue
         try:
             with open(fp, "rb") as fh: data = fh.read(MAX_BYTES + 1)
         except OSError: continue

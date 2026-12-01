@@ -153,6 +153,12 @@ async def extend_note(
     note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
-    max_interactions = payload.get("max_interactions", 10)
+    # Issue #562: the dispatch paths int-coerce this field; REST must reject
+    # non-integers with 422 instead of persisting them (SQLite keeps TEXT and
+    # the readers' int() then wedges every turn). clamp floors/ceils range.
+    try:
+        max_interactions = clamp_note_lifetime(int(payload.get("max_interactions", 10)))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="max_interactions must be an integer")
     notes_manager.extend_note(note_id, max_interactions=max_interactions, agent_id=agent_id)
     return {"note_id": note_id, "max_interactions": max_interactions, "status": "extended"}

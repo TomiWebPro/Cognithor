@@ -222,6 +222,15 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None, ti
     hostname = parsed.hostname
     if not hostname:
         return "URL must include a host"
+    # Issue #560: ParseResult.port raises ValueError on malformed ports
+    # (":abc", ":99999"). Read it inside the validator so a model-supplied
+    # URL gets the structured invalid-port error (with the tab update) rather
+    # than escaping as an uncaught handler exception.
+    try:
+        _port_probe = parsed.port
+    except ValueError:
+        return "Invalid URL port"
+    del _port_probe
     if _host_matches_allowlist(hostname, allowed_hosts):
         return None
 
@@ -241,7 +250,10 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None, ti
     # DNS resolution: all resolved addresses must be public.
     # The addresses themselves are returned to the caller for connection
     # pinning (issue #088); validation-only callers ignore them.
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return "Invalid URL port"
     _, error = _resolve_public_ips(hostname, port, timeout_seconds)
     return error
 
@@ -383,8 +395,6 @@ def execute_fetch_url(
                 return _timeout_result(current_url)
             parsed = urllib.parse.urlparse(current_url)
             hostname = parsed.hostname or ""
-            port = parsed.port or (443 if parsed.scheme == "https" else 80)
-
             hop_error = _validate_destination(current_url, allowed_hosts, remaining)
             if hop_error:
                 return {
@@ -394,6 +404,18 @@ def execute_fetch_url(
                     "final_url": current_url,
                     "error": hop_error,
                     "past_action_summary": f"Fetch blocked by destination policy for {url}",
+                }
+
+            try:
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            except ValueError:
+                return {
+                    "success": False,
+                    "ok": False,
+                    "url": url,
+                    "final_url": current_url,
+                    "error": "Invalid URL port",
+                    "past_action_summary": f"Fetch failed for {url}",
                 }
 
             if _host_matches_allowlist(hostname, allowed_hosts):
@@ -460,14 +482,19 @@ def execute_fetch_url(
                     # http_api/notify).
                     old_p = urllib.parse.urlsplit(final_url)
                     new_p = urllib.parse.urlsplit(current_url)
-                    old_origin = (
-                        (old_p.scheme or "").lower(), (old_p.hostname or "").lower(),
-                        old_p.port or (443 if old_p.scheme == "https" else 80),
-                    )
-                    new_origin = (
-                        (new_p.scheme or "").lower(), (new_p.hostname or "").lower(),
-                        new_p.port or (443 if new_p.scheme == "https" else 80),
-                    )
+                    try:
+                        old_origin = (
+                            (old_p.scheme or "").lower(), (old_p.hostname or "").lower(),
+                            old_p.port or (443 if old_p.scheme == "https" else 80),
+                        )
+                        new_origin = (
+                            (new_p.scheme or "").lower(), (new_p.hostname or "").lower(),
+                            new_p.port or (443 if new_p.scheme == "https" else 80),
+                        )
+                    except ValueError:
+                        # Issue #560: malformed redirect port — treat as
+                        # cross-origin so no caller headers are replayed.
+                        old_origin, new_origin = None, None
                     if new_origin != old_origin:
                         req_headers = {"User-Agent": "Cognithor/1.0 (+fetch_url)"}
                     continue

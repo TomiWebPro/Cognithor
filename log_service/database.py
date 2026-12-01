@@ -10,6 +10,11 @@ ProgressCallback = Callable[[int, int], None]
 from .models import LogEntry, LogLevel
 
 
+# Issue #325: hard ceiling on stored rows; insert() prunes beyond this.
+MAX_LOG_ROWS = 20000
+_MAX_LOG_ROWS = MAX_LOG_ROWS
+
+
 DB_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_NAME = "cognithor_logs.db"
 DB_PATH = DB_DIR / DB_NAME
@@ -109,7 +114,13 @@ class LogDatabase:
                 raise
 
     def insert(self, entry: LogEntry) -> int:
-        return self._svc.insert(
+        # Issue #325: bound the store — cap field widths and prune to a row
+        # ceiling in the same call so the log DB cannot grow without bound.
+        if entry.raw_error:
+            entry.raw_error = entry.raw_error[:8000]
+        if entry.message:
+            entry.message = entry.message[:8000]
+        row_id = self._svc.insert(
             """INSERT INTO log_entries
                (timestamp, level, folder, file, line, raw_error, message)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -123,6 +134,16 @@ class LogDatabase:
                 entry.message,
             ),
         )
+        try:
+            self._svc.execute(
+                """DELETE FROM log_entries WHERE id NOT IN (
+                       SELECT id FROM log_entries ORDER BY id DESC LIMIT ?
+                   )""",
+                (_MAX_LOG_ROWS,),
+            )
+        except Exception:
+            pass
+        return row_id
 
     def query(
         self,

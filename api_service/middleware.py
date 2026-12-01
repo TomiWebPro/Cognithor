@@ -91,7 +91,12 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        if 200 <= response.status_code < 400 and jwt is not None and key is not None:
+        # Issues #482/#535: encrypt every non-excluded response on a valid
+        # Bearer JWT regardless of status code (4xx/5xx bodies carry the most
+        # sensitive text) — and fail closed: if encryption was expected but
+        # failed, mark the body instead of silently serving it as if it were
+        # protected.
+        if jwt is not None and key is not None:
             resp_body = b""
             too_large = False
             async for chunk in response.body_iterator:
@@ -121,11 +126,14 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
                     enc = encrypt_payload(resp_body.decode(), key, aad)
                     return JSONResponse(content=enc, status_code=response.status_code)
                 except Exception as e:
-                    logger.debug("Response encryption failed: %s", e)
+                    logger.error("Response encryption failed: %s", e)
                     return Response(
-                        body=resp_body,
-                        status_code=response.status_code,
-                        headers=dict(response.headers),
+                        content=json.dumps({
+                            "detail": "response encryption failed",
+                            "encryption_failed": True,
+                        }),
+                        status_code=502,
+                        media_type="application/json",
                     )
             return Response(
                 body=resp_body,
@@ -146,7 +154,12 @@ def _is_excluded(path: str) -> bool:
 
 
 def _extract_jwt(request: Request) -> str | None:
+    # Issue #482: the auth scheme is case-insensitive (RFC 7235), matching
+    # FastAPI's OAuth2PasswordBearer (scheme.lower() != "bearer"). An
+    # exact-case match let valid "bearer <jwt>" requests through auth while
+    # silently skipping the AES-GCM layer.
     auth = request.headers.get("Authorization", "")
-    if auth.startswith("Bearer "):
-        return auth[7:]
+    scheme, _, param = auth.partition(" ")
+    if scheme.lower() == "bearer" and param:
+        return param
     return None
