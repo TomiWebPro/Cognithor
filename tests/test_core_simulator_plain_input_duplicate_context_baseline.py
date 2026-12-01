@@ -50,7 +50,7 @@ def _isolate_db_log_handlers():
 
 def _plain_input_result(results: list[dict]) -> dict:
     for r in results:
-        if "combined_payload" in r:
+        if r.get("status") == "received" and "context" in r:
             return r
     raise AssertionError(f"no plain-input observation in {results!r}")
 
@@ -71,13 +71,12 @@ def test_plain_input_result_carries_the_rebuilt_context() -> None:
             stop_services(services)
 
 
-def test_simulator_plain_input_duplicates_full_context_known_baseline() -> None:
-    """KNOWN BASELINE (#420): combined_payload repeats the whole context.
+def test_simulator_plain_input_returns_context_once() -> None:
+    """Parity (#420): the context is returned exactly once, no duplicate key.
 
-    ``combined_payload`` is exactly ``context + "\\n\\n" + content``: the stable
-    system-tab marker is carried by both keys. A fix that removes the unused
-    field can flip this to assert the key is gone and the context is returned
-    exactly once.
+    ``combined_payload`` had no consumer anywhere in the repo — the only other
+    reference stripped it from the past-action record — so the doubled world
+    text is gone and ``context`` is the single source of the rebuilt world.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -86,13 +85,11 @@ def test_simulator_plain_input_duplicates_full_context_known_baseline() -> None:
             result = _plain_input_result(dispatch(services, aid, PLAIN_INPUT))
 
             ctx = result["context"]
-            combined = result["combined_payload"]
-            assert isinstance(combined, str)
-            assert combined == ctx + "\n\n" + PLAIN_INPUT
-            assert combined.startswith(ctx)
+            assert "combined_payload" not in result
+            assert isinstance(ctx, str)
+            assert MARKER in ctx
+            # The world appears once (the marker count is the context's own).
             assert ctx.count(MARKER) >= 1
-            # The same world is carried by both keys, not by the input text.
             assert MARKER not in PLAIN_INPUT
-            assert combined.count(MARKER) == ctx.count(MARKER)
         finally:
             stop_services(services)

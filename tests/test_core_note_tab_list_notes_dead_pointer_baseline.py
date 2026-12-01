@@ -107,12 +107,13 @@ def test_simulator_rejects_the_pointer_but_accepts_the_diary_sibling() -> None:
             stop_services(services)
 
 
-def test_runner_silently_skips_the_pointer_known_baseline() -> None:
-    """KNOWN BASELINE (#457): production produces no visible result at all.
+def test_runner_surfaces_the_pointer_as_unknown_command() -> None:
+    """Parity (#580): production rejects the dead pointer observably.
 
-    ``result_only`` stays False, so ``run()`` treats the consumed-looking block
-    as a free-form response past action — the mutation-pointer is lost with no
-    cause line. The diary sibling is consumed and surfaced on the same path.
+    The pointer names no recognized command, so the runner consumes the
+    block and emits the shared ``Unknown command`` error in-turn instead of
+    skipping it silently. ``result_only`` stays False and the diary sibling
+    is still consumed and surfaced on the same path.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -124,10 +125,12 @@ def test_runner_silently_skips_the_pointer_known_baseline() -> None:
             agent = services["agent_mgr"].get_agent(aid)
             runner = _runner(services)
 
-            _resp, _wait, visible, result_only = runner._handle_commands_in_order(
+            resp, _wait, visible, result_only = runner._handle_commands_in_order(
                 json.dumps({"command": POINTER, "note_id": note_id}), agent, aid)
-            assert visible == []
+            assert any(v.get("command") == "error" and POINTER in str(v.get("data", {}).get("error", ""))
+                       for v in visible)
             assert result_only is False
+            assert POINTER not in resp
 
             _resp, _wait, visible, result_only = runner._handle_commands_in_order(
                 json.dumps({"command": CONTROL}), agent, aid)

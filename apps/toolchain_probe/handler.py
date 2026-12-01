@@ -18,7 +18,7 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -735,13 +735,9 @@ class ToolchainProbeHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"toolchain_probe failed: {result.get('error', 'unknown error')}"
         cmds = result.get("commands", {}) or {}
-        return (
+        return action_summary(result, "toolchain_probe", (
             f"toolchain_probe: {result.get('op', 'probe')} -> files="
             f"{len(result.get('files_scanned', []) or [])} found={len(cmds)} "
             f"clean={bool(result.get('clean'))}"
-        )
+        ))

@@ -21,7 +21,7 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
 
@@ -663,14 +663,10 @@ class RegressionProofHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"regression_proof failed: {result.get('error', 'unknown error')}"
         counts = result.get("counts", {})
-        return (
+        return action_summary(result, "regression_proof", (
             f"regression_proof: {result.get('op', 'analyze')} -> "
             f"proven={counts.get('regression_proven', 0)} "
             f"red={counts.get('still_red', 0)} "
             f"verified={str(result.get('verified', False)).lower()}"
-        )
+        ))

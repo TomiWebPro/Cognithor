@@ -68,35 +68,39 @@ def _assistant_rows(services: dict, agent_id: str) -> list[str]:
             if r.role == "assistant"]
 
 
-def test_simulator_rejects_the_escaped_embedded_block() -> None:
-    """Control: the simulator surfaces no wait outcome, only a fresh context."""
+def test_simulator_executes_the_escaped_embedded_block() -> None:
+    """Parity (#336): the simulator executes the escaped block like production.
+
+    The embedded extractor reads the same normalized text the runner
+    brace-scans, so the embedded ``wait`` dispatches on both paths with the
+    same outcome and history rows — no "Nothing matched" anywhere.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             stop_services(services)
             results = dispatch(services, aid, TURN)
 
-            assert not [r for r in results if r.get("command") == "wait"]
-            assert [r for r in results if r.get("type") == "context"]
-            # The rejection is persisted as a bounded assistant error, never a
-            # successful wait outcome.
+            waits = [r for r in results if r.get("command") == "wait"]
+            assert len(waits) == 1
+            assert waits[0]["data"]["status"] == "finished_waiting"
+            # No rejection is persisted on either path.
             assistant = _assistant_rows(services, aid)
-            assert any(json.loads(c).get("error") ==
-                       "Nothing matched with the available command"
+            assert not any(json.loads(c).get("error") ==
+                           "Nothing matched with the available command"
+                           for c in assistant if c and c.startswith("{"))
+            assert any(json.loads(c).get("status") == "finished_waiting"
                        for c in assistant if c and c.startswith("{"))
         finally:
             stop_services(services)
 
 
 def test_runner_executes_the_escaped_embedded_block() -> None:
-    """KNOWN BASELINE (#336): the runner executes the block the simulator drops.
+    """Control (#336, unchanged): the runner executes the escaped block.
 
     The runner unescapes the whole response and brace-scans it, finding the
-    embedded ``wait`` and emitting a ``wait`` result, while the simulator reads
-    the unescaped copy away and rejects it. Feeding the identical prose through
-    ``_handle_commands_in_order`` shows a real wait outcome on the production
-    path only. Making the simulator's embedded extractor consume the normalized
-    text must flip this assertion to parity.
+    embedded ``wait`` and emitting a ``wait`` result. The simulator test above
+    now asserts the identical outcome, closing the drift.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))

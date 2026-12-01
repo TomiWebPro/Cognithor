@@ -5,7 +5,7 @@ import urllib.parse
 from html.parser import HTMLParser
 from typing import Optional
 
-from apps._lib.interface import build_interface, join_lines
+from apps._lib.interface import build_interface, join_lines, action_summary
 from apps._lib.output import truncate_text
 from core.app.app_manager import AppHandler
 
@@ -294,11 +294,7 @@ class HtmlToTextHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"html_to_text failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "html_to_text", lambda: (
             f"html_to_text: {params.get('source_url', '')} -> "
             f"{result.get('char_count', 0)} chars, {result.get('link_count', 0)} links"
-        )
+        ))

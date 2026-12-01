@@ -11,7 +11,7 @@ from __future__ import annotations
 import ast, fnmatch, glob, json, math, os, re, sys, time
 from collections import Counter
 from typing import Optional
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_text, truncate_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -163,6 +163,4 @@ class CodeScanHandler(AppHandler):
             result["_update_tabs"] = [{"app_id": _APP_ID, "tab_label": tab_label, "params": {"result": stored, "agent_id": params.get("agent_id", "")}}]
         return result
     def get_action_summary(self, params, result):
-        if result.get("past_action_summary"): return result["past_action_summary"]
-        if not result.get("success"): return f"code_scan failed: {result.get('error', 'unknown error')}"
-        return _summary(result.get("mode", ""), findings=result.get("finding_count", 0), clean=str(result.get("clean")).lower())
+        return action_summary(result, "code_scan", _summary(result.get("mode", ""), findings=result.get("finding_count", 0), clean=str(result.get("clean")).lower()))

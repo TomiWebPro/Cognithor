@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import math
 import re
 import threading
 import time
@@ -141,6 +142,45 @@ def _navigate(obj, path: str):
     return current
 
 
+def _as_count(value) -> int:
+    """Coerce a provider-supplied usage count to a sane int (issue #581).
+
+    Usage leaves come from a third-party/admin-configured endpoint and may be
+    a non-numeric string (``"N/A"``), a numeric string (``"1.9"``), a float, a
+    bool, a container, ``NaN``/``Infinity`` or absent. The old ``int(... or 0)``
+    raised ``ValueError``/``TypeError`` on truthy non-numeric values, killing
+    an otherwise-successful agent turn purely in accounting. Anything that is
+    not a finite non-negative number becomes ``0``; bools are never counted.
+    """
+    if isinstance(value, bool) or value is None:
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0
+    if not math.isfinite(number) or number < 0:
+        return 0
+    return int(number)
+
+
+def _as_cost(value) -> float:
+    """Coerce a provider-supplied usage cost to a sane float (issue #581).
+
+    Same accounting-hardening as :func:`_as_count`, but ``float("nan")`` /
+    ``float("inf")`` must not slip through: a non-finite cost would poison
+    ``run_loop``'s ``total_cost`` and every usage row that stores it.
+    """
+    if isinstance(value, bool) or value is None:
+        return 0.0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(number) or number < 0:
+        return 0.0
+    return number
+
+
 def _set_nested(obj: dict, path: str, value) -> None:
     """Store ``value`` at a dotted path as nested dicts so ``_navigate`` finds it.
 
@@ -271,8 +311,10 @@ class HttpProvider:
             content_truncated = True
 
         info = UsageInfo(
-            input_tokens=int(_navigate(usage_data, self.record.response_usage_input_path) or 0),
-            output_tokens=int(_navigate(usage_data, self.record.response_usage_output_path) or 0),
+            # Issue #581: usage leaves are provider-controlled; never let a
+            # non-numeric value raise out of accounting and kill the turn.
+            input_tokens=_as_count(_navigate(usage_data, self.record.response_usage_input_path)),
+            output_tokens=_as_count(_navigate(usage_data, self.record.response_usage_output_path)),
             duration_ms=elapsed,
             model=model,
             response_bytes=response_bytes,
@@ -280,7 +322,7 @@ class HttpProvider:
             original_content_chars=original_len,
         )
         if self.record.response_usage_cost_path:
-            info.cost = float(_navigate(usage_data, self.record.response_usage_cost_path) or 0.0)
+            info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
 
         return content, info
 

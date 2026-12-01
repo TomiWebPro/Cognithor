@@ -102,8 +102,15 @@ _HIDDEN_TABS_MARKER = "[+{n} tabs hidden by context budget — reopen to view]"
 
 def _cap_tab_label(tab_label):
     """Return ``tab_label`` with a bounded rendered length (#242)."""
+    # Issue #485: a non-string label is model-controlled input that used to
+    # reach the SQLite bind in open_app and raise ProgrammingError. Coerce
+    # here — the single choke point shared by the runner, the simulator and
+    # app-emitted _open_tabs — so no caller can crash the turn. None (label
+    # omitted) still passes through as NULL.
+    if tab_label is None:
+        return None
     if not isinstance(tab_label, str):
-        return tab_label
+        return ""
     if len(tab_label) <= _MAX_TAB_LABEL_CHARS:
         return tab_label
     keep = _MAX_TAB_LABEL_CHARS - len(_TAB_LABEL_TRUNCATION_SUFFIX)
@@ -976,6 +983,16 @@ class AppTabManager:
                 )
 
     def process_tab_operations(self, result: dict, agent_id: str) -> None:
+        # Issue #582: a buggy/third-party handler may return a non-dict
+        # instead of raising (None/list/str). result.get(...) below would
+        # raise AttributeError and abort the whole turn on both dispatch
+        # paths. Both _do_execute paths already convert this to a bounded
+        # error; this guard is defense in depth for any other caller.
+        if not isinstance(result, dict):
+            logger.warning(
+                "Rejected app-emitted tab operations: result is not an object"
+            )
+            return
         for tab_spec in result.get("_open_tabs", []):
             # #034: a model/app-emitted _open_tabs request may target an app
             # that is not installed or enabled for this agent. open_app now

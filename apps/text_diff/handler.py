@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -284,11 +284,7 @@ class TextDiffHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"text_diff failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "text_diff", (
             f"text_diff: +{result.get('lines_added', 0)}/-{result.get('lines_removed', 0)} "
             f"({'changed' if result.get('changed') else 'unchanged'})"
-        )
+        ))

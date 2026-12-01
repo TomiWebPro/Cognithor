@@ -63,7 +63,7 @@ def _runner(services: dict) -> AgentRunner:
 
 
 def test_simulator_consumes_nonobject_element_with_structured_error() -> None:
-    """Control: the sim path explains the scalar in a bounded past-action pair."""
+    """The sim path explains the scalar in a bounded assistant outcome row."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -76,7 +76,9 @@ def test_simulator_consumes_nonobject_element_with_structured_error() -> None:
             assert not any(r.get("type") == "error" for r in results)
 
             rows = services["past_actions_svc"].get_recent_actions(aid, 50)
-            assert any(r.content == SCALAR for r in rows)
+            # Issue #277: no per-command user row persists the bare scalar;
+            # the structured assistant error row is the observable outcome.
+            assert not any((r.content or "") == SCALAR for r in rows)
             errors = [json.loads(r.content) for r in rows if ERR_KEY in (r.content or "")]
             assert len(errors) == 1
             assert set(errors[0]) == {"error", "raw"}
@@ -85,14 +87,12 @@ def test_simulator_consumes_nonobject_element_with_structured_error() -> None:
             stop_services(services)
 
 
-def test_runner_keeps_nonobject_element_as_residual_known_baseline() -> None:
-    """KNOWN BASELINE (#439): the scalar survives as junk, with no error row.
+def test_runner_consumes_nonobject_element_with_same_error_row() -> None:
+    """Parity (#439): the runner consumes the scalar and records the same row.
 
-    The recognized ``wait`` outcome is identical on both paths, but the runner
-    leaves the scalar's literal text in the residual response and emits no
-    structured error. ``run()`` later persists that residual as a free-form
-    assistant past action. A fix that consumes the whole array can flip this to
-    assert an error pair and no ``5`` in the residual (parity).
+    The recognized ``wait`` outcome is identical on both paths, the scalar's
+    literal text leaves no residual, and the same bounded assistant error row
+    is persisted. ``run()`` therefore cannot persist ``[, 5]`` junk either.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -107,6 +107,14 @@ def test_runner_keeps_nonobject_element_as_residual_known_baseline() -> None:
             # #509: the consumed turn drops the array wrapper/scalar too.
             assert SCALAR not in resp
             assert resp.strip() == ""
+            # Parity: no in-turn error for the scalar on either path — the
+            # structured error lives in history, like the simulator.
             assert not any(ERR_KEY in json.dumps(r) for r in visible)
+            rows = services["past_actions_svc"].get_recent_actions(aid, 50)
+            errors = [json.loads(r.content) for r in rows if ERR_KEY in (r.content or "")]
+            assert len(errors) == 1
+            assert set(errors[0]) == {"error", "raw"}
+            assert errors[0]["raw"] == SCALAR
+            assert not any((r.content or "") == SCALAR for r in rows)
         finally:
             stop_services(services)

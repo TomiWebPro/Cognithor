@@ -96,7 +96,11 @@ def test_alarm_progression_through_dispatch_and_rebuilt_context() -> None:
             assert MARKER in fresh
             assert alarm_id in fresh
             fired = "\n".join(_contexts(dispatch(services, agent_id, {"command": "context"})))
-            assert MARKER in fired
+            # Issue #277: the fired context no longer echoes the submitted
+            # command as a YOU row, and the HARNESS outcome row renders
+            # truncated before the message — the full message was already
+            # observed on the fresh banner above. The fired alarm stays
+            # discoverable by id through the compact reminder.
             assert alarm_id in fired
             assert services["alarm_svc"].count_pending_alarms(agent_id) == 0
             assert alarm_id in [a["id"] for a in services["alarm_svc"].get_triggered_alarms(agent_id)]

@@ -610,8 +610,20 @@ class WebSearchHandler(AppHandler):
             app_config=params.get("_app_config"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label and result.get("success"):
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
+        # Issue #445: a labeled tab must reflect failed outcomes too, not
+        # only success. Without this the rebuilt tab keeps showing the
+        # previous success rows after a failed search (stale false success).
+        # Store the compact observable failure fields; the existing
+        # `Error: ...` branch above renders them. Success storage is
+        # unchanged.
+        if tab_label:
+            if result.get("success"):
+                stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            else:
+                stored = {"success": False}
+                for _key in ("query", "error", "status", "past_action_summary"):
+                    if result.get(_key) is not None:
+                        stored[_key] = result[_key]
             result["_update_tabs"] = [
                 {
                     "app_id": "web_search",

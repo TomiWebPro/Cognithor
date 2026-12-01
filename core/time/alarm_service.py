@@ -69,19 +69,25 @@ def build_alarm_notification(
     return ""
 
 
-def collect_alarm_notification(alarm_svc, agent_id: str) -> str:
+def collect_alarm_notification(alarm_svc, agent_id: str, only_ids=None) -> str:
     """Fire due alarms and return the context notification for ``agent_id``.
 
     ``check_alarms`` is authoritative: it marks newly-due alarms triggered.
     Anything already triggered but unacknowledged becomes the compact reminder
     (never re-banner the same alarm on every context rebuild). Returns "" when
     there is no alarm service or nothing to report (issue #116).
+
+    ``only_ids`` scopes the firing to a snapshot of alarm ids (issue #289):
+    the simulator collects lazily on the first emitted context, but alarms
+    *created* mid-dispatch must not fire in the same dispatch — production
+    collects once at turn start and fires those on the next turn. ``None``
+    (the production call shape) fires everything due.
     """
     notification, _fresh_ids = collect_alarm_notification_with_ids(alarm_svc, agent_id)
     return notification
 
 
-def collect_alarm_notification_with_ids(alarm_svc, agent_id: str) -> tuple[str, set[str]]:
+def collect_alarm_notification_with_ids(alarm_svc, agent_id: str, only_ids=None) -> tuple[str, set[str]]:
     """Like :func:`collect_alarm_notification` but also returns fresh ids.
 
     Issue #248: the ids fired at turn start are needed to re-render the banner
@@ -90,7 +96,7 @@ def collect_alarm_notification_with_ids(alarm_svc, agent_id: str) -> tuple[str, 
     """
     if alarm_svc is None:
         return "", set()
-    fresh = alarm_svc.check_alarms(agent_id)
+    fresh = alarm_svc.check_alarms(agent_id, only_ids=only_ids)
     fresh_ids = {a["id"] for a in fresh}
     previous_ids = alarm_svc.get_triggered_alarm_ids(
         agent_id, limit=3, exclude_ids=fresh_ids
@@ -180,14 +186,32 @@ class AlarmService:
         )
         return alarm_id
 
-    def check_alarms(self, agent_id: str) -> list[dict]:
+    def check_alarms(self, agent_id: str, only_ids=None) -> list[dict]:
         now = self._time_svc.now().isoformat()
-        rows = self._svc.query(
-            """SELECT * FROM agent_alarms
-             WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
-             ORDER BY alarm_time ASC""",
-            (agent_id, now),
-        )
+        # Issue #289: ``only_ids`` scopes the firing to alarms that existed
+        # when the dispatch started, so a lazily-collected simulator context
+        # cannot fire an alarm another command in the same batch just created
+        # (production fires those on the next turn). ``None`` keeps the
+        # unscoped production shape; an empty snapshot fires nothing.
+        if only_ids is None:
+            rows = self._svc.query(
+                """SELECT * FROM agent_alarms
+                 WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
+                 ORDER BY alarm_time ASC""",
+                (agent_id, now),
+            )
+        elif not only_ids:
+            return []
+        else:
+            scope = [str(i) for i in only_ids]
+            ph = ",".join("?" for _ in scope)
+            rows = self._svc.query(
+                f"""SELECT * FROM agent_alarms
+                 WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
+                 AND id IN ({ph})
+                 ORDER BY alarm_time ASC""",
+                (agent_id, now, *scope),
+            )
         results = []
         for r in rows:
             self._svc.execute(

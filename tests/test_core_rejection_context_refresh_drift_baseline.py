@@ -78,12 +78,13 @@ def _saved_context(services: dict, aid: str) -> str:
     return (row["last_context"] if row else None) or ""
 
 
-def test_simulator_rejected_config_emits_no_context_known_baseline() -> None:
-    """KNOWN BASELINE (#480): the sim refusal emits an error but no refresh.
+def test_simulator_rejected_config_refreshes_context() -> None:
+    """Parity (#480): the sim refusal emits a refreshed in-turn context.
 
-    The bounded error row is written to past actions, yet no ``context`` result
-    is emitted and the persisted ``last_context`` still lacks the new row — so
-    a human reading saved state sees the pre-command world.
+    The bounded error row is written to past actions, a ``context`` result is
+    emitted, and the persisted ``last_context`` includes the new row — so a
+    human reading emitted or saved state sees the post-command world, exactly
+    like production's end-of-turn rebuild.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -93,10 +94,10 @@ def test_simulator_rejected_config_emits_no_context_known_baseline() -> None:
 
             errors = [r for r in results if r.get("type") == "error"]
             assert len(errors) == 1
-            assert not any(r.get("type") == "context" for r in results)
+            assert any(r.get("type") == "context" for r in results)
             rows = services["past_actions_svc"].get_recent_actions(aid, 50)
             assert any(MARK in (r.content or "") for r in rows)
-            assert MARK not in _saved_context(services, aid)
+            assert MARK in _saved_context(services, aid)
         finally:
             stop_services(services)
 

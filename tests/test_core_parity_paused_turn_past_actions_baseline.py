@@ -84,11 +84,12 @@ def _rows(services: dict, aid: str) -> list:
     return services["past_actions_svc"].get_recent_actions(aid, 50)
 
 
-def test_simulator_paused_turn_writes_two_rows_known_baseline() -> None:
-    """KNOWN BASELINE (#464): the refused turn appends a user + error row.
+def test_simulator_paused_turn_writes_no_rows() -> None:
+    """Parity (#464): the refused turn appends nothing on either path.
 
-    Production writes neither (test below). A fix that drops the simulator's
-    ``record_action``/``trim_actions`` calls must flip this to zero new rows.
+    Production refuses before any past-action write (test below); the
+    simulator now returns the same in-turn error with zero history writes —
+    no user row, no assistant row, no trim.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -101,13 +102,7 @@ def test_simulator_paused_turn_writes_two_rows_known_baseline() -> None:
             assert any(r.get("type") == "error" and "error" in r["data"]
                        for r in results)
 
-            after = _rows(services, aid)
-            assert len(after) == len(before) + 2
-            assert [r.role for r in after[len(before):]] == ["user", "assistant"]
-            # Structural shape: the user row is the command, the error row a
-            # parsed error payload — never matched against exact wording.
-            assert json.loads(after[-2].content)["command"] == "set_alarm"
-            assert "error" in json.loads(after[-1].content)
+            assert _rows(services, aid) == before
         finally:
             stop_services(services)
 

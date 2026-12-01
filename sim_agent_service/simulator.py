@@ -27,9 +27,11 @@ from core.time.alarm_service import (
 )
 from core.agent.command_input import (
     app_not_found_error as _app_not_found_error,
+    array_element_error as _array_element_error,
     clamp_max_past_actions,
     close_result as _close_result,
     command_result as _command_result,
+    coerce_tab_label as _coerce_tab_label,
     context_observation,
     apps_observation,
     help_catalog,
@@ -54,6 +56,7 @@ from core.agent.command_input import (
     MIN_PAST_ACTIONS,
     normalize_item as _normalize,
     note_result as _note_result,
+    RECOGNIZED_COMMANDS as _RECOGNIZED_COMMANDS_SHARED,
     NOTE_MAX_INTERACTIONS_CAP as _NOTE_MAX_INTERACTIONS_CAP,
     clamp_note_lifetime as _clamp_note_lifetime,
     truncate_note_title as _truncate_note_title,
@@ -63,6 +66,7 @@ from core.agent.command_input import (
     service_unavailable_error,
     strip_reserved_action_keys as _strip_reserved_action_keys,
     unescape_input_quotes as _unescape_input_quotes,
+    unknown_command_error as _unknown_command_error,
 )
 
 # Gate-unblock: core/ is frozen (COORDINATION.md "Growth is extension-only" /
@@ -264,7 +268,10 @@ def _handle_open(args: dict, services: dict, agent_id: str) -> Optional[dict]:
     # the runner, so a malformed app_id is refused identically on both paths
     # instead of crashing one of them in `_is_system_app`.
     app_id = _coerce_app_id(_target_from_raw(args, "app_id", default=None))
-    tab_label = args.get("tab_label")
+    # Issue #485: coerce through the shared helper so a non-string label
+    # cannot reach the SQLite bind in open_app (both dispatch paths catch
+    # only ValueError there). A coerced "" opens with an empty label.
+    tab_label = _coerce_tab_label(args.get("tab_label"))
     params = args.get("params")
     # Issue #146: mirror AgentRunner._do_open_app — strip model-supplied
     # harness keys and inject the TRUSTED acting agent_id before open_app so the
@@ -364,15 +371,11 @@ def _parse_json_block(text: str, start: int) -> tuple[dict, int]:
     return _parse_json_block_shared(text, start, fix_keys=True)
 
 
-_RECOGNIZED_EMBEDDED_COMMANDS = {
-    "config", "create_note", "edit_note", "reset_note_lifetime", "delete_note",
-    "write_diary", "list_diary", "set_alarm", "acknowledge_alarm", "wait",
-    "wait_until", "execute", "run", "open_app", "close_tab",
-    # Issue #111: normalize_command maps open_app/close_tab -> open/close, so
-    # the canonical names must be recognized here too (mirrors the runner's
-    # recognized set) or normalized embedded commands would be dropped.
-    "open", "close",
-}
+# Issue #579: the embedded extractor must accept exactly what the runner's
+# brace scan accepts (notably context/tabs/apps/help/quit/exit from #280).
+# One shared set in core.agent.command_input is the single source of truth so
+# the accepted input set cannot drift again.
+_RECOGNIZED_EMBEDDED_COMMANDS = _RECOGNIZED_COMMANDS_SHARED
 
 
 def _extract_embedded_commands(raw: str) -> list[dict]:
@@ -395,7 +398,13 @@ def _extract_embedded_commands(raw: str) -> list[dict]:
             # yields "Nothing matched" here and breaks the human-sim loop.
             cmd_obj = _normalize(cmd_obj)
             command = normalize_command(str(cmd_obj.get("command", "")).lower())
-            if command in _RECOGNIZED_EMBEDDED_COMMANDS:
+            # Issue #580: carry every command-bearing block, not just
+            # recognized ones — a present-but-unrecognized name is an
+            # observable Unknown-command rejection on the runner, and
+            # _dispatch must emit the same shared error instead of silently
+            # dropping it. Command-less blocks stay dropped (the runner's
+            # #317 input form handles those on its own path).
+            if command in _RECOGNIZED_EMBEDDED_COMMANDS or command:
                 commands.append(cmd_obj)
         i = end
     return commands
@@ -447,13 +456,13 @@ def _dispatch(
     # command. Mirror that gate here with the freshly resolved record, so a
     # human rehearsing a paused agent cannot see a fabricated successful turn
     # production would never perform.
+    # Issue #464: a refused paused turn writes zero history on both paths.
+    # Production run() raises before its only past-action recording block,
+    # so the simulator must not persist a user row, an assistant row, or
+    # trim either — the refusal is observable in-turn only.
     if is_paused(agent):
         err = error_result(paused_error(agent_id))
         results.append({"type": "error", "data": err})
-        if past_actions_svc:
-            past_actions_svc.record_action(agent_id, "user", raw, time_svc=time_svc)
-            past_actions_svc.record_action(agent_id, "assistant", json.dumps(err), time_svc=time_svc)
-            past_actions_svc.trim_actions(agent_id, max_pa)
         return results
 
     # Issue #116: fire due alarms and build the ringing banner once per
@@ -462,26 +471,69 @@ def _dispatch(
     # #484: a caller that already collected the banner for the startup
     # panel passes it in, so the first dispatch does not consume the same due
     # alarm a second time and downgrade the banner to the compact reminder.
+    # Issue #289: collection is stateful (check_alarms marks rows triggered),
+    # so collecting eagerly here throws the one-shot full banner away on
+    # branches that never emit a context (help/quit/unknown-command, error
+    # rejections). Collect lazily on the first _ctx() call instead, caching
+    # one banner per dispatch — a branch that emits no context leaves the
+    # alarm un-fired, matching production's "collect once, prepend to the
+    # delivered context" rule. The firing is scoped to alarms that already
+    # exist: one created by a command in this same batch fires on the next
+    # dispatch, exactly like production's next-turn collect.
+    _alarm_scope: Optional[frozenset] = None
+    if alarm_svc is not None:
+        try:
+            _alarm_scope = frozenset(a["id"] for a in alarm_svc.list_alarms(agent_id))
+        except Exception:
+            _alarm_scope = None
     # Issue #248: the banner is re-rendered from current DB state after an
     # in-turn acknowledge, so keep it in a holder plus the fresh ids captured
-    # at dispatch start.
-    if alarm_notification is None:
-        alarm_notification, alarm_fresh_ids = collect_alarm_notification_with_ids(
-            alarm_svc, agent_id)
-    else:
-        alarm_fresh_ids = set()
-    _banner = [alarm_notification]
+    # at collect time. A caller-supplied banner (#484) is already final.
+    _banner: list = [alarm_notification or ""]
+    alarm_fresh_ids: set = set()
+    _alarm_cache: dict = {
+        "collected": alarm_notification is not None,
+        "banner": alarm_notification or "",
+    }
+    # Issue #525: set by _ctx() below; the dispatch-tail save runs only when
+    # at least one context panel was emitted (see the tail comment).
+    _ctx_called = False
 
-    def _ctx() -> str:
+    def _get_alarm() -> str:
+        if not _alarm_cache["collected"]:
+            _alarm_cache["collected"] = True
+            banner, fresh = collect_alarm_notification_with_ids(
+                alarm_svc, agent_id, only_ids=_alarm_scope)
+            _banner[0] = banner
+            alarm_fresh_ids.clear()
+            alarm_fresh_ids.update(fresh)
+            _alarm_cache["banner"] = banner
+        return _alarm_cache["banner"]
+
+    def _peek_alarm() -> str:
+        # The dispatch-tail save (issue #525) must persist what was shown,
+        # not fire a fresh collection on a turn that displayed nothing.
+        if not _alarm_cache["collected"]:
+            return ""
+        return _alarm_cache["banner"]
+
+    def _ctx(persist: bool = True) -> str:
         # Mirror production AgentRunner: every context we emit during dispatch
         # is also persisted as the agent's saved-context snapshot, so saved
         # state matches what the human/agent was just shown (issue #081).
+        # Issue #525: intermediate contexts in a batch exist for human
+        # observation only; persisting each one multiplies full-blob DB
+        # writes by batch length while all but the last snapshot are
+        # immediately overwritten. Persist on demand; the dispatch tail
+        # saves the final world exactly once.
         # Re-resolve flags each call so config-command updates are respected.
+        nonlocal _ctx_called
+        _ctx_called = True
         return _context(
             agent_id, services["app_tab_mgr"],
             notes_manager=notes_manager,
-            agent_mgr=services.get("agent_mgr"),
-            alarm_notification=_banner[0],
+            agent_mgr=services.get("agent_mgr") if persist else None,
+            alarm_notification=_get_alarm(),
             **_context_kwargs_from_agent(agent),
         )
 
@@ -511,11 +563,23 @@ def _dispatch(
         parsed = json.loads(clean)
         items = parsed if isinstance(parsed, list) else [parsed]
     except json.JSONDecodeError:
+        # Issue #336: the embedded extractor must also read the normalized
+        # text the runner brace-scans (unescaped + fix_keys-ed `clean`), or an
+        # escaped-quote command embedded in prose executes in production but
+        # reports "Nothing matched" here. Try the raw text first: a whole
+        # command whose *string values* contain escaped quotes (e.g. a nested
+        # verdicts_json payload) parses correctly from raw, while `clean`
+        # would corrupt those values — mirroring the runner's guard, which
+        # only adopts the unescaped text when the raw text has no parseable
+        # block but the unescaped text does.
         embedded = _extract_embedded_commands(raw)
+        if not embedded:
+            embedded = _extract_embedded_commands(clean)
         if not embedded:
             err = {"error": "Nothing matched with the available command", "raw_input": raw}
             if past_actions_svc:
-                past_actions_svc.record_action(agent_id, "user", raw, time_svc=time_svc)
+                # Issue #277: no user-role row (production records none);
+                # the assistant error row is the observable outcome.
                 past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                 )
@@ -524,18 +588,18 @@ def _dispatch(
             return results
         items = embedded
         embedded_mode = True
-        if past_actions_svc:
-            past_actions_svc.record_action(agent_id, "user", raw, time_svc=time_svc)
+        # Issue #277: no user-role row — production records no per-command
+        # user history, so rehearsed history stays byte-identical. The outcome
+        # below is still returned in-turn for the human to read.
 
     for item in items:
         item_raw = json.dumps(item) if isinstance(item, dict) else str(item)
 
         if not isinstance(item, dict):
-            err = {"error": "Each item must be a JSON object", "raw": str(item)}
+            # Issue #439: one shared builder with the runner's array branch.
+            err = _array_element_error(item)
             if past_actions_svc:
-                past_actions_svc.record_action(
-                    agent_id, "user", item_raw, time_svc=time_svc,
-                )
+                # Issue #277: assistant outcome row only, matching production.
                 past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                 )
@@ -559,15 +623,28 @@ def _dispatch(
         command = str(item.get("command", "")).lower()
         command = normalize_command(command)
 
-        if past_actions_svc and not embedded_mode:
-            past_actions_svc.record_action(
-                agent_id, "user", item_raw, time_svc=time_svc,
-            )
+        # Issue #277: no per-command user-role row on the structured path
+        # either — production persists only assistant outcome rows, so every
+        # extra YOU row would consume max_past_actions budget twice as fast
+        # in rehearsal and diverge the rebuilt world.
+
+        if embedded_mode and command and command not in _RECOGNIZED_EMBEDDED_COMMANDS:
+            # Issue #580: the runner rejects an embedded unknown name with
+            # the shared Unknown-command error; _dispatch must emit the same
+            # instead of silently dropping the block. Consumed, so the
+            # surrounding prose is dropped per #509 like any consumed block.
+            err = _unknown_command_error(command)
+            results.append(err)
+            if past_actions_svc:
+                past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                )
+            continue
 
         if not command:
             handler_result = _handle_input(
                 json.dumps(item), services, agent_id, agent=agent,
-                alarm_notification=_banner[0])
+                alarm_notification=_get_alarm())
             results.append(handler_result)
             if past_actions_svc:
                 pa_record = input_past_action(handler_result)
@@ -583,9 +660,12 @@ def _dispatch(
                 if past_actions_svc:
                     pa = {k: v for k, v in result.items() if k != "interface"}
                     past_actions_svc.record_action(
-                        agent_id, "assistant", json.dumps(pa), time_svc=time_svc,
+                        agent_id, "assistant", json.dumps(pa),
+                        # Issue #253: match production's row provenance so both
+                        # paths render the same HARNESS [<app>] role label.
+                        app_id=result.get("app_id"), time_svc=time_svc,
                     )
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("close",):
             result = _handle_close(item, services, agent_id)
             if result:
@@ -594,9 +674,11 @@ def _dispatch(
                     past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(result), time_svc=time_svc,
                     )
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("context",):
-            content = _ctx()
+            # Issue #525: build without persisting; the dispatch tail saves
+            # the final world once.
+            content = _ctx(persist=False)
             results.append({"type": "context", "content": content})
             # Issue #087: do not persist the full rebuilt context here. It is
             # itself re-included in every later context via __past_actions__, so
@@ -629,6 +711,10 @@ def _dispatch(
                 )
         elif command in ("execute", "run"):
             app_id = item.get("app_id", "")
+            # Issue #485: coerce through the shared helper (as the open path
+            # does since #207) so a non-string id takes the bounded denial
+            # path below instead of raising AttributeError on .startswith.
+            app_id = _coerce_app_id(app_id)
             action = item.get("action", item.get("params", {}))
             if not isinstance(action, dict):
                 action = {}
@@ -642,7 +728,7 @@ def _dispatch(
                 action["_tab_label"] = tab_label
 
             agent_app_mgr = services.get("agent_app_mgr")
-            if agent_app_mgr is not None and not app_id.startswith("__"):
+            if agent_app_mgr is not None and (app_id is None or not app_id.startswith("__")):
                 record = agent_app_mgr.get_agent_app(agent_id, app_id)
                 if record is None or not record.is_enabled:
                     err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
@@ -652,7 +738,7 @@ def _dispatch(
                             agent_id, "assistant", json.dumps(err), app_id=app_id,
                             time_svc=time_svc,
                         )
-                    results.append({"type": "context", "content": _ctx()})
+                    results.append({"type": "context", "content": _ctx(persist=False)})
                     continue
                 if record.config:
                     try:
@@ -670,7 +756,7 @@ def _dispatch(
                         agent_id, "assistant", json.dumps(err), app_id=app_id,
                         time_svc=time_svc,
                     )
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
             else:
                 try:
                     result = handler.execute(action)
@@ -694,35 +780,54 @@ def _dispatch(
                             agent_id, "assistant", json.dumps(result),
                             app_id=app_id, summary="execute_handler_exception", time_svc=time_svc,
                         )
-                    results.append({"type": "context", "content": _ctx()})
+                    results.append({"type": "context", "content": _ctx(persist=False)})
                 else:
-                    results.append({"type": "result", **_command_result("execute", result, app_id=app_id)})
-                    _process_tab_operations(result, services, agent_id)
-                    if past_actions_svc:
-                        # Issue #169: call the same get_action_summary() hook the
-                        # production runner calls, so the human-visible past
-                        # actions are identical in both dispatch paths. The
-                        # default returns the magic key; a buggy override is
-                        # isolated rather than crashing the observe loop.
-                        try:
-                            summary = handler.get_action_summary(action, result)
-                        except Exception:
-                            logger.exception(
-                                "get_action_summary() failed for app '%s'", app_id
+                    # Issue #582: mirror the runner — a handler that returns
+                    # a non-dict (None/list/str) instead of raising is the
+                    # same bounded observable error on both paths. Skip tab
+                    # operations from a result that was never produced and
+                    # keep the session alive.
+                    if not isinstance(result, dict):
+                        result = {
+                            "success": False,
+                            "error": f"handler returned non-dict result: {type(result).__name__}",
+                            "app_id": app_id,
+                        }
+                        results.append({"type": "error", "data": result, "app_id": app_id})
+                        if past_actions_svc:
+                            past_actions_svc.record_action(
+                                agent_id, "assistant", json.dumps(result),
+                                app_id=app_id, summary="execute_handler_exception", time_svc=time_svc,
                             )
-                            summary = None
-                        if summary is None:
-                            summary = result.get("past_action_summary")
-                        try:
-                            from apps._lib.output import compact_for_past_action
-                            pa_content = json.dumps(compact_for_past_action(result))
-                        except Exception:
-                            pa_content = json.dumps({"app_id": app_id, "success": result.get("success"), "summary": summary})
-                        past_actions_svc.record_action(
-                            agent_id, "assistant", pa_content,
-                            app_id=app_id, summary=summary, time_svc=time_svc,
-                        )
-                    results.append({"type": "context", "content": _ctx()})
+                        results.append({"type": "context", "content": _ctx(persist=False)})
+                    else:
+                        results.append({"type": "result", **_command_result("execute", result, app_id=app_id)})
+                        _process_tab_operations(result, services, agent_id)
+                        if past_actions_svc:
+                            # Issue #169: call the same get_action_summary() hook the
+                            # production runner calls, so the human-visible past
+                            # actions are identical in both dispatch paths. The
+                            # default returns the magic key; a buggy override is
+                            # isolated rather than crashing the observe loop.
+                            try:
+                                summary = handler.get_action_summary(action, result)
+                            except Exception:
+                                logger.exception(
+                                    "get_action_summary() failed for app '%s'", app_id
+                                )
+                                summary = None
+                            if summary is None:
+                                summary = result.get("past_action_summary")
+                            try:
+                                from apps._lib.output import compact_for_past_action
+                                pa_content = json.dumps(compact_for_past_action(result))
+                            except Exception:
+                                pa_content = json.dumps({"app_id": app_id, "success": result.get("success"), "summary": summary})
+                            past_actions_svc.record_action(
+                                agent_id, "assistant", pa_content,
+                                app_id=app_id, summary=summary, time_svc=time_svc,
+                            )
+                        results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("config",):
             new_max = item.get("max_past_actions")
             if new_max is None:
@@ -732,6 +837,11 @@ def _dispatch(
                     past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                     )
+                # Issue #480: a rejection still refreshes the in-turn context
+                # (production rebuilds + saves at end of turn), so the human
+                # sees the rejection row immediately. Persistence of the final
+                # world happens once at the dispatch tail (issue #525).
+                results.append({"type": "context", "content": _ctx(persist=False)})
             else:
                 try:
                     new_max = int(new_max)
@@ -748,6 +858,8 @@ def _dispatch(
                         past_actions_svc.record_action(
                             agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                         )
+                    # Issue #480: rejection refresh (see missing-value branch).
+                    results.append({"type": "context", "content": _ctx(persist=False)})
                 elif not acc:
                     err = error_result("Agent not allowed to change max_past_actions")
                     results.append({"type": "error", "data": err})
@@ -755,6 +867,8 @@ def _dispatch(
                         past_actions_svc.record_action(
                             agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                         )
+                    # Issue #480: rejection refresh (see missing-value branch).
+                    results.append({"type": "context", "content": _ctx(persist=False)})
                 else:
                     services["agent_mgr"].update_agent(agent_id, max_past_actions=new_max)
                     if agent is not None:
@@ -766,7 +880,7 @@ def _dispatch(
                         past_actions_svc.record_action(
                             agent_id, "assistant", json.dumps(result), time_svc=time_svc,
                         )
-                    results.append({"type": "context", "content": _ctx()})
+                    results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("create_note",):
             if not notes_manager:
                 err = service_unavailable_error("notes")
@@ -792,7 +906,7 @@ def _dispatch(
                 # no assistant past action for them. Keep the in-turn result for
                 # the human in the simulator, but do not persist a past action
                 # that production never creates (sim==runner outcome parity).
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("edit_note",):
             if not notes_manager:
                 err = service_unavailable_error("notes")
@@ -830,7 +944,7 @@ def _dispatch(
                         result = _note_result("updated", note_id)
                         results.append({"type": "result", "command": "edit_note", "data": result})
                         # No past action: main's runner records none for notes.
-                        results.append({"type": "context", "content": _ctx()})
+                        results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("reset_note_lifetime",):
             if not notes_manager:
                 err = service_unavailable_error("notes")
@@ -873,7 +987,7 @@ def _dispatch(
                         result = _note_result("extended", note_id, max_interactions=max_int)
                         results.append({"type": "result", "command": "reset_note_lifetime", "data": result})
                         # No past action: main's runner records none for notes.
-                        results.append({"type": "context", "content": _ctx()})
+                        results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("delete_note",):
             if not notes_manager:
                 err = service_unavailable_error("notes")
@@ -909,7 +1023,7 @@ def _dispatch(
                         result = _note_result("deleted", note_id)
                         results.append({"type": "result", "command": "delete_note", "data": result})
                         # No past action: main's runner records none for notes.
-                        results.append({"type": "context", "content": _ctx()})
+                        results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("write_diary",):
             if not diary_svc:
                 err = service_unavailable_error("diary")
@@ -921,7 +1035,7 @@ def _dispatch(
                 # appended an empty entry on a missing value.
                 content = item.get("content")
                 if content is None:
-                    results.append({"type": "context", "content": _ctx()})
+                    results.append({"type": "context", "content": _ctx(persist=False)})
                 else:
                     result = diary_svc.append_diary(agent_id, str(content), time_svc=time_svc)
                     results.append({"type": "result", "command": "write_diary", "data": result})
@@ -933,7 +1047,7 @@ def _dispatch(
                             agent_id, "assistant", json.dumps(result),
                             app_id="__diary__", time_svc=time_svc,
                         )
-                    results.append({"type": "context", "content": _ctx()})
+                    results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("list_diary",):
             if not diary_svc:
                 err = service_unavailable_error("diary")
@@ -952,7 +1066,7 @@ def _dispatch(
                         agent_id, "assistant", json.dumps(result),
                         app_id="__diary__", time_svc=time_svc,
                     )
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("set_alarm",):
             if not alarm_svc:
                 err = service_unavailable_error("alarm")
@@ -977,6 +1091,9 @@ def _dispatch(
                         past_actions_svc.record_action(
                             agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                         )
+                    # Issue #480: rejection refresh, mirroring the config
+                    # rejection branches above.
+                    results.append({"type": "context", "content": _ctx(persist=False)})
                 else:
                     # Issue #172: share the runner's str coercion so a
                     # non-string `time` raises ValueError rather than the raw
@@ -987,10 +1104,13 @@ def _dispatch(
                         alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
                     except (TypeError, ValueError):
                         err = error_result(f"Invalid time format: {alarm_time}")
-                        results.append({"type": "error", "command": "set_alarm", "data": err})
+                        # Issue #422: no "command" label here — every other
+                        # simulator error result carries only {"type","data"},
+                        # and the runner's mirror branch stamps the error kind.
+                        results.append({"type": "error", "data": err})
                         if past_actions_svc:
                             past_actions_svc.record_action(agent_id, "assistant", json.dumps(err), time_svc=time_svc)
-                        results.append({"type": "context", "content": _ctx()})
+                        results.append({"type": "context", "content": _ctx(persist=False)})
                     else:
                         if alarm_id:
                             result = {"success": True, "alarm_id": alarm_id, "time": alarm_time, "message": message}
@@ -1000,7 +1120,7 @@ def _dispatch(
                             results.append({"type": "error", "data": err})
                         if past_actions_svc:
                             past_actions_svc.record_action(agent_id, "assistant", json.dumps(result if alarm_id else err), time_svc=time_svc)
-                        results.append({"type": "context", "content": _ctx()})
+                        results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("acknowledge_alarm",):
             if not alarm_svc:
                 err = service_unavailable_error("alarm")
@@ -1009,7 +1129,7 @@ def _dispatch(
                     past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                     )
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
             else:
                 alarm_id = item.get("alarm_id")
                 result = None
@@ -1042,7 +1162,7 @@ def _dispatch(
                     past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(payload), time_svc=time_svc,
                     )
-                results.append({"type": "context", "content": _ctx()})
+                results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("wait",):
             # Issue #189: one finite-positive predicate shared with AgentRunner.
             # NaN/Infinity are rejected here too (a bare NaN used to slip past
@@ -1064,7 +1184,7 @@ def _dispatch(
                 results.append({"type": "result", "command": "wait", "data": result})
                 if past_actions_svc:
                     past_actions_svc.record_action(agent_id, "assistant", json.dumps(result), time_svc=time_svc)
-            results.append({"type": "context", "content": _ctx()})
+            results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("wait_until",):
             target = item.get("time", "")
             payload = None
@@ -1107,7 +1227,7 @@ def _dispatch(
                 results.append({"type": "result", "command": "wait_until", "data": payload})
             if past_actions_svc and payload is not None:
                 past_actions_svc.record_action(agent_id, "assistant", json.dumps(payload), time_svc=time_svc)
-            results.append({"type": "context", "content": _ctx()})
+            results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("help",):
             help_data = help_catalog()
             results.append({"type": "help", "commands": help_data})
@@ -1124,12 +1244,33 @@ def _dispatch(
         elif command in ("quit", "exit"):
             results.append({"type": "quit"})
         else:
-            err = {"error": f"Unknown command: {command}", "type": "error"}
+            # Issue #580: one shared builder with the runner's new
+            # unknown-command branch, so the rejection is byte-identical.
+            err = _unknown_command_error(command)
             results.append(err)
             if past_actions_svc:
                 past_actions_svc.record_action(
                     agent_id, "assistant", json.dumps(err), time_svc=time_svc,
                 )
+
+    # Issue #525: persist the final world exactly once per dispatch. The
+    # per-command _ctx() calls above build observation panels without
+    # touching the DB; this single save covers the whole batch (including
+    # rejection branches that emit an in-turn context but used to leave
+    # last_context stale — issue #480). Re-resolve flags so a mid-batch
+    # config update is reflected in what is saved. _peek_alarm (not _get_alarm)
+    # so a turn that displayed nothing fires nothing (issue #289). The save
+    # is skipped entirely when no context was emitted: a pure-observation
+    # dispatch (tabs/apps/help/unknown) must not create system tabs or write
+    # snapshots as a side effect, matching the pre-batch contract.
+    if _ctx_called:
+        _context(
+            agent_id, services["app_tab_mgr"],
+            notes_manager=notes_manager,
+            agent_mgr=services.get("agent_mgr"),
+            alarm_notification=_peek_alarm(),
+            **_context_kwargs_from_agent(agent),
+        )
 
     if past_actions_svc:
         past_actions_svc.trim_actions(agent_id, max_pa)

@@ -26,7 +26,6 @@ from __future__ import annotations
 import inspect
 import json
 import logging
-import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -84,38 +83,38 @@ def _block(payload: dict) -> str:
     return "```json\n" + json.dumps(payload) + "\n```"
 
 
-def test_no_shared_tab_label_coercion_known_baseline() -> None:
-    """KNOWN BASELINE (#485): only app_id has a shared coercion helper."""
+def test_shared_tab_label_coercion_exists() -> None:
+    """Parity (#485): tab_label has the same shared coercion as app_id."""
     src = inspect.getsource(command_input)
     assert "def coerce_app_id(value):" in src
-    assert "coerce_tab_label" not in src
+    assert "def coerce_tab_label(value):" in src
 
+    # The choke point coerces non-strings instead of passing them through.
     cap = inspect.getsource(app_manager._cap_tab_label)
     assert "if not isinstance(tab_label, str):" in cap
-    assert "return tab_label" in cap  # non-strings pass straight through
-    assert "coerce" not in cap
+    assert 'return ""' in cap
 
 
-def test_both_open_paths_pass_raw_tab_label_known_baseline() -> None:
-    """KNOWN BASELINE (#485): neither open path coerces tab_label."""
+def test_both_open_paths_coerce_tab_label() -> None:
+    """Parity (#485): both open paths coerce the label before open_app."""
     runner_open = inspect.getsource(AgentRunner._do_open_app)
     sim_open = inspect.getsource(simulator._handle_open)
-    assert 'tab_label = cmd.get("tab_label")' in runner_open  # raw, uncoerced
-    assert 'tab_label = args.get("tab_label")' in sim_open  # raw, uncoerced
+    assert 'tab_label = cmd.get("tab_label")' in runner_open
+    assert '_coerce_tab_label(args.get("tab_label"))' in sim_open
     for src in (runner_open, sim_open):
         assert "tab_label=tab_label" in src
         assert "except ValueError" in src
-        assert "coerce_tab_label" not in src
+        assert "coerce_tab_label" in src
 
 
-def test_execute_reads_app_id_raw_in_both_dispatch_paths_known_baseline() -> None:
-    """KNOWN BASELINE (#485): execute skips the #207 open-path coercion."""
+def test_execute_coerces_app_id_in_both_dispatch_paths() -> None:
+    """Parity (#485): execute shares the #207 open-path coercion."""
     runner_exec = inspect.getsource(AgentRunner._do_execute)
     runner_open = inspect.getsource(AgentRunner._do_open_app)
     assert 'app_id = cmd.get("app_id", "")' in runner_exec
     assert 'not app_id.startswith("__")' in runner_exec
-    assert "coerce_app_id" in runner_open  # open was hardened, execute was not
-    assert "coerce_app_id" not in runner_exec
+    assert "coerce_app_id" in runner_open  # open was hardened ...
+    assert "coerce_app_id" in runner_exec  # ... and execute now shares it
 
     sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
     sim_dispatch = inspect.getsource(simulator._dispatch)
@@ -123,20 +122,24 @@ def test_execute_reads_app_id_raw_in_both_dispatch_paths_known_baseline() -> Non
     assert 'app_id = item.get("app_id", "")' in sim_dispatch
     assert 'not app_id.startswith("__")' in sim_dispatch
     assert "_coerce_app_id" in sim_open
-    assert "_coerce_app_id" not in sim_dispatch
+    assert "_coerce_app_id" in sim_dispatch
 
 
-def test_simulator_malformed_open_tab_label_raises_known_baseline() -> None:
-    """KNOWN BASELINE (#485): a non-string tab_label escapes _dispatch."""
+def test_simulator_malformed_open_tab_label_bounded() -> None:
+    """Parity (#485): a non-string tab_label is coerced, never raised."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
             for bad in ({"a": "x"}, ["x"]):
-                with pytest.raises(sqlite3.ProgrammingError):
-                    dispatch(services, aid, {
-                        "command": "open", "app_id": "__notes__", "tab_label": bad,
-                    })
+                results = dispatch(services, aid, {
+                    "command": "open", "app_id": "__notes__", "tab_label": bad,
+                })
+                # No exception: the command opens with a coerced empty label.
+                assert any(
+                    r.get("type") == "result" and r.get("data", {}).get("status") == "opened"
+                    for r in results
+                )
 
             # Control: a string label still yields the ordinary bounded result.
             results = dispatch(services, aid, {
@@ -150,17 +153,21 @@ def test_simulator_malformed_open_tab_label_raises_known_baseline() -> None:
             stop_services(services)
 
 
-def test_simulator_malformed_execute_app_id_raises_known_baseline() -> None:
-    """KNOWN BASELINE (#485): a non-string execute app_id escapes _dispatch."""
+def test_simulator_malformed_execute_app_id_bounded() -> None:
+    """Parity (#485): a non-string execute app_id takes the denial path."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
             for bad in ({"a": "x"}, 7, None):
-                with pytest.raises(AttributeError):
-                    dispatch(services, aid, {
-                        "command": "execute", "app_id": bad, "action": {},
-                    })
+                results = dispatch(services, aid, {
+                    "command": "execute", "app_id": bad, "action": {},
+                })
+                # No exception: the bounded not-installed denial is emitted.
+                assert any(r.get("type") == "error" for r in results)
+                rows = services["past_actions_svc"].get_recent_actions(aid, 50)
+                assert any("is not installed or not enabled" in (r.content or "")
+                           for r in rows)
 
             # Control: a string id takes the bounded not-installed error path.
             results = dispatch(services, aid, {
@@ -171,19 +178,21 @@ def test_simulator_malformed_execute_app_id_raises_known_baseline() -> None:
             stop_services(services)
 
 
-def test_runner_rethrows_malformed_commands_known_baseline() -> None:
-    """KNOWN BASELINE (#485): production re-raises both crashes after logging."""
+def test_runner_malformed_commands_stay_bounded() -> None:
+    """Parity (#485): production records a failed run row, never re-raises."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
-            with pytest.raises(sqlite3.ProgrammingError):
-                _runner(services, _block({
-                    "command": "open", "app_id": "__notes__", "tab_label": {"a": "x"},
-                })).run(aid)
-            with pytest.raises(AttributeError):
-                _runner(services, _block({
-                    "command": "execute", "app_id": {"a": "x"}, "action": {},
-                })).run(aid)
+            # A non-string tab_label opens with a coerced label; the turn
+            # completes instead of raising ProgrammingError.
+            _runner(services, _block({
+                "command": "open", "app_id": "__notes__", "tab_label": {"a": "x"},
+            })).run(aid)
+            # A non-string execute app_id takes the denial path; the turn
+            # completes instead of raising AttributeError.
+            _runner(services, _block({
+                "command": "execute", "app_id": {"a": "x"}, "action": {},
+            })).run(aid)
         finally:
             stop_services(services)

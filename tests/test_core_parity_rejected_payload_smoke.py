@@ -217,10 +217,17 @@ def test_leading_slash_commands_leave_domain_state_unchanged(payload: dict) -> N
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="drift #110: simulator.py:1079-1085 emits an unknown-command error + assistant past action; runner.py:341-344 consumes neither", strict=True)
 @pytest.mark.parametrize("payload", SLASH, ids=["set_alarm", "open", "wait"])
 def test_leading_slash_commands_same_in_turn_and_past_action_trace(payload: dict) -> None:
-    """The human should see the same outcome for a slash-prefixed command."""
+    """Parity (#580): an unrecognized (incl. slash-prefixed) command rejects identically.
+
+    Both paths consume the block, emit the shared ``Unknown command`` error
+    in-turn and record the same assistant past-action row — no raw-block
+    ``summary="response"`` row survives on either path. The shapes are
+    compared path-agnostically: the simulator wraps the shared data as
+    ``{"type": "error", "data": ...}`` while the runner wraps the identical
+    dict as ``{"command": "error", "data": ...}``.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -229,10 +236,17 @@ def test_leading_slash_commands_same_in_turn_and_past_action_trace(payload: dict
                 aid = services["agent_mgr"].create_agent(name=f"slashres-{path}").agent_id
                 install_app(services, aid, APP)
                 results, visible, _response = _drive(services, aid, path, payload)
+                shape_sim, shape_run = _result_shape(results, visible)
                 observed[path] = (
-                    _result_shape(results, visible), _assistant_payloads(services, aid),
+                    # Exactly one side carries the in-turn entry per path.
+                    shape_sim or shape_run,
+                    _assistant_payloads(services, aid),
                 )
             assert observed["sim"] == observed["run"]
+            kinds, _payloads = observed["sim"]
+            assert len(kinds) == 1
+            assert kinds[0][0] in ("error",)  # error kind on both paths
+            assert set(kinds[0][1]) == {"error", "type"}  # shared builder keys
         finally:
             stop_services(services)
 

@@ -4,7 +4,7 @@ import ast
 import os
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, action_summary
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -510,12 +510,8 @@ class CodeOutlineHandler(AppHandler):
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
-        if result.get("past_action_summary"):
-            return result["past_action_summary"]
-        if not result.get("success"):
-            return f"code_outline failed: {result.get('error', 'unknown error')}"
-        return (
+        return action_summary(result, "code_outline", (
             f"code_outline: {result.get('mode', '')} {result.get('path', '')} -> "
             f"{len(result.get('symbols', result.get('imports', result.get('importers', []))))} rows"
             + (" (truncated)" if result.get("truncated") else "")
-        )
+        ))

@@ -50,6 +50,25 @@ SHORTCUTS = {
 # ``command`` field aliases (mirrors the simulator's command_aliases map).
 COMMAND_ALIASES = {"open_app": "open", "close_tab": "close"}
 
+# Canonical command names accepted on both dispatch paths (issues #579/#580).
+#
+# The production runner's ``recognized`` set and the simulator's embedded
+# extractor (``_RECOGNIZED_EMBEDDED_COMMANDS``) both filter on this single
+# definition so the accepted input set cannot drift again. Shortcut-key
+# objects are rewritten by ``normalize_item`` *before* the membership test,
+# and ``normalize_command`` maps aliases, so only canonical names appear here.
+RECOGNIZED_COMMANDS = frozenset({
+    "config",
+    "create_note", "edit_note", "reset_note_lifetime", "delete_note",
+    "write_diary", "list_diary",
+    "set_alarm", "acknowledge_alarm", "wait", "wait_until",
+    "execute", "run", "open_app", "close_tab", "open", "close",
+    # Issue #280: shared SHORTCUTS keys the runner executes (observation/REPL
+    # commands). The simulator's embedded extractor must accept them too
+    # (issue #579); whole-input dispatch handles quit/exit separately.
+    "context", "tabs", "apps", "help", "quit", "exit",
+})
+
 _BARE_KEY_RE = re.compile(r'(\{|\,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:')
 
 
@@ -213,6 +232,26 @@ def coerce_app_id(value):
     ids pass through byte-for-byte, including system ids like ``__note__``.
     """
     return value if isinstance(value, str) and value else None
+
+
+def coerce_tab_label(value):
+    """Return a usable tab label: strings and None pass through, anything else becomes ``""``.
+
+    Issue #485: a model (esp. a small local one) may emit ``null`` or a
+    non-string for an ``open`` command's ``tab_label``. The production
+    ``AgentRunner`` and the simulator forwarded the raw value into
+    ``AppTabManager.open_app``, whose ``_cap_tab_label`` passes non-strings
+    through, so the raw value reached the SQLite bind and raised
+    ``ProgrammingError`` — aborting the whole turn on both paths (both
+    ``_do_open_app`` and ``_handle_open`` catch only ``ValueError``).
+    Defining the coercion once on this shared module makes both paths reject
+    the same inputs with an observable outcome instead of crashing. ``None``
+    (label omitted) passes through unchanged; only non-string non-None
+    values become ``""``.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    return ""
 
 
 def is_positive_duration(value) -> Optional[float]:
@@ -384,6 +423,31 @@ def error_result(error: str, **extra) -> dict:
     return data
 
 
+def unknown_command_error(command: str) -> dict:
+    """Bounded payload for a present-but-unrecognized ``command`` name (#580).
+
+    The simulator's whole-input ``else`` branch already emits this exact shape
+    (``{"error": ..., "type": "error"}``) and records it as an assistant past
+    action. Production ``AgentRunner`` used to skip the block silently and let
+    ``run()`` persist the raw JSON as a free-form ``summary="response"`` row.
+    Defining the payload once keeps the observable rejection byte-identical on
+    both paths, including slash-prefixed names (which ``normalize_command``
+    deliberately leaves inert on both).
+    """
+    return {"error": f"Unknown command: {command}", "type": "error"}
+
+
+def array_element_error(element) -> dict:
+    """Bounded payload for a non-object element of a JSON-array batch (#439).
+
+    The simulator consumes the scalar with this assistant past-action row
+    instead of leaving its text in the residual; the runner mirrors it so no
+    ``[,]``-style punctuation or scalar junk is ever persisted as free-form
+    assistant history on either path.
+    """
+    return {"error": "Each item must be a JSON object", "raw": str(element)}
+
+
 SERVICE_UNAVAILABLE_ERRORS = {
     "notes": "Notes manager not available",
     "diary": "Diary service not available",
@@ -552,15 +616,17 @@ def input_command_payload(content: str, parsed, context: str,
 
     A JSON object with no ``command`` field is the advertised "simulate the
     agent receiving input" form. Both dispatch paths must observe it
-    identically: the parsed input, the rebuilt context, the combined payload
-    and the bounded list of hidden persistent tabs (#317).
+    identically: the parsed input, the rebuilt context and the bounded list
+    of hidden persistent tabs (#317).
+
+    Issue #420: the payload used to also carry ``combined_payload``
+    (``context + content``) — the full ~2-24 KB world twice in one result
+    with no consumer anywhere in the repo. Only ``context`` is returned now.
     """
-    combined = context + "\n\n" + content if context else content
     return {
         "status": "received",
         "input": parsed,
         "context": context,
-        "combined_payload": combined,
         "hidden_tabs": hidden_tabs,
     }
 
@@ -569,8 +635,9 @@ def input_past_action(payload: dict) -> dict:
     """Compact persisted acknowledgement for the ``input`` form (#317).
 
     Mirrors the simulator's historic projection: everything except the large
-    ``context`` / ``combined_payload`` fields, which are re-rendered by the
-    rebuilt context on their own.
+    ``context`` field, which is re-rendered by the rebuilt context on its
+    own. (``combined_payload`` was removed in #420; the key is kept in the
+    filter for backward compatibility with already-built payloads.)
     """
     return {k: v for k, v in payload.items()
             if k not in ("context", "combined_payload")}
