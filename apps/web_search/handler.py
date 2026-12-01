@@ -408,16 +408,17 @@ def generate_web_search_interface(params: dict, tab_label: Optional[str] = None,
             lines.append("  (result fields truncated for bounded tab state)")
         lines.append("")
         results = result.get("results", [])
-        for i, r in enumerate(results[:10], 1):
-            title = r.get("title") or "(no title)"
-            url = r.get("url") or ""
-            snippet = r.get("snippet") or ""
+        for i, r in enumerate(results[:3], 1):
+            title = (r.get("title") or "(no title)")[:80]
+            url = (r.get("url") or "")[:120]
+            snippet = (r.get("snippet") or "")[:100]
             lines.append(f"  {i}. {title}")
             if url:
                 lines.append(f"     {url}")
             if snippet:
-                sn = snippet if len(snippet) <= 240 else snippet[:240] + "..."
-                lines.append(f"     {sn}")
+                lines.append(f"     {snippet}")
+        if len(results) > 3:
+            lines.append(f"  (top 3 of {len(results)}; full list in execute result)")
         if not results:
             lines.append("  No results found.")
     elif result:

@@ -227,7 +227,7 @@ def generate_html_to_text_interface(
             + (" (truncated)" if res.get("truncated") else "")
         )
         lines.append(f"  Links: {res.get('link_count', 0)} (shown {len(res.get('links') or [])})")
-        preview, preview_trunc, _ = truncate_text(res.get("text") or "", max_chars=_PREVIEW_CHARS)
+        preview, preview_trunc, _ = truncate_text(res.get("text") or "", max_chars=200)
         if preview.strip():
             lines.append("")
             lines.extend("  " + line for line in preview.splitlines())
@@ -236,10 +236,13 @@ def generate_html_to_text_interface(
         links = res.get("links") or []
         if links:
             lines.append("")
-            for index, link in enumerate(links[:max_links], 1):
+            shown_links = links[:8]
+            for index, link in enumerate(shown_links, 1):
                 label = (link.get("text") or "").strip() or "(no text)"
                 lines.append(f"  [{index}] {label}")
                 lines.append(f"       {link.get('url', '')}")
+            if len(links) > len(shown_links):
+                lines.append(f"  ... ({len(links) - len(shown_links)} more links in execute result)")
         return lines
 
     rendered = build_interface(

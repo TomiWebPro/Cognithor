@@ -10,7 +10,7 @@ from core.app.app_manager import AppHandler
 
 # Issue #065: tab params are persisted and the interface rebuilt every turn,
 # so store only the match preview the renderer actually shows.
-_PERSIST_MATCH_CAP = 20
+_PERSIST_MATCH_CAP = 5
 
 
 def _coerce_int(value, default: int, *, min_value: int | None = None) -> int:
