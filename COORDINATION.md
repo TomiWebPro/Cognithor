@@ -20,7 +20,7 @@ Discovery (`AppRegistry.scan_apps_directory` + `AppTabManager.scan_app_handlers`
 | audit | `~/Cognithor` (main) | new files in `issues/` ONLY (never edit existing status) |
 
 ## Hard rules
-1. Builders: up to 2 apps per run, one commit per app. Work only your queue. Verify each via `tests/sim_observe.py` semantics (open → execute → READ context). NEVER edit `core/`, `api_service/`, `endpoint/`, `apps/_lib/`, `README.md`, `BATCH-QUEUE.md`, `issues/`.
+1. Builders: up to 2 apps per run, one commit per app. Work only your queue. Verify each via `tests/sim_observe.py` semantics (open → execute → READ context). App work never touches `apps/_lib/`, `README.md`, `BATCH-QUEUE.md`, `issues/`. `core/`, `api_service/`, `endpoint/` change only through the reviewed-core lane (issue #353): security, runtime, or cross-cutting fixes via the fix/gate lane, each stating why an app-shaped fix is insufficient.
 2. Missing shared helper? Do NOT edit `apps/_lib/` — write `proposals/_lib-requests.md` (gate owns `_lib/`).
 3. Testing = observe, don't assert (agent.md binding). One smoke per app. Simulator is the contract; simulator/runner drift = P0, stop and file via gate.
 4. Fix loop: oldest open P0 first, then P1. Never touch dept-owned app dirs. Flip Status + fill Builder notes in the issue file you fixed.

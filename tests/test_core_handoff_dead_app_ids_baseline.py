@@ -62,18 +62,19 @@ def test_handoff_to_a_live_app_id_opens_a_tab() -> None:
             stop_services(services)
 
 
-def test_code_gate_handoff_names_a_dead_app_id() -> None:
-    """KNOWN BASELINE (#261): safe ingest emits a Next hint to a deleted app.
+def test_code_gate_handoff_names_a_live_app_id() -> None:
+    """FIXED (#261): safe ingest emits a Next hint to a live consolidated app.
 
-    The hint is a ready-to-paste ``open_app`` payload, but its target has no
-    live manifest and the shared choke point raises ``ValueError`` for it.
-    Reconciling the handoff against the live registry must flip both asserts.
+    The hint is a ready-to-paste ``open_app``/``execute`` payload whose target
+    has a live manifest, and the shared choke point accepts it — a human can
+    paste it into an open command in the simulator.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             stop_services(services)
             install_app(services, aid, "code_gate")
+            install_app(services, aid, "evidence_synth")
 
             data = result_of(dispatch(services, aid, {
                 "command": "execute", "app_id": "code_gate",
@@ -82,16 +83,16 @@ def test_code_gate_handoff_names_a_dead_app_id() -> None:
             assert data["safe"] is True
 
             hint = json.loads(data["next_hint"])
-            dead_id = hint["app_id"]
-            assert dead_id != LIVE_APP
+            live_id = hint["app_id"]
+            assert live_id == "evidence_synth"
 
-            # Structural fact: no live app directory backs the handoff id ...
-            assert not (ROOT / "apps" / dead_id / "manifest.py").exists()
-            # ... so the human cannot paste it into an open command: every
-            # path funnels through open_app, which rejects unknown ids.
-            with pytest.raises(ValueError):
-                services["app_tab_mgr"].open_app(
-                    aid, dead_id, tab_label="dead-handoff", params={},
-                )
+            # Structural fact: a live app directory backs the handoff id ...
+            assert (ROOT / "apps" / live_id / "manifest.py").exists()
+            # ... and the shared choke point accepts it.
+            tab_id, _iface = services["app_tab_mgr"].open_app(
+                aid, live_id, tab_label="live-handoff",
+                params={"mode": "extract", "text": SAFE_TEXT},
+            )
+            assert tab_id
         finally:
             stop_services(services)

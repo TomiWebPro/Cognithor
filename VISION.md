@@ -9,10 +9,21 @@ diary / past-actions), security is JWT + AES-256-GCM + optional SQLCipher.
 
 ## The one rule
 
-**Growth is extension-only.** New capability = `apps/<id>/manifest.py +
-handler.py`, zero core edits. `core/`, `api_service/`, `endpoint/` are
-frozen — if a capability seems to need a core change, the app design is
-wrong. Details: `agent.md` ("How this harness differs"), `Cognithor_APPS_PLAN.md`.
+**Growth is extension-first, not extension-only.** New capability = `apps/<id>/manifest.py +
+handler.py` by default; `core/`, `api_service/`, and `endpoint/` change only through the
+reviewed-core lane below.
+
+**Reviewed-core policy (issue #353).** The freeze protects extension-shaped growth, but
+security, authorization, runner/simulator parity, scheduling, and cross-cutting shared
+helpers inherently live in core. Those change through the fix/gate lane:
+
+1. apps remain the default growth surface;
+2. security, runtime, and cross-cutting fixes may change core through the fix/gate lane;
+3. every core change states why an app-shaped fix is insufficient (in the commit body);
+4. shared helpers have an owner and a landing SLA — a filed request is not a landed helper;
+5. an issue is `done` only when the behavior/helper is actually merged, never on filing.
+
+Details: `agent.md` ("How this harness differs"), `Cognithor_APPS_PLAN.md`.
 
 ## Where this goes
 

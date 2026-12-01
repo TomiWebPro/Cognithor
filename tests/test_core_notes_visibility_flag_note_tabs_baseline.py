@@ -83,26 +83,28 @@ def test_visible_notes_render_the_note_body() -> None:
 
 
 def test_hidden_notes_flag_drops_aggregate_tab_but_keeps_note_bodies() -> None:
-    """KNOWN BASELINE (#256): the flag hides ``__notes__`` but not ``__note__``.
+    """FIXED (#256): the flag hides ``__notes__`` and per-note ``__note__`` tabs.
 
-    A fix that gates ``sync_notes_tabs`` on ``show_notes`` (and deletes existing
-    ``__note__`` tabs) must drop the sentinel from the rebuilt context; flip the
-    last two assertions then.
+    Gating ``sync_notes_tabs`` on ``show_notes`` (and deleting existing
+    ``__note__`` tabs) drops the sentinel from the rebuilt context.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
             aid = services["agent_mgr"].create_agent(name="notes-hidden").agent_id
-            _seed_note(services, aid)
+            # Seed storage directly (no user command echo in history), so any
+            # sentinel in the rebuilt context must come from the note tier.
+            services["notes_manager"].create_note(
+                aid, title="hidden-tier", content=SENTINEL)
 
-            # The visibility flag does reach the aggregate persistent tab.
+            # The visibility flag reaches the aggregate persistent tab...
             context = _context(services, aid, show_notes=False)
             assert "__notes__" not in _persistent_app_ids(services, aid)
 
-            # ...but the per-note tab is re-created unconditionally and still
-            # emits the full body into the model's world.
-            assert _note_tab_count(services, aid) == 1
-            assert SENTINEL in context
+            # ...and the per-note tabs are deleted, so the body is gone too.
+            assert _note_tab_count(services, aid) == 0
+            assert "[Note:" not in context
+            assert SENTINEL not in context
         finally:
             stop_services(services)

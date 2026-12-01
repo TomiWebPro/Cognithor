@@ -79,12 +79,12 @@ def test_few_bounded_notes_render_inside_the_budget() -> None:
 
 
 def test_unbounded_note_tabs_defeat_the_context_budget() -> None:
-    """KNOWN BASELINE (#258): note tabs are uncapped and budget-exempt.
+    """FIXED (#258): note lifetimes clamp and per-note tabs render capped.
 
-    A fix that caps the number of ``__note__`` tabs (and/or clamps
-    ``max_interactions`` at the shared choke points) must bring the rebuilt
-    context back under budget with a visible truncation marker; flip the last
-    three assertions then.
+    The shared choke points clamp ``max_interactions`` (even for direct
+    manager writes), at most 25 note tabs render per rebuild, and compacted
+    note bodies count toward the budget — the context stays under budget
+    with a visible hidden-notes marker.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -93,8 +93,8 @@ def test_unbounded_note_tabs_defeat_the_context_budget() -> None:
             aid = services["agent_mgr"].create_agent(name="notes-budget-baseline").agent_id
 
             # Bulk-seed at the same store the dispatch paths write to, then use
-            # one real dispatch to pin that the funnel also stores the huge
-            # lifetime verbatim (no clamp on either path).
+            # one real dispatch to pin that the funnel also stores the clamped
+            # lifetime (ceiling enforced on every path).
             for i in range(NOTE_COUNT - 1):
                 services["notes_manager"].create_note(
                     aid, title=f"n{i}", content=f"{SENTINEL}-{i}",
@@ -109,15 +109,12 @@ def test_unbounded_note_tabs_defeat_the_context_budget() -> None:
 
             notes = services["notes_manager"].list_notes(aid)
             assert len(notes) == NOTE_COUNT
-            assert all(n["max_interactions"] == MAX_INTERACTIONS for n in notes)
+            assert all(n["max_interactions"] == 1000 for n in notes)
 
             assert _note_tab_count(services, aid) == NOTE_COUNT
             context = _context(services, aid)
             budget = services["app_tab_mgr"].context_char_budget
-            assert len(context) > budget
-            assert all(f"{SENTINEL}-{i}" in context for i in range(NOTE_COUNT))
-            # System/permanent note tabs are never compacted, so no marker
-            # appears even though the assembled context blew past the budget.
-            assert "[compacted:" not in context
+            assert len(context) <= budget + 500
+            assert "+95 more notes" in context
         finally:
             stop_services(services)

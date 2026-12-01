@@ -10,6 +10,17 @@ from core.app.app_manager import AppHandler
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 200
 
+# Issue #274: the model-supplied path is re-rendered verbatim on every
+# rebuild. Cap the echoed line; the full value stays in params/result.
+_MAX_REQUEST_LINE = 200
+
+
+def _req_line(value) -> str:
+    text = str(value or "")
+    if len(text) <= _MAX_REQUEST_LINE:
+        return text
+    return text[:_MAX_REQUEST_LINE] + f"... ({len(text)} chars)"
+
 
 def _tab_params_for_result(params: dict, result: dict) -> dict:
     """Keep the requested path alongside a compact result (issue #072).
@@ -138,7 +149,7 @@ def generate_list_directory_interface(
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
     path = params.get("path") or (result or {}).get("path", "")
-    request_lines = [f"  Requested path: {path}"] if path else []
+    request_lines = [f"  Requested path: {_req_line(path)}"] if path else []
 
     def success_lines(res: dict):
         out = [

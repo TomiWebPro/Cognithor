@@ -38,10 +38,16 @@ def _source(app_id: str) -> str:
 
 
 def test_pattern_a_resolver_and_coercer_known_baseline() -> None:
-    """KNOWN BASELINE (#419): absent-only config lookup + None->default coercer."""
+    """KNOWN BASELINE (#419): absent-only config lookup + None->default coercer.
+
+    Issue #349 split the handler: dispatch still lives in ``handler.py``
+    while the coercer lives in the shared ``_shared`` module. Both halves
+    are read so the pinned contract survives the split.
+    """
     src = _source("code_scan")
     assert 'params.get("max_findings", cfg.get("max_findings", DEF_MAX_FIND))' in src
-    assert "except (TypeError, ValueError): n = d" in src  # _coerce_int(None, d, ...) -> d
+    shared = (Path(ROOT) / "apps" / "code_scan" / "_shared.py").read_text(encoding="utf-8")
+    assert "except (TypeError, ValueError): n = d" in shared  # _coerce_int(None, d, ...) -> d
 
 
 def test_pattern_b_resolver_known_baseline() -> None:

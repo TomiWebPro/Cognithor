@@ -437,11 +437,15 @@ def _cap_output(s: str, max_chars: int) -> tuple[str, int, bool]:
     return capped, total, truncated
 
 
-def _cap_render_line(line: str) -> str:
+def _cap_render_line(line: str, width: int = _RENDER_LINE_CHARS) -> str:
     """Bound one rendered line (issue #468)."""
-    if len(line) <= _RENDER_LINE_CHARS:
+    if len(line) <= width:
         return line
-    return line[:_RENDER_LINE_CHARS] + _RENDER_LINE_MARKER
+    return line[:width] + _RENDER_LINE_MARKER
+
+
+# Issue #274: request-echo line cap for the `$ <command>` echo.
+_MAX_REQUEST_LINE = 200
 
 
 def _error_result(
@@ -617,7 +621,9 @@ def generate_terminal_interface(
     hint = params.get("_last_hint") or ""
 
     if command is not None:
-        lines.append(f"  $ {command}")
+        # Issue #274: the model-supplied command is re-rendered verbatim on
+        # every rebuild. Cap the echoed line; the full command stays in params.
+        lines.append(f"  $ {_cap_render_line(str(command), _MAX_REQUEST_LINE)}")
         if mode:
             flags = []
             if shell:

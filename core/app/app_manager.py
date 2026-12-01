@@ -82,6 +82,24 @@ _MAX_TAB_LABEL_CHARS = 120
 _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 
 
+# Issue #259: a model can open tabs without limit, and the #041 budget only
+# collapses bodies — every tab keeps a header, so the assembled context has an
+# O(N) floor the budget can never bring back under. Bound ephemeral app tabs
+# per agent at the single open_app choke point (runner, simulator and
+# app-emitted _open_tabs share it; both dispatch paths surface ValueError as
+# an observable error). System tabs (__note__, persistent tiers) are exempt:
+# notes are bounded by lifetime + render cap (#258), persistent tiers are
+# singletons.
+_MAX_EPHEMERAL_TABS_PER_AGENT = 200
+# Issue #258: bound the number of per-note tabs rendered per rebuild; the rest
+# collapse into a single marker so the memory tier cannot defeat the budget.
+_MAX_NOTE_TABS_PER_CONTEXT = 25
+_NOTE_TABS_HIDDEN_MARKER = "[+{n} more notes — execute list_notes to view]"
+# Issue #259: when headers alone exceed the budget, whole low-priority
+# sections are dropped behind one marker so the budget is never defeated.
+_HIDDEN_TABS_MARKER = "[+{n} tabs hidden by context budget — reopen to view]"
+
+
 def _cap_tab_label(tab_label):
     """Return ``tab_label`` with a bounded rendered length (#242)."""
     if not isinstance(tab_label, str):
@@ -673,6 +691,21 @@ class AppTabManager:
         # and app-emitted _open_tabs. Cap before generating + persisting so the
         # stored label and the rendered header are both bounded.
         tab_label = _cap_tab_label(tab_label)
+        if not is_persistent and not is_system:
+            # Issue #259: refuse unbounded ephemeral tab growth with an
+            # observable error instead of letting headers defeat the budget.
+            row = self._svc.query_one(
+                "SELECT COUNT(*) AS n FROM agent_open_apps "
+                "WHERE agent_id = ? AND is_persistent = 0 "
+                "AND substr(app_id, 1, 2) != '__'",
+                (agent_id,),
+            )
+            if row is not None and int(row["n"]) >= _MAX_EPHEMERAL_TABS_PER_AGENT:
+                raise ValueError(
+                    f"Too many open tabs for agent {agent_id} "
+                    f"(limit {_MAX_EPHEMERAL_TABS_PER_AGENT}); "
+                    "close a tab before opening another"
+                )
         # Issue #146: ``params`` can come from the model (open command,
         # app-emitted _open_tabs) or the simulator. Strip harness-owned keys
         # before stamping the trusted acting agent_id — the old ``setdefault``
@@ -992,10 +1025,19 @@ class AppTabManager:
                 }
                 safe_params["agent_id"] = agent_id
                 self.update_tab_params(existing.id, safe_params, agent_id=agent_id)
+                # Re-query here: existing.params is stale after the update, so
+                # the record shortcut (#269) must not be used on this path.
                 self.refresh_interface(existing.id, agent_id=agent_id)
 
-    def refresh_interface(self, tab_id: str, agent_id: Optional[str] = None) -> Optional[str]:
-        record = self.get_open_app(tab_id, agent_id=agent_id)
+    def refresh_interface(self, tab_id: str, agent_id: Optional[str] = None,
+                          record: Optional[AgentOpenAppRecord] = None) -> Optional[str]:
+        # Issue #269: callers that already hold the record (refresh_interfaces,
+        # process_tab_operations) pass it in to skip the per-tab re-query.
+        # Ownership scoping is preserved because those records came from
+        # list_open_apps(agent_id). A stale id (tab closed mid-pass) still
+        # falls back to the query so the failure path is bounded.
+        if record is None or record.id != tab_id:
+            record = self.get_open_app(tab_id, agent_id=agent_id)
         if record is None:
             return None
 
@@ -1062,7 +1104,7 @@ class AppTabManager:
         """
         targets = records if records is not None else self.list_open_apps(agent_id)
         for rec in targets:
-            iface = self.refresh_interface(rec.id, agent_id=agent_id)
+            iface = self.refresh_interface(rec.id, agent_id=agent_id, record=rec)
             if iface is not None:
                 rec.interface_text = iface
 
@@ -1094,7 +1136,21 @@ class AppTabManager:
                 )
                 self._interface_cache.pop(tab_id, None)
 
-    def advance_turn(self, agent_id: str, notes_manager=None) -> None:
+    def close_note_tabs(self, agent_id: str) -> None:
+        """Delete every per-note ``__note__`` tab for ``agent_id`` (#256).
+
+        Used when ``show_notes`` is off: the memory tier must vanish from the
+        rebuilt world, and a later re-enable re-syncs from storage. Note rows
+        themselves are untouched — only rendering is suppressed.
+        """
+        for rec in self.list_open_apps(agent_id):
+            if rec.app_id == "__note__":
+                self._svc.execute(
+                    "DELETE FROM agent_open_apps WHERE id = ?", (rec.id,)
+                )
+                self._interface_cache.pop(rec.id, None)
+
+    def advance_turn(self, agent_id: str, notes_manager=None, show_notes: bool = True) -> None:
         """Progress state that advances once per agent interaction step.
 
         Note lifetimes are interaction-count based; ticking happens here (not in
@@ -1109,7 +1165,12 @@ class AppTabManager:
         self._interface_cache.clear()
         if notes_manager is None:
             return
-        self.sync_notes_tabs(agent_id, notes_manager)
+        # Issue #256: no note-tab sync when notes are hidden — otherwise the
+        # turn boundary would resurrect the tabs get_agent_context just hid.
+        if show_notes:
+            self.sync_notes_tabs(agent_id, notes_manager)
+        else:
+            self.close_note_tabs(agent_id)
         self._increment_note_counts(agent_id, notes_manager)
 
     def _apply_context_budget(
@@ -1137,7 +1198,13 @@ class AppTabManager:
 
         candidates: list[tuple[int, str, int]] = []
         for pos, rec in enumerate(records):
-            if rec.is_persistent or self._is_system_app(rec.app_id):
+            if rec.is_persistent:
+                continue
+            # Issue #258: per-note tabs are system tabs but agent-writable and
+            # unbounded in count — make them eligible for body compaction so
+            # they count toward (rather than defeat) the budget. Other system
+            # tabs (clock, past actions, ...) keep their full text.
+            if self._is_system_app(rec.app_id) and rec.app_id != "__note__":
                 continue
             sec_pos = pos * 2
             if sec_pos < len(sections):
@@ -1153,6 +1220,43 @@ class AppTabManager:
             if new != old:
                 total -= len(old) - len(new)
                 sections[sec_pos] = new
+
+        if total <= budget:
+            return
+
+        # Issue #259: compaction only hides bodies — headers/separators survive,
+        # so an uncapped tab count can still defeat the budget. Drop whole
+        # low-priority (largest, non-note) sections behind one marker. Note
+        # tabs stay visible (already compacted + count-capped above); stored
+        # interface_text is untouched and reopening restores the full tab.
+        drop_pool = [
+            (len(sections[sec_pos]), str(rec.opened_at or ""), pos, sec_pos)
+            for pos, rec in enumerate(records)
+            if (not rec.is_persistent
+                and not self._is_system_app(rec.app_id)
+                and (sec_pos := pos * 2) < len(sections)
+                and sections[pos * 2])
+        ]
+        drop_pool.sort(key=lambda c: (-c[0], c[1]))
+        dropped = 0
+        for _size, _opened, pos, sec_pos in drop_pool:
+            if total <= budget:
+                break
+            total -= len(sections[sec_pos]) + 1  # section + its separator
+            sections[sec_pos] = ""
+            dropped += 1
+        if dropped:
+            # Squeeze out emptied sections, re-joining the survivors with
+            # single separators (the even/odd assembly layout is rebuilt).
+            kept = [sections[i] for i in range(0, len(sections), 2)
+                    if sections[i]]
+            sections[:] = []
+            for i, s in enumerate(kept):
+                if i:
+                    sections.append("")
+                sections.append(s)
+            sections.append("")
+            sections.append(_HIDDEN_TABS_MARKER.format(n=dropped))
 
     def get_agent_context(
         self,
@@ -1176,7 +1280,14 @@ class AppTabManager:
         self._interface_cache.clear()
         self.ensure_persistent_tabs(agent_id, max_past_actions, show_context_window, agent_can_change_max_past_actions, show_notes, show_diary, show_time)
         if notes_manager is not None:
-            self.sync_notes_tabs(agent_id, notes_manager)
+            if show_notes:
+                self.sync_notes_tabs(agent_id, notes_manager)
+            else:
+                # Issue #256: show_notes=False must hide per-note __note__
+                # tabs too, not just the __notes__ command tab. Delete them so
+                # a mid-session flag flip takes effect immediately;
+                # re-enabling re-syncs from storage (no note rows deleted).
+                self.close_note_tabs(agent_id)
         # Load the tab set once, regenerate interfaces on those same records and
         # assemble context from them. Previously refresh_interfaces() and the
         # final list_open_apps() each re-listed the whole set (issue #026).
@@ -1208,6 +1319,20 @@ class AppTabManager:
             return text
 
         filtered_records = [rec for rec in other_records if rec.interface_text]
+        # Issue #258: cap the number of per-note tabs rendered per rebuild.
+        # The rest collapse into a single marker; full notes stay available
+        # via list_notes and re-render when the count drops.
+        hidden_notes = 0
+        note_seen = 0
+        kept_records: list[AgentOpenAppRecord] = []
+        for rec in filtered_records:
+            if rec.app_id == "__note__":
+                note_seen += 1
+                if note_seen > _MAX_NOTE_TABS_PER_CONTEXT:
+                    hidden_notes += 1
+                    continue
+            kept_records.append(rec)
+        filtered_records = kept_records
         sections: list[str] = []
         for i, rec in enumerate(filtered_records, start=1):
             if sections:
@@ -1218,6 +1343,9 @@ class AppTabManager:
         # join / token accounting so __context_window__ reports post-compaction
         # usage. Compaction is ephemeral (assembly list only), never a DB write.
         self._apply_context_budget(sections, filtered_records)
+        if hidden_notes:
+            sections.append("")
+            sections.append(_NOTE_TABS_HIDDEN_MARKER.format(n=hidden_notes))
 
         context_without_cw = "\n".join(sections)
 

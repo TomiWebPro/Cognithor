@@ -350,15 +350,15 @@ def _build_result(params: dict, cfg: dict) -> dict:
             (r["reason"] for r in rows if r["name"] == target), "assertion failure",
         )
         # Failure snippets are often a single indented source line; strip the
-        # leading indent so bug_repro can parse the pasted source standalone.
+        # leading indent so diagnose (repro mode) can parse the pasted source standalone.
         source = detail.get("snippet", "").strip()
-        # bug_repro.build needs an exception_type and a line for its synthetic
+        # diagnose repro mode needs an exception_type and a line for its synthetic
         # frame; recover the type from a "ValueError: ..." reason when possible.
         match = re.match(r"\s*([A-Za-z_]\w*(?:Error|Exception))\b", message)
         exc_type = match.group(1) if match else "AssertionError"
         diagnose_params = _json_hint(
             {
-                "op": "build",
+                "mode": "repro",
                 "exception_type": exc_type,
                 "message": message,
                 "source": source,

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from agents_service import AgentManager
 from core import NotesManager
+from core.agent.command_input import clamp_note_lifetime, truncate_note_title
 
 from ..auth import get_current_user, require_agent_scope
 
@@ -72,9 +73,11 @@ async def create_note(
     agent = agent_mgr.get_agent(agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
-    title = payload.get("title", "")
+    title = truncate_note_title(payload.get("title", ""))
     content = _bounded_content(payload.get("content", ""))
-    max_interactions = payload.get("max_interactions", 10)
+    # Issues #251/#258: same bounds as the dispatch paths (the manager
+    # clamps defensively too, but the echo below must match stored state).
+    max_interactions = clamp_note_lifetime(payload.get("max_interactions", 10))
     note_id = notes_manager.create_note(agent_id, title=title, content=content, max_interactions=max_interactions)
     return {"agent_id": agent_id, "note_id": note_id, "title": title, "content": content}
 
@@ -117,6 +120,8 @@ async def update_note(
         raise HTTPException(status_code=404, detail="Note not found")
     content = _bounded_content(payload.get("content", ""))
     title = payload.get("title")
+    # Issue #251: same title bound as the dispatch paths.
+    title = truncate_note_title(title) if title is not None else None
     notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
     return {"note_id": note_id, "content": content, "title": title}
 

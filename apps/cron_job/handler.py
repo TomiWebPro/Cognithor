@@ -36,6 +36,18 @@ _MAX_INTERFACE_LINES = 50
 _MAX_NAME = 120
 _MAX_MESSAGE = 2000
 
+# Issue #266: fired-job messages duplicate the same (already 80-char-capped)
+# alarm text rendered in the always-open __time__ tab. Cap the interface to
+# the same 80-char preview; full text stays in storage and execute results.
+_MESSAGE_PREVIEW_CHARS = 80
+
+
+def _preview_message(message) -> str:
+    text = str(message or "")
+    if len(text) <= _MESSAGE_PREVIEW_CHARS:
+        return text
+    return text[:_MESSAGE_PREVIEW_CHARS] + f"... ({len(text)} chars)"
+
 
 _CRON_TAG = "[cron:"
 
@@ -290,7 +302,7 @@ def generate_cron_job_interface(
         f = fired[0] if isinstance(fired, list) else fired
         lines.append(f"  Fired: {f.get('name', '')} at {f.get('fired_at', '')}")
         if f.get("message"):
-            lines.append(f"  Message: {f.get('message', '')}")
+            lines.append(f"  Message: {_preview_message(f.get('message', ''))}")
         lines.append(f"  Next run: {f.get('next_run', '')}  (runs: {f.get('run_count', 0)})")
         lines.append("")
         return join_lines(lines[:_MAX_INTERFACE_LINES])

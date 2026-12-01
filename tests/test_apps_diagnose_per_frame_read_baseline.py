@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 
 from apps.diagnose import handler
+from apps.diagnose import _shared as _diag_shared
+from apps.diagnose import modes_explain as _diag_explain
 
 READ_SIZE = 1024 * 1024 + 1
 SMALL_BODY = b"line 1\nline 2\nline 3\n"
@@ -55,14 +57,14 @@ def tiny_file(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "mod.py"
         path.write_text("".join(f"line {i}\n" for i in range(1, 6)))
-        monkeypatch.setattr(handler, "resolve_fs_path", lambda *a, **k: str(path))
+        monkeypatch.setattr(_diag_shared, "resolve_fs_path", lambda *a, **k: str(path))
         reads: list[int] = []
         real_open = open
 
         def recording_open(file, *a, **k):
             return _RecordingFile(real_open(file, *a, **k), reads)
 
-        monkeypatch.setattr(handler, "open", recording_open, raising=False)
+        monkeypatch.setattr(_diag_shared, "open", recording_open, raising=False)
         yield str(path), reads
 
 
@@ -74,7 +76,7 @@ def test_frame_source_read_is_bounded_by_output_cap(tiny_file) -> None:
     """REGRESSION (#244): a bounded read sized from the snippet cap, not 1 MiB."""
     _path, reads = tiny_file
     fr = _frame()
-    truncated, spent = handler._frame_source(fr, None, {}, 5)
+    truncated, spent = _diag_shared._frame_source(fr, None, {}, 5)
     assert truncated is False  # 5 lines: no truncation
     assert len(reads) == 1
     assert reads[0] < READ_SIZE
@@ -85,7 +87,7 @@ def test_control_small_file_snippet_fields_are_unchanged(tiny_file) -> None:
     """Control (#244): small files still yield the exact same snippet."""
     path, _reads = tiny_file
     fr = _frame()
-    handler._frame_source(fr, None, {}, 5)
+    _diag_shared._frame_source(fr, None, {}, 5)
     assert fr["source"] == "1: line 1\n2: line 2\n3: line 3\n4: line 4"
     assert fr["resolved"] == path
     assert fr["skipped"] == ""
@@ -106,8 +108,9 @@ def test_explain_multiplies_the_full_mib_read_per_frame(monkeypatch) -> None:
             reads.append(n)
             return SMALL_BODY
 
-    monkeypatch.setattr(handler, "resolve_fs_path", lambda *a, **k: "in-jail.py")
-    monkeypatch.setattr(handler, "open", lambda *a, **k: _FakeFile(), raising=False)
+    monkeypatch.setattr(_diag_explain, "resolve_fs_path", lambda *a, **k: "in-jail.py")
+    monkeypatch.setattr(_diag_shared, "resolve_fs_path", lambda *a, **k: "in-jail.py")
+    monkeypatch.setattr(_diag_shared, "open", lambda *a, **k: _FakeFile(), raising=False)
 
     n_frames = 100
     text = "".join(f'  File "trace.py", line 2, in f{i}\n' for i in range(n_frames))

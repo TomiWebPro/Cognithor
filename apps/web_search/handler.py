@@ -32,6 +32,19 @@ _MAX_TITLE_CHARS = 200
 _MAX_URL_CHARS = 500
 _MAX_SNIPPET_CHARS = 240  # matches the interface render budget
 
+# Issue #274: the model-supplied query is re-rendered verbatim on every
+# rebuild (app tabs are never a transcript, so a one-time string becomes a
+# permanent per-turn cost). Cap the echoed line; the full value stays in
+# params/result for execute.
+_MAX_REQUEST_LINE = 200
+
+
+def _req_line(value) -> str:
+    text = str(value or "")
+    if len(text) <= _MAX_REQUEST_LINE:
+        return text
+    return text[:_MAX_REQUEST_LINE] + f"... ({len(text)} chars)"
+
 
 def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     try:
@@ -551,12 +564,12 @@ def generate_web_search_interface(params: dict, tab_label: Optional[str] = None,
 
     query = params.get("query") or (result or {}).get("query") or ""
     if query:
-        lines.append(f"  Query: {query}")
+        lines.append(f"  Query: {_req_line(query)}")
         lines.append(f"  Max results: {params.get('max_results', _DEFAULT_MAX_RESULTS)}")
 
     if result and result.get("success"):
         if not query:
-            lines.append(f"  Query: {result.get('query', '')}")
+            lines.append(f"  Query: {_req_line(result.get('query', ''))}")
         lines.append(f"  Results: {result.get('result_count', 0)}")
         if result.get("truncated"):
             lines.append("  (results truncated)")

@@ -43,6 +43,18 @@ jobs:
       - name: README app catalog is current
         run: python scripts/render_app_catalog.py --check
 
+      - name: App handler size budget (issue #349)
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          BUDGET = 900
+          bad = [(str(p), sum(1 for _ in p.open())) for p in Path("apps").glob("*/handler.py")]
+          bad = [(p, n) for p, n in bad if n > BUDGET]
+          if bad:
+              raise SystemExit("handler(s) exceed %d-line budget: %s" % (BUDGET, bad))
+          print("handler size budget OK (%d handlers checked)" % len(list(Path("apps").glob("*/handler.py"))))
+          EOF
+
       - name: Backend pytest
         run: python -m pytest
 
