@@ -1,6 +1,6 @@
 # [P2] Four apps reimplement the same `... (N more lines truncated)` interface line-cap; no shared helper covers this marker
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -76,3 +76,4 @@ One gate-owned session, no core edit:
    #105 apps still render `... (N more lines omitted)`.
 
 ## Builder notes
+Verified on main 2026-12-02: fix present + targeted smokes green.

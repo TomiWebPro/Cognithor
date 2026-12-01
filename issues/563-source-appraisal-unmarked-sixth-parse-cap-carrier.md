@@ -1,6 +1,6 @@
 # [P2] `source_appraisal._parse_int` is an unmarked 6th `parse_cap` carrier — gate's shared-helper migration will silently miss it
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -101,3 +101,4 @@ migration:
    valid case identical rendered caps as before.
 
 ## Builder notes
+Verified on main 2026-12-02: fix present + targeted smokes green.

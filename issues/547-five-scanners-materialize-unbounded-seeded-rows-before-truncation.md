@@ -1,6 +1,6 @@
 # [P1] Five scanner renderers materialize unbounded model-seeded row lists before truncating them
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -91,3 +91,4 @@ App-local only; one builder session can cover all five handlers:
    full output. No `core/` change.
 
 ## Builder notes
+Verified on main 2026-12-02: fix present + targeted smokes green.

@@ -1,6 +1,6 @@
 # [P2] evidence_synth emits every mode's main list twice (byte-identical `rows` + alias)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -57,4 +57,5 @@ One session, app-shaped, no core edit:
    pastes into the next mode.
 
 ## Builder notes
+Verified on main 2026-12-02: fix present + targeted smokes green.
 

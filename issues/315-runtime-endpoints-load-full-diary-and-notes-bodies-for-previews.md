@@ -1,6 +1,6 @@
 # [P2] Runtime-inspection endpoints load every full diary/note body just to render a 200-char preview
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -67,4 +67,5 @@ diary/note bodies per request for a count and a preview defeats that purpose.
    service helpers.
 
 ## Builder notes
+Verified on main 2026-12-02: fix present + targeted smokes green.
 
