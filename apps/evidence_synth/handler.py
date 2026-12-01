@@ -74,9 +74,9 @@ def execute_evidence_synth(p, config, state):
                 "truncated": bool(res.get("truncated")),
                 "last": {k: v for k, v in res.items() if k != "_state"}})
     if mode == "notebook":
-        new["sources"] = res.get("sources", [])
+        new["sources"] = res.get("rows", [])
     if mode == "matrix":
-        new["questions"] = res.get("questions", [])
+        new["questions"] = res.get("rows", [])
     res["_state"] = new
     echo = truncate_text(json.dumps({k: new.get(k) for k in (
         "has_executed", "last_mode", "last_op", "last_error", "truncated")}, ensure_ascii=False), max_chars=600)[0]

@@ -732,7 +732,7 @@ def generate_repo_map_interface(params: dict, tab_label: Optional[str] = None,
             f"Clean: {str(bool(res.get('clean'))).lower()}",
         ]
         rows: list[str] = []
-        for m in res.get("modules", []):
+        for m in (res.get("modules", []) or [])[:50]:  # Issue #547
             defs = ",".join(m.get("defs", [])[:3]) or "-"
             rows.append(
                 f"{m.get('path', '')} [{m.get('role', '')}] "
@@ -744,13 +744,13 @@ def generate_repo_map_interface(params: dict, tab_label: Optional[str] = None,
                 f"{d.get('dir', '')} ({d.get('files', 0)}f/{d.get('loc', 0)}l "
                 f"{d.get('dominant_role', '')})" for d in dirs[:4])
             rows.append("Dirs: " + brief)
-        for e in res.get("entry_points", []):
+        for e in (res.get("entry_points", []) or [])[:50]:  # Issue #547
             rows.append(f"Entry: {e.get('path', '')} {e.get('kind', '')} "
                         f"{e.get('symbol', '')}")
         for lay in res.get("layers", [])[:4]:
             rows.append(f"Layer: {lay.get('module', '')} depth={lay.get('depth', 0)} "
                         f"<- {','.join(lay.get('depends_on', [])[:2])}")
-        for s in res.get("skipped", []):
+        for s in (res.get("skipped", []) or [])[:50]:  # Issue #547
             rows.append(f"skip: {s.get('path', '')} ({s.get('reason', '')})")
         if res.get("outline_hint"):
             rows.append("Next: " + str(res["outline_hint"]))

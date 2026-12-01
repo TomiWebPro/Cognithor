@@ -631,7 +631,7 @@ def generate_api_diff_interface(
         rows = [
             f"{f.get('change', '')}: {f.get('name', '')} "
             f"({f.get('risk', '')}, {f.get('detail', '')})"
-            for f in res.get("findings", [])
+            for f in (res.get("findings", []) or [])[:50]  # Issue #547: cap seeded rows before building strings
         ]
         if rows:
             lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,

@@ -54,7 +54,7 @@ def _run_verdict(p, o, caps):
     if not rows:
         return None, "claims_json needs at least one claim with evidence"
     handoff, ht = _handoff({"mode": "cite", "claims_json": json.dumps(rows, ensure_ascii=False)})
-    return {"success": True, "rows": rows, "verdicts": rows,
+    return {"success": True, "rows": rows,
             "counts": {"verdict_count": len(rows),
                        "supported": sum(1 for r in rows if r["verdict"] == "supported"),
                        "refuted": sum(1 for r in rows if r["verdict"] == "refuted"),

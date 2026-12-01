@@ -62,7 +62,7 @@ def _run_cluster(p, o, caps):
         [{"name": r["id"], "claim": r["representative"], "evidence": evidence_by[r["id"]]}], ensure_ascii=False)}
         for r in rows]
     handoff, ht = _handoff(vparams[0] if vparams else {})
-    return {"success": True, "rows": rows, "clusters": rows,
+    return {"success": True, "rows": rows,
             "counts": {"claim_count": len(claims), "cluster_count": len(rows),
                        "corroborated_count": sum(1 for r in rows if r["verdict"] == "corroborated"),
                        "contested_count": sum(1 for r in rows if r["conflict"]),

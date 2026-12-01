@@ -108,7 +108,7 @@ def _run_cite(p, o, caps):
     refs_block = truncate_text("\n".join(lines), max_chars=4000)[0]
     handoff, ht = _handoff({"app": "answer", "stage": "draft", "params": {"appendix": "References",
                                                               "refs_block": refs_block, "ready": ready}})
-    return {"success": True, "rows": refs, "references": refs, "citations": citations,
+    return {"success": True, "rows": refs, "citations": citations,
             "counts": {"source_count": len(kept), "claim_count": min(len(claims), caps["max_claims"]),
                        "ref_count": len(refs), "cited_claim_count": len(citations),
                        "uncited_count": len(uncited), "unused_count": len(unused),

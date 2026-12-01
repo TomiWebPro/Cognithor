@@ -541,16 +541,16 @@ def generate_test_coverage_map_interface(
         ]
         rows = [
             f"untested: {r.get('qualname', '')} ({r.get('file', '')}:{r.get('line', '')})"
-            for r in res.get("untested", [])
+            for r in (res.get("untested", []) or [])[:50]  # Issue #547
         ]
         rows += [
             f"covered: {r.get('qualname', '')} ({r.get('file', '')}:{r.get('line', '')}) "
             f"<- {','.join(r.get('referenced_by', [])[:2])}"
-            for r in res.get("covered", [])
+            for r in (res.get("covered", []) or [])[:50]  # Issue #547
         ]
         rows += [
             f"orphan: {r.get('file', '')} {r.get('test', '')}"
-            for r in res.get("orphan_tests", [])
+            for r in (res.get("orphan_tests", []) or [])[:50]  # Issue #547
         ]
         if rows:
             lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,

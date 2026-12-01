@@ -58,7 +58,7 @@ def _run_matrix(p, o, caps, state):
         if not hit:
             answered += 1
     readiness = f"{answered}/{len(questions)}, conflicts={len(conflicts)}, gaps={len(gaps)}"
-    return {"success": True, "rows": questions, "questions": questions,
+    return {"success": True, "rows": questions,
             "counts": {"question_count": len(questions), "evidence_count": sum(len(q["evidence"]) for q in questions)},
             "conflicts": conflicts, "gaps": gaps, "readiness": readiness, "verdict": readiness,
             "truncated": len(data) > caps["max_rows"]}, ""

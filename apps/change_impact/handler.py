@@ -625,15 +625,15 @@ def generate_change_impact_interface(
                 f"[{definition.get('kind', '')}] {definition.get('signature', '')}"
             )
         rows = []
-        for i, r in enumerate(res.get("refs", []), 1):
+        for i, r in enumerate((res.get("refs", []) or [])[:50], 1):  # Issue #547
             rows.append(
                 f"{i}. {r.get('file', '')}:{r.get('line', 0)} [{r.get('kind', '')}] "
                 f"— {r.get('snippet', '')}"
             )
-        for imp in res.get("importers", []):
+        for imp in (res.get("importers", []) or [])[:50]:  # Issue #547
             rows.append(f"import: {imp.get('file', '')}:{imp.get('line', 0)} "
                         f"-> {imp.get('module', '')}")
-        for t in res.get("tests", []):
+        for t in (res.get("tests", []) or [])[:50]:  # Issue #547
             rows.append(f"test: {t.get('file', '')}:{t.get('line', 0)} {t.get('name', '')}")
         if rows:
             lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,

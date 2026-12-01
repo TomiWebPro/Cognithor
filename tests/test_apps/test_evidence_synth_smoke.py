@@ -77,6 +77,9 @@ def test_open_execute_observe_close() -> None:
             assert executed["counts"]["claim_count"] == 3
             assert len(executed["rows"]) == 3
             assert all(r["text"] and "score" in r for r in executed["rows"])
+            # Issue #373: no byte-identical alias list beside rows.
+            for alias in ("checks", "sources", "questions", "clusters", "verdicts", "references"):
+                assert alias not in executed, alias
 
             closed = result_of(dispatch(services, agent_id, {
                 "command": "close",

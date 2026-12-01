@@ -45,7 +45,7 @@ def _run_verify(p, o, caps, docs):
         checks.append(c)
     grounded = sum(1 for c in checks if c["grounded"])
     lowest = min((c["similarity"] for c in checks if c["grounded"]), default=None)
-    return {"success": True, "rows": checks, "checks": checks,
+    return {"success": True, "rows": checks,
             "counts": {"total": len(checks), "grounded_count": grounded,
                        "ungrounded_count": len(checks) - grounded},
             "all_grounded": bool(grounded == len(checks)), "lowest_similarity": lowest,

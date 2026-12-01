@@ -73,7 +73,7 @@ def _run_notebook(p, o, caps, state):
     total = len(sources)
     visited = sum(1 for s in sources if s["visited"])
     handoff, ht = _handoff({"mode": "cite", "sources_json": json.dumps(sources, ensure_ascii=False)})
-    res = {"success": not error, "rows": sources, "sources": sources,
+    res = {"success": not error, "rows": sources,
            "counts": {"total": total, "visited_count": visited}, "duplicate": duplicate,
            "next_unvisited": next((s["url"] for s in sources if not s["visited"]), ""),
            "draft": draft, "verdict": f"sources={total}", "handoff": handoff,

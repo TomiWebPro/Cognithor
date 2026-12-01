@@ -401,7 +401,7 @@ def generate_call_site_audit_interface(
         if res.get("truncated"):
             lines.append("  (capped: files/findings/chars)")
         rows = []
-        for i, f in enumerate(res.get("findings", []), 1):
+        for i, f in enumerate((res.get("findings", []) or [])[:50], 1):  # Issue #547
             rows.append(
                 f"{i}. {f.get('file', '')}:{f.get('line', 0)} [{f.get('status', '')}] "
                 f"— {f.get('reason', '')}"
