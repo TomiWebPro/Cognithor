@@ -1,6 +1,6 @@
 # [P2] temporal_audit `Next:` refresh sketch is capped into invalid JSON at both ends of the `max_chars` range
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -84,3 +84,4 @@ One session, app-shaped:
    `python3 -m pytest tests/test_apps_temporal_audit.py -q`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

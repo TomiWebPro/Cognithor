@@ -1,6 +1,6 @@
 # [P2] Date parser reimplemented in 3 apps with divergent contracts (leverage)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -79,4 +79,5 @@ the agent sees changes with which app happens to parse the field.
    rows and error text still match current behavior.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

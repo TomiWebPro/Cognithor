@@ -1,6 +1,6 @@
 # [P2] CW fixed-point loop rebuilds the entire assembled context 3–4× per context build just to measure its length
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -51,4 +51,5 @@ Core change is unavoidable here — the fixed-point assembler lives in frozen `c
 3. Apply #267's dead-line deletion separately. Verify with `python -m cli_service.server -s` / `tests/sim_observe.py` that the displayed CW figure and returned context are byte-identical before and after.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

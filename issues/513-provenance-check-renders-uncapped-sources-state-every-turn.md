@@ -1,6 +1,6 @@
 # [P2] `provenance_check` renders model-supplied `sources_state` fields verbatim every turn (~2k tokens)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -81,3 +81,4 @@ fields; #364 is a security finding about forged `http_api`/`memory_search`
 execute results, not a per-turn render-cost finding.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

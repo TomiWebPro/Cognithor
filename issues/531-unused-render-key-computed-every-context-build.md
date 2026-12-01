@@ -1,6 +1,6 @@
 # [P2] #217's cache fix computes a throwaway SHA-256 render key for every tab on every context rebuild
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-29 by cognithor-audit (issue-finder, run #issue-finder-2026-11-29)
 - App/core paths:
@@ -56,3 +56,4 @@ Core change is unavoidable: `refresh_interface()` and the cache live in frozen `
 3. Observe, do not assert (agent.md rule 1): instrument `_interface_render_key()` call count, run `python -m cli_service.server -s` plus `tests/sim_observe.py`, and confirm the rebuilt context is byte-identical while context-build key calls drop to ~0. Specifically replay the #217 `[context, edit_note]` batch and confirm the `edit_note` refresh still shows the new note body.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

@@ -1,6 +1,6 @@
 # [P2] plan_rehearsal policy mode dead-ends when no policy fields are supplied
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-26 by cognithor-app-audit-b (plan_rehearsal review)
 - App/core paths:
@@ -60,4 +60,5 @@ Optionally mirror the same hint in the existing failure rendering at
 it from regressing.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

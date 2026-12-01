@@ -1,6 +1,6 @@
 # [P2] `__past_actions__` reads full action content every rebuild to render a 100-char tail
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -71,4 +71,5 @@ VISION.md:13 / COORDINATION.md rule 2 exception and let `gate` land the change.
    while the DB read no longer pulls the 20 KB body.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

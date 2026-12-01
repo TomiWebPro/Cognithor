@@ -1,6 +1,6 @@
 # [P1] file_watch ignores its stored baseline; every diff turn requires re-pasting the full snapshot
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths: `apps/file_watch/handler.py:297-314` (`execute`), `:307-313` (`_update_tabs`), `:189-195` (only explicit `previous_snapshot` is read), `:269` (tab hint); `core/app/app_manager.py:1316-1337` (params merge); `core/app/app_manager.py:244-271` (`ctx.list_open_tabs` accessor)
@@ -69,3 +69,4 @@ App-shaped, inside `apps/file_watch/handler.py` only:
    `changes.added`, and no `previous_snapshot` in the second call.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

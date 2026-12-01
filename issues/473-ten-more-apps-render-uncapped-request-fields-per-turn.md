@@ -1,6 +1,6 @@
 # [P1] Ten more apps re-render uncapped model-supplied request fields on every context rebuild
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -57,4 +57,5 @@ App-local only; no core and no `apps/_lib/` edits (the truncation helpers there 
 5. Observe via `python -m cli_service.server -s` / `tests/sim_observe.py` and READ the output: open a tab with a long value, verify a short preview plus marker and that execute still uses the original untruncated value (cap the display, not the request). No wording snapshots, one smoke per affected app's normal path.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

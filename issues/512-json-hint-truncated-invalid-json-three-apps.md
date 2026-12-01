@@ -1,6 +1,6 @@
 # [P2] Three apps hard-slice JSON handoffs into invalid JSON (`flaky_detector`, `repo_map`, `regression_proof`); no shared capped-JSON helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -48,4 +48,5 @@ Gate-owned helper + three app migrations; no `core/` edit (COORDINATION.md:19,24
 6. This is distinct from #206 and from the five apps in the invalid-JSON cluster; fixing those does not close this one.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

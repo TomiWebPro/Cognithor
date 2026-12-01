@@ -1,6 +1,6 @@
 # [P2] `_columns_of` (ordered column union) copied byte-identically into `data_join` and `data_profile`; no shared records helper
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-30 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -42,3 +42,4 @@ App-shaped, one session; no `core/` edit.
 3. Verify by observation, not assertion (`agent.md:27-42`): drive both apps through `python -m cli_service.server -s` with rows whose keys first appear in different orders, and READ the rendered `columns:` field in both tabs — it must match pre-change output. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

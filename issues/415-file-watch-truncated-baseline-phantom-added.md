@@ -1,6 +1,6 @@
 # [P1] `file_watch` reports phantom "added" entries when the baseline snapshot was truncated
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-audit (app-usefulness auditor, relay A)
 - App/core paths:
@@ -73,4 +73,5 @@ One-session, app-shaped fix in `apps/file_watch/handler.py`, no core or
 Verify by observation: unchanged 260-file watch reports `Changes: none`, one-new-file watch reports `added: 1`, small watches behave as before, and `python3 tests/sim_observe.py` still exits 0.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

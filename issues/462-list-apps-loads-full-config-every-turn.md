@@ -1,6 +1,6 @@
 # [P2] `__list_apps__` loads every enabled app's full `config` blob on every context build but reads only `app_id`
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -49,3 +49,4 @@ VISION.md:24-25 — "context is rebuilt every turn, so **every wasted token in `
 4. Observe per agent.md rule #1: drive `python -m cli_service.server -s`, read the `[Available Apps]` panel before and after — identical text, no visible change to the human-simulation loop, with the discarded `SELECT *` gone.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

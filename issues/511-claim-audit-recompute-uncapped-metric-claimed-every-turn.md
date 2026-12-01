@@ -1,6 +1,6 @@
 # [P2] `claim_audit` recompute re-renders uncapped model-supplied `metric` / `claimed` every turn (~2k tokens)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -45,4 +45,5 @@ App-shaped, one session; no `core/` edit and no `apps/_lib/` edit (gate owns `_l
 5. This is distinct from #365 (verdict logic) and from the named apps in the request-echo family; fixing those does not close this one.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

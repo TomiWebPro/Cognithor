@@ -1,6 +1,6 @@
 # [P2] research_loop interface computes a full next-call handoff JSON every rebuild, then throws it away
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -44,4 +44,5 @@ App-local, `apps/research_loop/handler.py` only:
 3. Verify by observation, not assertion (agent.md testing rule 1): in `python -m cli_service.server -s`, open a `research_loop` tab, seed a large `batches`/`queue` state, advance several turns and READ the rebuilt context — the `Mode:`/`Next:` lines must be byte-identical to before. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

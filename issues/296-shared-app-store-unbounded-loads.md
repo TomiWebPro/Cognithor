@@ -1,6 +1,6 @@
 # [P1] Shared `AppRecordStore` is re-parsed in full 2–3× per execute, with no global cap on `__shared__` mail/chat rows
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -65,4 +65,5 @@ App-shaped, one session; no `apps/_lib/` edit (gate owns it):
 5. Verify by observation (`tests/sim_observe.py`, then read the tab): send to several never-polled recipients, confirm the store stays capped and the rendered interface/caps are unchanged.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

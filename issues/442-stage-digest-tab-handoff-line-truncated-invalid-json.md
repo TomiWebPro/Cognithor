@@ -1,6 +1,6 @@
 # [P2] stage_digest tab `Handoff:` line is truncated invalid JSON, paid every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -72,3 +72,4 @@ One session, app-shaped:
    `python3 -m pytest tests/test_apps_stage_digest.py -q`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

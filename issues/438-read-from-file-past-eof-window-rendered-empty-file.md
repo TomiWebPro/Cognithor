@@ -1,6 +1,6 @@
 # [P2] read_from_file renders "(empty file)" for a past-EOF window of a non-empty file
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -63,4 +63,5 @@ One session, app-shaped, `apps/read_from_file/handler.py` only:
    exactly as before.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

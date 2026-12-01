@@ -1,6 +1,6 @@
 # [P1] `memory_search` silently scans only the newest 100 entries per tier and reports no matches
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness review of `memory_search`)
 - App/core paths:
@@ -72,4 +72,5 @@ One session, app-shaped, no `core/` edit:
    byte-for-byte unchanged.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

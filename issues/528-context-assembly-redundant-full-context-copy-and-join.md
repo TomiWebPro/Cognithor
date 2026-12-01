@@ -1,6 +1,6 @@
 # [P2] `get_agent_context()` redundantly copies and re-joins the full assembled context every rebuild
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-29 by cognithor-audit (issue-finder, run #issue-finder-2026-11-29)
 - App/core paths:
@@ -58,3 +58,4 @@ VISION.md:24-25 — "context is rebuilt every turn, so every wasted token in `ge
 3. Verify by observation, not assertions (agent.md rule 1): capture `get_agent_context()` output before and after on a session with several large tabs and a forced compaction, and confirm it is byte-identical; then run `python -m cli_service.server -s` and read the rebuilt context in the simulator.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

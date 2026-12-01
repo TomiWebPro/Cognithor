@@ -1,6 +1,6 @@
 # [P2] run_compose "Default Strategy" config is inert — merge always falls back to all_agree
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -78,4 +78,5 @@ App-shaped; no core or `apps/_lib/` edits.
    param honours it.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

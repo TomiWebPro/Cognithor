@@ -1,6 +1,6 @@
 # [P2] query_reformer re-renders up to 20 full rewrite rows in its tab every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-audit-b (app-usefulness audit)
 - App/core paths:
@@ -50,3 +50,4 @@ information. Verify by rendering a populated `reform_state` and re-counting the
 interface tokens; run `python3 -m pytest tests/test_apps_query_reformer.py -q`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

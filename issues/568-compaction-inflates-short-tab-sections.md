@@ -1,6 +1,6 @@
 # [P2] Context compaction grows short tab sections; over-budget contexts can get longer and lose every app tab
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -48,4 +48,5 @@ Keep this app-shaped/assembly-time — no change to stored `interface_text` and 
 3. Add one observed smoke next to `tests/test_core_window_compact_empty_body_smoke.py`: inject a short (1–3 char) body under a tight budget and observe that the returned section keeps its full text, the stored `interface_text` is untouched, and the assembled context does not grow. Do not assert the marker's exact wording.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

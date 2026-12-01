@@ -1,6 +1,6 @@
 # [P2] fetch_url re-renders a model-supplied URL verbatim every turn (~12.6k tok worst case)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -76,4 +76,5 @@ One session, app-shaped, no core or `apps/_lib/` edit:
    Run `tests/test_apps_fetch_url.py` to confirm no regression.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

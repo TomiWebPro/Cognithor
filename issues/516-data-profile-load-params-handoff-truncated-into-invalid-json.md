@@ -1,6 +1,6 @@
 # [P2] `data_profile` emits an invalid-JSON `Next: load_params` handoff and re-renders it every turn (~1.5k tokens at max config)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -42,4 +42,5 @@ App-local only; no `core/` or `apps/_lib/` edit (the gate owns `_lib/`, `COORDIN
 4. Verify by observation, not assertion (`agent.md:27-42`): in `python -m cli_service.server -s`, profile rows with long values, read the tab interface with your own eyes, copy the `Next:` line into a `load` execute and confirm it parses and loads the rows. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

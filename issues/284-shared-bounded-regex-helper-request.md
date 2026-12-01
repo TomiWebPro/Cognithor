@@ -1,6 +1,6 @@
 # [P2] Four apps copy the same ReDoS guard; two copy the same SIGALRM bounded-search wrapper (already drifting)
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -51,3 +51,4 @@ One session, respecting the single-writer rule (`COORDINATION.md:24` — audit c
 3. Verify by observation (one smoke per app, not assertions): drive a benign regex, a nested-quantifier pattern, and a catastrophic pattern through each of `code_grep`, `csv_table`, `field_extract` and `run_diagnose` in `python -m cli_service.server -s` and confirm all four reject the dangerous shape and report a bounded timeout identically. No core edit.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

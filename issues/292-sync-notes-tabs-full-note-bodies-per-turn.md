@@ -1,6 +1,6 @@
 # [P2] sync_notes_tabs() reads every note's full body 2–3× per turn just to compare IDs and titles
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -67,3 +67,4 @@ Core-local, one session (fix dept):
    full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

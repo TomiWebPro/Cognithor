@@ -1,6 +1,6 @@
 # [P2] `__diary__` tab re-reads the entire append-only day body every turn to render a 1.2 KB tail
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -71,3 +71,4 @@ simulator.
    `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

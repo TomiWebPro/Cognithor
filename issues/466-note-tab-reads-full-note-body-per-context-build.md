@@ -1,6 +1,6 @@
 # [P2] `__note__` tabs re-read each note's full unbounded body from SQLite on every context build to render a 1.2 KB head
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -44,3 +44,4 @@ Core-local; unavoidable because the renderer and `NotesManager` live in frozen `
 3. Observe, don't assert (`agent.md` rule 1): via `python -m cli_service.server -s` / `tests/sim_observe.py`, open a tab on a very long note and READ the rebuilt context — the preview and marker must be unchanged; a short note must render exactly as before.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

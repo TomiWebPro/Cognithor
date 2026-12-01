@@ -1,6 +1,6 @@
 # [P2] `python_sandbox` catalog line never shows its benefit — 468-char description buries the useful clause at char 394
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -57,4 +57,5 @@ App-local, one session, zero core edit and zero token cost:
    calculation use case, and `python3 tests/sim_observe.py` must still pass.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P2] edit_plan echoes the full steps_state registry into every labeled execute result
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -77,3 +77,4 @@ and by a tab-less `build` (field still present). Run
 `python3 -m pytest tests/test_apps_edit_plan.py -q`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

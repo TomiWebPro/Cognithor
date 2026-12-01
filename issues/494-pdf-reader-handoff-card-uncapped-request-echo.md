@@ -1,6 +1,6 @@
 # [P1] `pdf_reader` and `handoff_card` re-render uncapped model request fields every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -56,4 +56,5 @@ App-local only, one session; no core and no `apps/_lib/` edit (consistent with #
 3. Observe, do not assert (agent.md rule 1): in `python -m cli_service.server -s` / `tests/sim_observe.py`, open each tab with a >200-char value, READ the rebuilt context — each request line must show a short preview plus a visible marker, and `execute` must still receive the original value. Run `tests/sim_observe.py` and read the full output. No wording snapshots.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

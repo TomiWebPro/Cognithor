@@ -1,6 +1,6 @@
 # [P2] Agent turns open a fresh DB connection per call — no turn-scoped connection on either dispatch path
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -54,3 +54,4 @@ Core-local fix (apps never construct `SecureDbService`; `COORDINATION.md:23`, fr
 4. Verify by observation, not assertion (`agent.md` rule 1): drive the same turn through `python -m cli_service.server -s` / `tests/sim_observe.py`, read the rebuilt tabs, and confirm identical context, past actions, alarm behavior and note countdowns before/after. Instrument `connect()` temporarily to count cycles per turn and confirm the drop; then repeat with an API-triggered turn to confirm #461 is not regressed.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

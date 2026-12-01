@@ -1,6 +1,6 @@
 # [P1] Dotted-path JSON field resolver duplicated in 3 apps with divergent contracts
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -70,4 +70,5 @@ App-shaped, gate-owned, one session:
 3. Observe, don't assert: in `python -m cli_service.server -s`, run one smoke per app feeding a path with a list index (`a.0.b`), an empty path and a 13-segment path, and READ the rebuilt tab. All three must resolve/deny identically. No `core/` edit.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

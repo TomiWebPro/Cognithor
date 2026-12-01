@@ -1,6 +1,6 @@
 # [P2] api_diff echoes the full capped surface JSON twice in every execute result
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (relay node B)
 - App/core paths:
@@ -58,3 +58,4 @@ only one ~12 KB JSON field. Optional follow-up: gate the documented
 3,004 tokens for agents that never transplant state.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

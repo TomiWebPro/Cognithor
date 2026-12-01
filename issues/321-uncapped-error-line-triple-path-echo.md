@@ -1,6 +1,6 @@
 # [P2] Shared `error_line()` is uncapped; failed `edit_file` re-renders the same oversized path three times per turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -43,3 +43,4 @@ Because state is tabs and never a transcript (agent.md rule 1), the one-time req
 One session, no core edits (gate owns `apps/_lib/`, so land the helper change through a `proposals/_lib-requests.md` request if builders are not gate): cap `err` inside `apps/_lib/interface.py::error_line` with `truncate_text(str(err), max_chars=300)` (and coerce non-str errors to str). In `apps/edit_file/handler.py`, cap the `Target file:` line (`:191`) and the two `File:` echoes (`:157`, `:194`) with the same helper, keeping the uncapped value only in tab params if execute still needs it. Grep other `build_interface()` callers whose errors embed model input and cap those error strings too. Verify by observation in `python -m cli_service.server -s`: open `edit_file` with an oversized nonexistent `filePath`, execute, and read the rebuilt context — confirm a single bounded `... [truncated]` line per echo, both before and after execute. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

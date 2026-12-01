@@ -1,6 +1,6 @@
 # [P2] `AppHandlerContext` accessors re-construct core services on every call — 10 DDL scripts and 15 config reads in one `reminder.check`
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -45,3 +45,4 @@ Core-local, unavoidable: both the constructors and the delegates live in frozen 
 4. Verify by observation, not assertion (agent.md rule 1): drive `reminder check` and `memory_search` through `python -m cli_service.server -s` / `tests/sim_observe.py`, read the rebuilt tabs and confirm identical results and alarm behavior; then use `PUT /time/config` between turns and confirm the next `reminder.check` still sees the new clock (freshness preserved). Run `python3 -m pytest tests/test_core_alarm_context_realtime_delegate_smoke.py tests/test_core_tab_ops_handler_context_alarm_clock_smoke.py -q`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

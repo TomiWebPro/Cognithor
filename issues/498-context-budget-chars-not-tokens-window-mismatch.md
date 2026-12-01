@@ -1,6 +1,6 @@
 # [P1] Context budget is a hardcoded 32k-character ceiling decoupled from the agent's token window — CW tab shows >100% full while compaction never fires
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -53,4 +53,5 @@ Core-owned change at the shared choke point (no app dirs involved; `core/app/app
 4. Verify by observation, not assertion (`agent.md:27-42`): with a tab rendering 20k chars and `context_window=1024`, drive `python -m cli_service.server -s`, read the CW tab and the compacted marker side by side, and confirm `Usage:` is ≤100% at the ceiling; then confirm an ordinary small session is byte-identical to before. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

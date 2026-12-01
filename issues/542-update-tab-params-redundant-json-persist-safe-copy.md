@@ -1,6 +1,6 @@
 # [P2] The #064 no-op guard deep-copies the stored params a second time on every `update_tab_params()` call
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -57,4 +57,5 @@ Core change is unavoidable: both the guard and the helper live in frozen `core/a
 2. Observe, don't assert (agent.md rule 1): run `python -m cli_service.server -s` and `python3 tests/sim_observe.py`, read the full output, and confirm the #064 write-spy still reports zero no-op params updates and at least one genuine param change — i.e. the skip decision is unchanged while the redundant walk is gone.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

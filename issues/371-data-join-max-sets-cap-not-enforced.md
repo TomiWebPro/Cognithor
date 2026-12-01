@@ -1,6 +1,6 @@
 # [P2] `data_join` `max_sets` is a no-op — held row-sets grow past the documented cap
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (run #app-audit-b-2026-11-26)
 - App/core paths:
@@ -62,4 +62,5 @@ App-shaped; no core or `apps/_lib/` edits.
    read the rebuilt tab to confirm `Stored:` never lists more than `max_sets` sets.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

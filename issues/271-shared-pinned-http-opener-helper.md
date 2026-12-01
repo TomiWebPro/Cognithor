@@ -1,6 +1,6 @@
 # [P1] DNS-rebinding pinned-opener machinery copy-pasted across 4 network apps; absent from proposed `apps/_lib/net.py`
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -68,4 +68,5 @@ Observe one smoke per app through the simulator (open → execute → read
 context) — no behavior change intended.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

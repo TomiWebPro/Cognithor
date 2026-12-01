@@ -1,6 +1,6 @@
 # [P1] `call_site_audit` and `change_impact` re-render uncapped model request blobs on every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -68,4 +68,5 @@ App-local, one session; no core or `_lib` edit required:
    unchanged. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

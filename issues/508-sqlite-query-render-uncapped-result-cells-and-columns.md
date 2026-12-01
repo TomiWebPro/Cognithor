@@ -1,6 +1,6 @@
 # [P1] `sqlite_query` renders result cells and column names at unbounded width, with no final render cap
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -44,4 +44,5 @@ App-local only; no core and no `apps/_lib/` edits (the existing `apps/_lib/outpu
 Verify by observation, not assertion (`agent.md:27-42`): in `python -m cli_service.server -s`, run a query with a 4,000-char alias and several 200-char cells, and separately open a tab with an oversized `params.result`; READ the rebuilt interface and confirm short previews plus markers, that `Rows:` / `... and N more rows` remain visible, and that a normal small query is unchanged. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P1] `plan_rehearsal` / `plan_validate` multiply `max_chars` into giant unrendered JSON blobs that are echoed and persisted in tab params every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -78,4 +78,5 @@ App-shaped, no core edits. In both handlers:
    text or the persisted params. Run `tests/sim_observe.py` and read the output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P2] Note-lifetime tick is an N+1 over every open note tab on every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -48,3 +48,4 @@ Core-local fix (`core/app/app_manager.py` + `core/notes/notes_handler.py` are fr
 5. Verify by observation, not assertion (`agent.md` rule 1): open several notes with small `max_interactions`, drive identical turns through `python -m cli_service.server -s` / `tests/sim_observe.py`, and read the rebuilt tabs to confirm countdowns decrease by exactly one per turn and expiry still closes the tab and deletes the note on **both** paths.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

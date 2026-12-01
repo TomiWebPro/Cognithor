@@ -1,6 +1,6 @@
 # [P1] `python_sandbox` re-renders uncapped model code on every turn and has no final render cap
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -54,4 +54,5 @@ App-local, one session; no core or `_lib` edit required:
 Observe, don't assert: open a `python_sandbox` tab in `python -m cli_service.server -s` with a >200-char code line, READ the rebuilt context before and after `execute` — the `Code:` line must show the cap marker, `execute` must still receive the original code, and a second turn must not grow the context. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

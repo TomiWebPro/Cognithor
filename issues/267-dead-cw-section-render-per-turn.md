@@ -1,6 +1,6 @@
 # [P2] Dead full-context render every turn in the deployed no-tiktoken CW path
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -72,3 +72,4 @@ Core-local, one line, no app-dir changes:
    None` branch specifically, since that is the only branch containing the dead line.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

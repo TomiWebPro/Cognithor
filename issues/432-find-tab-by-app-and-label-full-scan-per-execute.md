@@ -1,6 +1,6 @@
 # [P2] `_find_tab_by_app_and_label()` loads every tab's full interface text on every `execute()` just to compare two scalar columns
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -70,3 +70,4 @@ Core-local, one session (fix dept owns `core/`), behavior-neutral:
    column materialization disappears. Read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

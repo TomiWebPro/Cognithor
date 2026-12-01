@@ -1,6 +1,6 @@
 # [P2] Tautological `Status: Open` line re-rendered by every tab on every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -48,4 +48,5 @@ Two coordinated steps:
 Observe via `python -m cli_service.server -s` that rebuilt contexts still list all tabs with correct indices and no status line; run `tests/sim_observe.py` and `tests/test_core_command_set_parity.py` and confirm saved/returned contexts no longer contain `Status: Open`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

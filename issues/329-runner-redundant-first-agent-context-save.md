@@ -1,6 +1,6 @@
 # [P2] AgentRunner persists the full context twice per successful turn; the first write is always discarded
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -45,4 +45,5 @@ Core-local; no app-shaped equivalent exists (the run loop lives in frozen `core/
 3. Verify by observation (agent.md rule #1): drive a successful command turn and a chat-failure turn through `python -m cli_service.server -s` / `tests/sim_observe.py`, read the agent's `last_context`, and confirm it still equals the end-of-turn (banner-included, mutation-reflected) context. Only the duplicate write should disappear; the simulator path (`simulator.py:207`) writes once and is the reference shape.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

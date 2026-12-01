@@ -1,6 +1,6 @@
 # [P1] `data_join` / `data_profile` persist multi-megabyte working datasets into tab params, re-loaded and hashed every turn for a 10 KB preview
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -59,4 +59,5 @@ App-local; no core edit needed.
 Observe, don't assert: load 20 × 200 rows in the simulator, confirm the rebuilt tab stays ≤10 KB and shows the same preview, then run a follow-up `join` and confirm it still sees all rows; run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

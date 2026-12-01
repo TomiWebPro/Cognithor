@@ -1,6 +1,6 @@
 # [P1] `test_coverage_map`, `test_scaffold`, `test_selector` and `patch_sketch` re-render uncapped model request blobs every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -58,3 +58,4 @@ App-local, one session; no core or `apps/_lib/` edit:
 Not a duplicate of open #274 (names only `web_search`, `file_search`, `memory_search`, `list_directory`, `terminal`) or #295 (names only `call_site_audit`, `change_impact` and explicitly establishes the disjoint-app companion pattern). Neither names any of these four apps; a repo-wide grep confirms no issue treats `source_paths` / `symbol` / `working_dir` / `path` as an uncapped request echo. #401 and #384 concern undeclared result-cap config, and #308 / #390 / #416 concern other apps' code/URL echoes. No open issue covers these four request echoes.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

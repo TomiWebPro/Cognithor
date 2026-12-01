@@ -1,6 +1,6 @@
 # [P2] `api_diff` re-renders a model-supplied `op` with no render cap — ~4.1k tokens/turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -47,3 +47,4 @@ VISION.md:24-25 — "context is rebuilt every turn, so **every wasted token in `
 3. Observe, don't assert (agent.md rule 1): in `python -m cli_service.server -s` / `tests/sim_observe.py`, open an `api_diff` tab with a >200-char `op`, READ the rebuilt context — the line must show a short preview plus a visible truncation marker, and `execute` must still receive the original value. Run `tests/sim_observe.py` and read the full output. No wording snapshots.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

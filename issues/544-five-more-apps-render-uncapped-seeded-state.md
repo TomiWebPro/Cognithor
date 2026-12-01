@@ -1,6 +1,6 @@
 # [P1] Five more apps render model-seeded state fields verbatim — one giant line evicts the tab interface every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -33,4 +33,5 @@ App-local only; one builder session can cover all five handlers:
 4. Verify by observation, not assertion (agent.md testing rules): in `python -m cli_service.server -s`, open each tab with a 20k-char seeded value and READ the rebuilt context — confirm a short preview plus marker, that counts/rows remain visible, and that normal short values render exactly as before. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

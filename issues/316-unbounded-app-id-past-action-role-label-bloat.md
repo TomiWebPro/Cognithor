@@ -1,6 +1,6 @@
 # [P1] Model-controlled `app_id` is echoed verbatim in the `__past_actions__` role label on every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -83,4 +83,5 @@ Core change is unavoidable — the unbounded value is captured in
    byte-identical; run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

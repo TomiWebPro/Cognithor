@@ -1,6 +1,6 @@
 # [P2] `ensure_persistent_tabs` issues an unconditional no-op DELETE on every context rebuild when any system tab is hidden
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -48,4 +48,5 @@ Compare-before-delete, one session, behavior preserved:
 4. Core change is unavoidable: the bug lives in `core/app/app_manager.py`, shared tab-management code with no app-shaped equivalent under the extension-only rule.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

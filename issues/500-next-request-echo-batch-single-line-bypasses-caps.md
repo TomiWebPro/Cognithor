@@ -1,6 +1,6 @@
 # [P1] Next request-echo batch: `csv_table`, `code_scan`, `code_gate`, `commit_message` pay 1k–5k tokens/turn for one model-supplied line
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-28 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -41,4 +41,5 @@ App-local only; no core and no `apps/_lib/` edits (the existing `apps/_lib/outpu
 5. Verify by observation, not assertion (`agent.md:27-42`): open each tab with a 20k-char path in `python -m cli_service.server -s`, read the rendered interface with your own eyes and confirm a short preview plus marker, that the columns/preview rows are still visible, and that `execute` still uses the original path. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

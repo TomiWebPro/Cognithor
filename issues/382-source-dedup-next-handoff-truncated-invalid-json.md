@@ -1,6 +1,6 @@
 # [P2] source_dedup tab `Next:` handoff is truncated into invalid JSON and replayed every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -78,3 +78,4 @@ One session, app-shaped:
    Run `python3 -m pytest tests/test_apps_source_dedup.py -q`.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

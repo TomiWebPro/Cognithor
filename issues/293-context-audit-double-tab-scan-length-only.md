@@ -1,6 +1,6 @@
 # [P2] context_audit scans the whole tab store twice per execute and loads full interface_text only to measure its length
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -76,3 +76,4 @@ App-local, one session, no core edit required:
    the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.

@@ -1,6 +1,6 @@
 # [P1] answer generate_interface re-renders seedable outline/issues/detail/unsupported uncapped every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -69,4 +69,5 @@ App-shaped, inside `apps/answer/handler.py` only; no core or `apps/_lib/` edit.
    unchanged. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 

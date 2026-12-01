@@ -1,6 +1,6 @@
 # [P1] source_dedup/temporal_audit render seedable cluster and verdict fields up to ~8k chars every turn
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -76,4 +76,5 @@ App-local only; one builder session can cover both handlers.
    that short values render exactly as before.
 
 ## Builder notes
+Batch-M3 (6eaa14c/2c05abc, merged 41650d2): fix + test; test_batch_m3_waste 57 + touched suites + sim_observe green.
 
