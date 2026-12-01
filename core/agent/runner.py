@@ -1317,19 +1317,12 @@ class AgentRunner:
         import json as _json
         for rec in self.app_tab_mgr.list_open_apps(agent_id):
             if rec.app_id == "__note__":
-<<<<<<< HEAD
                 try:
                     params = _json.loads(rec.params) if rec.params else {}
                 except (ValueError, TypeError):
-                    # Issue #294: a corrupt params blob must not break the
-                    # turn; skip the tab like the guarded sync paths do.
-=======
-                # Issue #426: skip corrupt tab params like the simulator does
-                # (and like delete_note already does) — never raise mid-command.
-                try:
-                    params = _json.loads(rec.params) if rec.params else {}
-                except (ValueError, TypeError):
->>>>>>> main
+                    # Issues #294/#426: a corrupt params blob must not break
+                    # the turn; skip the tab like the guarded sync paths (and
+                    # the simulator) do.
                     continue
                 if params.get("note_id") == note_id:
                     return rec

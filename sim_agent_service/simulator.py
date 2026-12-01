@@ -1065,11 +1065,6 @@ def _dispatch(
                         for tab in services["app_tab_mgr"].list_open_apps(agent_id):
                             if tab.app_id == "__note__":
                                 import json as _j
-<<<<<<< HEAD
-=======
-                                # Issue #426: skip corrupt tab params like the
-                                # runner does — never die mid-command on them.
->>>>>>> main
                                 try:
                                     tp = _j.loads(tab.params) if tab.params else {}
                                 except (ValueError, TypeError):
