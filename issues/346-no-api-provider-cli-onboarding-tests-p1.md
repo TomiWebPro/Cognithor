@@ -1,6 +1,6 @@
 # [P1] Test suite has no API, provider/gateway, CLI, or onboarding coverage
 
-- Status: open
+- Status: done
 - Area: leverage
 - Found: 2026-11-25 by manual project audit
 - App/core paths:
@@ -28,3 +28,4 @@ The full run on `main` produced 1116 passes and one known #217 failure, yet that
 5. Gate merges on the new suites.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.

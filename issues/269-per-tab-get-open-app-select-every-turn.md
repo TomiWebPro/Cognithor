@@ -1,6 +1,6 @@
 # [P2] refresh_interface re-queries the DB for every tab even when the caller already loaded the record
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -74,3 +74,4 @@ Core-local, no app-dir changes (fix dept):
    #026/#036 as proof — confirm the SELECT inside `refresh_interface()` itself.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.

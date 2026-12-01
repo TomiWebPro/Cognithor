@@ -1,6 +1,6 @@
 # [P2] Acknowledged alarms keep ringing in the saved / rehearsed context
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -43,4 +43,5 @@ Core-local, unavoidable: the same pre-captured string is re-used by both dispatc
 4. Verify by observation: after acknowledging in a batch/turn, read the next emitted context and the saved agent context in `python -m cli_service.server -s` — neither may contain `[Alarm Ringing!]` for the acknowledged id, while an unacknowledged alarm must still render its full banner.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

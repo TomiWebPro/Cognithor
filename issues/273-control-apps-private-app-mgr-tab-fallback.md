@@ -1,6 +1,6 @@
 # [P2] `run_control` / `run_compose` fall back to a nonexistent private core manager for tab state
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -64,4 +64,5 @@ changes — this is an app-local cleanup. Confirm with a simulator observation o
 `list_open_tabs` fault (test harness) and verify the failure is observable.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P1] Unbounded open-tab count defeats the global context budget (headers survive compaction)
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -62,3 +62,4 @@ harness choke point (VISION.md:13 / COORDINATION.md rule 2 exception).
    normal small session renders byte-for-byte unchanged.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.

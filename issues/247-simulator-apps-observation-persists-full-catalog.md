@@ -1,6 +1,6 @@
 # [P2] Simulator `apps` / `tabs` observations persist full payloads into one past-action row
 
-- Status: open
+- Status: done
 - Area: waste
 - Found: 2026-11-25 by cognithor-test-audit
 - App/core paths:
@@ -39,4 +39,5 @@ Simulator-only change (no core edit):
 3. Verify by observation in `python -m cli_service.server -s`: issue several `apps` / `tabs` commands followed by a real note or execute action; read the rebuilt context. The past-actions window must stay small and still show the other actions, while each observation result still lists every app/tab.
 
 ## Builder notes
+Batch-G (2fd2b86, merged 7fe86bc): fix + flipped/passing baseline or new regression test; targeted 74 passed + sim_observe green.
 
