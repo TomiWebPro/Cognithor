@@ -320,9 +320,10 @@ def _build_graph(parsed, *, seed, max_rows, deadline, flag):
     return prereqs, reason_for, unresolved[:max_rows]
 
 
-def _kahn_order(prereqs, parsed, labels):
-    """Stable topological order (min-heap keyed by input index)."""
+def _kahn_order(prereqs, parsed, labels, stable=True):
+    """Topological order (min-heap; stable=input-index, else label key)."""
     index_of = {row["label"]: row["index"] for row in parsed}
+    key_of = (lambda label: (index_of[label], label)) if stable else (lambda label: (label,))
     indeg = {label: len(prereqs[label]) for label in labels}
     dependents = {label: [] for label in labels}
     for label, pres in prereqs.items():
@@ -332,7 +333,7 @@ def _kahn_order(prereqs, parsed, labels):
     heap = []
     for row in parsed:
         if indeg[row["label"]] == 0:
-            heapq.heappush(heap, (row["index"], row["label"]))
+            heapq.heappush(heap, (key_of(row["label"]), row["label"]))
     order = []
     while heap:
         _, label = heapq.heappop(heap)
@@ -340,7 +341,7 @@ def _kahn_order(prereqs, parsed, labels):
         for child in dependents.get(label, []):
             indeg[child] -= 1
             if indeg[child] == 0:
-                heapq.heappush(heap, (index_of[child], child))
+                heapq.heappush(heap, (key_of(child), child))
     return order
 
 
@@ -439,11 +440,11 @@ def _run_shape(parsed, *, allowed, schema, strict, max_rows, max_chars,
 
 
 def _run_order(parsed, prereqs, reason_for, unresolved, *, max_rows, max_chars,
-               deadline, flag):
+               deadline, flag, stable=True):
     """Dependency-order lens: stable topo sort + moves + next-step hint."""
     labels = [row["label"] for row in parsed]
     index_of = {row["label"]: row["index"] for row in parsed}
-    order = _kahn_order(prereqs, parsed, labels)
+    order = _kahn_order(prereqs, parsed, labels, stable=stable)
     cycles = _find_cycles(prereqs, labels, max_rows) if len(order) < len(labels) else []
     by_label = {row["label"]: row for row in parsed}
 
@@ -676,7 +677,8 @@ def execute_plan_validate(
     elif mode == "order":
         view = _run_order(
             parsed, prereqs, reason_for, unresolved,
-            max_rows=max_rows, max_chars=max_chars, deadline=deadline, flag=flag)
+            max_rows=max_rows, max_chars=max_chars, deadline=deadline, flag=flag,
+            stable=stable)
         result["cycles"] = view.get("cycles", [])
     else:  # waves
         view = _run_waves(

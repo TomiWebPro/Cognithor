@@ -464,6 +464,7 @@ def execute_source_appraisal(params: dict, config: dict, state: dict) -> dict:
         if doc_id not in docs and len(docs) >= min(max_docs, _MAX_DOCS_STATE):
             return _failed(state, op, "doc registry is full (max_docs)")
         docs[doc_id] = {
+            "doc_id": doc_id,
             "text": text,
             "title": _cap(params.get("title") or "", max_chars),
             "url": _cap(params.get("url") or "", 400),

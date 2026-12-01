@@ -1,6 +1,6 @@
 # [P2] field_extract reads max_text_chars and max_pattern_chars from app config but declares neither
 
-- Status: open
+- Status: done
 - Area: drift
 - Found: 2026-11-26 by cognithor-app-audit-a (app-usefulness audit)
 - App/core paths:
@@ -63,4 +63,5 @@ the passage; an admin-config `max_pattern_chars=50` rejects a 60-char pattern.
 Run `python3 -m pytest tests/test_apps_field_extract.py`.
 
 ## Builder notes
+Batch-M2 (9964643, merged 860cbea): fix + regression test (tests/test_batch_m2_fixes.py, 22 pass); touched suites 74 + parity 46 pass, sim_observe green.
 

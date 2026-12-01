@@ -305,7 +305,7 @@ def _criterion_id(c, i):
     return _clean(c.get('id') or c.get('label') or f'c{i}', 80) if isinstance(c, dict) else f'c{i}'
 
 
-def _cond_ok(cond, value) -> bool:
+def _cond_ok(cond, value, target=None) -> bool:
     c = str(cond or 'exists').lower()
     if c == 'exists':
         return value is not None
@@ -313,18 +313,18 @@ def _cond_ok(cond, value) -> bool:
         return value not in ('', [], {}, None)
     try:
         if c == 'eq':
-            return value == c
+            return value == target
         if c == 'ne':
-            return value != c
+            return value != target
         if c == 'contains':
-            return str(c) in str(value)
-        v, target = float(value), float(c)
+            return str(target) in str(value)
+        v, tgt = float(value), float(target)
         if c == 'gt':
-            return v > target
+            return v > tgt
         if c == 'lt':
-            return v < target
+            return v < tgt
         if c == 'count_at_least':
-            return len(value) >= int(target)
+            return len(value) >= int(tgt)
     except (TypeError, ValueError):
         return False
     return False

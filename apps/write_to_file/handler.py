@@ -151,7 +151,13 @@ class WriteFileHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         file_path = params.get("filePath", "")
-        content = params.get("content", "")
+        # Issue #447: absent/None content must fail, never silently truncate.
+        # An explicit "" remains a legitimate empty-file write.
+        if params.get("content") is None:
+            return {"success": False, "error": "content is required",
+                    "path": str(file_path),
+                    "past_action_summary": "write_to_file denied: content is required"}
+        content = params.get("content")
         result = execute_write_file(file_path, content, app_config=params.get("_app_config"))
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:

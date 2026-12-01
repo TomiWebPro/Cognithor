@@ -341,7 +341,7 @@ def _load_configs(params, cfg, max_files, max_chars):
     truncated = False
     wd_display = _clean_str(params.get("working_dir") or cfg.get("working_dir") or "", max_chars)
 
-    raw_inline = params.get("configs_json", cfg.get("configs_json", ""))
+    raw_inline = params.get("configs_json", "")
     inline_provided = raw_inline not in (None, "", [], {})
     if inline_provided:
         try:
@@ -498,7 +498,9 @@ def _cleared() -> dict:
 
 def execute_toolchain_probe(params: dict, cfg: dict,
                             handler: Optional[AppHandler] = None) -> dict:
-    op = str(params.get("op") or cfg.get("op") or "probe").strip().lower()
+    # Issue #402: op is params-only; a configured op would silently turn every
+    # call into list/clear, so admin cfg is never consulted here.
+    op = str(params.get("op") or "probe").strip().lower()
     if op not in ("probe", "list", "clear"):
         return _fail(f"invalid op: {op}")
     if op == "clear":

@@ -44,7 +44,7 @@ def _mode_diagnose(op, p, state, rc, cc):
             for s in owner_steps:
                 obs = _observed(s)
                 vals.append(obs.get(field, obs.get('_summary')) if field else obs.get('_summary'))
-            sat = any(_cond_ok(cond, v) for v in vals)
+            sat = any(_cond_ok(cond, v, target) for v in vals)
             bad = any(isinstance(s, dict) and s.get('status') in ('fail', 'failed', 'error') for s in owner_steps)
             verdict = 'satisfied' if (ok_steps and sat) else ('partial' if sat else 'unsatisfied' if bad or owner_steps else 'unknown')
         counts[verdict] = counts.get(verdict, 0) + 1

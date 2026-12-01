@@ -411,9 +411,12 @@ def execute_change_brief(params: dict, config: dict, state: dict) -> dict:
     briefs = {str(k): v for k, v in briefs.items()} if isinstance(briefs, dict) else {}
 
     if not error and op == "clear":
-        empty = _empty_state()
-        return _result("clear", "default", _empty_state(), {},
-                       summary="change_brief: cleared", _state=empty)
+        # Issue #368: honor `name` — drop only the named brief, preserve rest.
+        remaining = {k: v for k, v in briefs.items() if k != name}
+        next_state = _empty_state()
+        next_state["briefs"] = remaining
+        return _result("clear", name, _empty_state(), {},
+                       summary=f"change_brief: cleared {name}", _state=next_state)
 
     if not error and op == "list":
         rows = [{"name": k, "verdict": str(v.get("verdict", "unknown"))}

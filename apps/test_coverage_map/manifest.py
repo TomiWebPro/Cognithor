@@ -42,5 +42,6 @@ MANIFEST = {
         {"name": "max_symbols", "type": "integer", "label": "Max Symbols", "description": "Maximum symbols retained (1-200).", "required": False, "default": 40},
         {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Maximum rows per list output (1-100).", "required": False, "default": 20},
         {"name": "include_private", "type": "boolean", "label": "Include Private", "description": "Include _-prefixed symbols.", "required": False, "default": False},
+        {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per signature/reason/sketch char cap (1-1000).", "required": False, "default": 200},
     ],
 }

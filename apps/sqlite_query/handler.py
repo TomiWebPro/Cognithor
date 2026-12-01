@@ -424,7 +424,7 @@ def execute_sqlite_query(
         if state["timed_out"] or "interrupted" in str(e).lower():
             return {
                 "success": False,
-                "error": f"query timed out after {int(timeout_seconds * 1000)}ms",
+                "error": f"query timed out after {int(timeout_seconds * 1000)}ms; pass timeout_seconds=<1-15> to extend",
                 "query_mode": mode_label,
                 "dbPath": db_abs,
                 "query": query,

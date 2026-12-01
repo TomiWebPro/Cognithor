@@ -1031,7 +1031,12 @@ def _dispatch_inner(
                         for tab in services["app_tab_mgr"].list_open_apps(agent_id):
                             if tab.app_id == "__note__":
                                 import json as _j
-                                tp = _j.loads(tab.params) if tab.params else {}
+                                # Issue #426: skip corrupt tab params like the
+                                # runner does — never die mid-command on them.
+                                try:
+                                    tp = _j.loads(tab.params) if tab.params else {}
+                                except (ValueError, TypeError):
+                                    continue
                                 if tp.get("note_id") == note_id:
                                     try:
                                         services["app_tab_mgr"].close_tab(tab.id, agent_id=agent_id)
