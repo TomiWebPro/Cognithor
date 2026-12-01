@@ -1,6 +1,6 @@
 # [P1] Per-call deadline is not enforced while draining intermediate 3xx bodies — a trickling redirect hangs the turn indefinitely
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -45,3 +45,4 @@ App-shaped, no core edits (`apps/_lib/` remains gate-owned — file a `_lib` req
 4. Observe via `python -m cli_service.server -s`: a normal same-host redirect still resolves; a loopback server that sends a `302` then trickles its body one byte every few seconds terminates within `timeout_seconds` with a visible error, instead of blocking forever. Add one smoke per affected app (or a single shared smoke) exercising the trickling-drain case.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

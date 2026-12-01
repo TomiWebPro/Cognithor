@@ -1,6 +1,6 @@
 # [P1] HttpProvider streaming byte cap is bypassed by an unterminated line (unbounded buffer)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit (run #audit-2026-11-24-issue-finder)
 - App/core paths:
@@ -45,4 +45,5 @@ VISION.md:26-27 — "network calls capped, timeouts enforced"; VISION.md:31 list
 3. Observe via a local streaming endpoint that an unterminated multi-MB line is rejected at 5 MB (bounded memory, visible error) while a normal terminated SSE stream still parses identically.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
 

@@ -1,6 +1,6 @@
 # [P2] `notify` flush has no total wall-clock deadline — up to 600 s of network I/O in one turn
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -41,3 +41,4 @@ One session, app-local (no core edit):
 3. Verify by observation in `python -m cli_service.server -s`: configure a small timeout with several pending messages against a black-hole URL and confirm the flush returns promptly with `timed_out` and `skipped` visible in the tab/result, rather than blocking for `max_flush × timeout`.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

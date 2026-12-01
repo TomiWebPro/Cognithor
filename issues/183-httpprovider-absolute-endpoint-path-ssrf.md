@@ -1,6 +1,6 @@
 # [P1] LLM gateway `HttpProvider` connects to an unvalidated absolute `endpoint_path` — provider-test API is an SSRF proxy
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-24 by cognithor-test-audit
 - App/core paths:

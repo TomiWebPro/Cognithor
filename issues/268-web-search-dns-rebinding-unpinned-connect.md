@@ -1,6 +1,6 @@
 # [P1] web_search resolves DNS for validation but re-resolves at connect — the last network app without a pinned connection
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -89,3 +89,4 @@ needs no core edit:
    read the full output.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.

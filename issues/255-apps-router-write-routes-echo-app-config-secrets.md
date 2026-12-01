@@ -1,6 +1,6 @@
 # [P1] `enable`/`disable`/`set_config` write routes echo raw app config — bearer tokens leak past the #252 redaction sweep
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -76,3 +76,4 @@ One session:
    stored credential.
 
 ## Builder notes
+Batch-C (2519dec, merged dd478df): network fix + regression test in tests/test_batch_c_network_regressions.py or flipped baseline. Targeted 75 + app-smoke green.
