@@ -46,5 +46,7 @@ MANIFEST = {
         {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Maximum rows emitted (1-40).", "required": False, "default": 20},
         {"name": "max_chars", "type": "integer", "label": "Max Chars", "description": "Per value/snippet char cap (max 1000).", "required": False, "default": 200},
         {"name": "timeout_seconds", "type": "integer", "label": "Regex Timeout (s)", "description": "Hard wall-clock budget for all regex matches in one pass (1-10).", "required": False, "default": 2},
+        {"name": "max_text_chars", "type": "integer", "label": "Max Text Chars", "description": "Input text char cap (1-20000).", "required": False, "default": 8000},
+        {"name": "max_pattern_chars", "type": "integer", "label": "Max Pattern Chars", "description": "Per-regex length cap (1-500).", "required": False, "default": 200},
     ],
 }

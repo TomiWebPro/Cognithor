@@ -51,6 +51,13 @@ MANIFEST = {
             "required": False,
             "default": False,
         },
+        {
+            "name": "timeout_seconds",
+            "type": "number",
+            "description": "Execution deadline in seconds (clamped 1-15, default 2)",
+            "required": False,
+            "default": 2,
+        },
     ],
     "outputs": [
         {

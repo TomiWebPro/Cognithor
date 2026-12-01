@@ -215,10 +215,13 @@ def _seed_state(raw):
     parsed = _decode_object(raw, "state_json")
     goals = parsed.get("goals") if isinstance(parsed.get("goals"), dict) else {}
     observations = parsed.get("observations") if isinstance(parsed.get("observations"), dict) else {}
+    context = parsed.get("context") if isinstance(parsed.get("context"), dict) else {}
     return {
         "goals": {str(k): v for k, v in goals.items() if isinstance(v, dict)},
         "current": _clean_str(parsed.get("current"), 80),
         "observations": dict(observations),
+        # Issue #393: persist goal context so bare-field criteria survive turns.
+        "context": dict(context),
     }
 
 
@@ -360,7 +363,7 @@ def _outcome(params: dict, state: dict, op: str, max_rows: int, max_chars: int,
         return _fail("outcome", op, agent_id, f"Unknown on_unmet value: {on_unmet!r}.")
 
     if op == "clear":
-        state = {"goals": {}, "current": "", "observations": {}}
+        state = {"goals": {}, "current": "", "observations": {}, "context": {}}
         res["state_json"] = _state_str(state)
         return _finalize(res, "launch_decision/outcome: cleared")
 
@@ -378,7 +381,9 @@ def _outcome(params: dict, state: dict, op: str, max_rows: int, max_chars: int,
     # op == run
     goal_raw = params.get("goal_json")
     goal_obj = None
-    context = {}
+    # Issue #393: seed from stored state so a context supplied on an earlier
+    # turn still applies when the caller passes only state_json.
+    context = state.get("context") if isinstance(state.get("context"), dict) else {}
     if goal_raw not in (None, ""):
         parsed = _decode_object(goal_raw, "goal_json")
         inline_obs = parsed.get("observations")
@@ -387,7 +392,9 @@ def _outcome(params: dict, state: dict, op: str, max_rows: int, max_chars: int,
             for k, v in list(obs_obj.items())[:max_rows]:
                 state["observations"][_clean_str(k, 80)] = v
             truncated = truncated or len(obs_obj) > max_rows
-        context = _decode_object(parsed.get("context"), "goal_json.context")
+        if "context" in parsed:
+            context = _decode_object(parsed.get("context"), "goal_json.context")
+            state["context"] = dict(context)
         if parsed.get("text") or parsed.get("criteria"):
             goal_obj, err = merge_goal(parsed)
             if err:
