@@ -436,8 +436,10 @@ def generate_source_compare_interface(params: dict, tab_label=None) -> str:
         request_lines = []
         if last_op and last_op != "compare":
             request_lines.append(f"  Last op: {last_op}")
+        # Issue #559: labels are model-seeded — cap the display only.
         request_lines.append(
-            f"  A: {last.get('label_a') or '-'}  B: {last.get('label_b') or '-'}  "
+            f"  A: {_cap_text(last.get('label_a'), 120) or '-'}  "
+            f"B: {_cap_text(last.get('label_b'), 120) or '-'}  "
             f"Docs: {len(docs)}  agree={last.get('agree_count', 0)} "
             f"contra={last.get('contradict_count', 0)} "
             f"unique={last.get('unique_a_count', 0)}/{last.get('unique_b_count', 0)}"
@@ -459,7 +461,7 @@ def generate_source_compare_interface(params: dict, tab_label=None) -> str:
             b = _clean_str(row.get("b_snippet"), 90) or "-"
             lines.append(
                 f"  {i}. [{row.get('kind', '')}] sim={float(row.get('similarity', 0)):.2f} "
-                f"- {row.get('reason', '')}"
+                f"- {_cap_text(row.get('reason', ''), 200)}"
             )
             lines.append(f"      A: {a}")
             lines.append(f"      B: {b}")

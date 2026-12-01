@@ -6,6 +6,7 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.dates import parse_date
 from core.app.app_manager import AppHandler
 
 _APP_ID = "source_rank"
@@ -47,14 +48,8 @@ def _cap(value, limit: int) -> str:
     return out
 
 
-def _parse_date(value) -> Optional[datetime.date]:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        return datetime.date.fromisoformat(text[:10])
-    except ValueError:
-        return None
+# Issue #452: date parsing lives in apps._lib.dates.parse_date now
+# (strict full-date-only call sites pass allow_partial=False).
 
 
 def _parse_trusted(value) -> list[str]:
@@ -137,7 +132,7 @@ def _score(row: dict, trusted: list[str], reference: datetime.date, freshness_da
             reasons.append(f"trusted:{domain}")
             break
 
-    published = _parse_date(row.get("date"))
+    published = parse_date(row.get("date"), allow_partial=False)
     if published is not None:
         score += 1
         reasons.append("has date")
@@ -265,7 +260,7 @@ def execute_source_rank(params: dict, config: Optional[dict] = None) -> dict:
         _DEFAULT_FRESHNESS_DAYS, 0, _MAX_FRESHNESS_DAYS,
     )
     ref_raw = str(params.get("reference_date", _DEFAULT_REFERENCE_DATE) or _DEFAULT_REFERENCE_DATE).strip()
-    reference = _parse_date(ref_raw)
+    reference = parse_date(ref_raw, allow_partial=False)
     if reference is None:
         return _error(f"invalid reference_date: {ref_raw!r} (want YYYY-MM-DD)")
 

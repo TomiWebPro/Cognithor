@@ -41,7 +41,6 @@ class ContextWindowHandler(AppHandler):
 
         lines = [
             f"[Context Window]{label}",
-            "  Status: Open",
             "",
             f"  Tokens: {used_tokens:,.0f} / {max_tokens:,.0f}",
             f"  Usage: {pct:.1f}% full",

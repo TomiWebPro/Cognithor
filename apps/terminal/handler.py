@@ -692,7 +692,6 @@ def generate_terminal_interface(
     label = f" ({tab_label})" if tab_label else ""
     lines = [
         f"[terminal]{label}",
-        "  Status: Open",
         "",
     ]
 

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Callable, Iterable, Optional
 
+from apps._lib.output import truncate_text
+
 
 def app_header(app_id: str, tab_label: Optional[str] = None) -> str:
     label = f" ({tab_label})" if tab_label else ""
@@ -14,18 +16,31 @@ def app_header(app_id: str, tab_label: Optional[str] = None) -> str:
 
 
 def status_open() -> str:
-    return "  Status: Open"
+    """Tautology removed (issue #331): a tab is rendered iff it is open.
+
+    Kept as a no-op returning "" so existing handler call sites keep
+    importing; build_interface() and the handlers below drop the entry.
+    """
+    return ""
 
 
 def not_executed(hint: str) -> str:
     return f"  {hint}"
 
 
-def error_line(result: Optional[dict]) -> str:
+def error_line(result: Optional[dict], max_chars: int = 300) -> str:
+    """Render the shared error line, bounding model-controlled text (issue #321).
+
+    ``result["error"]`` echoes model-supplied values (paths, ids); without a
+    bound one oversized value is re-rendered on every turn. The full error
+    stays in tab params for ``execute`` — only the display is capped.
+    """
     err = "Unknown error"
     if isinstance(result, dict):
         err = result.get("error", err)
-    return f"  Error: {err}"
+    capped, _, _ = truncate_text(str(err), max_chars=max_chars,
+                                 marker="... [truncated]")
+    return f"  Error: {capped}"
 
 
 def action_summary(result: dict, app_id: str, success) -> str:
@@ -82,7 +97,8 @@ def build_interface(
     empty_hint: str,
 ) -> str:
     """Build a standard app interface: header, open status, request, and state."""
-    lines = [app_header(app_id, tab_label), status_open(), ""]
+    status = status_open()
+    lines = [app_header(app_id, tab_label)] + ([status] if status else []) + [""]
     lines.extend(request_lines)
 
     if result and result.get("success"):

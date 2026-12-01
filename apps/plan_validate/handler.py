@@ -457,12 +457,13 @@ def _run_order(parsed, prereqs, reason_for, unresolved, *, max_rows, max_chars,
         ordered = order != labels
         order_for_rows = order
         ordered_list = [by_label[label]["step_out"] for label in order]
-        full = _json_line(ordered_list, max_chars * 12)
-        if len(full) > max_chars * 12:
+        # Issue #451: fixed ~3 KB bound, not 12x the display cap.
+        full = _json_line(ordered_list, 3000)
+        if len(full) > 3000:
             flag.append(True)
         ordered_steps = full
         next_hint = (f"resolve {unresolved[0]['token']} before plan_validate"
-                     if unresolved else _json_line({"steps": ordered_list}, max_chars * 12))
+                     if unresolved else _json_line({"steps": ordered_list}, 3000))
 
     ready = not cycles and not unresolved
     moves = []
@@ -563,20 +564,21 @@ def _run_waves(parsed, prereqs, unresolved, *, max_waves, max_rows, max_chars,
              "params": by_label[l]["params"]}
             for l in wave1
         ]
+        # Issue #540: fixed ~2-4 KB bound, not 8x the advertised cap.
         workflow_params = _json_line({
             "recipe": "custom",
-            "stepsJson": _json_line(wave1_steps, max_chars * 8),
-        }, max_chars * 8)
+            "stepsJson": _json_line(wave1_steps, 3000),
+        }, 3000)
     else:
         workflow_params = _json_line({
             "hint": "resolve cycles/unresolved/conflicts first, then replan",
             "unresolved": unresolved[:max_rows], "cycles": cycles[:max_rows],
             "serialized": serialized[:max_rows],
-        }, max_chars * 8)
+        }, 3000)
     digest_params = _json_line({
         "tabs": [{"app_id": by_label[l]["app_id"], "tab_label": by_label[l]["label"]}
                  for l in wave1]
-    }, max_chars * 8)
+    }, 3000)
     return {
         "ready": ready, "step_count": len(labels), "waves": waves,
         "wave_count": len(waves), "saved_slots": len(labels) - len(waves),
@@ -737,10 +739,11 @@ def generate_plan_validate_interface(
             lines.append(f"  Unresolved: {entry.get('token', entry) if isinstance(entry, dict) else entry}")
         for cycle in r.get("cycles", [])[:3]:
             lines.append(f"  Cycle: {' -> '.join(cycle)}")
+        # Issue #540: bound the display; full blobs stay in the result.
         if r.get("workflow_params"):
-            lines.append(f"  Next (workflow): {r['workflow_params']}")
+            lines.append(f"  Next (workflow): {_clean_str(r['workflow_params'], 300)}")
         if r.get("digest_params"):
-            lines.append(f"  Next (digest): {r['digest_params']}")
+            lines.append(f"  Next (digest): {_clean_str(r['digest_params'], 300)}")
         if r.get("truncated"):
             lines.append("  (capped)")
         return lines

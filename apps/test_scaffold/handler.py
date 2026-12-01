@@ -311,7 +311,8 @@ def generate_test_scaffold_interface(
 
     request_lines: list[str] = []
     if params.get("symbol"):
-        request_lines.append(f"  Symbol: {params.get('symbol')}")
+        # Issue #470: cap the display; execute keeps the full value.
+        request_lines.append(f"  Symbol: {_clean(params.get('symbol'), 200)}")
     if params.get("code_json"):
         request_lines.append("  code_json: (provided)")
     request_lines.append(f"  Framework: {params.get('framework', 'pytest')}")
@@ -341,9 +342,12 @@ def generate_test_scaffold_interface(
             lines.append(f"  Write: {_clean(res['write_params'], 200)}")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines, _EMPTY_HINT,
     )
+    # Issue #470: final backstop so no other field can bypass the caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=8000)
+    return out
 
 
 class TestScaffoldHandler(AppHandler):

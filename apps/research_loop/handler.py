@@ -216,6 +216,30 @@ def _decide(state):
                              "params": {"question": question}})[0]
 
 
+def _decide_action(state):
+    """Action-only fast path for the interface (issue #553).
+
+    Same branch order and predicates as :func:`_decide`, but skips every
+    ``_handoff()`` call and the ``batches``/``queue`` walks — the tab only
+    renders ``Next: <action>``. ``execute()`` keeps the full ``_decide``.
+    """
+    if state.get("sufficient") is True:
+        return "stop"
+    if state.get("saturated") is True:
+        return "pivot"
+    if state.get("exhausted") is True and state.get("sufficient") is False:
+        return "pivot"
+    if state.get("queue"):
+        return "fetch"
+    if state.get("fetch_slots"):
+        return "fetch"
+    if _cap1(state.get("next_query"), 300):
+        return "fetch"
+    if state.get("subquestions") or state.get("queries"):
+        return "fetch"
+    return "stop"
+
+
 # --------------------------------------------------------------------------- #
 # Mode 1: intake (question_intake) — scope a raw question into the registry
 # --------------------------------------------------------------------------- #
@@ -755,13 +779,15 @@ def generate_research_loop_interface(params, tab_label=None):
     last = state.get("last") if isinstance(state.get("last"), dict) else {}
     err = state.get("last_error") or ""
     mode = str(state.get("last_mode") or params.get("mode") or "intake")
-    action, _params = _decide(state) if state else ("fetch", "")
+    # Issue #553: the interface needs only the action, not the params.
+    action = _decide_action(state) if state else "fetch"
     result = {"success": not err, "error": err} if state.get("has_executed") else None
-    request = [f"  Mode: {mode}", f"  Next: {action}"]
+    # Issue #538: mode/trend are model-seeded — cap the display.
+    request = [f"  Mode: {_cap1(mode, 200)}", f"  Next: {action}"]
     if state.get("sufficient") is not None:
         request.append(f"  Sufficient: {state['sufficient']}  Score: {state.get('score', 0.0):.2f}")
     if state.get("saturated") is not None:
-        request.append(f"  Saturated: {state['saturated']}  Trend: {state.get('trend', '')}")
+        request.append(f"  Saturated: {state['saturated']}  Trend: {_cap1(str(state.get('trend', '')), 200)}")
     if state.get("exhausted") is not None:
         request.append(f"  Exhausted: {state['exhausted']}")
     append_request_tail(request, state.get("truncated"))
@@ -783,7 +809,7 @@ def generate_research_loop_interface(params, tab_label=None):
         return lines
 
     rendered = build_interface(_APP_ID, tab_label, request, result, success_lines, _EMPTY_HINT)
-    return truncate_lines(rendered, max_lines=_INTERFACE_LINES)[0]
+    return truncate_lines(rendered, max_lines=_INTERFACE_LINES, max_chars=8000)[0]
 
 
 class ResearchLoopHandler(AppHandler):

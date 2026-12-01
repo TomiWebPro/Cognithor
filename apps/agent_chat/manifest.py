@@ -33,6 +33,7 @@ MANIFEST = {
         {"name": "max_rows", "type": "integer", "label": "Max Rows", "description": "Max messages returned per poll (1-50).", "required": False, "default": 20},
         {"name": "max_body_chars", "type": "integer", "label": "Max Body Chars", "description": "Max stored message chars (1-500).", "required": False, "default": 400},
         {"name": "max_kept", "type": "integer", "label": "Max Kept", "description": "Max stored messages per recipient (1-200).", "required": False, "default": 100},
+        {"name": "max_total_rows", "type": "integer", "label": "Max Total Rows", "description": "Global ceiling on stored messages across all recipients (1-5000).", "required": False, "default": 1000},
         {"name": "poll_wait_seconds", "type": "integer", "label": "Poll Wait Seconds", "description": "Capped wait hint on an empty poll (1-300).", "required": False, "default": 30},
     ],
     "timeout_seconds": 10,

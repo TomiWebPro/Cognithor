@@ -364,10 +364,11 @@ def generate_test_selector_interface(
 
     request_lines: list[str] = []
     if params.get("paths"):
-        shown = ", ".join(_parse_list(params["paths"])[:6])
+        # Issue #470: cap the display; execute keeps the full value.
+        shown = truncate_text(", ".join(_parse_list(params["paths"])[:6]), max_chars=200, marker="...")[0]
         request_lines.append(f"  Paths: {shown}")
     if params.get("working_dir"):
-        request_lines.append(f"  Dir: {params['working_dir']}")
+        request_lines.append(f"  Dir: {truncate_text(params['working_dir'], max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         lines = [
@@ -375,12 +376,13 @@ def generate_test_selector_interface(
             f"Tests: {res.get('test_count', 0)}  "
             f"Unmapped: {len(res.get('unmapped_sources', []))}",
         ]
+        # Issue #567: cap seeded rows before building lines.
         row_lines = [
             f"{r.get('path', '')} <- {','.join(r.get('sources', [])) or '-'} "
             f"[{','.join(r.get('reasons', []))}]"
-            for r in res.get("tests", [])
+            for r in (res.get("tests", []) or [])[:20]
         ]
-        row_lines += ["unmapped: " + p for p in res.get("unmapped_sources", [])]
+        row_lines += ["unmapped: " + p for p in (res.get("unmapped_sources", []) or [])[:20]]
         if res.get("command_hint"):
             row_lines.append("Run: " + res["command_hint"])
         if row_lines:
@@ -390,9 +392,12 @@ def generate_test_selector_interface(
             lines.append("  (capped: files/tests/paths/chars)")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines, _EMPTY_HINT,
     )
+    # Issue #470: final backstop so no other field can bypass the caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=8000)
+    return out
 
 
 class TestSelectorHandler(AppHandler):

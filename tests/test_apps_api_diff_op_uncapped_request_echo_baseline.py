@@ -7,11 +7,9 @@ Because state is tabs, the full value persists in ``agent_open_apps.params``
 and is paid on every context rebuild; ``execute`` rejecting an unknown ``op``
 does not close the tab.
 
-KNOWN BASELINE observation smokes: pin the raw echo and the missing final cap
+FIXED observation smokes: pin the capped echo and the final backstop
 structurally, then render with a >200-char sentinel and READ lengths / the
-longest line — never interface wording. No app, core or ``apps/_lib/`` edits
-and no issue Status flips. Capping ``op`` with ``truncate_text`` before the
-append plus a final ``truncate_lines()`` backstop flips these pins.
+longest line — never interface wording.
 """
 
 from __future__ import annotations
@@ -30,27 +28,21 @@ def _source() -> str:
 
 
 def test_op_echo_is_raw_and_interface_return_has_no_final_cap_known_baseline() -> None:
-    """KNOWN BASELINE (#496): no truncate_text on op, no backstop on the return."""
+    """FIXED (#496): op echo is capped, final backstop is in place."""
     src = _source()
 
-    echo_lines = [ln for ln in src.splitlines() if "Op: {op}" in ln]
+    echo_lines = [ln for ln in src.splitlines() if "Op:" in ln and "truncate_text" in ln]
     assert echo_lines
-    assert not any("truncate_text" in ln for ln in echo_lines)
 
-    assert "return build_interface(" in src
-    # truncate_lines is used only for findings rows, never on the final render.
-    # (batch-e2 #245 routes the call through the shared preview_lines helper.)
     tail = src[src.index("def generate_api_diff_interface"):]
-    assert "truncate_lines(" in tail or "preview_lines(" in tail  # the findings preview ...
-    assert "return truncate_lines(" not in tail  # ... but no final guard
+    assert "out, _, _, _ = truncate_lines(rendered" in tail  # final guard
 
 
 def test_long_op_survives_as_one_huge_line_known_baseline() -> None:
-    """KNOWN BASELINE (#496): ~20k chars of op survive intact, unbounded."""
+    """FIXED (#496): ~20k chars of op are capped with a visible marker."""
     short = generate_api_diff_interface({"op": SHORT}, tab_label="t")
     long_ = generate_api_diff_interface({"op": LONG}, tab_label="t")
 
-    assert "Z" * 9_000 in long_  # raw sentinel intact, not pre-capped
-    assert len(long_) > len(short) + 9_000  # interface grows with the value
-    assert max(len(line) for line in long_.splitlines()) > 9_000  # one huge line
-    assert "truncated" not in long_  # no marker — nothing was capped at all
+    assert "Z" * 9_000 not in long_  # sentinel capped, not intact
+    assert max(len(line) for line in long_.splitlines()) <= 8_000  # no huge line
+    assert "truncated" in long_ or "..." in long_  # visible cap marker

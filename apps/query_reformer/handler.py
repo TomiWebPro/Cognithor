@@ -473,12 +473,13 @@ def generate_query_reformer_interface(params: dict, tab_label: Optional[str] = N
 
     def success_lines(_res: dict):
         lines: list[str] = []
-        for row in rows[:20]:
+        for row in rows[:3]:
             if not isinstance(row, dict):
                 continue
+            # Issue #559: seeded row fields are model-controlled — cap display.
             lines.append(
-                f"  [{row.get('strategy', '')}] {row.get('query', '')} "
-                f"— {row.get('reason', '')}"
+                f"  [{_cap(row.get('strategy', ''), 120)}] {_cap(row.get('query', ''), 200)} "
+                f"— {_cap(row.get('reason', ''), 200)}"
             )
         handoff = state.get("next_query_params") or ""
         if handoff:

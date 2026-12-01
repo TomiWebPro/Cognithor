@@ -289,7 +289,8 @@ def generate_handoff_card_interface(
     if agent:
         request_lines.append(f"  Agent: {agent}")
     if params.get("op"):
-        request_lines.append(f"  Op: {params.get('op')}")
+        # Issue #494: cap the display; execute keeps the full value.
+        request_lines.append(f"  Op: {truncate_text(str(params.get('op')), max_chars=200, marker='...')[0]}")
     if params.get("name"):
         request_lines.append(f"  Name: {_clean_str(params.get('name'), 64)}")
 
@@ -307,8 +308,9 @@ def generate_handoff_card_interface(
                 max_chars=200, marker="...",
             )
             lines.append(f"  Card: {summary}")
+        # Issue #551: binding is seeded — cap the display.
         if res.get("binding"):
-            lines.append(f"  Binding: {res['binding']}")
+            lines.append(f"  Binding: {truncate_text(str(res['binding']), max_chars=200, marker='...')[0]}")
         if res.get("truncated"):
             lines.append("  (capped)")
         return lines

@@ -518,9 +518,10 @@ def generate_test_coverage_map_interface(
 
     request_lines: list[str] = []
     if params.get("source_paths"):
-        request_lines.append(f"  Sources: {params['source_paths']}")
+        # Issue #470: cap the display; execute keeps the full value.
+        request_lines.append(f"  Sources: {_clean_str(params['source_paths'], 200)}")
     if params.get("test_paths"):
-        request_lines.append(f"  Tests: {params['test_paths']}")
+        request_lines.append(f"  Tests: {_clean_str(params['test_paths'], 200)}")
 
     def success_lines(res: dict):
         lines = [
@@ -559,9 +560,12 @@ def generate_test_coverage_map_interface(
             lines.append("  (capped: files/symbols/rows/chars)")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines, _EMPTY_HINT,
     )
+    # Issue #470: final backstop so no other field can bypass the caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=8000)
+    return out
 
 
 class TestCoverageMapHandler(AppHandler):

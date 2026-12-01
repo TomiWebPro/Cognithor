@@ -15,11 +15,10 @@ from apps._lib.interface import (
     error_line,
     join_lines,
     not_executed,
-    status_open,
     tab_result,
 )
 from core.app.app_manager import AppHandler
-from apps._lib.output import mark_truncated
+from apps._lib.output import mark_truncated, cap_lines
 
 _VALID_TIERS = ("notes", "diary", "past_actions")
 _DEFAULT_MAX_RESULTS = 20
@@ -94,6 +93,7 @@ def search_memory(
     tiers: Optional[list[str]],
     max_results: int,
     snippet_chars: int,
+    per_tier_cap: int = 100,
 ) -> dict:
     query = (query or "").strip()
     if not query:
@@ -109,10 +109,16 @@ def search_memory(
     matches: list[dict] = []
     total = 0
     truncated = False
-    per_tier_cap = min(max(max_results * 5, 50), 500)
+    # Issue #433: scan depth is a declared admin cap, not derived from
+    # max_results. A tier that returns exactly the cap may hold more —
+    # say so instead of silently scanning only the newest entries.
+    per_tier_cap = _clamp_int(per_tier_cap, 100, 1, 500)
 
     for tier in tiers:
-        for label, text, created in ctx.get_memory_tiers(agent_id, tier, per_tier_cap):
+        tier_rows = ctx.get_memory_tiers(agent_id, tier, per_tier_cap) or []
+        if len(tier_rows) >= per_tier_cap:
+            truncated = True
+        for label, text, created in tier_rows:
             low = text.lower()
             if not all(t in low for t in terms):
                 continue
@@ -152,7 +158,7 @@ def generate_memory_search_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    lines = [app_header("memory_search", tab_label), status_open(), ""]
+    lines = [app_header("memory_search", tab_label), ""]
 
     if result is None:
         result = tab_result(params)
@@ -193,11 +199,8 @@ def generate_memory_search_interface(
     else:
         lines.append(not_executed('Run execute with {"query": "..."} to search memory.'))
 
-    if len(lines) > _MAX_INTERFACE_LINES:
-        lines = lines[:_MAX_INTERFACE_LINES - 1] + [
-            f"  ... ({len(lines) - _MAX_INTERFACE_LINES + 1} more lines truncated)"
-        ]
-    return join_lines(lines)
+    # Issue #564: shared line-cap helper; rendered marker is unchanged.
+    return join_lines(cap_lines(lines, _MAX_INTERFACE_LINES))
 
 
 class MemorySearchHandler(AppHandler):
@@ -219,6 +222,7 @@ class MemorySearchHandler(AppHandler):
             _parse_tiers(params.get("tiers"), app_config),
             params.get("max_results", app_config.get("max_results", _DEFAULT_MAX_RESULTS)),
             params.get("snippet_chars", app_config.get("snippet_chars", _DEFAULT_SNIPPET)),
+            params.get("per_tier_cap", app_config.get("per_tier_cap", 100)),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):

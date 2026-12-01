@@ -23,6 +23,7 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines
+from apps._lib.records import get_dotted
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -137,17 +138,9 @@ def _decode_list(raw, label: str) -> list:
 
 
 def _dotted(obj, path: str):
-    if not isinstance(path, str) or not path.strip():
-        return False, None
-    cur = obj
-    for part in path.strip().split(".")[:_MAX_FIELD_DEPTH]:
-        if isinstance(cur, dict) and part in cur:
-            cur = cur[part]
-        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
-            cur = cur[int(part)]
-        else:
-            return False, None
-    return True, cur
+    # Issue #448: thin alias for the shared apps._lib.records.get_dotted
+    # contract (found, value), depth-capped, non-negative indices only.
+    return get_dotted(obj, path)
 
 
 def _norm_scalar(value):
@@ -705,7 +698,8 @@ def generate_launch_decision_interface(params: dict, tab_label: Optional[str] = 
     def success_lines(r: dict):
         lines = [f"  Mode: {mode}"]
         if r.get("verdict"):
-            lines.append(f"  Verdict: {r['verdict']}")
+            # Issue #533: seeded fields are model-controlled — cap display.
+            lines.append(f"  Verdict: {_cap(r['verdict'], 200)[0]}")
         else:
             lines.append(f"  Done: {'yes' if r.get('done') else 'no'}  "
                          f"Ready: {'yes' if r.get('ready') else 'no'}  "
@@ -716,9 +710,9 @@ def generate_launch_decision_interface(params: dict, tab_label: Optional[str] = 
             key = row.get("gate") or row.get("id") or row.get("report") or "?"
             status = row.get("status") or row.get("verdict") or "?"
             mark = _MARKS.get(status, "?")
-            lines.append(f"  {mark} {key} — {row.get('reason', status)}")
+            lines.append(f"  {mark} {_cap(key, 120)[0]} — {_cap(row.get('reason', status), 200)[0]}")
         if r.get("blocking"):
-            lines.append(f"  Blocking: {', '.join(str(b) for b in r['blocking'][:4])}")
+            lines.append(f"  Blocking: {_cap(', '.join(str(b) for b in r['blocking'][:4]), 200)[0]}")
         if r.get("warnings"):
             lines.append(f"  Warnings: {', '.join(str(w) for w in r['warnings'][:4])}")
         if r.get("missing"):

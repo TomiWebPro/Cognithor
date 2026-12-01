@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
 from typing import Optional
 
 from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.output import truncate_text
 from core.app.app_manager import AppHandler
 from apps._lib.interface import tab_result
 
@@ -189,9 +191,10 @@ def execute_file_watch(
 
     if isinstance(previous_snapshot, dict):
         previous_sample = _bounded_snapshot(previous_snapshot)[0]
-        # Diff against the full current snapshot so entries beyond the stored
-        # sample are still reported as changes; only persistence is bounded.
-        changes = _diff_snapshots(previous_sample, snapshot)
+        # Issue #415: diff two bounded views. Diffing a bounded previous
+        # sample against the FULL current snapshot reported every entry
+        # beyond the stored sample as phantom "added" on repeat watches.
+        changes = _diff_snapshots(previous_sample, stored_snapshot)
         has_changes = bool(changes["added"] or changes["removed"] or changes["modified"])
         compared = True
     else:
@@ -228,7 +231,6 @@ def generate_file_watch_interface(
     label = f" ({tab_label})" if tab_label else ""
     lines = [
         f"[file_watch]{label}",
-        "  Status: Open",
         "",
     ]
 
@@ -237,10 +239,14 @@ def generate_file_watch_interface(
 
     path = params.get("path", "")
     if path:
-        lines.append(f"  Requested path: {path}")
+        # Issue #473: cap the display; execute keeps the full value.
+        lines.append(f"  Requested path: {truncate_text(str(path), max_chars=200, marker='...')[0]}")
 
     if result and result.get("success"):
-        lines.append(f"  Path: {result.get('path', path)}")
+        # Issue #473: drop the duplicate when it merely repeats the request.
+        result_path = str(result.get("path", path) or "")
+        if result_path and result_path != str(path or ""):
+            lines.append(f"  Path: {truncate_text(result_path, max_chars=200, marker='...')[0]}")
         lines.append(f"  Recursive: {result.get('recursive', False)}  Hidden: {result.get('include_hidden', False)}")
         entries_line = f"  Entries: {result.get('entry_count', 0)}"
         if result.get("snapshot_truncated"):
@@ -296,14 +302,43 @@ class FileWatchHandler(AppHandler):
         return generate_file_watch_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
+        tab_label = params.get("_tab_label") or params.get("tab_label")
+        agent_id = params.get("agent_id", "")
+        previous_snapshot = params.get("previous_snapshot")
+        used_stored_baseline = False
+        # Issue #570: the tab already stores the baseline — reuse it instead
+        # of forcing the agent to repaste the whole snapshot every turn. An
+        # explicitly supplied previous_snapshot still wins as an override.
+        if not isinstance(previous_snapshot, dict) and tab_label and self.ctx is not None:
+            try:
+                for row in self.ctx.list_open_tabs(agent_id) or []:
+                    if not isinstance(row, dict):
+                        continue
+                    if row.get("app_id") != "file_watch":
+                        continue
+                    if tab_label and row.get("tab_label") != tab_label:
+                        continue
+                    raw_params = row.get("params") or "{}"
+                    try:
+                        tab_params = json.loads(raw_params) if isinstance(raw_params, str) else raw_params
+                    except (ValueError, TypeError):
+                        continue
+                    stored_snap = (tab_params.get("result") or {}).get("snapshot")
+                    if isinstance(stored_snap, dict):
+                        previous_snapshot = stored_snap
+                        used_stored_baseline = True
+                        break
+            except Exception:
+                pass
         result = execute_file_watch(
             params.get("path", ""),
             recursive=bool(params.get("recursive", False)),
             include_hidden=bool(params.get("include_hidden", False)),
-            previous_snapshot=params.get("previous_snapshot"),
+            previous_snapshot=previous_snapshot,
             app_config=params.get("_app_config"),
         )
-        tab_label = params.get("_tab_label") or params.get("tab_label")
+        if used_stored_baseline:
+            result["used_stored_baseline"] = True
         if tab_label:
             result["_update_tabs"] = [
                 {

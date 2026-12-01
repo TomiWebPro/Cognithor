@@ -315,7 +315,8 @@ def generate_pdf_reader_interface(
     if agent:
         request_lines.append(f"  Agent: {agent}")
     if requested:
-        request_lines.append(f"  Requested file: {requested}")
+        # Issue #494: cap the display; execute keeps the full value.
+        request_lines.append(f"  Requested file: {truncate_text(str(requested), max_chars=200, marker='...')[0]}")
     if params.get("extractAll"):
         request_lines.append(
             f"  Mode: all pages (max {params.get('maxPages', _DEFAULT_MAX_PAGES)})"

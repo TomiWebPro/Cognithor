@@ -739,7 +739,8 @@ def generate_answer_interface(params: dict, tab_label: Optional[str] = None) -> 
             for c in (res.get("claims") or [])[:12]:
                 if isinstance(c, dict):
                     sids = c.get("source_ids") if isinstance(c.get("source_ids"), list) else []
-                    lines.append(f"  {c.get('id', '?')} {_cap(c.get('text', ''), 120)} -> {','.join(str(x) for x in sids)}")
+                    # Issue #550: cap the sids join alongside text.
+                    lines.append(f"  {c.get('id', '?')} {_cap(c.get('text', ''), 120)} -> {_cap(','.join(str(x) for x in sids), 200)}")
             for d in (res.get("dropped") or [])[:6]:
                 if isinstance(d, dict):
                     lines.append(f"  Dropped: {_cap(d.get('name', ''), 60)} ({d.get('reason', '?')})")
@@ -748,17 +749,18 @@ def generate_answer_interface(params: dict, tab_label: Optional[str] = None) -> 
         elif last_stage == "outline":
             outline = str(res.get("outline") or "")
             if outline:
-                lines.extend("  " + ln for ln in outline.splitlines())
+                # Issue #550: cap every outline line; labels stay intact.
+                lines.extend("  " + _cap(ln, 200) for ln in outline.splitlines())
             lines.append(f"  Coverage: {res.get('coverage_pct', 0)}%  Gaps: {len(res.get('gaps', []))}")
         elif last_stage == "draft":
             for line in str(res.get("draft") or "").splitlines()[:_INTERFACE_LINES - 6]:
                 lines.append(f"  {line}" if line else "")
-            lines.append(f"  unsupported: {res.get('unsupported')}")
+            lines.append(f"  unsupported: {_cap(res.get('unsupported'), 200)}")
         else:  # review
             for issue in (res.get("issues") or [])[:14]:
                 lines.append(
                     f"  claim[{issue.get('claim_index', 0)}] {issue.get('severity', '')} "
-                    f"{issue.get('code', '')}: {issue.get('detail', '')}"
+                    f"{issue.get('code', '')}: {_cap(issue.get('detail', ''), 200)}"
                 )
             if res.get("fix"):
                 lines.append("  Fix: " + _cap(res["fix"], 200))
@@ -767,7 +769,9 @@ def generate_answer_interface(params: dict, tab_label: Optional[str] = None) -> 
     rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines, _EMPTY_HINT,
     )
-    out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES)
+    # Issue #550: explicit max_chars so the interface is bounded regardless
+    # of any single field.
+    out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES, max_chars=8000)
     return out
 
 

@@ -24,6 +24,7 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.dates import parse_date
 from core.app.app_manager import AppHandler
 
 _APP_ID = "temporal_audit"
@@ -53,7 +54,7 @@ _SPAN_DAYS = 730             # cited dates spanning > ~2 years are conflicting
 _ROW_LINES = 12              # audit rows shown in the interface
 _INTERFACE_LINES = 50
 
-_DATE_RE = re.compile(r"^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?$")
+# Issue #452: date parsing lives in apps._lib.dates.parse_date now.
 _CUE_RE = re.compile(
     r"\b(?:current(?:ly)?|latest|newest|as\s+of\s+(?:19|20)\d{2}"
     r"|today|now|recent(?:ly)?|still|up\s+to\s+date)\b",
@@ -108,17 +109,9 @@ def _parse_cap(value, default: int, lo: int, hi: int):
 
 
 def _parse_date(raw):
-    """Return (date|None, error). Empty -> (None, ''); invalid -> (None, msg)."""
-    if raw in (None, ""):
-        return None, ""
-    s = str(raw).strip()
-    m = _DATE_RE.match(s)
-    if not m:
-        return None, f"invalid date {s!r} (want YYYY|YYYY-MM|YYYY-MM-DD)"
-    try:
-        return date(int(m.group(1)), int(m.group(2) or 1), int(m.group(3) or 1)), ""
-    except ValueError:
-        return None, f"invalid date {s!r}"
+    # Issue #452: thin adapter preserving the (date|None, error) shape and
+    # the strict whole-string full-date match.
+    return parse_date(raw, with_error=True, slice_prefix=False)
 
 
 from apps._lib.params import as_list_result as _as_list
@@ -148,14 +141,24 @@ def _keywords(text: str, max_words: int = _KEYWORDS_CAP) -> list[str]:
 
 
 def _refresh_sketch(row: dict, as_of: str, max_chars: int):
-    words = _keywords(row.get("text", ""))
-    query = " ".join(words) if words else "claim"
-    if as_of:
-        query += " " + as_of[:4]
-    query += " latest status"
-    raw = json.dumps({"op": "add_query", "query": query}, ensure_ascii=False)
-    out, tr, _total = truncate_text(raw, max_chars=max_chars, marker="")
-    return out, bool(tr)
+    # Issue #407: the sketch must stay valid JSON — include only whole
+    # keywords that fit, reserving the closing characters. Never slice.
+    words = _keywords(row.get("text", "")) or ["claim"]
+    tail = (" " + as_of[:4] if as_of else "") + " latest status"
+    raw = ""
+    picked: list[str] = []
+    for w in words:
+        trial = json.dumps({"op": "add_query", "query": " ".join(picked + [w]) + tail},
+                           ensure_ascii=False)
+        if len(trial) > max_chars:
+            break
+        picked.append(w)
+        raw = trial
+    if not raw:
+        raw = json.dumps({"op": "add_query", "query": "claim" + tail}, ensure_ascii=False)
+        if len(raw) > max_chars:
+            raw = json.dumps({"op": "add_query"}, ensure_ascii=False)
+    return raw, len(picked) < len(words)
 
 
 def _empty_state() -> dict:
@@ -537,7 +540,7 @@ def generate_temporal_audit_interface(params: dict, tab_label: Optional[str] = N
         }
 
     request_lines = [
-        f"  As of: {state.get('as_of') or '-'}  "
+        f"  As of: {_cap(state.get('as_of'), 120) or '-'}  "
         f"Claims: {state.get('claim_count', 0)}  "
         f"Cued: {state.get('cued_count', 0)}  "
         f"Fresh: {state.get('fresh_count', 0)}  "
@@ -554,15 +557,19 @@ def generate_temporal_audit_interface(params: dict, tab_label: Optional[str] = N
         for i, row in enumerate(rows[:_ROW_LINES], 1):
             if not isinstance(row, dict):
                 continue
+            # Issue #558: seeded row fields are model-controlled — cap display.
             lines.append(
-                f"  [{i}] {row.get('verdict', '?')} cue={row.get('cue') or '-'} "
-                f"dates={','.join(row.get('source_dates', [])) or '-'} "
-                f"— {row.get('reason', '')}"
+                f"  [{i}] {_cap(row.get('verdict', '?'), 120)} "
+                f"cue={_cap(row.get('cue') or '-', 120)} "
+                f"dates={_cap(','.join(row.get('source_dates', [])) or '-', 200)} "
+                f"— {_cap(row.get('reason', ''), 200)}"
             )
         if len(rows) > _ROW_LINES:
             lines.append(f"  ... ({len(rows) - _ROW_LINES} more rows)")
         if res.get("refresh_params"):
-            lines.append("  Next: " + _cap(res["refresh_params"], 400))
+            # Issue #407: a sliced JSON handoff is neither valid nor pastable.
+            lines.append("  Next: query_planner add_query — full ready-to-paste "
+                         "sketch in execute result refresh_params")
         return lines
 
     rendered = build_interface(

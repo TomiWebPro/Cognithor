@@ -414,11 +414,13 @@ def generate_code_outline_interface(
     mode = params.get("mode") or (result or {}).get("mode", "outline")
     path = params.get("path") or (result or {}).get("path", "")
     target = params.get("target") or ""
-    request_lines = [f"  Mode: {mode}"]
+    # Issue #538: mode is model-seeded — cap the display.
+    request_lines = [f"  Mode: {truncate_text(str(mode), max_chars=200, marker='...')[0]}"]
     if path:
-        request_lines.append(f"  Path: {path}")
+        # Issue #473: cap the display; execute keeps the full value.
+        request_lines.append(f"  Path: {truncate_text(str(path), max_chars=200, marker='...')[0]}")
     if target:
-        request_lines.append(f"  Target: {target}")
+        request_lines.append(f"  Target: {truncate_text(str(target), max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         mode_run = res.get("mode", "")
@@ -462,7 +464,7 @@ def generate_code_outline_interface(
             lines.append(f"  ... ({len(shown) - 8 if len(shown) > 8 else 0} more rows in execute result — raise max_symbols/max_imports/max_files)")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID,
         tab_label,
         request_lines,
@@ -470,6 +472,9 @@ def generate_code_outline_interface(
         success_lines,
         'Not executed yet. Execute with {"mode": "outline", "path": "apps/foo/handler.py"}.',
     )
+    # Issue #538: final guard like the sibling scanners.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=8000)
+    return out
 
 
 class CodeOutlineHandler(AppHandler):

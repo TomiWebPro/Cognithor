@@ -289,12 +289,16 @@ def generate_recipe_book_interface(
             f"  Op: {res.get('op', 'list')}" + (" (capped)" if res.get("truncated") else ""),
         ]
         for rec in res.get("recipes", [])[:12]:
-            lines.append(f"    {rec['name']} — {rec['title'] or '(untitled)'} ({rec['step_count']} steps)")
+            # Issue #551: seeded names/titles are model-controlled — cap display.
+            lines.append(f"    {truncate_text(str(rec['name']), max_chars=120, marker='...')[0]} — "
+                         f"{truncate_text(str(rec['title'] or '(untitled)'), max_chars=200, marker='...')[0]} "
+                         f"({rec['step_count']} steps)")
         loaded = res.get("loaded", [])
         if loaded:
             lines.append("  Steps:")
             for idx, step in enumerate(loaded, start=1):
-                lines.append(f"    {idx}. {step.get('app_id', '')}  ({step.get('tab_label', '')})")
+                lines.append(f"    {idx}. {step.get('app_id', '')}  "
+                             f"({truncate_text(str(step.get('tab_label', '')), max_chars=200, marker='...')[0]})")
         if res.get("steps_json"):
             lines.append("  stepsJson:")
             lines.extend(preview_lines(res["steps_json"].splitlines(), max_lines=6, max_chars=1200,

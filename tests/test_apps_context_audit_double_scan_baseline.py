@@ -11,8 +11,9 @@ everything the second one looks for, so the work is pure per-turn waste.
 
 Observation smokes: structural facts only (the number and width of the accessor
 calls, and that the full stored render is loaded just to count its length),
-never descriptor wording, ids or timestamps. The double scan and full-body read
-are pinned as KNOWN BASELINEs so a single-scan / bounded-field fix flips them.
+never descriptor wording, ids or timestamps. The double scan and full-body read were pinned as KNOWN BASELINEs; the
+fix computes one scan and consumes the cheap ``interface_chars`` length.
+These tests pin the FIXED contract.
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ def _row(app_id: str, label: str, interface_text: str, params: dict) -> dict:
         "app_id": app_id,
         "tab_label": label,
         "interface_text": interface_text,
+        "interface_chars": len(interface_text),
         "params": json.dumps(params),
     }
 
@@ -87,25 +89,22 @@ def _capture_live_records(monkeypatch) -> dict:
 
 
 def test_no_audit_state_scans_the_live_tab_store_twice(monkeypatch) -> None:
-    """KNOWN BASELINE (#293): two full-store reads on an ordinary execute.
-
-    A fix that reuses the first scan's rows for the own-tab lookup must drop
-    the second accessor call (and flip this assertion).
-    """
+    """FIXED (#293): one full-width scan; descriptors and own-tab lookup share it."""
     captured = _capture_live_records(monkeypatch)
     ctx = _SpyCtx(_rows())
     handler = ca.ContextAuditHandler(context=ctx)
 
     handler.execute({"agent_id": "agent-1", "_tab_label": "audit"})
 
-    # First read at the configured cap (60), second at the hard cap (100).
-    assert ctx.calls == [60, 100]
+    # One read at the hard cap (100); the capped descriptor set and the
+    # own-tab lookup both derive from it.
+    assert ctx.calls == [100]
     assert len(captured["live_records"]) == 2
     assert captured["live_own_state"] == {"rows": []}
 
 
 def test_full_interface_text_is_loaded_only_to_count_its_chars(monkeypatch) -> None:
-    """KNOWN BASELINE (#293): the full render is materialized for ``len()``."""
+    """FIXED (#293): the cheap ``interface_chars`` field feeds the count."""
     captured = _capture_live_records(monkeypatch)
     ctx = _SpyCtx(_rows())
     handler = ca.ContextAuditHandler(context=ctx)
@@ -115,8 +114,8 @@ def test_full_interface_text_is_loaded_only_to_count_its_chars(monkeypatch) -> N
     descriptor = next(
         r for r in captured["live_records"] if r["app_id"] == "read_from_file"
     )
-    # The whole 40 KB render survived the read, yet the descriptor keeps only
-    # its length — the body itself never reaches the context.
+    # The descriptor keeps only the length — the body itself never reaches
+    # the context — and the length comes from the cheap bounded field.
     assert descriptor["chars"] == len(BIG_INTERFACE)
     assert descriptor["chars"] > 40000
     assert "interface_text" not in descriptor

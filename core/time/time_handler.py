@@ -44,7 +44,6 @@ class TimeHandler(AppHandler):
         if ratio == 1.0:
             lines = [
                 f"[Time]{label}",
-                "  Status: Open",
                 f"  Now: {time_str}",
                 '  Commands: set_alarm {"command":"set_alarm","time":"<ISO datetime>","message":"..."} | '
                 'acknowledge_alarm {"command":"acknowledge_alarm","alarm_id":"..."} | '
@@ -59,7 +58,6 @@ class TimeHandler(AppHandler):
 
             lines = [
                 f"[Time]{label}",
-                "  Status: Open",
                 f"  Agent time: {time_str} ({speed} than human)",
                 f"  Human UTC:  {real_time.strftime('%Y-%m-%d %H:%M:%S UTC')}",
                 '  Commands: set_alarm {"command":"set_alarm","time":"<ISO datetime>","message":"...","time_type":"agent|real"} | '

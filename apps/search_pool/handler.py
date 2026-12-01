@@ -441,11 +441,14 @@ def generate_search_pool_interface(params: dict, tab_label: Optional[str] = None
             q = src.get("query") or "(no query)"
             lines.append(f"  {i}. {src.get('url', '')} <- {q}")
         params_sketch = res.get("source_rank_params") or {}
-        sketch, _t, _c = truncate_text(
-            json.dumps(params_sketch, ensure_ascii=False),
-            max_chars=_RANK_PREVIEW_CHARS,
-        )
-        lines.append(f"  Rank: {sketch}")
+        # Issue #405: a sliced JSON handoff is neither valid nor pastable.
+        full_sketch = json.dumps(params_sketch, ensure_ascii=False)
+        if len(full_sketch) <= _RANK_PREVIEW_CHARS:
+            lines.append(f"  Rank: {full_sketch}")
+        else:
+            lines.append("  Rank: source_rank — full ready-to-paste params "
+                         f"({len(res.get('sources', []) or [])} sources) in "
+                         "execute result source_rank_params")
         return lines
 
     rendered = build_interface(

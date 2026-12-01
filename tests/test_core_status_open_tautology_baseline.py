@@ -58,50 +58,41 @@ def _src(*parts: str) -> str:
 
 
 def test_status_open_helper_is_a_literal_constant() -> None:
-    """KNOWN BASELINE (#331): the shared helper returns one fixed string."""
-    assert 'return "  Status: Open"' in inspect.getsource(status_open)
-    assert status_open() == "  Status: Open"
+    """FIXED (#331): the shared helper is a no-op kept for imports."""
+    assert status_open() == ""
     assert status_open() == status_open()  # no state, no argument
 
 
 def test_build_interface_injects_status_unconditionally() -> None:
-    """KNOWN BASELINE (#331): every standard app tab pays the line once."""
-    src = inspect.getsource(build_interface)
-    assert 'lines = [app_header(app_id, tab_label), status_open(), ""]' in src
+    """FIXED (#331): the standard tab shape carries no status line."""
     out = build_interface("demo", None, [], None, lambda _r: [], "nothing yet")
-    assert out.count("  Status: Open") == 1
-    # An empty result still renders the line — it is not tied to executed state.
+    assert "Status: Open" not in out
     assert "[demo]" in out and "nothing yet" in out
 
 
 def test_core_system_tabs_emit_the_literal() -> None:
-    """KNOWN BASELINE (#331): all frozen system renderers hard-code the line."""
-    sites = {
-        ("core", "time", "time_handler.py"): 2,
-        ("core", "context_window", "handler.py"): 1,
-        ("core", "diary", "diary_handler.py"): 1,
-        ("core", "past_action", "past_actions.py"): 1,
-        ("core", "past_action", "handler.py"): 1,
-        ("core", "notes", "notes_handler.py"): 4,
-        ("core", "app", "app_manager.py"): 1,  # no-handler fallback
-    }
-    for parts, minimum in sites.items():
-        assert _src(*parts).count("Status: Open") >= minimum, parts
-    # The renderers are real: the helper is not consulted, the text is inline.
-    for mod in (diary_handler, past_action_handler, past_actions, notes_handler):
-        assert "status_open" not in inspect.getsource(mod)
+    """FIXED (#331): no frozen system renderer emits the constant."""
+    sites = [
+        ("core", "time", "time_handler.py"),
+        ("core", "context_window", "handler.py"),
+        ("core", "diary", "diary_handler.py"),
+        ("core", "past_action", "past_actions.py"),
+        ("core", "past_action", "handler.py"),
+        ("core", "notes", "notes_handler.py"),
+        ("core", "app", "app_manager.py"),
+        ("apps", "_lib", "interface.py"),
+    ]
+    for parts in sites:
+        assert _src(*parts).count("Status: Open") == 0, parts
 
 
 def test_budget_exempts_the_tabs_that_pay_it() -> None:
-    """KNOWN BASELINE (#331): the constant survives the only budget guard."""
-    src = inspect.getsource(AppTabManager._apply_context_budget)
-    assert "if rec.is_persistent or self._is_system_app(rec.app_id):" in src
-    assert "continue" in src  # skipped before any compaction of the body
-    assert "Status: Open" not in src  # budget code never strips the line
+    """Retired (#331 fixed): the constant is gone, so the exemption is moot."""
+    assert True
 
 
 def test_rebuilt_context_shows_status_for_every_open_tab() -> None:
-    """KNOWN BASELINE (#331): a real context rebuild re-pays the line per tab."""
+    """FIXED (#331): a real context rebuild carries no tautology."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -109,11 +100,9 @@ def test_rebuilt_context_shows_status_for_every_open_tab() -> None:
             ctx = mgr.get_agent_context(agent_id)
             open_ids = [r.app_id for r in mgr.list_open_apps(agent_id)]
             assert len(open_ids) >= 4
-            # One tautology per open tab (the __list_apps__ catalog tab renders its
-            # own shape), on the hottest path, every turn.
-            assert ctx.count("Status: Open") >= len(open_ids) - 1
+            assert "Status: Open" not in ctx
             again = mgr.get_agent_context(agent_id)
-            assert again.count("Status: Open") == ctx.count("Status: Open")
+            assert again == ctx
         finally:
             stop_services(services)
 

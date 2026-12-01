@@ -55,13 +55,13 @@ _UNTRUSTED = frozenset('refuted uncertain failed fallback skipped'.split())
 # ambiguous alternation are rejected up front; a SIGALRM one-shot timer is the
 # hard backstop for shapes static vetting misses (issue #185).
 _TIMEOUT_ERROR = 'regex execution timeout'
-_NESTED_QUANT_RE = re.compile(r'\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)')
 _REGEX_PATTERN_CAP = 2000
 
-
-class _RegexTimeout(Exception):
-    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
-
+# Issue #284: shared bounded-regex guard; names stay import-compatible for
+# handler.py / modes_check.py, errors and vet shapes are unchanged.
+from apps._lib.regex import NESTED_QUANT_RE as _NESTED_QUANT_RE
+from apps._lib.regex import RegexTimeout as _RegexTimeout
+from apps._lib.regex import bounded_search as _bounded_search
 
 
 def _raise_regex_timeout(signum, frame):
@@ -69,30 +69,8 @@ def _raise_regex_timeout(signum, frame):
 
 
 def _regex_search(pattern, text, deadline: float):
-    """`re.search` with a real wall-clock deadline.
-
-    On the main thread a one-shot SIGALRM timer interrupts the C regex engine
-    itself, so one catastrophic rule cannot stall the agent/simulator turn.
-    The previous handler and timer are restored in all cases. Off the main
-    thread (signals are main-thread-only) the cooperative deadline check is
-    the mitigation.
-    """
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise _RegexTimeout()
-    if threading.current_thread() is not threading.main_thread():
-        return re.search(pattern, text)
-    old_handler = signal.getsignal(signal.SIGALRM)
-    old_timer = signal.getitimer(signal.ITIMER_REAL)
-    try:
-        signal.signal(signal.SIGALRM, _raise_regex_timeout)
-        signal.setitimer(signal.ITIMER_REAL, remaining)
-        return re.search(pattern, text)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0.0)
-        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
-        if old_timer[0]:
-            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
+    """Thin alias preserving the flag-less call shape (issue #284)."""
+    return _bounded_search(pattern, text, deadline=deadline)
 
 
 def _clamp(value, default: int, lo: int, hi: int) -> int:

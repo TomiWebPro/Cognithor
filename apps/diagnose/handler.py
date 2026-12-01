@@ -93,27 +93,28 @@ def generate_diagnose_interface(p, tab_label=None):
         request.append("  ... (truncated)")
     request.append("")
     def success_lines(res):
-        out = [f"  Error: {res['error']}"] if res.get("error") else []
+        # Issue #544: seeded fields are model-controlled — cap display.
+        out = [f"  Error: {_cap(str(res['error']), 200)}"] if res.get("error") else []
         if mode == "report":
             for f in (last.get("failures") or [])[:8]:
                 out.append(f"  {_cap(str(f.get('name', '')), 60)}: {_cap(str(f.get('reason', '')), 100)}")
         elif mode == "explain":
             for fr in (last.get("frames") or [])[:8]:
-                out.append(f"  {fr.get('file', '?')}:{fr.get('line', '?')} in {_cap(str(fr.get('func', '')), 60)}")
+                out.append(f"  {_cap(str(fr.get('file', '?')), 200)}:{_cap(str(fr.get('line', '?')), 120)} in {_cap(str(fr.get('func', '')), 60)}")
         elif mode == "repro":
             out.extend("  " + ln for ln in str(last.get("code", "")).splitlines()[:8])
         elif mode == "cluster":
             for c in (last.get("clusters") or [])[:8]:
                 out.append(f"  x{c.get('count', 0)} [{c.get('category', '?')}] {_cap(str(c.get('representative', '')), 90)}")
         elif mode == "causes":
-            out.append(f"  Top: {last.get('top_cause', '')}  Tie: {bool(last.get('tie'))}")
+            out.append(f"  Top: {_cap(str(last.get('top_cause', '')), 200)}  Tie: {bool(last.get('tie'))}")
             for h in (last.get("hypotheses") or [])[:8]:
-                out.append(f"  {h.get('category', '?')} score={h.get('score', 0)} ({h.get('confidence', '')})")
+                out.append(f"  {h.get('category', '?')} score={h.get('score', 0)} ({_cap(str(h.get('confidence', '')), 200)})")
             if last.get("discriminating_test"):
                 out.append("  Next: " + _cap(str(last["discriminating_test"]), 120))
         else:
             for c in (last.get("candidates") or [])[:8]:
-                out.append(f"  {c.get('hash', '?')} {c.get('score', 0)} {_cap(str(c.get('message', '')), 90)}")
+                out.append(f"  {_cap(str(c.get('hash', '?')), 120)} {c.get('score', 0)} {_cap(str(c.get('message', '')), 90)}")
         return out
     rendered = build_interface(_APP_ID, tab_label, request, result, success_lines, _EMPTY_HINT)
     return truncate_lines(rendered, max_lines=_INTERFACE_LINES)[0]

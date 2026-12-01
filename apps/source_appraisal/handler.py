@@ -94,7 +94,8 @@ def _cap(value, max_chars: int) -> str:
     return _cap_ex(value, max_chars)[0]
 
 
-def _parse_int(value, default: int, lo: int, hi: int):
+# #159 stand-in: gate lands apps/_lib/state.py::parse_cap; drop local copy.
+def _parse_cap(value, default: int, lo: int, hi: int):
     if value is None or value == "":
         return default, True
     try:
@@ -419,15 +420,15 @@ def execute_source_appraisal(params: dict, config: dict, state: dict) -> dict:
         params.get("promo_threshold", config.get("promo_threshold", _DEFAULT_PROMO)),
         _DEFAULT_PROMO, 0.0, _HARD_MAX_PROMO,
     )
-    max_docs, ok2 = _parse_int(
+    max_docs, ok2 = _parse_cap(
         params.get("max_docs", config.get("max_docs", _DEFAULT_MAX_DOCS)),
         _DEFAULT_MAX_DOCS, 1, _HARD_MAX_DOCS,
     )
-    max_rows, ok3 = _parse_int(
+    max_rows, ok3 = _parse_cap(
         params.get("max_rows", config.get("max_rows", _DEFAULT_MAX_ROWS)),
         _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS,
     )
-    max_chars, ok4 = _parse_int(
+    max_chars, ok4 = _parse_cap(
         params.get("max_chars", config.get("max_chars", _DEFAULT_MAX_CHARS)),
         _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS,
     )

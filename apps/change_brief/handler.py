@@ -160,7 +160,8 @@ def _render_brief(why: str, changes: list, impact: list, tests: list,
     lines.append("Risks: " + ", ".join(
         f"{r['item']} [{r['severity']}]" for r in risks[:_RISK_LINES]
     ) or "Risks: none recorded")
-    lines.append(f"Verdict: {verdict} — {reason}")
+    # Issue #544: seeded verdict/reason are model-controlled — cap display.
+    lines.append(f"Verdict: {_cap(verdict, 200)} — {_cap(reason, 200)}")
     out = "\n".join(lines)
     capped, _tr, _ = truncate_text(out, max_chars=_BRIEF_CAP, marker="")
     return capped

@@ -37,7 +37,7 @@ class DiaryService:
         self._init_db()
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        self._svc.execute_script_once('agent_diary', """
             CREATE TABLE IF NOT EXISTS agent_diary (
                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
                 agent_id   TEXT NOT NULL,
@@ -89,6 +89,29 @@ class DiaryService:
             "type": "diary",
             "past_action_summary": f"Appended to diary ({today})",
         }
+
+    def get_entry_tail(self, agent_id: str, date: str,
+                         max_chars: int = 1200) -> Optional[dict]:
+        """Return the diary tail without transferring the full body (#326).
+
+        The ``__diary__`` tab renders only the last ~1.2 KB (a suffix of the
+        append-only body), plus total line/char counts. All three are
+        computed in SQL so a megabyte day costs one short row, not a full
+        re-read + re-split every turn. Storage and ``list_diary`` stay
+        lossless via :meth:`get_entry`.
+        """
+        row = self._svc.query_one(
+            "SELECT length(content) AS total_chars, "
+            "length(content) - length(replace(content, char(10), '')) + 1 AS total_lines, "
+            "substr(content, -?) AS tail "
+            "FROM agent_diary WHERE agent_id = ? AND date = ?",
+            (max_chars, agent_id, date),
+        )
+        if row is None:
+            return None
+        return {"total_chars": row["total_chars"] or 0,
+                "total_lines": row["total_lines"] or 0,
+                "tail": row["tail"] or ""}
 
     def get_entry(self, agent_id: str, date: str) -> Optional[DiaryEntry]:
         row = self._svc.query_one(
@@ -182,6 +205,56 @@ class DiaryService:
             if aid in grouped:
                 grouped[aid].append(self._row_to_entry(r))
         return grouped
+
+    def get_latest_preview(self, agent_id: str, chars: int = 200) -> Optional[str]:
+        """Newest entry's head slice without transferring its body (#315)."""
+        row = self._svc.query_one(
+            "SELECT substr(content, 1, ?) AS head FROM agent_diary "
+            "WHERE agent_id = ? ORDER BY date DESC, id DESC LIMIT 1",
+            (chars, agent_id),
+        )
+        if row is None or row["head"] is None:
+            return None
+        return row["head"]
+
+    def batch_counts(self, agent_ids: list[str]) -> dict[str, int]:
+        """Per-agent diary row counts for the runtime endpoints (#315)."""
+        if not agent_ids:
+            return {}
+        placeholders = ",".join("?" for _ in agent_ids)
+        rows = self._svc.query(
+            f"SELECT agent_id, COUNT(*) AS n FROM agent_diary "
+            f"WHERE agent_id IN ({placeholders}) GROUP BY agent_id",
+            agent_ids,
+        )
+        counts = {aid: 0 for aid in agent_ids}
+        for r in rows:
+            if r["agent_id"] in counts:
+                counts[r["agent_id"]] = int(r["n"])
+        return counts
+
+    def batch_latest_previews(
+        self, agent_ids: list[str], chars: int = 200
+    ) -> dict[str, Optional[str]]:
+        """Newest entry's head slice per agent, without bodies (#315)."""
+        if not agent_ids:
+            return {}
+        placeholders = ",".join("?" for _ in agent_ids)
+        rows = self._svc.query(
+            f"""SELECT agent_id, substr(content, 1, ?) AS head FROM (
+                    SELECT agent_id, content,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY agent_id ORDER BY date DESC, id DESC
+                        ) AS rn
+                    FROM agent_diary WHERE agent_id IN ({placeholders})
+                ) WHERE rn = 1""",
+            [chars] + agent_ids,
+        )
+        previews: dict[str, Optional[str]] = {aid: None for aid in agent_ids}
+        for r in rows:
+            if r["agent_id"] in previews:
+                previews[r["agent_id"]] = r["head"]
+        return previews
 
     def _row_to_entry(self, row) -> DiaryEntry:
         return DiaryEntry(

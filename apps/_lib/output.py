@@ -121,3 +121,79 @@ def mark_truncated(summary: str, truncated: bool, *,
     if summary.endswith(suffix):
         return summary
     return summary + suffix
+
+
+def capped_json_hint(obj: object, max_chars: int = 200,
+                     marker: str = "...") -> str:
+    """Serialize ``obj`` to compact JSON that always parses (issue #512).
+
+    Unlike slicing the serialized string (which breaks mid-object and emits
+    invalid JSON into ``Next:``/``Focus:`` tab lines), this shortens string
+    *values* before serialization and drops tail items/keys only when no
+    string leaf remains. The return value always round-trips ``json.loads``.
+    """
+    import copy as _copy
+
+    def _dump(o: object) -> str:
+        try:
+            return json.dumps(o, ensure_ascii=False, separators=(",", ":"),
+                              default=str)
+        except (TypeError, ValueError):
+            return '"<unserializable>"'
+
+    raw = _dump(obj)
+    if len(raw) <= max_chars:
+        return raw
+    work = _copy.deepcopy(obj) if isinstance(obj, (dict, list)) else obj
+    for _ in range(24):
+        raw = _dump(work)
+        if len(raw) <= max_chars:
+            return raw
+        best = None
+        stack = [work]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if isinstance(v, str):
+                        if best is None or len(v) > len(best[2]):
+                            best = (node, k, v)
+                    elif isinstance(v, (dict, list)):
+                        stack.append(v)
+            elif isinstance(node, list):
+                for i, v in enumerate(node):
+                    if isinstance(v, str):
+                        if best is None or len(v) > len(best[2]):
+                            best = (node, i, v)
+                    elif isinstance(v, (dict, list)):
+                        stack.append(v)
+        if best is None:
+            if isinstance(work, list) and work:
+                work.pop()
+            elif isinstance(work, dict) and work:
+                work.pop(next(reversed(work)))
+            else:
+                break
+        else:
+            parent, key, sval = best
+            over = len(raw) - max_chars
+            keep = max(0, len(sval) - over - len(marker))
+            parent[key] = sval[:keep] + (marker if keep < len(sval) else "")
+    raw = _dump(work)
+    return raw if len(raw) <= max_chars else "{}"
+
+
+def cap_lines(lines: list, limit: int = 50,
+              marker: str = "... ({n} more lines truncated)") -> list:
+    """Cap a rendered line list, preserving the human-visible marker (issue #564).
+
+    ``marker`` is formatted with ``n`` = number of hidden lines. The default
+    matches the ``more lines truncated`` marker shared by cron_job,
+    memory_search, notify and reminder; pass e.g.
+    ``"... ({n} more lines omitted)"`` for the #105 family without changing
+    their visible text.
+    """
+    if len(lines) > limit:
+        hidden = len(lines) - limit + 1
+        return list(lines[:limit - 1]) + ["  " + marker.format(n=hidden)]
+    return lines

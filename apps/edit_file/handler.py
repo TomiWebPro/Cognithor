@@ -9,6 +9,7 @@ from apps._lib.path_guard import (
     resolve_fs_path,
     service_path_error,
 )
+from apps._lib.output import truncate_text
 from core.app.app_manager import AppHandler
 
 # Issue #288: shared service-source/config deny-list (apps/_lib/path_guard.py).
@@ -167,6 +168,18 @@ def execute_edit_file(
     }
 
 
+def _cap_path(value) -> str:
+    """Bound a model-controlled path for display (issue #321).
+
+    One oversized ``filePath`` was re-rendered three times per turn
+    (Target/Error/File lines). The full path stays in tab params for
+    ``execute`` — only the display is capped.
+    """
+    capped, _, _ = truncate_text(str(value), max_chars=300,
+                                 marker="... [truncated]")
+    return capped
+
+
 def _error_detail_lines(result: dict) -> list[str]:
     """Extra key/value lines for a failed edit (issue #071).
 
@@ -175,7 +188,7 @@ def _error_detail_lines(result: dict) -> list[str]:
     """
     detail: list[str] = []
     if result.get("path"):
-        detail.append(f"  File: {result['path']}")
+        detail.append(f"  File: {_cap_path(result['path'])}")
     if result.get("size") is not None:
         size_line = f"  Size: {result['size']} bytes"
         if result.get("max_bytes"):
@@ -197,23 +210,22 @@ def generate_edit_file_interface(
         error_line,
         join_lines,
         not_executed,
-        status_open,
         tab_result,
     )
 
     if result is None:
         result = tab_result(params)
 
-    lines = [app_header("edit_file", tab_label), status_open(), ""]
+    lines = [app_header("edit_file", tab_label), ""]
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
     file_path = params.get("filePath") or (result or {}).get("path", "")
     if file_path:
-        lines.append(f"  Target file: {file_path}")
+        lines.append(f"  Target file: {_cap_path(file_path)}")
 
     if result and result.get("success"):
-        lines.append(f"  File: {result.get('path', file_path)}")
+        lines.append(f"  File: {_cap_path(result.get('path', file_path))}")
         lines.append(f"  Replacements: {result.get('replacements', 0)}")
     elif result:
         lines.append(error_line(result))

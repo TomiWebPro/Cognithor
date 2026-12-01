@@ -18,9 +18,10 @@ what a human sees in the rebuilt tab every turn (agent.md rule 1).
 
 Observation smokes, no wording snapshots: structural facts (three local defs,
 no shared ``apps/_lib`` helper, tuple-order/depth differences) plus direct
-calls on identical input that show the divergent verdicts. Pinned as a KNOWN
-BASELINE so the gate's shared ``apps/_lib/records.py`` fix flips these. No app,
-core or issue edits.
+calls on identical input that show the divergent verdicts. Pinned as FIXED: ``apps/_lib/records.py::get_dotted`` carries the one
+contract and the three apps delegate through shape-preserving adapters.
+The only deliberate behavior change is the restored depth cap where the old
+code ignored it.
 """
 
 from __future__ import annotations
@@ -35,33 +36,25 @@ from apps.run_diagnose.handler import _dotted as diagnose_dotted
 
 
 def test_three_local_resolvers_with_divergent_contracts_known_baseline() -> None:
-    """KNOWN BASELINE (#448): three private defs, no shared helper, disagree."""
+    """FIXED (#448): three thin adapters over one shared helper."""
     ld_src = inspect.getsource(launch_dotted)
     rd_src = inspect.getsource(diagnose_dotted)
     cr_src = inspect.getsource(compose_resolve)
 
-    # launch_decision: (found, value), non-negative list index, depth-capped.
-    assert "def _dotted(obj, path: str):" in ld_src
-    assert "return False, None" in ld_src and "return True, cur" in ld_src
-    assert "_MAX_FIELD_DEPTH" in ld_src
-    # run_diagnose: (value, found), dict-only, `depth` declared but unused.
-    assert "def _dotted(obj, path: str, depth: int = 5):" in rd_src
-    assert "return None, False" in rd_src and "return cur, True" in rd_src
-    assert "depth" not in rd_src.split("\n", 1)[1]
-    # run_compose: (value, found), negative-capable index, no depth cap.
-    assert "def _resolve(obj, dotted: str):" in cr_src
-    assert "return (None, False)" in cr_src and "return (obj, True)" in cr_src
-    assert "seg.lstrip('-').isdigit()" in cr_src
+    # launch_decision: (found, value) alias over the shared helper.
+    assert "get_dotted(obj, path)" in ld_src
+    # run_diagnose: (value, found) adapter; the depth cap is now enforced.
+    assert "get_dotted(obj, path, max_depth=depth, allow_index=False)" in rd_src
+    # run_compose: (value, found) adapter with the legacy empty-path shape.
+    assert "get_dotted(obj, dotted)" in cr_src
+    assert "(obj, True)" in cr_src
 
-    # No shared dotted-path helper exists yet (the gate owns apps/_lib).
-    # NOTE (batch-e2): apps/_lib/records.py now exists for #488/#549/#312,
-    # but it deliberately carries no dotted-path resolver.
+    # The shared dotted-path helper has landed in the gate-owned _lib.
     assert (ROOT / "apps" / "_lib" / "records.py").exists()
     records_src = (ROOT / "apps" / "_lib" / "records.py").read_text(encoding="utf-8")
-    assert "get_dotted" not in records_src
-    assert "def dotted" not in records_src
+    assert "def get_dotted" in records_src
     for src in (ld_src, rd_src, cr_src):
-        assert "get_dotted" not in src
+        assert "get_dotted" in src
 
 
 def test_indexed_path_yields_three_different_verdicts_known_baseline() -> None:
@@ -77,7 +70,7 @@ def test_indexed_path_yields_three_different_verdicts_known_baseline() -> None:
 
 
 def test_empty_and_over_deep_paths_confirm_the_fork_known_baseline() -> None:
-    """KNOWN BASELINE (#448): empty-path and depth-cap semantics also diverge."""
+    """FIXED (#448): shared contract, restored depth cap in run_diagnose."""
     source = {"a": 1}
     assert launch_dotted(source, "") == (False, None)
     assert diagnose_dotted(source, "") == (None, False)
@@ -89,6 +82,6 @@ def test_empty_and_over_deep_paths_confirm_the_fork_known_baseline() -> None:
     for _ in range(13):
         deep = {"k": deep}
     path = ".".join(["k"] * 13)
-    assert launch_dotted(deep, path) == (True, {"k": "z"})  # stopped at 12
-    assert diagnose_dotted(deep, path) == ("z", True)  # depth=5 never read
-    assert compose_resolve(deep, path) == ("z", True)  # no cap
+    assert launch_dotted(deep, path) == (False, None)  # shared 12-cap, fail closed
+    assert diagnose_dotted(deep, path) == (None, False)  # restored depth=5 cap
+    assert compose_resolve(deep, path) == (None, False)  # shared 12-cap

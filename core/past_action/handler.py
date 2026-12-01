@@ -29,7 +29,6 @@ class PastActionsHandler(AppHandler):
             label = f" ({tab_label})" if tab_label else ""
             lines = [
                 f"[Past Actions]{label}",
-                "  Status: Open",
                 "",
             ]
             lines.extend(past_actions_help_lines(max_count, agent_can_change))

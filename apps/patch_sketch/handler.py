@@ -439,7 +439,9 @@ def generate_patch_sketch_interface(
 
     request_lines: list[str] = []
     if params.get("path") or (result or {}).get("path"):
-        request_lines.append(f"  Path: {params.get('path') or (result or {}).get('path')}")
+        # Issue #470: cap the display; execute keeps the full value.
+        raw_path = params.get('path') or (result or {}).get('path')
+        request_lines.append(f"  Path: {truncate_text(str(raw_path), max_chars=200, marker='...')[0]}")
     elif params.get("diagnosis_json"):
         request_lines.append("  Input: diagnosis_json")
     elif params.get("source"):

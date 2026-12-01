@@ -14,8 +14,9 @@ cost until the tab closes.
 Observation smokes: drive a real failed ``edit_file`` execute through the tab
 manager and READ how many times a unique long sentinel survives into the rebuilt
 interface, plus a direct read of the shared helper's output. Structural only —
-never interface wording or truncation glyph snapshots. Pinned as a KNOWN
-BASELINE so capping ``error_line`` plus the edit_file render sites flips it.
+never interface wording or truncation glyph snapshots. Pinned as FIXED: ``error_line`` caps at 300 chars and the edit_file
+``Target file:`` / ``File:`` echoes are capped too. The full path stays in
+tab params for execute; only the per-turn display is bounded.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ def _isolate_db_log_handlers():
 
 
 def test_failed_edit_file_echoes_oversized_path_three_times_known_baseline():
-    """KNOWN BASELINE (#321): one failed execute renders the path 3x, uncapped."""
+    """FIXED (#321): the path renders bounded, full value kept for execute."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -75,22 +76,27 @@ def test_failed_edit_file_echoes_oversized_path_three_times_known_baseline():
             mgr.process_tab_operations(result, aid)
             rendered = mgr.refresh_interface(tab_id, agent_id=aid) or ""
 
-            # Target file + Error + File detail: the same string three times,
-            # each at full length (no truncate_text on this path).
-            assert rendered.count(SENTINEL) == 3
-            assert len(SENTINEL) > 300  # beyond any width cap a fix would apply
+            # Target file + Error + File detail: no full-length copy survives
+            # in the rebuilt display; the truncation marker shows the bound.
+            assert rendered.count(SENTINEL) == 0
+            assert "truncated" in rendered
+            # The full value is still available to execute (tab params).
+            import json as _json
+            rec = mgr.get_open_app(tab_id, agent_id=aid)
+            stored = _json.loads(rec.params or "{}")
+            assert stored.get("filePath") == SENTINEL
         finally:
             stop_services(services)
 
 
 def test_shared_error_line_has_no_width_cap_known_baseline():
-    """KNOWN BASELINE (#321): error_line() emits the raw error verbatim."""
+    """FIXED (#321): error_line() caps model-controlled text at 300 chars."""
     from apps._lib.interface import error_line
 
     line = error_line({"error": f"File not found: {SENTINEL}"})
-    assert SENTINEL in line
-    assert len(line) > len(SENTINEL)
+    assert SENTINEL not in line
+    assert len(line) <= 320
+    assert "truncated" in line
 
     src = inspect.getsource(error_line)
-    assert "truncate_text" not in src
-    assert 'f"  Error: {err}"' in src
+    assert "truncate_text" in src

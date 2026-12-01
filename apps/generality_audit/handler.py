@@ -389,20 +389,33 @@ def _audit(evidence: list[dict], claims: list[dict], scope_mode: str,
         rows = rows[:max_rows]
         truncated = True
 
+    # Issue #404: rewrite_params must stay valid JSON — include only whole
+    # rewrites that fit; never slice the serialized string mid-object.
     rewrite_params = ""
     if rewrites:
-        sketch = {
-            "app_id": "answer",
-            "action": {
-                "stage": "draft",
-                "title": "Scope-corrected claims",
-                "claims_json": json.dumps([{"text": r} for r in rewrites[:max_rows]], ensure_ascii=False),
-            },
-        }
-        rewrite_params, tr = _cap_ex(
-            json.dumps(sketch, ensure_ascii=False), max_chars,
-        )
-        truncated = truncated or tr
+        kept: list[str] = []
+        for r in rewrites[:max_rows]:
+            trial = {
+                "app_id": "answer",
+                "action": {
+                    "stage": "draft",
+                    "title": "Scope-corrected claims",
+                    "claims_json": json.dumps([{"text": x} for x in kept + [r]],
+                                              ensure_ascii=False),
+                },
+            }
+            trial_raw = json.dumps(trial, ensure_ascii=False)
+            if len(trial_raw) > max_chars:
+                break
+            kept.append(r)
+            rewrite_params = trial_raw
+        if not kept:
+            rewrite_params = json.dumps(
+                {"app_id": "answer", "action": {"stage": "draft"}},
+                ensure_ascii=False)
+            truncated = True
+        elif len(kept) < len(rewrites[:max_rows]):
+            truncated = True
     return rows, counts, rewrite_params, truncated
 
 
@@ -613,9 +626,10 @@ def generate_generality_audit_interface(params: dict, tab_label: Optional[str] =
             mark = {"scoped": "✓", "overgeneralized": "✗", "unknown": "?"}.get(
                 row.get("verdict"), "?"
             )
+            # Issue #544: seeded row fields are model-controlled — cap display.
             lines.append(
-                f"  [{i}] {mark} {row.get('id', '')} {row.get('quantifier') or '-'} "
-                f"— {row.get('reason', '')}"
+                f"  [{i}] {mark} {_cap(row.get('id', ''), 120)} {_cap(row.get('quantifier') or '-', 200)} "
+                f"— {_cap(row.get('reason', ''), 200)}"
             )
         if len(rows) > _ROW_LINES:
             lines.append(f"  ... ({len(rows) - _ROW_LINES} more rows)")
@@ -626,7 +640,7 @@ def generate_generality_audit_interface(params: dict, tab_label: Optional[str] =
     rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines, _EMPTY_HINT,
     )
-    out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES)
+    out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES, max_chars=8000)
     return out
 
 

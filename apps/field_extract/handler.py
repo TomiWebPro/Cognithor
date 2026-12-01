@@ -15,8 +15,6 @@ from __future__ import annotations
 
 import json
 import re
-import signal
-import threading
 import time
 from typing import Optional
 
@@ -51,46 +49,12 @@ _SNIPPET_CONTEXT = 40
 _ROW_LINES = 44           # leaves headroom for the ~50-line interface cap
 _INTERFACE_LINES = 50
 
-# Reject quantified groups that themselves contain a quantifier or ambiguous
-# alternation before handing a pattern to `re`. Broadened in #124 to catch
-# (a|a)* / (a|aa)+ shapes that the old `[+*]`-only guard let through; the
-# wall-clock deadline below is the backstop for shapes static vetting misses.
-_NESTED_QUANT_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
+# Issue #284: shared bounded-regex guard (apps._lib.regex);
+# app-specific error strings and call shapes are unchanged.
+from apps._lib.regex import NESTED_QUANT_RE as _NESTED_QUANT_RE
+from apps._lib.regex import bounded_search as _bounded_search
+from apps._lib.regex import RegexTimeout as _RegexTimeout
 
-
-class _RegexTimeout(Exception):
-    """Internal: raised when the bounded-regex wall-clock budget is exhausted."""
-
-
-def _raise_regex_timeout(signum, frame):
-    raise _RegexTimeout()
-
-
-def _regex_search(pattern, text, flags, deadline: float):
-    """`re.search` with a real wall-clock deadline.
-
-    On the main thread a one-shot SIGALRM timer interrupts the C regex engine
-    itself, so a single catastrophic match cannot stall the agent turn. The
-    previous handler/timer are restored in all cases. Off the main thread
-    (signals are main-thread-only) the caller's cooperative deadline check and
-    the bounded regex input are the mitigation.
-    """
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise _RegexTimeout()
-    if threading.current_thread() is not threading.main_thread():
-        return re.search(pattern, text, flags)
-    old_handler = signal.getsignal(signal.SIGALRM)
-    old_timer = signal.getitimer(signal.ITIMER_REAL)  # (delay, interval)
-    try:
-        signal.signal(signal.SIGALRM, _raise_regex_timeout)
-        signal.setitimer(signal.ITIMER_REAL, remaining)
-        return re.search(pattern, text, flags)
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0.0)
-        signal.signal(signal.SIGALRM, old_handler or signal.SIG_DFL)
-        if old_timer[0]:
-            signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
 
 
 # Fallback only; tab state (rows_state param) is authoritative.
@@ -184,7 +148,7 @@ def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: 
         + r"\s*(?:[:=]\s*|\s+)([^\n,;]+)"
     )
     try:
-        match = _regex_search(pattern, search_text, flags, deadline)
+        match = _bounded_search(pattern, search_text, flags=flags, deadline=deadline)
     except _RegexTimeout:
         return None, _TIMEOUT_ERROR, input_capped
     except re.error as exc:
@@ -390,10 +354,11 @@ def execute_field_extract(params: dict, config: dict, state: dict):
 
 def _render_rows(rows: list[dict]) -> list[str]:
     lines: list[str] = []
+    # Issue #533: seeded row fields are model-controlled — cap display.
     for i, row in enumerate(rows[:_ROW_LINES], 1):
         lines.append(
-            f"  {i}. {row.get('field', '')}: {row.get('value', '')} "
-            f"— {row.get('snippet', '')}"
+            f"  {i}. {_cap(row.get('field', ''), 120)}: {_cap(row.get('value', ''), 200)} "
+            f"— {_cap(row.get('snippet', ''), 200)}"
         )
     return lines
 

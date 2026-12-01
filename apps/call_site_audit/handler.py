@@ -374,9 +374,12 @@ def generate_call_site_audit_interface(
         result = tab_result(params)
 
     fname = params.get("func") or (result or {}).get("func", "")
-    request_lines = [f"  Func: {fname}"] if fname else []
+    capped_fname, _, _ = truncate_text(str(fname), max_chars=200, marker="...")
+    request_lines = [f"  Func: {capped_fname}"] if fname else []
     if params.get("paths") or (result or {}).get("paths"):
-        request_lines.append(f"  Paths: {params.get('paths') or (result or {}).get('paths')}")
+        raw_paths = params.get('paths') or (result or {}).get('paths')
+        capped_paths, _, _ = truncate_text(str(raw_paths), max_chars=200, marker="...")
+        request_lines.append(f"  Paths: {capped_paths}")
 
     def success_lines(res: dict):
         lines = [
@@ -402,7 +405,7 @@ def generate_call_site_audit_interface(
             lines.append(f"  Focus: {res['focus_hint']}")
         return lines
 
-    return build_interface(
+    rendered = build_interface(
         _APP_ID,
         tab_label,
         request_lines,
@@ -411,6 +414,9 @@ def generate_call_site_audit_interface(
         'Not executed yet. Execute with {"func": "process", "required_pos": 2, '
         '"keywords": ["retries"], "paths": "core, apps"}.',
     )
+    # Issue #295: final backstop so no other field can bypass the per-field caps.
+    out, _, _, _ = truncate_lines(rendered, max_lines=50, max_chars=8000)
+    return out
 
 
 class CallSiteAuditHandler(AppHandler):

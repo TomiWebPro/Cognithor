@@ -48,7 +48,7 @@ class TimeService:
         self._load_config()
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        self._svc.execute_script_once('time', """
             CREATE TABLE IF NOT EXISTS time_config (
                 key   TEXT PRIMARY KEY,
                 value TEXT NOT NULL

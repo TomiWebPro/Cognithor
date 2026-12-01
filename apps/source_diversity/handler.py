@@ -495,9 +495,16 @@ def generate_source_diversity_interface(params: dict, tab_label: Optional[str] =
         if res.get("gaps"):
             lines.append("  Gap-filling queries:")
             for i, g in enumerate(res["gaps"][:_GAP_LINES], 1):
-                lines.append(f"    {i}. [{g.get('dimension', '')}] {g.get('query', '')}")
+                # Issue #533: seeded fields are model-controlled — cap display.
+                lines.append(f"    {i}. [{_cap(g.get('dimension', ''), 120)}] {_cap(g.get('query', ''), 200)}")
         if res.get("planner_params"):
-            lines.append(f"  Next: {json.dumps(res['planner_params'], ensure_ascii=False)}")
+            # Issue #533: never render a sliced JSON handoff — valid or pointer.
+            import json as _json
+            _full = _json.dumps(res['planner_params'], ensure_ascii=False)
+            if len(_full) <= 300:
+                lines.append(f"  Next: {_full}")
+            else:
+                lines.append("  Next: query_planner — full ready-to-paste params in execute result planner_params")
         return lines
 
     rendered = build_interface(

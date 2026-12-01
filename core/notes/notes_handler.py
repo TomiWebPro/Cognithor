@@ -40,7 +40,7 @@ class NotesManager:
         self._init_db()
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        self._svc.execute_script_once('agent_notes', """
             CREATE TABLE IF NOT EXISTS agent_notes (
                 id                TEXT PRIMARY KEY,
                 agent_id          TEXT NOT NULL,
@@ -114,6 +114,91 @@ class NotesManager:
             (agent_id,),
         )
 
+    def list_note_meta(self, agent_id: str) -> list:
+        """Return only id/title per note for sync decisions (issue #292).
+
+        ``sync_notes_tabs()`` compares ids and titles 2–3× per turn; loading
+        full bodies for that is pure DB transfer. Full rows stay available
+        via :meth:`list_notes` for callers that render content.
+        """
+        return self._svc.query(
+            "SELECT id, title FROM agent_notes WHERE agent_id = ? ORDER BY created_at",
+            (agent_id,),
+        )
+
+    def list_note_previews(self, agent_id: str, chars: int = 200) -> list:
+        """Bounded id/title/head rows for the runtime endpoints (issue #315).
+
+        Each row costs at most ~chars, so the operator surface never
+        transfers full note bodies for a 200-char preview.
+        """
+        return self._svc.query(
+            "SELECT id, title, substr(content, 1, ?) AS content, created_at "
+            "FROM agent_notes WHERE agent_id = ? ORDER BY created_at",
+            (chars, agent_id),
+        )
+
+    def batch_note_previews(
+        self, agent_ids: list[str], chars: int = 200
+    ) -> dict[str, list]:
+        """Bounded preview rows per agent for the runtime endpoints (#315)."""
+        if not agent_ids:
+            return {}
+        placeholders = ",".join("?" for _ in agent_ids)
+        rows = self._svc.query(
+            "SELECT agent_id, id, title, substr(content, 1, ?) AS content, created_at "
+            f"FROM agent_notes WHERE agent_id IN ({placeholders}) ORDER BY created_at",
+            [chars] + agent_ids,
+        )
+        grouped: dict[str, list] = {aid: [] for aid in agent_ids}
+        for r in rows:
+            if r["agent_id"] in grouped:
+                grouped[r["agent_id"]].append(dict(r))
+        return grouped
+
+    def get_note_preview(
+        self,
+        note_id: str,
+        agent_id: Optional[str] = None,
+        max_lines: int = 12,
+        max_chars: int = 1200,
+    ) -> Optional[dict]:
+        """Return the note head without transferring the full body (#466).
+
+        The ``__note__`` tab renders only the first lines/chars plus totals.
+        Both the totals and the head slice are computed in SQL, so a
+        multi-KB body costs one short row per context rebuild. Full rows
+        stay available via :meth:`get_note` / :meth:`list_notes`.
+        """
+        if agent_id is None:
+            row = self._svc.query_one(
+                "SELECT title, max_interactions, interaction_count, "
+                "length(content) AS total_chars, "
+                "length(content) - length(replace(content, char(10), '')) + 1 AS total_lines, "
+                "substr(content, 1, ?) AS head "
+                "FROM agent_notes WHERE id = ?",
+                (max_chars, note_id),
+            )
+        else:
+            row = self._svc.query_one(
+                "SELECT title, max_interactions, interaction_count, "
+                "length(content) AS total_chars, "
+                "length(content) - length(replace(content, char(10), '')) + 1 AS total_lines, "
+                "substr(content, 1, ?) AS head "
+                "FROM agent_notes WHERE id = ? AND agent_id = ?",
+                (max_chars, note_id, agent_id),
+            )
+        if row is None:
+            return None
+        return {
+            "title": row["title"],
+            "max_interactions": row["max_interactions"],
+            "interaction_count": row["interaction_count"],
+            "total_chars": row["total_chars"] or 0,
+            "total_lines": row["total_lines"] or 0,
+            "head": row["head"] or "",
+        }
+
     def batch_list_notes(self, agent_ids: list[str]) -> dict[str, list]:
         if not agent_ids:
             return {}
@@ -179,8 +264,7 @@ class NotesManager:
                 (max_interactions, now, note_id, agent_id),
             )
 
-    def _increment_count(
-        self, note_id: str, agent_id: Optional[str] = None
+    def _increment_count(        self, note_id: str, agent_id: Optional[str] = None
     ) -> None:
         if agent_id is None:
             self._svc.execute(
@@ -215,6 +299,51 @@ class NotesManager:
             return True
         return False
 
+    def tick_note_lifetimes(
+        self, note_ids: list[str], agent_id: Optional[str] = None
+    ) -> set[str]:
+        """Tick many note lifetimes in two statements; return expired ids (#555).
+
+        One ``UPDATE`` increments every owned row, one ``SELECT`` reads the
+        expiry state — instead of two statements per open ``__note__`` tab.
+        Owner scoping (#144) is preserved. A note open in several tabs ticks
+        once (ids are deduped), so countdowns decrease by exactly one.
+        """
+        ids = sorted({n for n in note_ids if n})
+        if not ids:
+            return set()
+        ph = ",".join("?" for _ in ids)
+        if agent_id is None:
+            self._svc.execute(
+                f"UPDATE agent_notes SET interaction_count = interaction_count + 1 WHERE id IN ({ph})",
+                ids,
+            )
+            rows = self._svc.query(
+                f"SELECT id, interaction_count, max_interactions FROM agent_notes WHERE id IN ({ph})",
+                ids,
+            )
+        else:
+            self._svc.execute(
+                f"UPDATE agent_notes SET interaction_count = interaction_count + 1 WHERE id IN ({ph}) AND agent_id = ?",
+                ids + [agent_id],
+            )
+            rows = self._svc.query(
+                f"SELECT id, interaction_count, max_interactions FROM agent_notes WHERE id IN ({ph}) AND agent_id = ?",
+                ids + [agent_id],
+            )
+        # A missing row (deleted/foreign id) counts as expired, as before.
+        seen = set()
+        expired = set(ids)
+        for row in rows:
+            seen.add(row["id"])
+            max_int = int(row["max_interactions"] or 10)
+            count = int(row["interaction_count"] or 0)
+            if count < max_int:
+                expired.discard(row["id"])
+            else:
+                self.delete_note(row["id"], agent_id)
+        return expired
+
     def cleanup_expired(self, agent_id: str) -> list[str]:
         rows = self._svc.query(
             "SELECT id FROM agent_notes WHERE agent_id = ? AND interaction_count >= max_interactions",
@@ -242,7 +371,6 @@ class NotesCommandHandler(AppHandler):
         # simulator/runner brace parser sees the exact same command protocol.
         lines = [
             f"[Notes]{label}",
-            "  Status: Open",
             '  Commands: create_note {"command": "create_note", "title": "...", "content": "..."} | '
             'edit_note {"command": "edit_note", "note_id": "...", "content": "..."} | '
             'reset_note_lifetime {"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>} | '
@@ -265,7 +393,7 @@ class NoteTabHandler(AppHandler):
     ) -> str:
         note_id = params.get("note_id", "")
         if not note_id:
-            return "[Note]\n  Status: Open\n\n  (no note specified)"
+            return "[Note]\n\n  (no note specified)"
 
         # Issue #144: scope the render to the tab owner's agent_id (stamped
         # into tab params by the trusted open paths). A foreign note_id
@@ -273,12 +401,20 @@ class NoteTabHandler(AppHandler):
         # Tabs created before this fix carry no agent_id and keep the legacy
         # unscoped read (their tab list is already per-agent).
         owner = params.get("agent_id")
-        row = self._notes_manager.get_note(note_id, owner) if owner else self._notes_manager.get_note(note_id)
+        # Issue #466: the tab renders only a bounded head — read it (plus
+        # SQL-computed totals) instead of the whole note body.
+        row = (self._notes_manager.get_note_preview(
+            note_id, owner,
+            _NOTE_TAB_MAX_LINES, _NOTE_TAB_MAX_CHARS,
+        ) if owner else self._notes_manager.get_note_preview(
+            note_id, None,
+            _NOTE_TAB_MAX_LINES, _NOTE_TAB_MAX_CHARS,
+        ))
         if row is None:
-            return "[Note]\n  Status: Open\n\n  (this note has been removed)"
+            return "[Note]\n\n  (this note has been removed)"
 
         title = _truncate_note_title(row["title"]) or "untitled"
-        content = row["content"] or "(empty)"
+        content = row["head"] or "(empty)"
         max_int = int(row["max_interactions"] or 10)
         count = int(row["interaction_count"] or 0)
         remaining = max_int - count
@@ -290,13 +426,18 @@ class NoteTabHandler(AppHandler):
         all_lines = content.split("\n")
         total_lines = len(all_lines)
         total_chars = len(content)
+        if row["head"]:
+            # Full body behind the preview: trust the SQL totals, not the
+            # head slice (a long first line can make the head shorter than
+            # the window it was cut from).
+            total_lines = row["total_lines"]
+            total_chars = row["total_chars"]
         preview = "\n".join(all_lines[:_NOTE_TAB_MAX_LINES])
         if len(preview) > _NOTE_TAB_MAX_CHARS:
             preview = preview[:_NOTE_TAB_MAX_CHARS]
 
         lines = [
             f"[Note: {title}]",
-            "  Status: Open",
             f"  ID: {note_id}",
             "",
         ]

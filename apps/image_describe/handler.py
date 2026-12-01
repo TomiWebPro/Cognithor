@@ -301,7 +301,8 @@ def generate_image_describe_interface(
     if agent:
         request_lines.append(f"  Agent: {agent}")
     if requested:
-        request_lines.append(f"  Requested file: {requested}")
+        # Issue #473: per-line width bound with a visible marker.
+        request_lines.append(f"  Requested file: {truncate_text(str(requested), max_chars=200, marker='...')[0]}")
     request_lines.append(f"  Thumbnail width: {params.get('thumbnailWidth', _DEFAULT_THUMB_W)}")
 
     def success_lines(res: dict):

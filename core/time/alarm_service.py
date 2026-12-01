@@ -137,7 +137,7 @@ class AlarmService:
         self._init_db()
 
     def _init_db(self) -> None:
-        self._svc.execute_script("""
+        self._svc.execute_script_once('alarms', """
             CREATE TABLE IF NOT EXISTS agent_alarms (
                 id            TEXT PRIMARY KEY,
                 agent_id      TEXT NOT NULL,

@@ -105,13 +105,18 @@ def _live_records(ctx, agent_id: str, max_tabs: int) -> list[dict]:
     for rec in rows[:max_tabs]:
         raw_params = _field(rec, "params")
         params = _parse_obj(raw_params) or {}
-        itext = _field(rec, "interface_text") or ""
+        # Issue #291: consume the cheap length field; fall back to measuring
+        # the body only for legacy full-shape rows (include_interface=True).
+        chars = _field(rec, "interface_chars")
+        if not isinstance(chars, int):
+            itext = _field(rec, "interface_text") or ""
+            chars = len(itext) if isinstance(itext, str) else 0
         out.append({
             "id": _field(rec, "id") or "",
             "tab_label": _field(rec, "tab_label") or "",
             "app_id": _field(rec, "app_id") or "",
             "params": params,
-            "chars": len(itext) if isinstance(itext, str) else 0,
+            "chars": chars,
         })
     return out
 
@@ -420,13 +425,19 @@ class ContextAuditHandler(AppHandler):
         audit_state = params.get("audit_state")
         if not isinstance(audit_state, (dict, str)):
             audit_state = None
-        live = _live_records(ctx, agent_id, max_tabs=_clamp_int(
+        # Issue #293: one store scan per execute. The capped descriptor
+        # set and the own-tab state recovery both read this same list.
+        live_all = _live_records(
+            ctx, agent_id, max_tabs=_HARD_MAX_TABS,
+        ) if not audit_state else []
+        capped = _clamp_int(
             params.get("max_tabs", config.get("max_tabs", _DEFAULT_MAX_TABS)),
             _DEFAULT_MAX_TABS, 1, _HARD_MAX_TABS,
-        )) if not audit_state else []
+        )
+        live = live_all[:capped]
         live_own = None
         if not audit_state:
-            for rec in _live_records(ctx, agent_id, _HARD_MAX_TABS):
+            for rec in live_all:
                 if rec.get("app_id") == "context_audit" and (
                     not tab_label or rec.get("tab_label") == tab_label
                 ):

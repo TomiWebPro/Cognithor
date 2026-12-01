@@ -528,7 +528,8 @@ def generate_edit_plan_interface(
     risk = state.get("risk") or "low"
     request_lines: list[str] = []
     if target:
-        request_lines.append(f"  Target: {target}")
+        # Issue #473: cap the display; execute keeps the full value.
+        request_lines.append(f"  Target: {truncate_text(str(target), max_chars=200, marker='...')[0]}")
 
     def success_lines(res: dict):
         lines = [
@@ -584,6 +585,10 @@ class EditPlanHandler(AppHandler):
                     "agent_id": params.get("agent_id", ""),
                 },
             }]
+            # Issue #403: tab params already carry steps_state — drop the
+            # duplicate from the one-shot execute result. Kept on failure and
+            # for tab-less/offline callers (no tab update is emitted then).
+            result.pop("steps_state", None)
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:

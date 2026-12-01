@@ -12,6 +12,7 @@ import re
 from typing import Optional
 
 from apps._lib.interface import build_interface, join_lines, tab_result
+from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import (
     SERVICE_WRITE_DENIED,
     resolve_fs_path,
@@ -32,6 +33,8 @@ _MAX_FILES_CAP = 20
 _MAX_HUNKS_CAP = 100
 _MAX_FILE_BYTES_CAP = 512_000
 _INTERFACE_LINES = 50
+# Issue #574: bound the reviewed diff persisted into tab params.
+_MAX_STORED_DIFF_CHARS = 65536
 _VERIFY_HINT = "Re-run text_diff on the same inputs to verify the applied changes."
 
 
@@ -360,7 +363,9 @@ def generate_patch_apply_interface(
     working_dir = params.get("working_dir") or ""
     request_lines: list[str] = []
     if working_dir:
-        request_lines.append(f"  Working dir: {working_dir}")
+        # Issue #521: one field must not dominate the tab; show length past the cap.
+        _wd, _wtr, _ = truncate_text(str(working_dir), max_chars=200, marker="...")
+        request_lines.append(f"  Working dir: {_wd}" + (f" ({len(str(working_dir))} chars)" if _wtr else ""))
     if diff:
         request_lines.append(f"  Diff: {len(diff)} chars supplied")
 
@@ -393,7 +398,11 @@ def generate_patch_apply_interface(
         success_lines,
         'Not executed yet. Execute with {"diff": "<unified diff>", "dry_run": true}.',
     )
-    return join_lines(_cap_lines(rendered.splitlines()))
+    capped = _cap_lines(rendered.splitlines())
+    # Issue #521: bound the whole interface regardless of any single field.
+    text = join_lines(capped)
+    out, _, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
+    return out
 
 
 class PatchApplyHandler(AppHandler):
@@ -402,14 +411,49 @@ class PatchApplyHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         cfg = _app_config_from(params, self)
-        result = execute_patch_apply(params, app_config=cfg)
         tab_label = params.get("_tab_label") or params.get("tab_label")
+        # Issue #574: fall back to the tab's stored reviewed diff so a
+        # follow-up apply need not repaste it. Explicit diff always wins.
+        exec_params = params
+        if not (params.get("diff") or "") and tab_label and getattr(self, "ctx", None) is not None:
+            try:
+                import json as _json
+                for row in self.ctx.list_open_tabs(params.get("agent_id", "")) or []:
+                    if not isinstance(row, dict):
+                        continue
+                    if row.get("app_id") != _APP_ID:
+                        continue
+                    if tab_label and row.get("tab_label") != tab_label:
+                        continue
+                    raw = row.get("params") or "{}"
+                    try:
+                        tab_params = _json.loads(raw) if isinstance(raw, str) else raw
+                    except (ValueError, TypeError):
+                        continue
+                    stored_diff = tab_params.get("diff", "")
+                    if stored_diff:
+                        exec_params = dict(params)
+                        exec_params["diff"] = stored_diff
+                        if not exec_params.get("working_dir") and tab_params.get("working_dir"):
+                            exec_params["working_dir"] = tab_params["working_dir"]
+                    break
+            except Exception:
+                pass
+        result = execute_patch_apply(exec_params, app_config=cfg)
         if tab_label:
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            # Issue #574: keep the reviewed diff with the tab (bounded) so a
+            # follow-up apply need not repaste it.
+            _diff = params.get("diff") or ""
+            if len(_diff) > _MAX_STORED_DIFF_CHARS:
+                _diff = _diff[:_MAX_STORED_DIFF_CHARS]
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,
                 "tab_label": tab_label,
-                "params": {"result": stored, "agent_id": params.get("agent_id", "")},
+                "params": {"result": stored,
+                           "working_dir": params.get("working_dir", ""),
+                           "diff": _diff,
+                           "agent_id": params.get("agent_id", "")},
             }]
         return result
 

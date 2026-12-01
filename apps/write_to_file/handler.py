@@ -121,7 +121,9 @@ def generate_write_file_interface(
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target (issue #072).
     file_path = params.get("filePath") or (result or {}).get("path", "")
-    request_lines = [f"  Target file: {file_path}"] if file_path else []
+    # Issue #473: cap the display; execute keeps the full value.
+    from apps._lib.output import truncate_text as _truncate_text
+    request_lines = [f"  Target file: {_truncate_text(str(file_path), max_chars=200, marker='...')[0]}"] if file_path else []
 
     def success_lines(res: dict):
         return [

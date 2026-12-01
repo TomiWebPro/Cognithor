@@ -246,24 +246,9 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None, ti
     return error
 
 
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPS connection to a pinned IP with SNI/certs for the real hostname.
-
-    Issue #088: resolving a hostname and then letting the HTTP stack resolve
-    it AGAIN at connect time re-opens DNS-rebinding TOCTOU. We connect to the
-    already-validated IP but present the original hostname via Host/SNI so
-    virtual hosting and certificate verification keep working.
-    """
-
-    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
-        super().__init__(host, *args, **kwargs)
-        self._sni_host = sni_host or host
-
-    def connect(self):
-        self.sock = socket.create_connection(
-            (self.host, self.port), self.timeout, self.source_address
-        )
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
+# Issue #271: shared pinned connection (apps._lib.net); fetch_url keeps
+# its own resolve/validate callbacks, only the connection converges.
+from apps._lib.net import PinnedHTTPSConnection as _PinnedHTTPSConnection
 
 
 def _single_pinned_request(
@@ -554,13 +539,15 @@ def generate_fetch_url_interface(
 
     request_lines = []
     if url:
-        request_lines.append(f"  URL: {url}")
+        capped_url, _, _ = truncate_text(str(url), max_chars=200, marker="...")
+        request_lines.append(f"  URL: {capped_url}")
     request_lines.append(f"  Method: {method}")
 
     def success_lines(res: dict):
         out = [f"  HTTP: {res.get('status')} (ok={res.get('ok')})"]
         if res.get("final_url") and res.get("final_url") != url:
-            out.append(f"  Final URL: {res.get('final_url')}")
+            capped_final, _, _ = truncate_text(str(res.get('final_url')), max_chars=200, marker="...")
+            out.append(f"  Final URL: {capped_final}")
         if res.get("content_type"):
             out.append(f"  Content-Type: {res.get('content_type')}")
         out.append(

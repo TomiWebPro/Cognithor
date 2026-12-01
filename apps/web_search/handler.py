@@ -189,59 +189,9 @@ def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
 # sibling net apps (#088/#174): urllib would otherwise re-resolve the host
 # at connect time, so a rebinding name could smuggle the POST onto an
 # internal address after it passed the destination check.
-def _with_port(ip: str, host: str) -> str:
-    """Keep the port urllib supplies in ``host`` while substituting a pinned IP."""
-    if ":" in host:
-        if host.startswith("["):
-            return f"[{ip}]:" + host.rsplit(":", 1)[1]
-        return f"{ip}:" + host.rsplit(":", 1)[1]
-    return ip
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPS connection to a pinned IP with SNI/certs for the real hostname."""
-
-    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
-        super().__init__(host, *args, **kwargs)
-        self._sni_host = sni_host or self.host
-
-    def connect(self):
-        self.sock = socket.create_connection(
-            (self.host, self.port), self.timeout, self.source_address
-        )
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
-
-
-class _PinnedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, resolve):
-        super().__init__()
-        self._resolve = resolve
-
-    def http_open(self, req):
-        ip, err = self._resolve(req.full_url)
-        if err:
-            raise urllib.error.URLError(err)
-        def factory(host, *args, **kwargs):
-            return http.client.HTTPConnection(_with_port(ip, host), *args, **kwargs)
-        return self.do_open(factory, req)
-
-
-class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, resolve, context=None):
-        super().__init__(context=context)
-        self._resolve = resolve
-
-    def https_open(self, req):
-        ip, err = self._resolve(req.full_url)
-        if err:
-            raise urllib.error.URLError(err)
-        sni_host = urllib.parse.urlsplit(req.full_url).hostname or ""
-        def factory(host, *args, **kwargs):
-            return _PinnedHTTPSConnection(
-                _with_port(ip, host), *args, context=self._context,
-                sni_host=sni_host, **kwargs
-            )
-        return self.do_open(factory, req)
+# Issue #271: the pinned-opener stack lives in apps._lib.net now;
+# only the app-specific resolve callback stays local.
+from apps._lib.net import build_pinned_opener as _build_pinned_opener
 
 
 def _pinned_ip_for(url: str, timeout_seconds: Optional[float] = None) -> tuple[Optional[str], str | None]:
@@ -267,12 +217,6 @@ def _pinned_ip_for(url: str, timeout_seconds: Optional[float] = None) -> tuple[O
         if _is_blocked_ip(ip):
             return None, f"Blocked web_search destination (non-public address): {host}"
     return str(literals[0]), None
-
-
-def _build_pinned_opener(resolve, *extra):
-    return urllib.request.build_opener(
-        _PinnedHTTPHandler(resolve), _PinnedHTTPSHandler(resolve), *extra
-    )
 
 
 def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
@@ -558,7 +502,7 @@ def execute_web_search(query: str, max_results: int = _DEFAULT_MAX_RESULTS,
 
 def generate_web_search_interface(params: dict, tab_label: Optional[str] = None, result: Optional[dict] = None) -> str:
     label = f" ({tab_label})" if tab_label else ""
-    lines = [f"[web_search]{label}", "  Status: Open", ""]
+    lines = [f"[web_search]{label}", ""]
 
     if result is None:
         result = tab_result(params)

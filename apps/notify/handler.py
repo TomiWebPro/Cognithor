@@ -29,10 +29,9 @@ from apps._lib.interface import (
     error_line,
     join_lines,
     not_executed,
-    status_open,
     tab_result,
 )
-from apps._lib.output import truncate_text
+from apps._lib.output import truncate_text, cap_lines
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 from core.app.app_manager import AppHandler
 
@@ -143,59 +142,9 @@ def _validate_url(url: str, allow_private: bool, timeout_seconds: Optional[float
 # not edit apps/_lib/).
 
 
-def _with_port(ip: str, host: str) -> str:
-    """Keep the port urllib supplies in ``host`` while substituting a pinned IP."""
-    if ":" in host:
-        if host.startswith("["):
-            return f"[{ip}]:" + host.rsplit(":", 1)[1]
-        return f"{ip}:" + host.rsplit(":", 1)[1]
-    return ip
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPS connection to a pinned IP with SNI/certs for the real hostname."""
-
-    def __init__(self, host, *args, sni_host: Optional[str] = None, **kwargs):
-        super().__init__(host, *args, **kwargs)
-        self._sni_host = sni_host or self.host
-
-    def connect(self):
-        self.sock = socket.create_connection(
-            (self.host, self.port), self.timeout, self.source_address
-        )
-        self.sock = self._context.wrap_socket(self.sock, server_hostname=self._sni_host)
-
-
-class _PinnedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, resolve):
-        super().__init__()
-        self._resolve = resolve
-
-    def http_open(self, req):
-        ip, err = self._resolve(req.full_url)
-        if err:
-            raise urllib.error.URLError(err)
-        def factory(host, *args, **kwargs):
-            return http.client.HTTPConnection(_with_port(ip, host), *args, **kwargs)
-        return self.do_open(factory, req)
-
-
-class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, resolve, context=None):
-        super().__init__(context=context)
-        self._resolve = resolve
-
-    def https_open(self, req):
-        ip, err = self._resolve(req.full_url)
-        if err:
-            raise urllib.error.URLError(err)
-        sni_host = urllib.parse.urlsplit(req.full_url).hostname or ""
-        def factory(host, *args, **kwargs):
-            return _PinnedHTTPSConnection(
-                _with_port(ip, host), *args, context=self._context,
-                sni_host=sni_host, **kwargs
-            )
-        return self.do_open(factory, req)
+# Issue #271: the pinned-opener stack lives in apps._lib.net now;
+# only the app-specific resolve callback stays local.
+from apps._lib.net import build_pinned_opener as _build_pinned_opener
 
 
 def _pinned_ip_for(url: str, allow_private: bool, timeout_seconds: Optional[float] = None) -> tuple[Optional[str], str | None]:
@@ -222,12 +171,6 @@ def _pinned_ip_for(url: str, allow_private: bool, timeout_seconds: Optional[floa
             if _is_blocked_ip(ip):
                 return None, f"Webhook host resolves to a non-public address: {host}"
     return str(literals[0]), None
-
-
-def _build_pinned_opener(resolve, *extra):
-    return urllib.request.build_opener(
-        _PinnedHTTPHandler(resolve), _PinnedHTTPSHandler(resolve), *extra
-    )
 
 
 class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -319,14 +262,17 @@ def _summary(row: dict) -> dict:
     }
 
 
-def _outbox_rows(store, agent_id: str, limit: int) -> list[dict]:
-    rows = store.all()
+def _outbox_rows(store, agent_id: str, limit: int, rows=None) -> list[dict]:
+    # Issue #296: accept preloaded rows so one execute pays one full read.
+    rows = list(rows) if rows is not None else store.all()
     rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")),
               reverse=True)
     return [_summary(r) for r in rows[:limit]]
 
 
-def _outbox_count(store, agent_id: str) -> int:
+def _outbox_count(store, agent_id: str, rows=None) -> int:
+    if rows is not None:
+        return len(rows)
     return len(store.all())
 
 
@@ -337,7 +283,8 @@ def _send(store, agent_id: str, message, title, max_queue: int, max_body: int,
         return {"success": False, "error": "message is required for send", "action": "send"}
     text = text[:max_body]
     title = str(title or "").strip()[:_MAX_TITLE]
-    if _outbox_count(store, agent_id) >= max_queue:
+    rows = store.all()
+    if _outbox_count(store, agent_id, rows) >= max_queue:
         return {
             "success": False,
             "error": f"Outbox full ({max_queue}). Clear or flush it first.",
@@ -355,19 +302,20 @@ def _send(store, agent_id: str, message, title, max_queue: int, max_body: int,
         "agent_id": agent_id,
         "id": entry_id,
         "queued": True,
-        "outbox_count": _outbox_count(store, agent_id),
+        "outbox_count": len(rows) + 1,
         "past_action_summary": f"Queued notification {entry_id}: {text[:60]}",
     }
 
 
 def _list(store, agent_id: str, limit: int, config: Optional[dict] = None) -> dict:
-    entries = _outbox_rows(store, agent_id, limit)
+    rows = store.all()
+    entries = _outbox_rows(store, agent_id, limit, rows)
     return {
         "success": True,
         "action": "list",
         "agent_id": agent_id,
         "outbox": entries,
-        "outbox_count": _outbox_count(store, agent_id),
+        "outbox_count": _outbox_count(store, agent_id, rows),
         "webhook_configured": bool((config or {}).get("webhook_url")),
         "past_action_summary": f"Listed {len(entries)} outbox entry/entries",
     }
@@ -503,6 +451,8 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
     summary = f"Flushed outbox: {delivered} delivered, {failed} failed"
     if timed_out:
         summary += f" (timed_out, {skipped} skipped)"
+    # One post-mutation read feeds both the preview and the count.
+    final_rows = store.all()
     return {
         "success": True,
         "action": "flush",
@@ -511,8 +461,8 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
         "failed": failed,
         "timed_out": timed_out,
         "skipped": skipped,
-        "outbox": _outbox_rows(store, agent_id, min(max_queue, _MAX_INTERFACE_LINES)),
-        "outbox_count": _outbox_count(store, agent_id),
+        "outbox": _outbox_rows(store, agent_id, min(max_queue, _MAX_INTERFACE_LINES), final_rows),
+        "outbox_count": _outbox_count(store, agent_id, final_rows),
         "webhook_configured": True,
         "past_action_summary": summary,
     }
@@ -520,7 +470,8 @@ def _flush(store, agent_id: str, config: dict, max_body: int,
 
 def _clear(store, agent_id: str) -> dict:
     cleared = 0
-    for row in store.all():
+    rows = store.all()
+    for row in rows:
         if str(row.get("status") or "") == "delivered" and store.delete(str(row.get("id") or "")):
             cleared += 1
     return {
@@ -528,7 +479,7 @@ def _clear(store, agent_id: str) -> dict:
         "action": "clear",
         "agent_id": agent_id,
         "cleared": cleared,
-        "outbox_count": _outbox_count(store, agent_id),
+        "outbox_count": len(rows) - cleared,
         "past_action_summary": f"Cleared {cleared} delivered outbox entry/entries",
     }
 
@@ -569,7 +520,7 @@ def generate_notify_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    lines = [app_header("notify", tab_label), status_open(), ""]
+    lines = [app_header("notify", tab_label), ""]
 
     if result is None:
         result = tab_result(params)
@@ -604,11 +555,8 @@ def generate_notify_interface(
         lines.append(not_executed(
             'Run execute with {"action": "send"|"list"|"flush"|"clear"}.'))
 
-    if len(lines) > _MAX_INTERFACE_LINES:
-        lines = lines[:_MAX_INTERFACE_LINES - 1] + [
-            f"  ... ({len(lines) - _MAX_INTERFACE_LINES + 1} more lines truncated)"
-        ]
-    return join_lines(lines)
+    # Issue #564: shared line-cap helper; rendered marker is unchanged.
+    return join_lines(cap_lines(lines, _MAX_INTERFACE_LINES))
 
 
 class NotifyHandler(AppHandler):
