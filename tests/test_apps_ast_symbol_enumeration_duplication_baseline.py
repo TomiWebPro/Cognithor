@@ -49,7 +49,10 @@ def _src(path: Path) -> str:
 
 
 def _handler(app_id: str) -> str:
-    return _src(ROOT / "apps" / app_id / "handler.py")
+    # Split apps keep walkers in modes_*/_shared; scan the dir.
+    return "\n".join(
+        _src(p) for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 def _lib_source() -> str:
@@ -57,11 +60,11 @@ def _lib_source() -> str:
 
 
 def test_no_shared_ast_symbol_helper_in_lib_known_baseline() -> None:
-    """KNOWN BASELINE (#478): no AST helper module or symbol collector in _lib."""
-    assert not (LIB / "ast_utils.py").exists()
+    """FIXED (#478, batch-e2): the shared helper landed as
+    ``apps/_lib/ast_utils.py::collect_symbols``."""
+    assert (LIB / "ast_utils.py").exists()
     src = _lib_source()
-    assert "def collect_symbols(" not in src
-    assert not re.search(r"^\s*import ast\b", src, re.MULTILINE), src
+    assert "def collect_symbols(" in src
 
 
 def test_each_named_handler_defines_its_own_symbol_walker_known_baseline() -> None:
@@ -77,23 +80,31 @@ def test_each_named_handler_defines_its_own_symbol_walker_known_baseline() -> No
 
 
 def test_visibility_flag_contract_has_drifted_known_baseline() -> None:
-    """KNOWN BASELINE (#478): private-name filtering is spelled three ways."""
+    """FIXED (#478, batch-e2): ``api_diff`` now delegates to the shared helper
+    (its own ``public_only`` entry contract is unchanged); the remaining
+    handlers keep their local spellings.
+    """
     api_diff = _handler("api_diff")
     coverage = _handler("test_coverage_map")
     scan = _handler("code_scan")
     outline = _handler("code_outline")
     assert "public_only" in api_diff
-    assert "include_private" not in api_diff
+    assert "collect_symbols(" in api_diff
     assert "include_private" in coverage and "public_only" not in coverage
     assert "include_private" in scan and "public_only" not in scan
     assert "include_private" not in outline and "public_only" not in outline
 
 
 def test_dotted_qualname_construction_is_local_and_inconsistent_known_baseline() -> None:
-    """KNOWN BASELINE (#478): four apps build dotted names, three spellings."""
-    for app_id in DOTTED_APPS:
+    """FIXED (#478, batch-e2): ``api_diff`` and ``test_coverage_map`` now
+    delegate dotted-name construction to the shared helper; the remaining
+    handlers keep their local spellings.
+    """
+    for app_id in ("code_outline", "code_scan"):
         src = _handler(app_id)
         assert DOTTED_FSTRING.search(src) or DOTTED_JOIN.search(src), app_id
+    assert "collect_symbols(" in _handler("api_diff")
+    assert "collect_symbols(" in _handler("test_coverage_map")
     # repo_map's walk emits flat def/class/import lists instead of dotted names.
     repo = _handler("repo_map")
     assert DOTTED_FSTRING.search(repo) is None

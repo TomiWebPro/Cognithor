@@ -23,9 +23,10 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "plan_rehearsal"
 _INTERFACE_LINES = 50
@@ -626,14 +627,13 @@ def _policy_mode(params, opts, steps, truncated, max_rows, max_chars, agent_id) 
 # interface + handler
 # --------------------------------------------------------------------------- #
 def _fail(mode, agent_id, error) -> dict:
-    return {"success": False, "mode": mode, "ready": False, "dry_ok": False,
-            "permitted": False, "rows": [], "trace": [], "permits": [], "hints": {},
-            "report": "", "workflow_params": "", "truncated": False, "error": error,
-            "agent_id": agent_id, "past_action_summary": f"plan_rehearsal failed: {error}"}
+    return failure_result("plan_rehearsal", error,
+                          defaults={"mode": mode, "ready": False, "dry_ok": False, "permitted": False, "rows": [], "trace": [], "permits": [], "hints": {}, "report": "", "workflow_params": "", "agent_id": agent_id},
+                          summary=f"plan_rehearsal failed: {error}")
 
 
 def generate_plan_rehearsal_interface(params: dict, tab_label: Optional[str] = None) -> str:
-    result = params.get("result") or params.get("last_result")
+    result = tab_result(params)
     res = result if isinstance(result, dict) else {}
     mode = _clean_str(params.get("mode") or res.get("mode"), 24) or "readiness"
     request_lines = [f"  Mode: {mode}"]

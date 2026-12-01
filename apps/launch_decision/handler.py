@@ -21,9 +21,10 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
+from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "launch_decision"
 _INTERFACE_LINES = 50
@@ -195,9 +196,10 @@ def _blank(mode: str, op: str, agent_id: str, truncated: bool = False) -> dict:
 
 def _fail(mode: str, op: str, agent_id: str, error: str) -> dict:
     res = _blank(mode, op, agent_id)
-    res["success"] = False
-    res["error"] = _clean_str(error, 300)
-    res["past_action_summary"] = f"{_APP_ID}/{mode} failed: {res['error']}"
+    cleaned = _clean_str(error, 300)
+    out = failure_result("launch_decision", cleaned, defaults=res,
+                         summary=f"{_APP_ID}/{mode} failed: {cleaned}")
+    res.update(out)
     return res
 
 
@@ -696,7 +698,7 @@ def _join_mode(params: dict, max_rows: int, max_chars: int,
 def generate_launch_decision_interface(params: dict, tab_label: Optional[str] = None,
                                         result: Optional[dict] = None) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     res = result if isinstance(result, dict) else {}
     mode = _clean_str(res.get("mode") or params.get("mode"), 24) or "outcome"
 

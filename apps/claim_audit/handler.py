@@ -23,7 +23,7 @@ from datetime import date
 from typing import Optional
 from urllib.parse import urlparse
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -63,26 +63,8 @@ def _float(v, d, lo, hi):
     if f != f or math.isinf(f):
         f = float(d)
     return max(lo, min(hi, f))
-def _as_list(raw):
-    if raw in (None, ""):
-        return [], ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return [], "value must be a valid JSON list"
-    return (data, "") if isinstance(data, list) else ([], "value must be a JSON list")
-def _as_obj(raw):
-    if raw in (None, ""):
-        return {}, ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return {}, "value must be a valid JSON object"
-    return (data, "") if isinstance(data, dict) else ({}, "value must be a JSON object")
+from apps._lib.params import as_list_result as _as_list
+from apps._lib.params import as_obj_result as _as_obj
 #206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj):
     out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF, marker="")
@@ -102,36 +84,12 @@ def _opts(p, config):
     o.update(config if isinstance(config, dict) else {})
     return o
 # #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
-def _row_get(row, key: str, default=None):
-    try:
-        return row[key]
-    except (TypeError, KeyError, IndexError):
-        try:
-            return row.get(key, default)
-        except AttributeError:
-            return default
+from apps._lib.records import row_get as _row_get
+from apps._lib.results import failure_result
 def _tab_state(ctx, agent_id, tab_label):
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            aid = str(_row_get(row, "app_id", "") or "")
-            label = str(_row_get(row, "tab_label", "") or "")
-            raw = _row_get(row, "params", None)
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if aid != _APP_ID or (tab_label and label and label != tab_label):
-            continue
-        if isinstance(params, dict) and isinstance(params.get(_STATE_KEY), dict):
-            return params[_STATE_KEY]
-    return {}
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "audit_state")
 def _app_config_from(p, handler):
     c = p.get("_app_config")
     if isinstance(c, dict):
@@ -761,9 +719,9 @@ def _run_recompute(p, state, caps, config):
 def _fail(mode, op, err, state):
     new = dict(state)
     new.update({"has_executed": True, "last_mode": mode, "last_op": op, "last_error": err})
-    return {"success": False, "mode": mode, "op": op, "verdict": "error", "rows": [],
-            "error": err, "truncated": False,
-            "past_action_summary": f"claim_audit failed: {err}", "_state": new}
+    return failure_result("claim_audit", err,
+                          defaults={"mode": mode, "op": op, "verdict": "error", "rows": []},
+                          summary=f"claim_audit failed: {err}", state=new)
 def execute_claim_audit(p, config, state):
     config = config if isinstance(config, dict) else {}
     state = dict(state) if isinstance(state, dict) else {}
@@ -829,9 +787,7 @@ def generate_claim_audit_interface(p, tab_label=None):
     mode = state.get("last_mode") or "drift"
     result = {"success": not err, "error": err} if state.get("has_executed") else None
     request = [f"  Mode: {mode}  Verdict: {_cap(last.get('verdict', ''), 110)}"]
-    if state.get("truncated"):
-        request.append("  ... (truncated)")
-    request.append("")
+    append_request_tail(request, state.get("truncated"))
 
     def success_lines(_res):
         lines = []

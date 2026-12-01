@@ -4,7 +4,7 @@ import datetime
 import urllib.parse
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -331,9 +331,7 @@ def generate_source_rank_interface(
         best_line,
         fetch_line,
     ]
-    if truncated:
-        request_lines.append("  ... (truncated)")
-    request_lines.append("")
+    append_request_tail(request_lines, truncated)
 
     def success_lines(res: dict):
         rows_text, _tr, _lines, _chars = truncate_lines(

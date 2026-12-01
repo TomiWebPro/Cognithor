@@ -5,8 +5,8 @@ import urllib.parse
 from html.parser import HTMLParser
 from typing import Optional
 
-from apps._lib.interface import build_interface, join_lines, action_summary
-from apps._lib.output import truncate_text
+from apps._lib.interface import build_interface, join_lines, tab_result, action_summary
+from apps._lib.output import truncate_text, mark_truncated
 from core.app.app_manager import AppHandler
 
 _APP_ID = "html_to_text"
@@ -192,7 +192,7 @@ def execute_html_to_text(
         f"html_to_text: {source_url or '(no source)'} -> {char_count} chars, "
         f"{link_count} links"
     )
-    result["past_action_summary"] = summary + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(summary, truncated)
     return result
 
 
@@ -208,7 +208,7 @@ def generate_html_to_text_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     source_url = (result or {}).get("source_url") or params.get("source_url") or ""
     max_links = _coerce_int(params.get("max_links", _DEFAULT_MAX_LINKS),

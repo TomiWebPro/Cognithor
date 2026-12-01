@@ -30,6 +30,7 @@ from apps._lib.interface import (
     join_lines,
     not_executed,
     status_open,
+    tab_result,
 )
 from apps._lib.output import truncate_text
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
@@ -56,8 +57,7 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _fmt(dt: datetime.datetime) -> str:
-    return dt.isoformat(timespec="seconds")
+from apps._lib.schedule import iso_seconds as _fmt
 
 
 _DNS_TIMEOUT_CAP = 5.0
@@ -572,7 +572,7 @@ def generate_notify_interface(
     lines = [app_header("notify", tab_label), status_open(), ""]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     if result and result.get("success") and result.get("queued"):
         lines.append(f"  Queued: {result.get('id', '')}")

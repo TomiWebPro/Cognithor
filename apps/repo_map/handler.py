@@ -21,10 +21,11 @@ import sys
 from collections import Counter
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "repo_map"
 _VALID_OPS = ("map", "clear")
@@ -637,9 +638,9 @@ def _empty_result(op: str = "map") -> dict:
 
 def _fail(error: str, op: str = "map") -> dict:
     out = _empty_result(op)
-    out["success"] = False
-    out["error"] = str(error)
-    out["past_action_summary"] = f"repo_map failed: {error}"
+    capped = failure_result("repo_map", str(error), defaults=out,
+                            summary=f"repo_map failed: {error}")
+    out.update(capped)
     return out
 
 
@@ -693,10 +694,10 @@ def _run_map(params: dict, cfg: dict, max_files: int, max_dirs: int, max_chars: 
         m.pop("_main_symbol", None)
         m.pop("_has_entry", None)
 
-    summary = (
+    summary = mark_truncated(
         f"repo_map: files={len(modules)} dirs={dir_count} "
-        f"entries={len(entries)} clean={'yes' if clean else 'no'}"
-        + (" (truncated)" if truncated else "")
+        f"entries={len(entries)} clean={'yes' if clean else 'no'}",
+        truncated,
     )
     return {
         "success": True, "op": "map", "root": _clean(root, max_chars),
@@ -716,7 +717,7 @@ def _run_map(params: dict, cfg: dict, max_files: int, max_dirs: int, max_chars: 
 def generate_repo_map_interface(params: dict, tab_label: Optional[str] = None,
                                 result: Optional[dict] = None) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request_lines: list[str] = []
     if params.get("sources_json"):
@@ -758,11 +759,9 @@ def generate_repo_map_interface(params: dict, tab_label: Optional[str] = None,
             rows.append("Focus: " + str(res["read_hint"]))
         if res.get("impact_hint"):
             rows.append("Impact: " + str(res["impact_hint"]))
-        body, pre_trunc, _, _ = truncate_lines(
-            "\n".join(rows), max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS)
-        lines.extend("  " + line for line in body.splitlines())
-        if pre_trunc or res.get("truncated"):
-            lines.append("  (capped: files/dirs/rows/chars)")
+        lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                                     blank=False, marker="  (capped: files/dirs/rows/chars)",
+                                     force_marker=bool(res.get("truncated"))))
         return lines
 
     return build_interface(_APP_ID, tab_label, request_lines, result,

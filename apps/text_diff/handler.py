@@ -5,10 +5,11 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "text_diff"
 _MAX_INPUT_CHARS = 200_000
@@ -80,19 +81,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _fail(error: str, a_label="before", b_label="after") -> dict:
-    return {
-        "success": False,
-        "changed": False,
-        "diff": "",
-        "lines_added": 0,
-        "lines_removed": 0,
-        "hunk_count": 0,
-        "truncated": False,
-        "a_label": a_label,
-        "b_label": b_label,
-        "error": error,
-        "past_action_summary": f"text_diff failed: {error}",
-    }
+    return failure_result("text_diff", error,
+                          defaults={"changed": False, "diff": "", "lines_added": 0, "lines_removed": 0, "hunk_count": 0, "a_label": a_label, "b_label": b_label},
+                          summary=f"text_diff failed: {error}")
 
 
 def _read_side(inline, path, app_config: dict, side: str):
@@ -203,9 +194,9 @@ def execute_text_diff(
         "diff_lines": total_lines,
         "diff_chars": total_chars,
     }
-    result["past_action_summary"] = (
-        f"text_diff: +{added}/-{removed} ({'changed' if changed else 'unchanged'})"
-        + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(
+        f"text_diff: +{added}/-{removed} ({'changed' if changed else 'unchanged'})",
+        truncated
     )
     return result
 
@@ -216,7 +207,7 @@ def generate_text_diff_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     al = params.get("a_label") or (result or {}).get("a_label") or ""
     bl = params.get("b_label") or (result or {}).get("b_label") or ""

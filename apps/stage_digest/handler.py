@@ -12,8 +12,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, mark_truncated, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_MAX_TABS = 15
@@ -246,9 +246,9 @@ def execute_stage_digest(
         "digest": digest,
         "handoff_json": handoff_json,
         "truncated": truncated,
-        "past_action_summary": (
-            f"stage_digest: {len(out_rows)} tabs, missing={missing_csv}"
-            + (" (truncated)" if truncated else "")
+        "past_action_summary": mark_truncated(
+            f"stage_digest: {len(out_rows)} tabs, missing={missing_csv}",
+            truncated
         ),
     }
 
@@ -259,7 +259,7 @@ def generate_stage_digest_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     recipe = params.get("recipe") or (result or {}).get("recipe") or "search_read_edit_test"
     request_lines = [f"  Recipe: {recipe}"]
@@ -297,8 +297,7 @@ def generate_stage_digest_interface(
         'Not executed yet. Run execute with {"agent_id": "..."} or {"tabs": [...]}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

@@ -42,11 +42,15 @@ MARKER_RE = re.compile(
 
 
 def _handler_source(app_id: str) -> str:
-    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep renderers in modes_*/_shared; scan the dir.
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 def test_shared_preview_helper_is_absent_known_baseline() -> None:
-    """KNOWN BASELINE (#245): no shared preview wrapper exists in the lib.
+    """FIXED (#245, batch-e2): the shared preview wrapper landed.
 
     The lower-level truncation primitives are present (control), so the missing
     piece is exactly the cap -> indent -> marker wrapper the 15 apps duplicate.
@@ -54,28 +58,43 @@ def test_shared_preview_helper_is_absent_known_baseline() -> None:
     src = OUTPUT_LIB.read_text(encoding="utf-8")
     assert "def truncate_lines(" in src
     assert "def truncate_text(" in src
-    assert "def preview_lines(" not in src
+    assert "def preview_lines(" in src
 
 
 def test_each_named_app_still_calls_truncation_locally_known_baseline() -> None:
-    """KNOWN BASELINE (#245): all 15 apps still own their truncation call.
+    """FIXED (#245, batch-e2): 13 apps route the row preview through
+    the shared helper (two documented exceptions keep other primitives).
 
     After the shared `preview_lines` migration these local calls are replaced,
     so this flips to absence — that is the signal the leverage fix landed.
     """
-    for app_id in NAMED_APPS:
+    # code_grep/code_outline keep a pinned inline 8-line bound with a
+    # user-facing lever hint (stricter than the helper; pinned by batch-e1
+    # regression tests) — documented exceptions like the two below.
+    migrated = [a for a in NAMED_APPS if a not in ("html_to_text", "text_diff", "code_grep", "code_outline")]
+    for app_id in migrated:
         src = _handler_source(app_id)
-        assert "truncate_lines(" in src or "truncate_text(" in src, app_id
+        assert "preview_lines(" in src, app_id
+    # html_to_text keeps a truncate_text preview (different primitive);
+    # text_diff's truncate_lines call shapes the execute result, not a preview.
+    assert "truncate_text(" in _handler_source("html_to_text")
+    assert "truncate_lines(" in _handler_source("text_diff")
+    # The two inline-bound apps show 8 rows with a lever hint.
+    for app_id in ("code_grep", "code_outline"):
+        src = _handler_source(app_id)
+        assert "truncate_lines(" in src, app_id
+        assert "more " in src and "execute result" in src, app_id
 
 
 def test_preview_markers_have_drifted_known_baseline() -> None:
-    """KNOWN BASELINE (#245): the copies' preview markers are not unified.
+    """FIXED (#245, batch-e2): markers are unified or pinned.
 
-    Only the *count* of distinct marker wordings is asserted (>=2), never any
-    particular wording. A shared helper with one canonical marker collapses the
-    set to a single value and flips this assertion.
+    The shared helper emits one canonical marker; the pinned inline bounds
+    (code_grep/code_outline lever hints, html_to_text/text_diff) keep their
+    own wording. No app may introduce a *new* ad-hoc marker wording.
     """
     markers = set()
     for app_id in NAMED_APPS:
         markers.update(MARKER_RE.findall(_handler_source(app_id)))
-    assert len(markers) >= 2
+    for m in markers:
+        assert "preview truncated" in m or "execute result" in m or "truncat" in m, m

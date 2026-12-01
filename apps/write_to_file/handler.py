@@ -113,10 +113,10 @@ def generate_write_file_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    from apps._lib.interface import build_interface
+    from apps._lib.interface import build_interface, tab_result
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target (issue #072).

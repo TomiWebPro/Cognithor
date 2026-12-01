@@ -19,6 +19,7 @@ from apps._lib.interface import (
     join_lines,
     not_executed,
     status_open,
+    tab_result,
 )
 from core.app.app_manager import AppHandler
 
@@ -57,8 +58,7 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
 
 
 
-def _fmt(dt: datetime.datetime) -> str:
-    return dt.isoformat(timespec="seconds")
+from apps._lib.schedule import iso_seconds as _fmt
 
 
 def _parse_delay(value) -> tuple[int | None, str | None]:
@@ -335,7 +335,7 @@ def generate_reminder_interface(
     lines = [app_header("reminder", tab_label), status_open(), ""]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     fired = params.get("fired") or (result or {}).get("fired")
     if fired:

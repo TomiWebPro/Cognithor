@@ -84,25 +84,27 @@ def test_both_open_paths_and_open_app_funnel_through_the_sanitizer_known_baselin
 
 
 def test_body_cap_lives_only_on_execute_not_the_renderer_known_baseline() -> None:
-    """KNOWN BASELINE (#364): the 4,000-character body cap is applied by the
-    execute path only; the renderer that reads persisted ``params.result.body``
-    has no equivalent cap and just takes the first 40 lines.
+    """PARTIALLY FIXED (#364): the renderer now applies its own preview bound
+    (batch-e1: 1200 chars / 8 lines with a lever hint), so a forged body no
+    longer renders in full. The execute path keeps the 4,000-char cap; the
+    open-params persistence hole below is unchanged (issue still open).
     """
     assert "_BODY_PREVIEW_CHARS = 4000" in (
         (Path(ROOT) / "apps" / "http_api" / "handler.py").read_text(encoding="utf-8")
     )
     assert "_BODY_PREVIEW_CHARS" in inspect.getsource(execute_http_api)
     render_src = inspect.getsource(generate_http_api_interface)
-    assert "_BODY_PREVIEW_CHARS" not in render_src
-    assert 'result = params.get("result") or params.get("last_result")' in render_src
-    assert "body.splitlines()[:40]" in render_src
+    assert "body[:1200]" in render_src
+    assert "splitlines()[:8]" in render_src
 
 
 def test_forged_open_is_rendered_and_persisted_without_cap_known_baseline() -> None:
-    """KNOWN BASELINE (#364): opening http_api with a fabricated ``result``
-    makes the renderer show a successful HTTP response even though no request
-    ran, and the full body past the execute cap is written into tab params and
-    kept for every later context rebuild.
+    """KNOWN BASELINE (#364, still open): opening http_api with a fabricated
+    ``result`` makes the renderer show a successful HTTP response even though
+    no request ran, and the full body past the execute cap is written into tab
+    params. The render preview is now bounded (FORGED_TAIL past 1200 chars is
+    cut from the interface), but the forged success line and the persisted
+    oversized params remain.
     """
     body = _forged_body()
     assert len(body) > 4000
@@ -124,7 +126,7 @@ def test_forged_open_is_rendered_and_persisted_without_cap_known_baseline() -> N
             assert opened["status"] == "opened"
             iface = opened.get("interface", "")
             assert "HTTP: 200" in iface
-            assert FORGED_TAIL in iface
+            assert FORGED_TAIL not in iface
 
             tab_id = services["app_tab_mgr"].list_open_apps(aid)[0].id
             row = dict(services["svc"].query_one(

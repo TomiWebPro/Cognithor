@@ -16,10 +16,11 @@ import json
 import os
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "test_coverage_map"
 _DEFAULT_SOURCE = "*.py"
@@ -151,15 +152,9 @@ def _glob_anchor(pattern: str) -> tuple[str, str]:
 
 
 def _fail(error: str) -> dict:
-    return {
-        "success": False,
-        "source_files": 0, "test_files": 0, "symbol_count": 0,
-        "covered_count": 0, "untested_count": 0, "coverage_pct": 0,
-        "untested": [], "covered": [], "orphan_tests": [], "issues": [],
-        "scaffold_params": {}, "truncated": False,
-        "error": error,
-        "past_action_summary": f"test_coverage_map failed: {error}",
-    }
+    return failure_result("test_coverage_map", error,
+                          defaults={"source_files": 0, "test_files": 0, "symbol_count": 0, "covered_count": 0, "untested_count": 0, "coverage_pct": 0, "untested": [], "covered": [], "orphan_tests": [], "issues": [], "scaffold_params": {}},
+                          summary=f"test_coverage_map failed: {error}")
 
 
 def _collect_paths(raw, cfg: dict, default: str, issues: list,
@@ -279,34 +274,24 @@ def _signature(node, max_chars: int) -> str:
 
 def _collect_symbols(parsed, include_private: bool, max_symbols: int, max_chars: int):
     """parsed: [(relpath, tree)]. Returns (symbols-by-qualname, truncated)."""
+    from apps._lib.ast_utils import collect_symbols
     symbols: dict = {}
     truncated = False
-
-    def visible(name: str) -> bool:
-        return bool(name) and (include_private or not name.startswith("_"))
-
-    def add(leaf: str, qualname: str, relpath: str, line: int, node) -> None:
-        nonlocal truncated
-        if not visible(leaf) or qualname in symbols:
-            return
-        if len(symbols) >= max_symbols:
-            truncated = True
-            return
-        symbols[qualname] = {
-            "symbol": leaf, "qualname": qualname, "file": relpath,
-            "line": line, "signature": _signature(node, max_chars),
-        }
-
     for relpath, tree in parsed:
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                add(node.name, node.name, relpath, node.lineno, node)
-            elif isinstance(node, ast.ClassDef):
-                add(node.name, node.name, relpath, node.lineno, None)
-                for member in node.body:
-                    if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        add(member.name, f"{node.name}.{member.name}",
-                            relpath, member.lineno, member)
+        budget = max(0, max_symbols - len(symbols))
+        rows, trunc = collect_symbols(
+            tree, include_private=include_private, max_symbols=max_symbols,
+            sig_fn=lambda node: _signature(
+                node if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else None,
+                max_chars),
+            leaf_visibility=True, exclude=set(symbols), budget=budget,
+        )
+        truncated = truncated or trunc
+        for s in rows:
+            symbols[s["name"]] = {
+                "symbol": s["name"].split(".")[-1], "qualname": s["name"],
+                "file": relpath, "line": s["line"], "signature": s["sig"],
+            }
     return symbols, truncated
 
 
@@ -514,10 +499,10 @@ def execute_test_coverage_map(params: dict, cfg: dict,
         "issues": issues[:max_rows],
         "scaffold_params": scaffold_params,
         "truncated": truncated,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"test_coverage_map: coverage={coverage_pct}% untested={untested_count} "
-            f"tests={len(tst_parsed)}"
-            + (" (truncated)" if truncated else "")
+            f"tests={len(tst_parsed)}",
+            truncated
         ),
     }
     return result
@@ -529,7 +514,7 @@ def generate_test_coverage_map_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request_lines: list[str] = []
     if params.get("source_paths"):
@@ -559,13 +544,8 @@ def generate_test_coverage_map_interface(
             for r in res.get("orphan_tests", [])
         ]
         if rows:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
-            )
-            lines.append("")
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                         blank=True, marker="  ... (rows truncated)"))
         sp = res.get("scaffold_params") or {}
         if sp:
             hint, _, _ = truncate_text(

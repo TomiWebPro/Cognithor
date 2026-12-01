@@ -4,7 +4,7 @@ import ast, json, math, os, re, textwrap
 from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -55,5 +55,5 @@ def _mode_explain(text, wd, cfg, rows, max_lines, focus_index, include_source):
             "counts": {"exception_type": exc_type, "exception_message": exc_msg, "frame_count": len(frames)},
             "frames": frames, "rows": frames, "focus": floc, "read_params": read_params,
             "truncated": bool(truncated),
-            "past_action_summary": f"diagnose explain: {verdict}" + (" (truncated)" if truncated else "")}
+            "past_action_summary": mark_truncated(f"diagnose explain: {verdict}", truncated)}
 # ------------------------------ repro ------------------------------

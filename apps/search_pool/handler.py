@@ -14,9 +14,10 @@ import json
 import urllib.parse
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail, tab_result
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
+from apps._lib.state import load_tab_state
 
 _APP_ID = "search_pool"
 
@@ -273,7 +274,7 @@ def _tab_rows_from_web_search(ctx, agent_id: str, labels, max_url_chars: int, ma
         if app_id != "web_search" or label not in wanted:
             continue
         seen.discard(label)
-        result = params.get("result") if isinstance(params, dict) else None
+        result = tab_result(params)
         if not isinstance(result, dict):
             continue
         query = _cap(result.get("query") or label, max_chars)
@@ -429,8 +430,7 @@ def generate_search_pool_interface(params: dict, tab_label: Optional[str] = None
         }
         request_lines = [f"  Sources: {len(sources)}  Raw: {raw_count}  "
                          f"Duplicates: {duplicates}  Sets: {len(per_query)}"]
-        if truncated:
-            request_lines.append("  ... (truncated)")
+        append_request_tail(request_lines, truncated, blank=False)
     else:
         result = None
         request_lines = ["  Sources: 0  Raw: 0  Duplicates: 0  Sets: 0"]
@@ -477,32 +477,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _tab_pool_state(ctx, agent_id: str, tab_label: str) -> dict:
-    """Read this app's own tab back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #143: read own tab state through the controlled context accessor
-    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in rows:
-        try:
-            app_id = str(row.get("app_id") or "")
-            label = str(row.get("tab_label") or "")
-            raw = row.get("params")
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(params, dict) and isinstance(params.get("pool_state"), dict):
-            return params["pool_state"]
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "pool_state")
 class SearchPoolHandler(AppHandler):
     def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
         return generate_search_pool_interface(params, tab_label=tab_label)
@@ -513,11 +490,9 @@ class SearchPoolHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         config = _app_config_from(params, self)
 
-        state = params.get("pool_state")
-        if not isinstance(state, dict) or not state:
-            state = _tab_pool_state(getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""))
-        if not state:
-            state = _POOLS.get(key, {})
+        state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
+                                   "pool_state", _POOLS, tab_label=tab_label,
+                                   app_id=_APP_ID)
 
         result = execute_search_pool(params, config=config, state=state, ctx=getattr(self, "ctx", None))
         new_state = result.pop("_state", {})

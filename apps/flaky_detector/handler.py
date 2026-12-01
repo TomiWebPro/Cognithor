@@ -16,9 +16,10 @@ import re
 from collections import OrderedDict
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, mark_truncated
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "flaky_detector"
 
@@ -88,29 +89,9 @@ def _empty_counts() -> dict:
 
 
 def _fail(error: str, op: str = "analyze") -> dict:
-    return {
-        "success": False,
-        "error": error,
-        "op": op,
-        "run_count": 0,
-        "test_count": 0,
-        "partial": False,
-        "tests": [],
-        "counts": _empty_counts(),
-        "flaky": [],
-        "deterministic_fail": [],
-        "new_fail": [],
-        "intermittent_error": [],
-        "stable_pass": [],
-        "single_run": [],
-        "trustworthy_run": False,
-        "rerun_hint": "",
-        "select_params": "",
-        "diagnose_params": "",
-        "change_hint": "",
-        "truncated": False,
-        "past_action_summary": f"flaky_detector failed: {error}",
-    }
+    return failure_result("flaky_detector", error,
+                          defaults={"op": op, "run_count": 0, "test_count": 0, "partial": False, "tests": [], "counts": _empty_counts(), "flaky": [], "deterministic_fail": [], "new_fail": [], "intermittent_error": [], "stable_pass": [], "single_run": [], "trustworthy_run": False, "rerun_hint": "", "select_params": "", "diagnose_params": "", "change_hint": ""},
+                          summary=f"flaky_detector failed: {error}")
 
 
 def _clear_result() -> dict:
@@ -397,12 +378,12 @@ def _build_result(params: dict, cfg: dict) -> dict:
         "diagnose_params": diagnose_params,
         "change_hint": change_hint,
         "truncated": truncated,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"flaky_detector: runs={len(runs)} tests={len(histories)} "
             f"flaky={counts['flaky']} new={counts['new_fail']} "
             f"trustworthy={str(trustworthy).lower()}"
             + (" (partial)" if partial else "")
-            + (" (truncated)" if truncated else "")
+            , truncated
         ),
     }
 
@@ -411,7 +392,7 @@ def generate_flaky_detector_interface(
     params: dict, tab_label: Optional[str] = None, result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     def success_lines(res: dict):
         counts = res.get("counts", {})

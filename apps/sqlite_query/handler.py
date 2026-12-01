@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.interface import tab_result
 
 
 # Issue #182: the default jail root (process CWD) contains the live service
@@ -476,7 +477,7 @@ def generate_sqlite_query_interface(
     ]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     mode = _mode_label(params, result)
     if mode == "write":

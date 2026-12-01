@@ -6,6 +6,8 @@ from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.params import as_list_result as _as_list
+from apps._lib.state import own_tab_state
 from apps._lib.path_guard import resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -182,15 +184,7 @@ def _cap_ex(v, n):
     out, tr, _ = truncate_text(" ".join(str(v).split()), max_chars=n, marker="")
     return out, bool(tr)
 def _cap(v, n): return _cap_ex(v, n)[0]
-def _as_list(raw, label):
-    if raw is None or raw == "":
-        return [], ""
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (ValueError, TypeError):
-            return None, f"{label} must be a valid JSON array"
-    return (raw, "") if isinstance(raw, list) else (None, f"{label} must be a JSON array")
+
 def _as_dict(raw):
     if isinstance(raw, dict): return dict(raw)
     if isinstance(raw, str):
@@ -220,24 +214,9 @@ def _config(p, handler=None):
     return {}
 def _tab_state(ctx, agent_id, tab_label):
     """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            app_id, label, raw = str(row.get("app_id") or ""), str(row.get("tab_label") or ""), row.get("params")
-            p = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        found = p.get(_STATE_KEY) if isinstance(p, dict) else None
-        if app_id == _APP_ID and (not tab_label or not label or label == tab_label) and isinstance(found, dict) and found:
-            return found
-    return {}
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, _STATE_KEY)
+
+
 def _fail(mode, err):
     return {"success": False, "mode": mode, "error": err, "truncated": False,
             "past_action_summary": f"diagnose {mode} failed: {err}"}

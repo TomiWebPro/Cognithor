@@ -19,10 +19,11 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "test_selector"
 _DEFAULT_PATTERNS = ["test_*.py", "*_test.py"]
@@ -196,12 +197,9 @@ def _scan_tests(base: str, patterns: list[str], max_files: int) -> tuple[list[st
 
 
 def _fail(error: str, op: str = "map") -> dict:
-    return {
-        "success": False, "op": op, "tests": [], "test_paths": [],
-        "command_hint": "", "unmapped_sources": [], "source_count": 0,
-        "test_count": 0, "truncated": False, "error": error,
-        "past_action_summary": f"test_selector failed: {error}",
-    }
+    return failure_result("test_selector", error,
+                          defaults={"op": op, "tests": [], "test_paths": [], "command_hint": "", "unmapped_sources": [], "source_count": 0, "test_count": 0},
+                          summary=f"test_selector failed: {error}")
 
 
 def _cleared() -> dict:
@@ -348,10 +346,10 @@ def execute_test_selector(params: dict, cfg: dict,
         "unmapped_sources": unmapped,
         "source_count": len(srcs), "test_count": len(test_paths),
         "truncated": truncated,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"test_selector: sources={len(srcs)} tests={len(test_paths)} "
-            f"unmapped={len(unmapped)}"
-            + (" (truncated)" if truncated else "")
+            f"unmapped={len(unmapped)}",
+            truncated
         ),
     }
 
@@ -362,7 +360,7 @@ def generate_test_selector_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request_lines: list[str] = []
     if params.get("paths"):
@@ -386,14 +384,8 @@ def generate_test_selector_interface(
         if res.get("command_hint"):
             row_lines.append("Run: " + res["command_hint"])
         if row_lines:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(row_lines), max_lines=_INTERFACE_LINES,
-                max_chars=_INTERFACE_CHARS,
-            )
-            lines.append("")
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(row_lines, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                         blank=True, marker="  ... (rows truncated)"))
         if res.get("truncated"):
             lines.append("  (capped: files/tests/paths/chars)")
         return lines

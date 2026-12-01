@@ -16,8 +16,10 @@ from apps._lib.interface import (
     join_lines,
     not_executed,
     status_open,
+    tab_result,
 )
 from core.app.app_manager import AppHandler
+from apps._lib.output import mark_truncated
 
 _VALID_TIERS = ("notes", "diary", "past_actions")
 _DEFAULT_MAX_RESULTS = 20
@@ -138,9 +140,9 @@ def search_memory(
         "truncated": truncated,
     }
     plural = "match" if total == 1 else "matches"
-    result["past_action_summary"] = (
-        f"Memory search '{query}' across {','.join(tiers)} -> {total} {plural}"
-        + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(
+        f"Memory search '{query}' across {','.join(tiers)} -> {total} {plural}",
+        truncated
     )
     return result
 
@@ -153,7 +155,7 @@ def generate_memory_search_interface(
     lines = [app_header("memory_search", tab_label), status_open(), ""]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     # Issue #274: prefer the already-capped search query over raw params so
     # the pre-execute render cannot echo an unbounded model string.

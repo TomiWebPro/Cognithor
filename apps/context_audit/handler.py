@@ -15,8 +15,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_STALE_TURNS = 3
@@ -127,7 +127,7 @@ def _live_descriptors(records: list[dict]) -> list[dict]:
             "app_id": rec.get("app_id", ""),
             "chars": rec.get("chars", 0),
             "updated_turn": params.get("updated_turn", 0),
-            "executed": bool(params.get("result") or params.get("last_result")
+            "executed": bool(tab_result(params)
                              or params.get("executed", False)),
             "staged": bool(params.get("staged", False)),
         })
@@ -356,7 +356,7 @@ def generate_context_audit_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     res = result if isinstance(result, dict) else {}
     agent = _clean_str(params.get("agent_id") or res.get("agent_id"), 64)
     request_lines = []
@@ -398,8 +398,7 @@ def generate_context_audit_interface(
         'Not executed yet. Run execute with {"tabs_json":"[{\\"id\\":\\"t1\\",\\"label\\":\\"Draft\\",\\"app_id\\":\\"answer\\",\\"chars\\":1200,\\"updated_turn\\":1}]", "current_turn": 6}',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

@@ -23,7 +23,7 @@ import re
 import urllib.parse
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -119,36 +119,8 @@ def _parse_float(value, default: float, lo: float, hi: float):
     return f, True
 
 
-def _as_list(raw):
-    """Return (data, error) — accept a native list or a JSON string."""
-    if raw in (None, ""):
-        return [], ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return [], "value must be a valid JSON list"
-    if not isinstance(data, list):
-        return [], "value must be a JSON list"
-    return data, ""
-
-
-def _as_obj(raw):
-    """Return (data, error) — accept a native dict or a JSON string."""
-    if raw in (None, ""):
-        return {}, ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return {}, "value must be a valid JSON object"
-    if not isinstance(data, dict):
-        return {}, "value must be a JSON object"
-    return data, ""
-
-
+from apps._lib.params import as_list_result as _as_list
+from apps._lib.params import as_obj_result as _as_obj
 def _matches(text: str, phrases) -> list[str]:
     low = text.lower()
     found: list[str] = []
@@ -524,43 +496,14 @@ def execute_source_appraisal(params: dict, config: dict, state: dict) -> dict:
 
 
 # #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
-def _row_get(row, key: str, default=None):
-    try:
-        return row[key]
-    except (TypeError, KeyError, IndexError):
-        try:
-            return row.get(key, default)
-        except AttributeError:
-            return default
+from apps._lib.records import row_get as _row_get
+from apps._lib.state import commit_tab_state, load_tab_state
 
 
 def _tab_state(ctx, agent_id, tab_label) -> dict:
-    """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            app_id = str(_row_get(row, "app_id", "") or "")
-            label = str(_row_get(row, "tab_label", "") or "")
-            raw = _row_get(row, "params", None)
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(params, dict) and isinstance(params.get("appraisal_state"), dict):
-            return params["appraisal_state"]
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "appraisal_state")
 def generate_source_appraisal_interface(params: dict, tab_label: Optional[str] = None) -> str:
     state = params.get("appraisal_state")
     if not isinstance(state, dict):
@@ -580,9 +523,7 @@ def generate_source_appraisal_interface(params: dict, tab_label: Optional[str] =
         f"Independent: {state.get('independent_sources', 0)}  "
         f"Single-vendor: {'yes' if state.get('single_vendor_corroboration') else 'no'}",
     ]
-    if state.get("truncated"):
-        request_lines.append("  ... (truncated)")
-    request_lines.append("")
+    append_request_tail(request_lines, state.get("truncated"))
 
     def success_lines(_res: dict):
         lines: list[str] = []
@@ -634,27 +575,15 @@ class SourceAppraisalHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         config = _app_config_from(params, self)
 
-        state = params.get("appraisal_state")
-        if not isinstance(state, dict):
-            state = _tab_state(
-                getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""),
-            )
-        if not state:
-            state = _STATE.get(key, {})
+        state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
+                                   "appraisal_state", _STATE, tab_label=tab_label,
+                                   app_id=_APP_ID)
 
         result = execute_source_appraisal(params, config=config, state=state)
         new_state = result.pop("_state", {})
-        _STATE[key] = dict(new_state)
+        result = commit_tab_state(result, params, app_id=_APP_ID, state_key="appraisal_state",
+                                  new_state=new_state, state_map=_STATE)
 
-        if tab_label:
-            result["_update_tabs"] = [{
-                "app_id": _APP_ID,
-                "tab_label": tab_label,
-                "params": {
-                    "appraisal_state": new_state,
-                    "agent_id": agent_id,
-                },
-            }]
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:

@@ -11,6 +11,7 @@ from apps._lib.output import truncate_lines
 from apps._lib.interface import action_summary
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "git"
 
@@ -142,17 +143,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _fail(operation: str, error: str, working_dir=None) -> dict:
-    return {
-        "success": False,
-        "operation": operation,
-        "working_dir": str(working_dir) if working_dir is not None else "",
-        "error": error,
-        "exit_code": -1,
-        "stdout": "",
-        "stderr": "",
-        "truncated": False,
-        "past_action_summary": f"git {operation} failed: {error}",
-    }
+    return failure_result("git", error,
+                          defaults={"operation": operation, "working_dir": str(working_dir) if working_dir is not None else "", "exit_code": -1, "stdout": "", "stderr": ""},
+                          summary=f"git {operation} failed: {error}")
 
 
 def _is_in_git_dir(path: str) -> bool:
@@ -454,10 +447,10 @@ def generate_git_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    from apps._lib.interface import build_interface
+    from apps._lib.interface import build_interface, tab_result
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     op = params.get("operation") or (result or {}).get("operation") or ""
     wd = params.get("working_dir") or (result or {}).get("working_dir") or ""

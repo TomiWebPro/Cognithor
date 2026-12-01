@@ -57,27 +57,28 @@ def test_manifest_valid(app_id: str) -> None:
 
 @pytest.mark.parametrize("app_id", FMT_APPS)
 def test_each_app_carries_its_own_iso_seconds_formatter_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#281): the serializer is local to every handler; no
-    shared helper is imported.
+    """FIXED (#281, batch-e2): the serializer now lives once in
+    ``apps/_lib/schedule.py``; each handler aliases it as ``_fmt``.
     """
     src = _source(app_id)
-    assert "def _fmt(dt: datetime.datetime) -> str:" in src, app_id
-    assert 'return dt.isoformat(timespec="seconds")' in src, app_id
-    assert "iso_seconds" not in src, app_id
-    assert "from apps._lib.schedule import" not in src, app_id
+    assert "def _fmt(dt: datetime.datetime) -> str:" not in src, app_id
+    assert "from apps._lib.schedule import iso_seconds as _fmt" in src, app_id
 
 
 def test_no_shared_iso_seconds_helper_exists_known_baseline() -> None:
-    """KNOWN BASELINE (#281): gate has not landed ``apps/_lib/schedule.py``
-    and ``iso_seconds`` is defined nowhere in the app tree.
+    """FIXED (#281, batch-e2): gate helper landed as ``apps/_lib/schedule.py``
+    exposing exactly one ``iso_seconds`` definition.
     """
-    assert not (ROOT / "apps" / "_lib" / "schedule.py").exists()
+    assert (ROOT / "apps" / "_lib" / "schedule.py").exists()
     defined_in = [
         handler.parent.name
         for handler in sorted((ROOT / "apps").glob("*/handler.py"))
         if "def iso_seconds(" in handler.read_text(encoding="utf-8")
     ]
     assert defined_in == []
+    lib_src = (ROOT / "apps" / "_lib" / "schedule.py").read_text(encoding="utf-8")
+    assert "def iso_seconds(dt: datetime.datetime) -> str:" in lib_src
+    assert 'return dt.isoformat(timespec="seconds")' in lib_src
 
 
 @pytest.mark.parametrize("app_id", FMT_APPS)

@@ -6,6 +6,7 @@ from typing import Optional
 from apps._lib.fs import format_size
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.output import mark_truncated
 
 DEFAULT_LIMIT = 200
 MAX_LIMIT = 200
@@ -120,10 +121,10 @@ def execute_list_directory(
         if truncated:
             result["next_offset"] = next_offset
             result["omitted_count"] = entry_count - (offset + returned_count)
-        result["past_action_summary"] = (
+        result["past_action_summary"] = mark_truncated(
             f"Listed {resolved}: {entry_count} entries "
             f"({dir_count} dirs, {file_count} files), "
-            f"returned {returned_count}" + (" (truncated)" if truncated else "")
+            f"returned {returned_count}", truncated
         )
         return result
     except PermissionError as e:
@@ -141,10 +142,10 @@ def generate_list_directory_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    from apps._lib.interface import build_interface
+    from apps._lib.interface import build_interface, tab_result
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.

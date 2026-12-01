@@ -8,6 +8,9 @@ import unicodedata
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.records import row_get as _row_get
+from apps._lib.params import as_obj_result as _as_obj
+from apps._lib.params import as_list_result as _as_list
 from core.app.app_manager import AppHandler
 
 __all__ = [
@@ -114,26 +117,8 @@ def _float(v, d, lo, hi):
     if f != f or math.isinf(f):
         f = float(d)
     return max(lo, min(hi, f))
-def _as_list(raw):
-    if raw in (None, ""):
-        return [], ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return [], "value must be a valid JSON list"
-    return (data, "") if isinstance(data, list) else ([], "value must be a JSON list")
-def _as_obj(raw):
-    if raw in (None, ""):
-        return {}, ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return {}, "value must be a valid JSON object"
-    return (data, "") if isinstance(data, dict) else ({}, "value must be a JSON object")
+
+
 #206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj):
     out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF, marker="")
@@ -153,15 +138,7 @@ def _opts(p, config):
     if isinstance(config, dict):
         o.update(config)
     return o
-# #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
-def _row_get(row, key: str, default=None):
-    try:
-        return row[key]
-    except (TypeError, KeyError, IndexError):
-        try:
-            return row.get(key, default)
-        except AttributeError:
-            return default
+
 def _tab_state(ctx, agent_id, tab_label):
     if not agent_id:
         return {}

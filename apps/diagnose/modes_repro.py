@@ -4,7 +4,7 @@ import ast, json, math, os, re, textwrap
 from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -36,6 +36,6 @@ def _mode_repro(p, cfg, n):
             "read_params": _paste({"filePath": focus_file}) if focus_file else "",
             "sandbox_params": sandbox, "scaffold_params": scaffold, "shrink_hints": hints,
             "truncated": truncated,
-            "past_action_summary": f"diagnose repro: ready={str(ready).lower()} needs={len(needs)} "
-                                   f"focus={focus}" + (" (truncated)" if truncated else "")}
+            "past_action_summary": mark_truncated(f"diagnose repro: ready={str(ready).lower()} needs={len(needs)} "
+                                   f"focus={focus}", truncated)}
 # ------------------------------ cluster ------------------------------

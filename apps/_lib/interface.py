@@ -50,6 +50,29 @@ def join_lines(lines: Iterable[str]) -> str:
     return "\n".join(lines)
 
 
+def tab_result(params: Optional[dict]) -> Optional[dict]:
+    """Resolve the persisted result for interface rendering.
+
+    Canonical ``result``/``last_result`` fallback shared by app handlers:
+    returns ``params["result"]`` when present, else ``params["last_result"]``.
+    """
+    if not isinstance(params, dict):
+        return None
+    return params.get("result") or params.get("last_result")
+
+
+def append_request_tail(lines: list, truncated: bool, *,
+                        marker: str = "  ... (truncated)",
+                        blank: bool = True) -> None:
+    """Append the canonical request-tail truncation marker (idempotent)."""
+    if not truncated:
+        return
+    if marker not in lines:
+        lines.append(marker)
+    if blank:
+        lines.append("")
+
+
 def build_interface(
     app_id: str,
     tab_label: Optional[str],

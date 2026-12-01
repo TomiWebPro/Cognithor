@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, mark_truncated, finalize_interface
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -358,7 +358,7 @@ def execute_csv_table(
         summary = f"Filtered {name} on {filter_column}={filter_value!r} -> {len(rows)}/{matched_count} rows"
     else:
         summary = f"Previewed {name} -> {len(rows)}/{row_count} rows"
-    result["past_action_summary"] = summary + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(summary, truncated)
     return result
 
 
@@ -368,7 +368,7 @@ def generate_csv_table_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     agent = params.get("agent_id") or ""
     requested = params.get("filePath", "")
@@ -417,8 +417,7 @@ def generate_csv_table_interface(
         'Not executed yet. Run execute with {"filePath": "/path/to/file.csv"}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated output" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

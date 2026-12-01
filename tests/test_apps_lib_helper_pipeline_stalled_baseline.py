@@ -26,7 +26,7 @@ REQUESTS = ROOT / "proposals" / "_lib-requests.md"
 # A representative slice of the helper names requested in _lib-requests.md.
 REQUESTED_HELPERS = (
     "as_bool", "coerce_int", "coerce_float", "cap_field_ex", "word_tokens",
-    "collect_source_paths", "capped_json", "json_line", "str_list", "agent_now",
+    "collect_source_paths", "capped_json", "json_line", "agent_now",
     "as_list", "as_dict",
 )
 
@@ -45,19 +45,22 @@ def test_lib_module_set_tracks_landed_shared_helpers() -> None:
     """#299/#333: the shared network guard landed as `net_guard.py`."""
     names = sorted(p.name for p in LIB.glob("*.py"))
     assert names == [
-        "__init__.py", "fs.py", "interface.py", "net_guard.py", "output.py",
-        "path_guard.py",
+        "__init__.py", "ast_utils.py", "diff.py", "fs.py", "interface.py",
+        "net_guard.py", "output.py", "params.py", "path_guard.py",
+        "records.py", "results.py", "scan.py", "schedule.py", "snippet.py",
+        "state.py",
     ], names
-    for promised in ("params.py", "text.py", "scan.py"):
+    for promised in ("text.py",):
         assert not (LIB / promised).exists(), promised
 
 
 def test_requested_helpers_have_no_definition_known_baseline() -> None:
-    """KNOWN BASELINE (#299): none of the requested helpers is defined in _lib."""
+    """FIXED (#299, batch-e2): ``str_list`` landed; the rest are still open."""
     src = _lib_source()
     for helper in REQUESTED_HELPERS:
         assert not re.search(r"\bdef\s+" + helper + r"\s*\(", src), helper
         assert not re.search(r"^\s*" + helper + r"\s*=", src, re.MULTILINE), helper
+    assert re.search(r"\bdef\s+str_list\s*\(", src)
 
 
 def test_requests_show_no_status_ever_reports_a_landed_helper_known_baseline() -> None:

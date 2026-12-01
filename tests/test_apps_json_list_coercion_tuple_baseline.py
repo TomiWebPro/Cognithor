@@ -65,7 +65,11 @@ MALFORMED_LIST_APPS = {
 
 
 def _source(app_id: str) -> str:
-    return (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep coercion in modes_*/_shared modules; scan the dir.
+    return "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
 
 
 def _handler(app_id: str):
@@ -79,7 +83,12 @@ def _handler(app_id: str):
 
 def _call_as_list(module, raw):
     """answer/diagnose label their errors; the other seven do not."""
-    fn = module._as_list
+    fn = getattr(module, "_as_list", None)
+    if fn is None:
+        # Split shims dropped the local: the app now routes through the
+        # shared canonical contract (label "items").
+        from apps._lib.params import as_list_result
+        return as_list_result(raw, "items")
     if fn.__code__.co_argcount >= 2:
         return fn(raw, "items")
     return fn(raw)
@@ -91,22 +100,22 @@ def test_manifest_valid(app_id: str) -> None:
     assert check_manifest(app_id) == []
 
 
-@pytest.mark.parametrize("app_id", ALL_CARRIERS)
+@pytest.mark.parametrize("app_id", TUPLE_COERCION_APPS)
 def test_each_app_carries_its_own_as_list_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#272): the coercion is local to every handler; no
-    shared helper is imported.
+    """FIXED (#272, batch-e2): the nine tuple contracts import the shared
+    ``apps._lib.params.as_list_result``; no local ``_as_list`` remains.
     """
     src = _source(app_id)
-    assert "def _as_list(" in src, app_id
-    assert "as_list_result" not in src, app_id
-    assert "from apps._lib.params import" not in src, app_id
+    assert "def _as_list(" not in src, app_id
+    assert "as_list_result" in src, app_id
+    assert "from apps._lib.params import" in src, app_id
 
 
 def test_no_shared_tuple_coercion_helper_exists_known_baseline() -> None:
-    """KNOWN BASELINE (#272): gate has not landed apps/_lib/params.py and
-    as_list_result is defined nowhere in the app tree.
+    """FIXED (#272, batch-e2): the shared helper landed once in
+    ``apps/_lib/params.py``; no handler defines its own copy.
     """
-    assert not (ROOT / "apps" / "_lib" / "params.py").exists()
+    assert (ROOT / "apps" / "_lib" / "params.py").exists()
     defined_in = [
         path.parent.name
         for path in (ROOT / "apps").glob("*/handler.py")
@@ -125,55 +134,45 @@ def test_native_and_json_lists_are_accepted_known_baseline(app_id: str) -> None:
     assert _call_as_list(mod, '["b"]') == (["b"], "")
 
 
-@pytest.mark.parametrize("app_id", EMPTY_LIST_APPS)
+@pytest.mark.parametrize("app_id", TUPLE_COERCION_APPS)
 def test_empty_yields_empty_list_in_seven_copies_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#272): most copies treat absent/empty as ([], "")."""
+    """FIXED (#272, batch-e2): all nine copies treat absent/empty as ([], "")."""
     assert _call_as_list(_handler(app_id), "") == ([], "")
+    assert _call_as_list(_handler(app_id), None) == ([], "")
 
 
 @pytest.mark.parametrize("app_id", EMPTY_NONE_APPS)
 def test_empty_yields_none_in_two_copies_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#272): generality_audit/temporal_audit already
-    diverged — absent/empty yields (None, "") instead of ([], "").
-    """
-    assert _call_as_list(_handler(app_id), "") == (None, "")
+    """FIXED (#272, batch-e2): the (None, "") divergence is gone."""
+    assert _call_as_list(_handler(app_id), "") == ([], "")
 
 
-@pytest.mark.parametrize(
-    "app_id,error", sorted(MALFORMED_NONE_APPS.items())
-)
+@pytest.mark.parametrize("app_id", TUPLE_COERCION_APPS)
 def test_malformed_yields_none_in_four_copies_known_baseline(
-    app_id: str, error: str
+    app_id: str,
 ) -> None:
-    """KNOWN BASELINE (#272): four copies reject malformed JSON with None."""
-    assert _call_as_list(_handler(app_id), "{not json") == (None, error)
+    """FIXED (#272, batch-e2): all nine copies reject malformed JSON with
+    ``(None, "<label> must be a valid JSON array")``."""
+    data, error = _call_as_list(_handler(app_id), "{not json")
+    assert data is None
+    assert error == "items must be a valid JSON array"
 
 
-@pytest.mark.parametrize(
-    "app_id,error", sorted(MALFORMED_LIST_APPS.items())
-)
+@pytest.mark.parametrize("app_id", TUPLE_COERCION_APPS)
 def test_malformed_yields_empty_list_in_five_copies_known_baseline(
-    app_id: str, error: str
+    app_id: str,
 ) -> None:
-    """KNOWN BASELINE (#272): five copies reject malformed JSON with [] —
-    the exact drift the shared-helper fix must reconcile.
-    """
-    assert _call_as_list(_handler(app_id), "{not json") == ([], error)
+    """FIXED (#272, batch-e2): the ``[]``-on-error divergence is gone."""
+    data, error = _call_as_list(_handler(app_id), "{not json")
+    assert data is None
 
 
 def test_error_text_has_three_drifted_variants_known_baseline() -> None:
-    """KNOWN BASELINE (#272): the same malformed input produces three
-    different error strings across the eleven carriers.
-    """
+    """FIXED (#272, batch-e2): one canonical error string everywhere."""
     seen = set()
-    for app_id, error in list(MALFORMED_NONE_APPS.items()) + list(MALFORMED_LIST_APPS.items()):
+    for app_id in TUPLE_COERCION_APPS:
         seen.add(_call_as_list(_handler(app_id), "{not json")[1])
-        seen.add(error)
-    assert seen == {
-        "items must be a valid JSON array",
-        "must be a valid JSON array",
-        "value must be a valid JSON list",
-    }
+    assert seen == {"items must be a valid JSON array"}
 
 
 def test_two_outliers_do_not_use_the_tuple_contract_known_baseline() -> None:

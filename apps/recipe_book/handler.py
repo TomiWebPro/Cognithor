@@ -17,8 +17,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, mark_truncated, preview_lines, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_MAX_RECIPES = 10
@@ -224,9 +224,9 @@ def execute_recipe_book(
             "error": err,
             "agent_id": agent_id,
             "recipe_state": state,
-            "past_action_summary": (
-                f"recipe_book: {op} {name} -> {len(state)} recipes"
-                + (" (truncated)" if truncated else "")
+            "past_action_summary": mark_truncated(
+                f"recipe_book: {op} {name} -> {len(state)} recipes",
+                truncated
             ) if ok else f"recipe_book failed: {err}",
         }
 
@@ -277,7 +277,7 @@ def generate_recipe_book_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     agent = _clean_str(params.get("agent_id") or (result or {}).get("agent_id"), 64)
     request_lines = []
     if agent:
@@ -297,8 +297,8 @@ def generate_recipe_book_interface(
                 lines.append(f"    {idx}. {step.get('app_id', '')}  ({step.get('tab_label', '')})")
         if res.get("steps_json"):
             lines.append("  stepsJson:")
-            preview, _, _, _ = truncate_lines(res["steps_json"], max_lines=6, max_chars=1200)
-            lines.extend(f"    {line}" for line in preview.splitlines())
+            lines.extend(preview_lines(res["steps_json"].splitlines(), max_lines=6, max_chars=1200,
+                                         blank=False, indent="    ", marker=None))
         return lines
 
     text = build_interface(
@@ -310,8 +310,7 @@ def generate_recipe_book_interface(
         'Not executed yet. Run execute with {"op": "save", "name": "...", "steps": [...]}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

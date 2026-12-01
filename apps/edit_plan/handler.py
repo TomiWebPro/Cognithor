@@ -15,8 +15,8 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from core.app.app_manager import AppHandler
 
 _APP_ID = "edit_plan"
@@ -499,10 +499,10 @@ def execute_edit_plan(params: dict, cfg: dict,
         "overview": overview,
         "truncated": truncated,
         "error": "",
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"edit_plan: target={tgt} steps={done}/{len(full_steps)} "
-            f"next={(nxt.get('id') if nxt else '-')}"
-            + (" (truncated)" if truncated else "")
+            f"next={(nxt.get('id') if nxt else '-')}",
+            truncated
         ),
         "steps_state": registry,
     }
@@ -515,7 +515,7 @@ def generate_edit_plan_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     state = params.get("steps_state") or result
     if isinstance(state, str):
         state = _parse_obj(state)
@@ -541,13 +541,8 @@ def generate_edit_plan_interface(
                 f"[{mark}] {s.get('id', '')} {s.get('action', '')} — {s.get('why', '')}"
             )
         if rows:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
-            )
-            lines.append("")
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                         blank=True, marker="  ... (rows truncated)"))
         else:
             lines.append("  (empty plan)")
         nxt = res.get("next") or {}

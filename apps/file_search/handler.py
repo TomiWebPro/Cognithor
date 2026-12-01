@@ -7,6 +7,8 @@ from typing import Optional
 from apps._lib.fs import format_size
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.output import mark_truncated
+from apps._lib.interface import tab_result
 
 # Issue #065: tab params are persisted and the interface rebuilt every turn,
 # so store only the match preview the renderer actually shows.
@@ -202,9 +204,9 @@ def execute_file_search(
         "case_sensitive": bool(case_sensitive),
     }
     plural = "match" if total == 1 else "matches"
-    result["past_action_summary"] = (
-        f"Searched '{query}' in {root} -> {total} {plural}"
-        + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(
+        f"Searched '{query}' in {root} -> {total} {plural}",
+        truncated
     )
     return result
 
@@ -222,7 +224,7 @@ def generate_file_search_interface(
     ]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     query = params.get("query", "")
     if query:

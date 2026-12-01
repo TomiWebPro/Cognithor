@@ -15,8 +15,8 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, action_summary
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result, action_summary
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -50,27 +50,8 @@ def _coerce_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
-def _str_list(value) -> list[str]:
-    """Case-preserving list of stripped, deduped strings (names/globs must not fold case).
-
-    Local stand-in until gate lands ``apps._lib.params.str_list`` (issue #131).
-    """
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        raw = list(value)
-    elif isinstance(value, str):
-        raw = value.replace("\n", ",").split(",")
-    else:
-        raw = [value]
-    out: list[str] = []
-    for item in raw:
-        s = str(item).strip()
-        if s and s not in out:
-            out.append(s)
-    return out
-
-
+from apps._lib.params import str_list as _str_list
+from apps._lib.results import failure_result
 def _name_set(value) -> set[str]:
     if isinstance(value, dict):
         return _str_list(list(value.keys()))
@@ -104,22 +85,9 @@ def _within(path: str, root: str) -> bool:
 
 
 def _fail(error: str) -> dict:
-    return {
-        "success": False,
-        "error": error,
-        "op": "audit",
-        "func": "",
-        "safe": False,
-        "scanned_files": 0,
-        "call_count": 0,
-        "ok_count": 0,
-        "unsafe_count": 0,
-        "findings": [],
-        "unsafe_files": [],
-        "focus_hint": "",
-        "truncated": False,
-        "past_action_summary": f"call_site_audit failed: {error}",
-    }
+    return failure_result("call_site_audit", error,
+                          defaults={"op": "audit", "func": "", "safe": False, "scanned_files": 0, "call_count": 0, "ok_count": 0, "unsafe_count": 0, "findings": [], "unsafe_files": [], "focus_hint": ""},
+                          summary=f"call_site_audit failed: {error}")
 
 
 def _attr_base(node) -> str:
@@ -386,9 +354,9 @@ def execute_call_site_audit(params: dict, cfg: dict,
         "focus_hint": focus,
         "truncated": truncated,
         "skipped_files": skipped_binary + skipped_syntax,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"call_site_audit: {fname_raw} safe={str(safe).lower()} calls={total} "
-            f"unsafe={unsafe_count} files={scanned}" + (" (truncated)" if truncated else "")
+            f"unsafe={unsafe_count} files={scanned}", truncated
         ),
     }
 
@@ -403,7 +371,7 @@ def generate_call_site_audit_interface(
     if isinstance(explicit, dict):
         result = explicit
     elif result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     fname = params.get("func") or (result or {}).get("func", "")
     request_lines = [f"  Func: {fname}"] if fname else []
@@ -427,12 +395,8 @@ def generate_call_site_audit_interface(
         if not rows:
             lines.append("  (no calls found)")
         else:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
-            )
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
+                         blank=False, marker="  ... (rows truncated)"))
         if res.get("focus_hint"):
             lines.append("")
             lines.append(f"  Focus: {res['focus_hint']}")

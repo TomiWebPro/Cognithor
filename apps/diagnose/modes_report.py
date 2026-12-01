@@ -4,7 +4,7 @@ import ast, json, math, os, re, textwrap
 from collections import Counter
 from typing import Optional
 from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -78,5 +78,5 @@ def _mode_report(text, rows, n):
             "failures": failures, "rows": failures,
             "cluster_params": _paste({"mode": "cluster", "failures_json": json.dumps(failures)}),
             "truncated": bool(cap),
-            "past_action_summary": f"diagnose report: {verdict}" + (" (truncated)" if cap else "")}
+            "past_action_summary": mark_truncated(f"diagnose report: {verdict}", cap)}
 # ------------------------------ explain ------------------------------

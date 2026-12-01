@@ -73,14 +73,26 @@ def test_manifest_valid(app_id: str) -> None:
 @pytest.mark.parametrize("app_id", sorted(CARRIERS))
 def test_each_carrier_owns_a_local_composition_known_baseline(app_id: str) -> None:
     """KNOWN BASELINE (#312): the composition is local; no shared helper exists."""
-    src = (ROOT / "apps" / app_id / "handler.py").read_text(encoding="utf-8")
+    # Split apps keep the local in modes_*/_shared; scan the dir.
+    src = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "apps" / app_id).glob("*.py"))
+    )
     assert f"def {CARRIERS[app_id][0]}(" in src, app_id
     assert "normalize_records" not in src, app_id
 
 
 def test_no_shared_records_helper_landed_known_baseline() -> None:
-    """KNOWN BASELINE (#312): gate has not landed apps/_lib/records.py."""
-    assert not (ROOT / "apps" / "_lib" / "records.py").exists()
+    """FIXED (#312, batch-e2): the shared composition landed as
+    ``apps/_lib/records.py::normalize_records``. Per-app validators keep
+    their bespoke item rules (documented deferral — migration would change
+    observable error contracts), so carriers still own local compositions.
+    """
+    assert (ROOT / "apps" / "_lib" / "records.py").exists()
+    lib_src = (ROOT / "apps" / "_lib" / "records.py").read_text(encoding="utf-8")
+    assert "def normalize_records(" in lib_src
+    assert "def row_get(" in lib_src
+    assert "def columns_of(" in lib_src
     defined_in = [
         path.parent.name
         for path in (ROOT / "apps").glob("*/handler.py")

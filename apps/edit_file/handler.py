@@ -198,10 +198,11 @@ def generate_edit_file_interface(
         join_lines,
         not_executed,
         status_open,
+        tab_result,
     )
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     lines = [app_header("edit_file", tab_label), status_open(), ""]
 

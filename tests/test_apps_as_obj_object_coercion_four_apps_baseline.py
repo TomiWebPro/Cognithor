@@ -37,29 +37,25 @@ _LIB = ROOT / "apps" / "_lib"
 
 
 def test_four_apps_each_own_a_local_object_coercer_known_baseline() -> None:
-    """KNOWN BASELINE (#465): four local `_as_obj` copies, no shared helper."""
+    """FIXED (#465, batch-e2): all four apps import the shared
+    ``apps._lib.params.as_obj_result`` — one definition, one contract."""
     srcs = {name: inspect.getsource(fn) for name, fn in _ALL.items()}
 
-    # Every copy is the same coercion primitive with the same observable errors.
-    for name, src in srcs.items():
-        assert "def _as_obj(raw)" in src, name
-        assert "value must be a valid JSON object" in src, name
-        assert "value must be a JSON object" in src, name
-        assert "isinstance(data, dict)" in src, name
+    # All four names now resolve to the same shared helper.
+    assert len(set(srcs.values())) == 1
+    assert "def as_obj_result(raw" in next(iter(srcs.values()))
 
-    # Three byte-identical bodies; the fourth (source_appraisal) is a docstring
-    # + early-return variant, so the duplication has already drifted in shape.
-    assert srcs["claim_audit"] == srcs["evidence_synth"]
-    assert srcs["claim_audit"] != srcs["source_appraisal"]
-    assert '"""Return (data, error)' in srcs["source_appraisal"]
-    assert "if not isinstance(data, dict):" in srcs["source_appraisal"]
+    # Each handler imports it instead of defining a local copy.
+    for name in _ALL:
+        app_src = "\n".join(
+            f.read_text(encoding="utf-8")
+            for f in sorted((ROOT / "apps" / name).glob("*.py"))
+        )
+        assert "def _as_obj(raw):" not in app_src, name
+        assert "from apps._lib.params import as_obj_result as _as_obj" in app_src, name
 
-    # research_loop drifted on the empty-input check.
-    assert "if raw in (None, \"\"):" in srcs["claim_audit"]
-    assert "if raw is None or raw == \"\":" in srcs["research_loop"]
-
-    # No shared object/error-tuple helper has landed in the gate-owned _lib dir.
-    assert not (_LIB / "params.py").exists()
+    # The shared helper has landed in the gate-owned _lib dir.
+    assert (_LIB / "params.py").exists()
 
 
 def test_same_model_inputs_coerce_identically_across_all_four_known_baseline() -> None:

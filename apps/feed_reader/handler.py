@@ -13,10 +13,11 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Optional
 
-from apps._lib.interface import app_header, join_lines, status_open
+from apps._lib.interface import app_header, join_lines, status_open, tab_result
 from apps._lib.output import truncate_text
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 from core.app.app_manager import AppHandler
+from apps._lib.output import mark_truncated
 
 
 def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
@@ -606,9 +607,9 @@ def execute_feed_reader(
             "item_count": parsed["item_count"],
             "truncated": bool(parsed["truncated"] or read_truncated),
         }
-        result["past_action_summary"] = (
-            f"Read feed {url} -> {parsed['item_count']} items"
-            + (" (truncated)" if result["truncated"] else "")
+        result["past_action_summary"] = mark_truncated(
+            f"Read feed {url} -> {parsed['item_count']} items",
+            result["truncated"]
         )
         return result
     except urllib.error.HTTPError as e:
@@ -637,7 +638,7 @@ def generate_feed_reader_interface(
 ) -> str:
     header = app_header("feed_reader", tab_label)
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request = []
     url = params.get("url") or (result or {}).get("url") or ""

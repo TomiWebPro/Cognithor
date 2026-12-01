@@ -84,7 +84,7 @@ def test_open_execute_observe_close() -> None:
             assert compared["has_conflict"] is True
             assert compared["contradict_count"] >= 1
             assert any(row["kind"] == "contradict" for row in compared["rows"])
-            assert "evidence_matrix" in compared["compare_hint"]
+            assert "evidence_synth" in compared["compare_hint"]
 
             closed = result_of(dispatch(services, agent_id, {
                 "command": "close",

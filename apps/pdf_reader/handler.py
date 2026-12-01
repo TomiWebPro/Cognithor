@@ -6,8 +6,8 @@ import threading
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, finalize_interface
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -294,9 +294,9 @@ def execute_pdf_reader(
         )
     else:
         label = f"{len(pages)} page(s)" if extract_all else f"page {pages[0]['page']}/{page_count}"
-        result["past_action_summary"] = (
-            f"Read {label} of {os.path.basename(abs_path)} ({len(combined)} chars)"
-            + (" (truncated)" if truncated else "")
+        result["past_action_summary"] = mark_truncated(
+            f"Read {label} of {os.path.basename(abs_path)} ({len(combined)} chars)",
+            truncated
         )
     return result
 
@@ -307,7 +307,7 @@ def generate_pdf_reader_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     agent = params.get("agent_id") or ""
     requested = params.get("filePath", "")
@@ -353,8 +353,7 @@ def generate_pdf_reader_interface(
         'Not executed yet. Run execute with {"filePath": "/path/to/file.pdf"}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated output" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 
