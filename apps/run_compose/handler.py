@@ -130,8 +130,13 @@ def _distinct(values):
             seen.add(key); out.append(item)
     return out
 def _as_list(raw):
-    value = _parse_list(raw) if not isinstance(raw, list) else raw
-    return value or []
+    if isinstance(raw, list):
+        return raw or []
+    if isinstance(raw, tuple):
+        return list(raw)
+    from apps._lib.params import as_list_result as _as_list_result
+    data, _err = _as_list_result(raw)
+    return data if data is not None else []
 def _names(value) -> list:
     if isinstance(value, str):
         return [value.strip()] if value.strip() else []

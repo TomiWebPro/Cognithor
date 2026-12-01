@@ -14,7 +14,7 @@ import math
 import re
 import unicodedata
 from urllib.parse import urlsplit, parse_qsl, urlencode, quote_plus
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -88,30 +88,8 @@ def _float(v, d, lo, hi):
     return max(lo, min(hi, f))
 
 
-def _as_list(raw):
-    if raw is None or raw == "":
-        return [], ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return [], "value must be a valid JSON list"
-    return (data, "") if isinstance(data, list) else ([], "value must be a JSON list")
-
-
-def _as_obj(raw):
-    if raw is None or raw == "":
-        return {}, ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return {}, "value must be a valid JSON object"
-    return (data, "") if isinstance(data, dict) else ({}, "value must be a JSON object")
-
-
+from apps._lib.params import as_list_result as _as_list
+from apps._lib.params import as_obj_result as _as_obj
 #206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj):
     out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF, marker="")
@@ -145,40 +123,14 @@ def _empty_state():
 
 
 # #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
-def _row_get(row, key: str, default=None):
-    try:
-        return row[key]
-    except (TypeError, KeyError, IndexError):
-        try:
-            return row.get(key, default)
-        except AttributeError:
-            return default
+from apps._lib.records import row_get as _row_get
+from apps._lib.results import failure_result
 
 
 def _tab_state(ctx, agent_id, tab_label):
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            aid, label = str(_row_get(row, "app_id", "") or ""), str(_row_get(row, "tab_label", "") or "")
-            raw = _row_get(row, "params", None)
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if aid != _APP_ID or (tab_label and label and label != tab_label) or not isinstance(params, dict):
-            continue
-        stored = _load_state(params.get(_STATE_KEY))
-        if stored:
-            return stored
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "loop_state", json_string=True)
 def _app_config_from(p, handler):
     c = p.get("_app_config")
     if isinstance(c, dict):
@@ -735,9 +687,11 @@ def _fail(mode, op, err, state, error_state=False):
     if error_state:
         state = _empty_state()
     summary = f"research_loop {mode} failed: {err}"
-    return {"success": False, "mode": mode, "op": op, "error": err, "rows": [],
-            "counts": {}, "next_action": "stop", "next_params": "", "handoff": "",
-            "loop_state": "", "truncated": False, "past_action_summary": summary, "_state": state}
+    return failure_result("research_loop", err,
+                          defaults={"mode": mode, "op": op, "rows": [], "counts": {},
+                                    "next_action": "stop", "next_params": "", "handoff": "",
+                                    "loop_state": ""},
+                          summary=summary, state=state)
 
 
 def execute_research_loop(p, config, state):
@@ -810,9 +764,7 @@ def generate_research_loop_interface(params, tab_label=None):
         request.append(f"  Saturated: {state['saturated']}  Trend: {state.get('trend', '')}")
     if state.get("exhausted") is not None:
         request.append(f"  Exhausted: {state['exhausted']}")
-    if state.get("truncated"):
-        request.append("  ... (truncated)")
-    request.append("")
+    append_request_tail(request, state.get("truncated"))
 
     def success_lines(_res):
         lines = []

@@ -11,7 +11,7 @@ from typing import Optional
 
 from core.app.app_manager import AppHandler
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
-from apps._lib.output import truncate_text
+from apps._lib.output import truncate_text, mark_truncated
 
 _DEFAULT_TIMEOUT = 10
 _MAX_TIMEOUT = 30
@@ -442,7 +442,7 @@ def execute_fetch_url(
                         "body_bytes_read": len(body_bytes),
                         "truncated": truncated,
                     }
-                    result["past_action_summary"] = f"Fetched {url} -> {status}" + (" (truncated)" if truncated else "")
+                    result["past_action_summary"] = mark_truncated(f"Fetched {url} -> {status}", truncated)
                     return result
                 return {
                     "success": True,
@@ -483,10 +483,10 @@ def generate_fetch_url_interface(
     Only fetch-specific request/result detail lives here; header, open status,
     error and empty-state scaffolding come from ``apps._lib.interface``.
     """
-    from apps._lib.interface import build_interface
+    from apps._lib.interface import build_interface, tab_result
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     url = params.get("url") or (result or {}).get("url") or ""
     method = params.get("method") or "GET"

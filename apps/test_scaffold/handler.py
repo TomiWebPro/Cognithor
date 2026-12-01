@@ -14,8 +14,8 @@ import keyword
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from core.app.app_manager import AppHandler
 
 _APP_ID = "test_scaffold"
@@ -43,30 +43,12 @@ def _coerce_int(value, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, n))
 
 
+from apps._lib.params import str_list as _str_list_base
+from apps._lib.results import failure_result
 def _str_list(value) -> list[str]:
-    """Case-preserving list of stripped, deduped strings (case kinds must not fold case).
-
-    Local stand-in until gate lands ``apps._lib.params.str_list`` (issue #131).
-    Keeps this app's existing dict-key handling; the shared helper must support it.
-    """
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        raw = list(value)
-    elif isinstance(value, str):
-        raw = value.replace("\n", ",").split(",")
-    elif isinstance(value, dict):
-        raw = list(value.keys())
-    else:
-        raw = [value]
-    out: list[str] = []
-    for item in raw:
-        s = str(item).strip()
-        if s and s not in out:
-            out.append(s)
-    return out
-
-
+    if isinstance(value, dict):
+        value = list(value.keys())
+    return _str_list_base(value)
 def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:
     cfg = params.get("_app_config")
     if isinstance(cfg, dict):
@@ -100,12 +82,9 @@ def _class_name(name: str) -> str:
 
 
 def _fail(error: str) -> dict:
-    return {
-        "success": False, "error": error, "op": "scaffold", "framework": "",
-        "symbol_count": 0, "case_count": 0, "cases": [], "test_code": "",
-        "coverage_hint": "", "write_params": "", "truncated": False,
-        "past_action_summary": f"test_scaffold failed: {error}",
-    }
+    return failure_result("test_scaffold", error,
+                          defaults={"op": "scaffold", "framework": "", "symbol_count": 0, "case_count": 0, "cases": [], "test_code": "", "coverage_hint": "", "write_params": ""},
+                          summary=f"test_scaffold failed: {error}")
 
 
 def _parse_symbols(params: dict) -> tuple[list[dict], Optional[str]]:
@@ -311,9 +290,9 @@ def execute_test_scaffold(params: dict, cfg: dict,
         "coverage_hint": coverage_hint,
         "write_params": write_params,
         "truncated": truncated,
-        "past_action_summary": (
-            f"test_scaffold: symbols={len(symbols)} cases={len(case_rows)} fw={framework}"
-            + (" (truncated)" if truncated else "")
+        "past_action_summary": mark_truncated(
+            f"test_scaffold: symbols={len(symbols)} cases={len(case_rows)} fw={framework}",
+            truncated
         ),
     }
 
@@ -328,7 +307,7 @@ def generate_test_scaffold_interface(
     if isinstance(explicit, dict):
         result = explicit
     elif result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request_lines: list[str] = []
     if params.get("symbol"):
@@ -353,12 +332,8 @@ def generate_test_scaffold_interface(
         if not rows:
             lines.append("  (no cases)")
         else:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
-            )
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
+                         blank=False, marker="  ... (rows truncated)"))
         if res.get("coverage_hint"):
             lines.append("")
             lines.append(f"  Coverage: {res['coverage_hint']}")

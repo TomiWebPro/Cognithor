@@ -17,6 +17,7 @@ from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
+from apps._lib.state import load_tab_state
 
 _APP_ID = "source_compare"
 _OPS = {"cache", "compare", "list", "clear"}
@@ -171,32 +172,9 @@ def _doc_record(text, max_doc_chars: int, max_sentences: int):
 
 
 def _tab_docs_state(ctx, agent_id: str, tab_label: str) -> dict:
-    """Read this app's own tab back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #143: read own tab state through the controlled context accessor
-    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in rows:
-        try:
-            app_id = str(row.get("app_id") or "")
-            label = str(row.get("tab_label") or "")
-            raw = row.get("params")
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(params, dict) and isinstance(params.get("docs_state"), dict):
-            return params["docs_state"]
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "docs_state")
 def _resolve_side(doc_id, inline_text, docs: dict, label: str, max_doc_chars: int, max_sentences: int):
     """Return (sentences, doc_label, truncated, error)."""
     doc_id = _clean_str(doc_id, 120)
@@ -518,11 +496,9 @@ class SourceCompareHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         config = _app_config_from(params, self)
 
-        state = params.get("docs_state")
-        if not isinstance(state, dict) or not state:
-            state = _tab_docs_state(getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""))
-        if not state:
-            state = _DOCS.get(key, {})
+        state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
+                                   "docs_state", _DOCS, tab_label=tab_label,
+                                   app_id=_APP_ID)
 
         result = execute_source_compare(params, config=config, docs=state)
         new_state = result.pop("_state", {})

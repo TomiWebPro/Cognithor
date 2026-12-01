@@ -15,8 +15,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, mark_truncated, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_MAX_CARDS = 10
@@ -196,10 +196,10 @@ def execute_handoff_card(
             "truncated": truncated,
             "agent_id": agent_id,
             "cards_state": state,
-            "past_action_summary": (
+            "past_action_summary": mark_truncated(
                 f"handoff_card: {op} -> cards={len(state)}"
                 + (f" bind={app_id}" if app_id else "")
-                + (" (truncated)" if truncated else "")
+                , truncated
             ) if ok else f"handoff_card failed: {err}",
         }
 
@@ -283,7 +283,7 @@ def generate_handoff_card_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     agent = _clean_str(params.get("agent_id") or (result or {}).get("agent_id"), 64)
     request_lines = []
     if agent:
@@ -322,8 +322,7 @@ def generate_handoff_card_interface(
         'Not executed yet. Run execute with {"op": "capture", "name": "src1", "value": {...}}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

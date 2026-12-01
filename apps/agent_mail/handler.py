@@ -16,7 +16,7 @@ import re
 import uuid
 from typing import Optional
 
-from apps._lib.interface import app_header, error_line, join_lines, not_executed, status_open
+from apps._lib.interface import app_header, error_line, join_lines, not_executed, status_open, tab_result
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -65,8 +65,7 @@ def _clean_str(value, cap: int) -> str:
     return text.strip()[:max(0, cap)]
 
 
-def _fmt(dt: datetime.datetime) -> str:
-    return dt.isoformat(timespec="seconds")
+from apps._lib.schedule import iso_seconds as _fmt
 
 
 def _field(rec, name: str, default=None):
@@ -304,7 +303,7 @@ def generate_agent_mail_interface(
 ) -> str:
     lines = [app_header(_APP_ID, tab_label), status_open(), ""]
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     if result and result.get("success") and result.get("message"):
         msg = result["message"]

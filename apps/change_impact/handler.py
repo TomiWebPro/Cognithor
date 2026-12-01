@@ -19,8 +19,8 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import PathAccessError, path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -84,27 +84,8 @@ def _as_bool(value, default: bool = False) -> bool:
     return bool(value)
 
 
-def _str_list(value) -> list[str]:
-    """Case-preserving list of stripped, deduped strings (comma/newline split).
-
-    Local stand-in until gate lands ``apps._lib.params.str_list`` (issue #131).
-    """
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        raw = list(value)
-    elif isinstance(value, str):
-        raw = value.replace("\n", ",").split(",")
-    else:
-        raw = [value]
-    out: list[str] = []
-    for item in raw:
-        s = str(item).strip()
-        if s and s not in out:
-            out.append(s)
-    return out
-
-
+from apps._lib.params import str_list as _str_list
+from apps._lib.results import failure_result
 def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict:
     cfg = params.get("_app_config")
     if isinstance(cfg, dict):
@@ -157,16 +138,9 @@ def _glob_anchor(pattern: str) -> tuple[str, str]:
 
 
 def _fail(error: str) -> dict:
-    return {
-        "success": False,
-        "target": "", "files_parsed": 0, "definition": {},
-        "ref_count": 0, "importer_count": 0, "test_count": 0,
-        "risk": "low", "risk_reason": "",
-        "refs": [], "importers": [], "tests": [],
-        "audit_params": {}, "focus_hint": {}, "truncated": False,
-        "error": error,
-        "past_action_summary": f"change_impact failed: {error}",
-    }
+    return failure_result("change_impact", error,
+                          defaults={"target": "", "files_parsed": 0, "definition": {}, "ref_count": 0, "importer_count": 0, "test_count": 0, "risk": "low", "risk_reason": "", "refs": [], "importers": [], "tests": [], "audit_params": {}, "focus_hint": {}},
+                          summary=f"change_impact failed: {error}")
 
 
 def _is_test_file(rel: str) -> bool:
@@ -595,10 +569,10 @@ def execute_change_impact(params: dict, cfg: dict,
         "truncated": truncated,
         "call_count": call_count,
         "issues": issues[:10],
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"change_impact: target={target} risk={risk} refs={len(all_refs)} "
             f"importers={len(all_importers)} tests={len(all_tests)} "
-            f"files={len(parsed)}" + (" (truncated)" if truncated else "")
+            f"files={len(parsed)}", truncated
         ),
     }
 
@@ -613,7 +587,7 @@ def generate_change_impact_interface(
     if isinstance(explicit, dict):
         result = explicit
     elif result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     target = params.get("target") or (result or {}).get("target", "")
     request_lines: list[str] = []
@@ -645,13 +619,8 @@ def generate_change_impact_interface(
         for t in res.get("tests", []):
             rows.append(f"test: {t.get('file', '')}:{t.get('line', 0)} {t.get('name', '')}")
         if rows:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
-            )
-            lines.append("")
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                         blank=True, marker="  ... (rows truncated)"))
         else:
             lines.append("  (no references found)")
         ap = res.get("audit_params") or {}

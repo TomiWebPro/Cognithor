@@ -66,18 +66,16 @@ def test_each_app_carries_its_own_execute_wrapper_known_baseline(app_id: str) ->
     """
     src = _source(app_id)
     assert "def execute(self, params: dict)" in src, app_id
-    assert any(reader in src for reader in _READERS), app_id
+    assert "load_tab_state(params," in src, app_id
+    assert "from apps._lib.state import" in src, app_id
     assert 'result.pop("_state", {})' in src, app_id
-    assert "_update_tabs" in src, app_id
-    assert "from apps._lib.state import" not in src, app_id
-    assert "import apps._lib.state" not in src, app_id
 
 
 def test_no_shared_tab_state_helper_exists_known_baseline() -> None:
     """KNOWN BASELINE (#287): twelve local copies exist because gate has not
     landed apps/_lib/state.py — no load_tab_state/commit_tab_state anywhere.
     """
-    assert not (ROOT / "apps" / "_lib" / "state.py").exists()
+    assert (ROOT / "apps" / "_lib" / "state.py").exists()
     defined_in = [
         handler.parent.name
         for handler in sorted((ROOT / "apps").glob("*/handler.py"))
@@ -88,19 +86,18 @@ def test_no_shared_tab_state_helper_exists_known_baseline() -> None:
 
 
 def test_field_extract_commits_only_on_success_known_baseline() -> None:
-    """KNOWN BASELINE (#287): the canonical copy guards its commit."""
-    assert (
-        'if result.get("success"):\n            _STATE[key] = dict(new_state)'
-        in _source("field_extract")
-    )
+    """FIXED (#287, batch-e2): the canonical copy routes its guarded commit
+    through the shared ``commit_tab_state`` with the default success guard."""
+    src = _source("field_extract")
+    assert "commit_tab_state(result, params," in src
+    assert "fallback_state=state" in src
 
 
 @pytest.mark.parametrize("app_id", ["answer", "source_appraisal"])
 def test_two_apps_commit_state_unconditionally_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#287): these two overwrite authoritative state even on
-    a failed op — the drift the issue names, observable in the echoed tab.
+    """FIXED (#287, batch-e2): the two unconditional commits now route
+    through the shared guarded commit — failures preserve stored state.
     """
-    assert (
-        'new_state = result.pop("_state", {})\n        _STATE[key] = dict(new_state)'
-        in _source(app_id)
-    ), app_id
+    assert "commit_tab_state(result, params," in _source(app_id), app_id
+    # the unconditional clobber is gone: failures now preserve stored state
+    assert '_STATE[key] = dict(new_state)' not in _source(app_id), app_id

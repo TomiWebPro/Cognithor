@@ -9,7 +9,8 @@ import subprocess
 import sys
 from typing import Optional
 
-from apps._lib.output import truncate_lines
+from apps._lib.output import truncate_lines, mark_truncated
+from apps._lib.results import failure_result
 from core.app.app_manager import AppHandler
 
 _APP_ID = "python_sandbox"
@@ -394,18 +395,10 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _fail(error: str, **extra) -> dict:
-    result = {
-        "success": False,
-        "stdout": "",
-        "exit_code": -1,
-        "timed_out": False,
-        "truncated": False,
-        "lines": 0,
-        "chars": 0,
-        "error": error,
-        "past_action_summary": f"python_sandbox failed: {error}",
-    }
-    result.update(extra)
+    result = failure_result("python_sandbox", error,
+                            defaults={"stdout": "", "exit_code": -1, "timed_out": False,
+                                      "truncated": False, "lines": 0, "chars": 0, **extra},
+                            summary=f"python_sandbox failed: {error}")
     return result
 
 
@@ -512,8 +505,7 @@ def execute_python(
     result["past_action_summary"] = (
         f"python_sandbox -> exit {exit_code}"
         + (" (timed out)" if timed_out else "")
-        + (f", {total_lines} lines / {total_chars} chars"
-           + (" truncated" if truncated else ""))
+        + mark_truncated(f", {total_lines} lines / {total_chars} chars", truncated, suffix=" truncated")
     )
     return result
 
@@ -523,10 +515,10 @@ def generate_python_sandbox_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
-    from apps._lib.interface import build_interface
+    from apps._lib.interface import build_interface, tab_result
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     code = params.get("code") or (result or {}).get("code") or ""
     request_lines: list[str] = []

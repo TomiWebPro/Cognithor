@@ -10,8 +10,8 @@ from __future__ import annotations
 import ast, json, math, os, re, textwrap
 from collections import Counter
 from typing import Optional
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, append_request_tail
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import resolve_fs_path
 from core.app.app_manager import AppHandler
 _APP_ID = "diagnose"
@@ -125,15 +125,8 @@ def _cap_ex(v, n):
     out, tr, _ = truncate_text(" ".join(str(v).split()), max_chars=n, marker="")
     return out, bool(tr)
 def _cap(v, n): return _cap_ex(v, n)[0]
-def _as_list(raw, label):
-    if raw is None or raw == "":
-        return [], ""
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (ValueError, TypeError):
-            return None, f"{label} must be a valid JSON array"
-    return (raw, "") if isinstance(raw, list) else (None, f"{label} must be a JSON array")
+from apps._lib.params import as_list_result as _as_list
+from apps._lib.results import failure_result
 def _as_dict(raw):
     if isinstance(raw, dict): return dict(raw)
     if isinstance(raw, str):
@@ -162,28 +155,13 @@ def _config(p, handler=None):
         except Exception: pass
     return {}
 def _tab_state(ctx, agent_id, tab_label):
-    """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            app_id, label, raw = str(row.get("app_id") or ""), str(row.get("tab_label") or ""), row.get("params")
-            p = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        found = p.get(_STATE_KEY) if isinstance(p, dict) else None
-        if app_id == _APP_ID and (not tab_label or not label or label == tab_label) and isinstance(found, dict) and found:
-            return found
-    return {}
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "diagnose_state", skip_empty=True)
 def _fail(mode, err):
-    return {"success": False, "mode": mode, "error": err, "truncated": False,
-            "past_action_summary": f"diagnose {mode} failed: {err}"}
+    return failure_result("diagnose", err,
+                          defaults={"mode": mode},
+                          summary=f"diagnose {mode} failed: {err}")
 def _read_text_source(
     params: dict,
     cfg: dict,
@@ -323,7 +301,7 @@ def _mode_report(text, rows, n):
             "failures": failures, "rows": failures,
             "cluster_params": _paste({"mode": "cluster", "failures_json": json.dumps(failures)}),
             "truncated": bool(cap),
-            "past_action_summary": f"diagnose report: {verdict}" + (" (truncated)" if cap else "")}
+            "past_action_summary": mark_truncated(f"diagnose report: {verdict}", cap)}
 # ------------------------------ explain ------------------------------
 def _frame_source(fr, wd, cfg, max_lines):
     raw = fr.get("file", "")
@@ -387,7 +365,7 @@ def _mode_explain(text, wd, cfg, rows, max_lines, focus_index, include_source):
             "counts": {"exception_type": exc_type, "exception_message": exc_msg, "frame_count": len(frames)},
             "frames": frames, "rows": frames, "focus": floc, "read_params": read_params,
             "truncated": bool(truncated),
-            "past_action_summary": f"diagnose explain: {verdict}" + (" (truncated)" if truncated else "")}
+            "past_action_summary": mark_truncated(f"diagnose explain: {verdict}", truncated)}
 # ------------------------------ repro ------------------------------
 def _decode_tb(p):
     raw = p.get("traceback_json")
@@ -456,11 +434,15 @@ def _acquire_source(p, cfg, focus_line, max_lines):
         raise ValueError("source file appears to be binary (NUL byte found)")
     all_lines = data.decode("utf-8", "replace").splitlines()
     half = max_lines // 2
-    lo, hi = max(0, focus_line - 1 - half), min(len(all_lines), focus_line + half)
-    window = "\n".join(f"{i + 1}: {all_lines[i]}" for i in range(lo, hi))
-    src, src_tr, _ = truncate_text(window, max_chars=max(8000, max_lines * 300))
+    from apps._lib.snippet import context_window
+    src, src_tr = context_window("\n".join(all_lines), focus_line - 1, mode="lines",
+                                 before=half, after=half,
+                                 max_chars=max(8000, max_lines * 300),
+                                 number_lines=True)
+    lo = max(0, focus_line - 1 - half)
+    hi = min(len(all_lines), focus_line + half)
     return (src, lo + 1, resolved, str(raw),
-            bool(len(data) > 1024 * 1024 or src_tr or lo > 0 or hi < len(all_lines)), focus_line)
+            bool(len(data) > 1024 * 1024 or src_tr), focus_line)
 def _literal_ok(v):
     if v is None or isinstance(v, (bool, int, str)): return True
     if isinstance(v, float): return v == v and abs(v) != float("inf")
@@ -603,8 +585,8 @@ def _mode_repro(p, cfg, n):
             "read_params": _paste({"filePath": focus_file}) if focus_file else "",
             "sandbox_params": sandbox, "scaffold_params": scaffold, "shrink_hints": hints,
             "truncated": truncated,
-            "past_action_summary": f"diagnose repro: ready={str(ready).lower()} needs={len(needs)} "
-                                   f"focus={focus}" + (" (truncated)" if truncated else "")}
+            "past_action_summary": mark_truncated(f"diagnose repro: ready={str(ready).lower()} needs={len(needs)} "
+                                   f"focus={focus}", truncated)}
 # ------------------------------ cluster ------------------------------
 def _categorize(text):
     low = " " + " ".join(str(text).lower().split()) + " "
@@ -918,9 +900,7 @@ def generate_diagnose_interface(p, tab_label=None):
     mode, err = state.get("last_mode") or "report", state.get("last_error") or ""
     result = {"success": not err, "error": err, "mode": mode, **last} if state.get("has_executed") else None
     request = [f"  Mode: {mode}  Verdict: {_cap(last.get('verdict', ''), 120)}"]
-    if state.get("truncated"):
-        request.append("  ... (truncated)")
-    request.append("")
+    append_request_tail(request, state.get("truncated"))
     def success_lines(res):
         out = [f"  Error: {res['error']}"] if res.get("error") else []
         if mode == "report":

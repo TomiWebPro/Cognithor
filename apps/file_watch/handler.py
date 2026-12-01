@@ -5,6 +5,7 @@ from typing import Optional
 
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.interface import tab_result
 
 # The execute result is (a) persisted into tab params via _update_tabs and
 # (b) serialized wholesale into past actions by the runner/simulator. Since the
@@ -232,7 +233,7 @@ def generate_file_watch_interface(
     ]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     path = params.get("path", "")
     if path:

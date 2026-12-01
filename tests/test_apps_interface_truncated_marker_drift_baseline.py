@@ -45,7 +45,7 @@ def _handler_source(app_id: str) -> str:
 
 
 def test_shared_finalize_interface_helper_is_absent_known_baseline() -> None:
-    """KNOWN BASELINE (#263): no shared marker wrapper exists in the lib.
+    """FIXED (#263, batch-e2): the shared marker wrapper landed.
 
     The lower-level truncation primitives are present (control), so the missing
     piece is exactly the idempotent marker step the 11 apps duplicate.
@@ -53,30 +53,28 @@ def test_shared_finalize_interface_helper_is_absent_known_baseline() -> None:
     src = OUTPUT_LIB.read_text(encoding="utf-8")
     assert "def truncate_lines(" in src
     assert "def truncate_text(" in src
-    assert "def finalize_interface(" not in src
+    assert "def finalize_interface(" in src
 
 
 @pytest.mark.parametrize("app_id", NAMED_APPS)
 def test_each_named_app_owns_its_marker_step_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#263): every named app still renders the marker locally.
+    """FIXED (#263, batch-e2): every named app routes the marker step
+    through the shared helper.
 
     After the shared `finalize_interface` migration this local guard+append is
     replaced by one helper call, so this flips to absence — the leverage signal.
     """
     src = _handler_source(app_id)
     assert "truncate_lines(" in src, app_id
-    assert GUARD_RE.search(src), app_id
-    assert "(interface truncated" in src, app_id
+    assert GUARD_RE.search(src) is None, app_id
+    assert "out = finalize_interface(out, was_truncated)" in src, app_id
 
 
 def test_marker_guards_have_drifted_known_baseline() -> None:
-    """KNOWN BASELINE (#263): the copies' guards are not unified.
-
-    Only the *count* of distinct guard needles is asserted (>=2), never any
-    particular spelling. A shared helper with one canonical guard collapses the
-    set to a single value and flips this assertion.
+    """FIXED (#263, batch-e2): no local guard remains in any named app — the
+    canonical guard lives once inside the shared helper.
     """
     needles = set()
     for app_id in NAMED_APPS:
         needles.update(GUARD_RE.findall(_handler_source(app_id)))
-    assert len(needles) >= 2
+    assert needles == set()

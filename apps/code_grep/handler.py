@@ -8,10 +8,11 @@ import threading
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "code_grep"
 _MAX_QUERY_CHARS = 500
@@ -195,28 +196,19 @@ def _within(path: str, root: str) -> bool:
 
 
 def _fail(error: str) -> dict:
-    return {
-        "success": False,
-        "error": error,
-        "matches": [],
-        "match_count": 0,
-        "files_scanned": 0,
-        "truncated": False,
-        "past_action_summary": f"code_grep failed: {error}",
-    }
+    return failure_result("code_grep", error,
+                          defaults={"matches": [], "match_count": 0, "files_scanned": 0},
+                          summary=f"code_grep failed: {error}")
 
 
 def _match_text(lines: list[str], idx: int, context: int) -> str:
-    if context <= 0:
-        raw = lines[idx]
-    else:
-        lo = max(0, idx - context)
-        hi = min(len(lines), idx + context + 1)
-        raw = "\n".join(
-            f"{'>' if j == idx else ' '}{lines[j]}" for j in range(lo, hi)
-        )
-    capped, _, _ = truncate_text(raw, max_chars=_MAX_LINE_CHARS, marker=" ...[t]")
-    return capped
+    from apps._lib.snippet import context_window
+    excerpt, _ = context_window("\n".join(lines), idx, mode="lines",
+                                before=max(0, context), after=max(0, context),
+                                max_chars=_MAX_LINE_CHARS,
+                                focus_prefix=">" if context > 0 else None,
+                                trunc_marker=" ...[t]")
+    return excerpt
 
 
 def execute_code_grep(
@@ -356,9 +348,9 @@ def execute_code_grep(
         "files_scanned": files_scanned,
         "truncated": truncated,
     }
-    result["past_action_summary"] = (
-        f"code_grep: '{query}' -> {match_count} matches in {files_scanned} files"
-        + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(
+        f"code_grep: '{query}' -> {match_count} matches in {files_scanned} files",
+        truncated
     )
     return result
 
@@ -369,7 +361,7 @@ def generate_code_grep_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     query = params.get("query") or (result or {}).get("query", "")
     root = params.get("path") or (result or {}).get("search_root", "")
@@ -400,14 +392,8 @@ def generate_code_grep_interface(
         if not shown_rows:
             lines.append("  (no matches)")
             return lines
-        preview, pre_trunc, _, _ = truncate_lines(
-            "\n".join(shown_rows),
-            max_lines=_INTERFACE_MAX_LINES,
-            max_chars=_INTERFACE_MAX_CHARS,
-        )
-        lines.extend("  " + line for line in preview.splitlines())
-        if pre_trunc:
-            lines.append("  ... (preview truncated)")
+            lines.extend(preview_lines(shown_rows, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
+                         blank=False, marker="  ... (preview truncated)"))
         return lines
 
     return build_interface(

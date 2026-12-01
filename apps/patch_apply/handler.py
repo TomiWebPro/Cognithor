@@ -11,13 +11,14 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface, join_lines
+from apps._lib.interface import build_interface, join_lines, tab_result
 from apps._lib.path_guard import (
     SERVICE_WRITE_DENIED,
     resolve_fs_path,
     service_path_error,
 )
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 # Issue #288: shared service-source/config deny-list (apps/_lib/path_guard.py).
 # Checked after resolve_fs_path and independent of app_config, so no
@@ -102,19 +103,9 @@ def _strip_prefix(path: str, n: int) -> str:
 
 
 def _fail_result(error: str, dry_run: bool = True, truncated: bool = False) -> dict:
-    return {
-        "success": False,
-        "dry_run": dry_run,
-        "would_apply": False,
-        "changed": [],
-        "hunks_applied": 0,
-        "hunks_failed": 0,
-        "failed_files": [],
-        "written": False,
-        "truncated": truncated,
-        "error": error,
-        "past_action_summary": f"patch_apply failed: {error}",
-    }
+    return failure_result("patch_apply", error,
+                          defaults={"dry_run": dry_run, "would_apply": False, "changed": [], "hunks_applied": 0, "hunks_failed": 0, "failed_files": [], "written": False, "truncated": truncated},
+                          summary=f"patch_apply failed: {error}")
 
 
 def _parse_diff(text: str, strip_prefix: int, max_files: int, max_hunks: int):
@@ -122,28 +113,33 @@ def _parse_diff(text: str, strip_prefix: int, max_files: int, max_hunks: int):
 
     files: [{old, new, hunks:[{old_start, new_start, old_text, new_text,
                                added, removed}]}]
+    Segmentation (headers vs hunk bodies) comes from the shared
+    ``apps._lib.diff`` event stream (issue #491); aggregation is unchanged.
     """
+    from apps._lib.diff import iter_diff_events
     files = []
-    lines = text.splitlines()
-    i = 0
-    n = len(lines)
+    evs = [(k, p) for k, p in iter_diff_events(text, max_lines=10 ** 9)
+           if k in ("minus", "plus", "hunk", "line")]
+    i, n = 0, len(evs)
     while i < n:
-        line = lines[i]
-        if line.startswith("--- "):
-            old = line[4:].strip()
+        kind, payload = evs[i]
+        if kind == "minus":
+            old = payload[4:].strip()
             new = ""
-            if i + 1 < n and lines[i + 1].startswith("+++ "):
-                new = lines[i + 1][4:].strip()
-                i += 2
-            else:
+            i += 1
+            if i < n and evs[i][0] == "plus":
+                new = evs[i][1][4:].strip()
                 i += 1
             current = {"old": old, "new": new, "hunks": []}
             files.append(current)
             # Collect the hunks belonging to this file section.
-            while i < n and not lines[i].startswith("--- ") and not lines[i].startswith("diff "):
-                hm = _HUNK_RE.match(lines[i])
-                if not hm:
+            while i < n and evs[i][0] in ("hunk", "line"):
+                if evs[i][0] == "line":
                     i += 1
+                    continue
+                hm = _HUNK_RE.match(evs[i][1])
+                i += 1
+                if not hm:
                     continue
                 hunk = {
                     "old_start": int(hm.group(1)),
@@ -153,29 +149,17 @@ def _parse_diff(text: str, strip_prefix: int, max_files: int, max_hunks: int):
                     "added": 0,
                     "removed": 0,
                 }
-                i += 1
-                while i < n:
-                    cl = lines[i]
-                    if cl.startswith("@@") or cl.startswith("--- ") or cl.startswith("diff "):
-                        break
-                    if cl.startswith("\\"):  # "\ No newline at end of file"
-                        i += 1
-                        continue
-                    if cl.startswith(" "):
-                        hunk["old_text"].append(cl[1:])
-                        hunk["new_text"].append(cl[1:])
-                    elif cl.startswith("-"):
-                        hunk["old_text"].append(cl[1:])
+                while i < n and evs[i][0] == "line":
+                    sub, txt = evs[i][1]
+                    if sub == "ctx":
+                        hunk["old_text"].append(txt)
+                        hunk["new_text"].append(txt)
+                    elif sub == "del":
+                        hunk["old_text"].append(txt)
                         hunk["removed"] += 1
-                    elif cl.startswith("+"):
-                        hunk["new_text"].append(cl[1:])
+                    elif sub == "add":
+                        hunk["new_text"].append(txt)
                         hunk["added"] += 1
-                    elif cl == "":
-                        # bare blank line -> context
-                        hunk["old_text"].append("")
-                        hunk["new_text"].append("")
-                    else:
-                        break
                     i += 1
                 current["hunks"].append(hunk)
         else:
@@ -371,7 +355,7 @@ def generate_patch_apply_interface(
     params: dict,
     tab_label: Optional[str] = None,
 ) -> str:
-    result = params.get("result") or params.get("last_result")
+    result = tab_result(params)
     diff = params.get("diff") or ""
     working_dir = params.get("working_dir") or ""
     request_lines: list[str] = []

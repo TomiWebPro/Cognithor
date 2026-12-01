@@ -17,7 +17,7 @@ import json
 import urllib.parse
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 
@@ -103,20 +103,7 @@ def _parse_bool(value, default: bool):
     return default, False
 
 
-def _as_list(raw, label: str):
-    """Coerce a JSON string / list to a list; returns (list_or_None, error)."""
-    if raw is None or raw == "":
-        return [], ""
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (ValueError, TypeError):
-            return None, f"{label} must be a valid JSON array"
-    if not isinstance(raw, list):
-        return None, f"{label} must be a JSON array"
-    return raw, ""
-
-
+from apps._lib.params import as_list_result as _as_list
 def _norm_id(value) -> str:
     return " ".join(str(value or "").casefold().split())
 
@@ -739,9 +726,7 @@ def generate_answer_interface(params: dict, tab_label: Optional[str] = None) -> 
         f"  Stage: {last_stage}  Ready: {'yes' if ready else 'no'}  "
         f"Title: {_cap(state.get('title', ''), 120)}",
     ]
-    if state.get("truncated"):
-        request_lines.append("  ... (truncated)")
-    request_lines.append("")
+    append_request_tail(request_lines, state.get("truncated"))
 
     def success_lines(res: dict):
         lines: list[str] = []
@@ -801,43 +786,14 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 # #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
-def _row_get(row, key: str, default=None):
-    try:
-        return row[key]
-    except (TypeError, KeyError, IndexError):
-        try:
-            return row.get(key, default)
-        except AttributeError:
-            return default
+from apps._lib.records import row_get as _row_get
+from apps._lib.state import commit_tab_state, load_tab_state
 
 
 def _tab_state(ctx, agent_id, tab_label) -> dict:
-    """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            app_id = str(_row_get(row, "app_id", "") or "")
-            label = str(_row_get(row, "tab_label", "") or "")
-            raw = _row_get(row, "params", None)
-            p = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(p, dict) and isinstance(p.get("answer_state"), dict):
-            return p["answer_state"]
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "answer_state")
 class AnswerHandler(AppHandler):
     def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
         return generate_answer_interface(params, tab_label=tab_label)
@@ -848,37 +804,15 @@ class AnswerHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         config = _app_config_from(params, self)
 
-        state = params.get("answer_state")
-        if isinstance(state, str) and state.strip():
-            try:
-                loaded = json.loads(state)
-                state = loaded if isinstance(loaded, dict) else None
-            except (ValueError, TypeError):
-                state = None
-        if not isinstance(state, dict) or not state:
-            state = _tab_state(
-                getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""),
-            )
-        # Tab state is authoritative (issue #115). The module _STATE map is only
-        # a fallback for tab-less calls: with a real tab open, a tab that never
-        # echoed answer_state must read as EMPTY, not inherit another tab's
-        # registry via the agent-scoped _STATE key.
-        if not state and not tab_label:
-            state = _STATE.get(key, {})
+        state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
+                                   "answer_state", _STATE, tab_label=tab_label, json_string=True, tab_authoritative=True,
+                                   app_id=_APP_ID)
 
         result = execute_answer(params, config=config, state=state)
         new_state = result.pop("_state", {})
-        _STATE[key] = dict(new_state)
+        result = commit_tab_state(result, params, app_id=_APP_ID, state_key="answer_state",
+                                  new_state=new_state, state_map=_STATE)
 
-        if tab_label:
-            result["_update_tabs"] = [{
-                "app_id": _APP_ID,
-                "tab_label": tab_label,
-                "params": {
-                    "answer_state": new_state,
-                    "agent_id": agent_id,
-                },
-            }]
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:

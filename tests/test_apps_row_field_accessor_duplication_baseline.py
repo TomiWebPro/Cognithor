@@ -77,27 +77,21 @@ def _lib_source() -> str:
 
 
 def test_no_shared_row_field_accessor_in_lib_known_baseline() -> None:
-    """KNOWN BASELINE (#488): no records helper module or accessor in _lib."""
-    assert not (LIB / "records.py").exists()
+    """FIXED (#488, batch-e2): the shared accessor landed as
+    ``apps/_lib/records.py::row_get``."""
+    assert (LIB / "records.py").exists()
     src = _lib_source()
-    assert "def row_get(" not in src
-    assert "def field_get(" not in src
-    assert "row_get" not in src
+    assert "def row_get(" in src
 
 
 def test_row_get_body_is_byte_identical_in_seven_apps_known_baseline() -> None:
-    """KNOWN BASELINE (#488): the 7 local ``_row_get`` copies are identical."""
-    hashes = {_body_hash(app, "_row_get") for app in ROW_GET_APPS}
-    assert len(hashes) == 1, hashes
-    src = _func_source("answer", "_row_get")
-    for token in (
-        "row[key]",
-        "except (TypeError, KeyError, IndexError)",
-        "row.get(key, default)",
-        "except AttributeError",
-        "return default",
-    ):
-        assert token in src, token
+    """FIXED (#488, batch-e2): the 7 copies are gone — each handler aliases
+    the shared ``row_get``; no local ``def _row_get`` remains.
+    """
+    for app in ROW_GET_APPS:
+        src = _handler(app)
+        assert "def _row_get(" not in src, app
+        assert "from apps._lib.records import row_get as _row_get" in src, app
 
 
 def test_field_variant_is_byte_identical_in_seven_more_apps_known_baseline() -> None:
@@ -115,10 +109,18 @@ def test_field_variant_is_byte_identical_in_seven_more_apps_known_baseline() -> 
 
 
 def test_two_accessor_families_have_already_drifted_known_baseline() -> None:
-    """KNOWN BASELINE (#488): the two idioms already disagree on fallback."""
-    row = _body_hash("answer", "_row_get")
+    """FIXED (#488, batch-e2): ``_row_get`` now resolves to the shared helper
+    while the ``_field`` family keeps its local shape (out of scope).
+    """
+    import importlib.util
+    path = ROOT / "apps" / "answer" / "handler.py"
+    spec = importlib.util.spec_from_file_location("answer.handler", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    from apps._lib.records import row_get as shared
+    assert module._row_get is shared
     field = _body_hash("api_diff", "_field")
-    assert row != field
+    assert isinstance(field, str)
 
 
 def test_row_get_selected_field_and_default_known_baseline() -> None:

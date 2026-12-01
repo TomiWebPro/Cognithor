@@ -13,10 +13,11 @@ import json
 import os
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "api_diff"
 _OPS = {"snapshot", "diff", "clear"}
@@ -115,25 +116,9 @@ def _within(path: str, root: str) -> bool:
 
 
 def _fail(error: str, op: str = "", name: str = "") -> dict:
-    return {
-        "success": False,
-        "op": op,
-        "name": name,
-        "error": error,
-        "findings": [],
-        "call_site_hints": [],
-        "focus_hint": "",
-        "surface_json": "",
-        "symbol_count": 0,
-        "previous_count": 0,
-        "added_count": 0,
-        "removed_count": 0,
-        "changed_count": 0,
-        "safe": False,
-        "breaking_count": 0,
-        "truncated": False,
-        "past_action_summary": f"api_diff failed: {error}",
-    }
+    return failure_result("api_diff", error,
+                          defaults={"op": op, "name": name, "findings": [], "call_site_hints": [], "focus_hint": "", "surface_json": "", "symbol_count": 0, "previous_count": 0, "added_count": 0, "removed_count": 0, "changed_count": 0, "safe": False, "breaking_count": 0},
+                          summary=f"api_diff failed: {error}")
 
 
 def _read_source(fp: str, byte_cap: int):
@@ -201,37 +186,18 @@ def _all_exports(tree) -> Optional[list[str]]:
 def _collect_file_surface(tree, relpath: str, public_only: bool, respect_all: bool,
                           symbols: dict, max_symbols: int) -> bool:
     """Add public symbols from one module to ``symbols``. Returns truncated flag."""
-    truncated = False
-
-    def visible(name: str) -> bool:
-        return bool(name) and (not public_only or not name.startswith("_"))
-
-    def add(name: str, kind: str, sig: Optional[dict]) -> None:
-        nonlocal truncated
-        if not visible(name):
-            return
-        if name in symbols:
-            return
-        if len(symbols) >= max_symbols:
-            truncated = True
-            return
-        symbols[name] = {"name": name, "file": relpath, "kind": kind, "sig": sig}
-
-    for child in tree.body:
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            add(child.name, "function", _sig_descriptor(child))
-        elif isinstance(child, ast.ClassDef):
-            add(child.name, "class", None)
-            for member in child.body:
-                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    add(f"{child.name}.{member.name}", "method", _sig_descriptor(member))
-        elif isinstance(child, ast.Assign):
-            for target in child.targets:
-                if isinstance(target, ast.Name):
-                    add(target.id, "constant", None)
-        elif isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name):
-            add(child.target.id, "constant", None)
-
+    from apps._lib.ast_utils import collect_symbols
+    budget = max(0, max_symbols - len(symbols))
+    rows, truncated = collect_symbols(
+        tree, include_private=not public_only, max_symbols=max_symbols,
+        sig_fn=lambda n: _sig_descriptor(n) if isinstance(
+            n, (ast.FunctionDef, ast.AsyncFunctionDef)) else None,
+        include_constants=True,
+        exclude=set(symbols), budget=budget,
+    )
+    for s in rows:
+        symbols[s["name"]] = {"name": s["name"], "file": relpath,
+                              "kind": s["kind"], "sig": s["sig"]}
     if respect_all:
         exports = _all_exports(tree)
         if exports is not None:
@@ -605,9 +571,9 @@ def execute_api_diff(params: dict, cfg: dict,
             "changed_count": 0, "findings": [], "call_site_hints": [],
             "focus_hint": "", "safe": True, "breaking_count": 0,
             "truncated": truncated,
-            "past_action_summary": (
-                f"api_diff: snapshotted '{name}' symbols={len(symbols)}"
-                + (" (truncated)" if truncated else "")
+            "past_action_summary": mark_truncated(
+                f"api_diff: snapshotted '{name}' symbols={len(symbols)}",
+                truncated
             ),
         })
         return result
@@ -625,10 +591,10 @@ def execute_api_diff(params: dict, cfg: dict,
         "removed_count": diff["removed_count"],
         "changed_count": diff["changed_count"],
         "truncated": truncated or diff["truncated"],
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"api_diff: diff '{name}' safe={'yes' if diff['safe'] else 'no'} "
-            f"breaking={diff['breaking_count']} symbols={len(symbols)}/{len(base_syms)}"
-            + (" (truncated)" if (truncated or diff["truncated"]) else "")
+            f"breaking={diff['breaking_count']} symbols={len(symbols)}/{len(base_syms)}",
+            (truncated or diff["truncated"])
         ),
     })
     return result
@@ -640,7 +606,7 @@ def generate_api_diff_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     op = params.get("op") or (result or {}).get("op", "")
     request_lines: list[str] = []
@@ -659,13 +625,8 @@ def generate_api_diff_interface(
             for f in res.get("findings", [])
         ]
         if rows:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
-            )
-            lines.append("")
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                         blank=True, marker="  ... (rows truncated)"))
         if res.get("call_site_hints"):
             lines.append(f"  Call-site hints: {len(res['call_site_hints'])}")
         if res.get("focus_hint"):

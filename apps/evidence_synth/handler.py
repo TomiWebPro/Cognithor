@@ -12,7 +12,7 @@ import math
 import re
 import unicodedata
 from urllib.parse import parse_qsl, urlencode, urlsplit
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
 _APP_ID = "evidence_synth"
@@ -64,26 +64,8 @@ def _float(v, d, lo, hi):
     if f != f or math.isinf(f):
         f = float(d)
     return max(lo, min(hi, f))
-def _as_list(raw):
-    if raw in (None, ""):
-        return [], ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return [], "value must be a valid JSON list"
-    return (data, "") if isinstance(data, list) else ([], "value must be a JSON list")
-def _as_obj(raw):
-    if raw in (None, ""):
-        return {}, ""
-    data = raw
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except (ValueError, TypeError):
-            return {}, "value must be a valid JSON object"
-    return (data, "") if isinstance(data, dict) else ({}, "value must be a JSON object")
+from apps._lib.params import as_list_result as _as_list
+from apps._lib.params import as_obj_result as _as_obj
 #206: local stand-in for gate-owned apps/_lib/output.py::capped_json (JSON dump + char cap + truncation flag).
 def _handoff(obj):
     out, tr, _ = truncate_text(json.dumps(obj, ensure_ascii=False), max_chars=_HANDOFF, marker="")
@@ -104,36 +86,12 @@ def _opts(p, config):
         o.update(config)
     return o
 # #159 stand-in: gate lands apps/_lib/state.py::row_get; drop local copy.
-def _row_get(row, key: str, default=None):
-    try:
-        return row[key]
-    except (TypeError, KeyError, IndexError):
-        try:
-            return row.get(key, default)
-        except AttributeError:
-            return default
+from apps._lib.records import row_get as _row_get
+from apps._lib.results import failure_result
 def _tab_state(ctx, agent_id, tab_label):
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            aid, label = str(_row_get(row, "app_id", "") or ""), str(_row_get(row, "tab_label", "") or "")
-            raw = _row_get(row, "params", None)
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if aid != _APP_ID or (tab_label and label and label != tab_label) or not isinstance(params, dict):
-            continue
-        stored = _load_state(params.get(_STATE_KEY))
-        if stored:
-            return stored
-    return {}
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "doc_state", json_string=True)
 def _app_config_from(p, handler):
     c = p.get("_app_config")
     if isinstance(c, dict):
@@ -281,8 +239,10 @@ def _fold(text):
 def _snippet(text, pos, n):
     if pos < 0:
         return ""
-    pos = min(pos, max(0, len(text) - 1))
-    return text[max(0, pos - n // 4):pos + n]
+    from apps._lib.snippet import context_window
+    out, _ = context_window(text, pos, before=n // 4, after=n,
+                            max_chars=len(text) + n + 1)
+    return out
 def _match(source, quote, mode, window, min_sim, max_chars):
     def row(grounded, method, sim, pos, snip, reason):
         return {"quote": _cap(quote, max_chars), "grounded": bool(grounded), "method": method,
@@ -790,9 +750,9 @@ _RUNNERS = {"extract": _run_extract, "locate": _run_locate, "verify": _run_verif
 def _fail(mode, op, err, state):
     new = dict(state)
     new.update({"has_executed": True, "last_mode": mode, "last_op": op, "last_error": err})
-    return {"success": False, "mode": mode, "op": op, "verdict": "error", "rows": [],
-            "error": err, "truncated": False, "_state": new,
-            "past_action_summary": f"evidence_synth failed: {err}"}
+    return failure_result("evidence_synth", err,
+                          defaults={"mode": mode, "op": op, "verdict": "error", "rows": []},
+                          summary=f"evidence_synth failed: {err}", state=new)
 def _caps(p, config):
     def g(k, d, lo, hi):
         return _int(p.get(k, config.get(k, d)), d, lo, hi)
@@ -863,9 +823,7 @@ def generate_evidence_synth_interface(p, tab_label=None):
     mode = state.get("last_mode") or "extract"
     result = {"success": not err, "error": err} if state.get("has_executed") else None
     request = [f"  Mode: {mode}  Verdict: {_cap(str(last.get('verdict', '')), 100)}"]
-    if state.get("truncated"):
-        request.append("  ... (truncated)")
-    request.append("")
+    append_request_tail(request, state.get("truncated"))
     def success_lines(_res):
         lines = []
         for row in (last.get("rows") or [])[:10]:

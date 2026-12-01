@@ -13,6 +13,7 @@ from typing import Optional
 
 from core.app.app_manager import AppHandler
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
+from apps._lib.interface import tab_result
 
 _DEFAULT_MAX_RESULTS = 5
 _MAX_MAX_RESULTS = 10
@@ -391,7 +392,7 @@ def generate_web_search_interface(params: dict, tab_label: Optional[str] = None,
     lines = [f"[web_search]{label}", "  Status: Open", ""]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     query = params.get("query") or (result or {}).get("query") or ""
     if query:

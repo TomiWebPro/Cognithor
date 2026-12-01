@@ -7,8 +7,8 @@ import time
 from typing import Optional
 
 from apps._lib.fs import format_size
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, finalize_interface
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
 
@@ -279,9 +279,9 @@ def execute_image_describe(
         "truncated": truncated,
         "thumbnail_width": thumb_w,
         "thumbnail_height": thumb_h,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"Described {os.path.basename(abs_path)} {width}x{height} {fmt} "
-            f"({len(exif)} EXIF, {format_size(size_bytes)})" + (" (truncated)" if truncated else "")
+            f"({len(exif)} EXIF, {format_size(size_bytes)})", truncated
         ),
     }
     return result
@@ -293,7 +293,7 @@ def generate_image_describe_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     agent = params.get("agent_id") or ""
     requested = params.get("filePath", "")
@@ -341,8 +341,7 @@ def generate_image_describe_interface(
         'Not executed yet. Run execute with {"filePath": "/path/to/image.png"}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated output" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

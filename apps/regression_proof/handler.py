@@ -21,9 +21,10 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, mark_truncated
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "regression_proof"
 
@@ -116,29 +117,9 @@ def _empty_counts() -> dict:
 
 
 def _fail(error: str, op: str = "analyze", name: str = "") -> dict:
-    result = {
-        "success": False,
-        "error": error,
-        "op": op,
-        "name": name,
-        "rows": [],
-        "counts": _empty_counts(),
-        "proven": [],
-        "unproven": [],
-        "regressions": [],
-        "verified": False,
-        "trustworthy": False,
-        "next_action": "",
-        "change_scorecard_params": "",
-        "git_hint": "",
-        "test_scaffold_params": "",
-        "bug_repro_params": "",
-        "capture_hint": "",
-        "snapshot_names": [],
-        "truncated": False,
-    }
-    result["past_action_summary"] = f"regression_proof failed: {error}"
-    return result
+    return failure_result("regression_proof", error,
+                          defaults={"op": op, "name": name, "rows": [], "counts": _empty_counts(), "proven": [], "unproven": [], "regressions": [], "verified": False, "trustworthy": False, "next_action": "", "change_scorecard_params": "", "git_hint": "", "test_scaffold_params": "", "bug_repro_params": "", "capture_hint": "", "snapshot_names": []},
+                          summary=f"regression_proof failed: {error}")
 
 
 # ---------------------------------------------------------------------------
@@ -485,11 +466,11 @@ def _build_result(params: dict, cfg: dict, handler: Optional[AppHandler]) -> dic
         "capture_hint": "",
         "snapshot_names": sorted(state.get("snapshots", {})),
         "truncated": truncated,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"regression_proof: analyze -> proven={len(proven)} "
             f"red={counts['still_red']} regressed={counts['regressed']} "
-            f"verified={str(verified).lower()}"
-            + (" (truncated)" if truncated else "")
+            f"verified={str(verified).lower()}",
+            truncated
         ),
     }
 
@@ -523,7 +504,7 @@ def generate_regression_proof_interface(
     params: dict, tab_label: Optional[str] = None, result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     def success_lines(res: dict):
         counts = res.get("counts", {})

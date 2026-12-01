@@ -11,7 +11,7 @@ paths path-guarded.
 from __future__ import annotations
 import ast, fnmatch, glob, json, os, re
 from typing import Optional
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, tab_result
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -65,15 +65,8 @@ def _cap(v, max_chars):
     out, tr, _ = truncate_text(" ".join(str(v).split()), max_chars=max_chars, marker="")
     return out, bool(tr)
 def _capstr(v, max_chars=200): return _cap(v, max_chars)[0]
-def _str_list(v):
-    # Local stand-in until gate lands apps._lib.params.str_list (issue #131).
-    if v is None: return []
-    raw = list(v) if isinstance(v, (list, tuple, set)) else (v.replace("\n", ",").split(",") if isinstance(v, str) else [v])
-    out = []
-    for s in raw:
-        s = str(s).strip()
-        if s and s not in out: out.append(s)
-    return out
+from apps._lib.params import str_list as _str_list
+from apps._lib.results import failure_result
 def _parse_obj(raw):
     if isinstance(raw, dict): return dict(raw)
     if isinstance(raw, list): return raw
@@ -92,7 +85,9 @@ def _app_config_from(params, handler=None):
         except Exception: pass
     return {}
 def _fail(error, mode=""):
-    return {"success": False, "error": error, "mode": mode, "clean": False, "ready": False, "findings": [], "finding_count": 0, "severity_counts": dict(_ZERO), "backlog": [], "top": [], "focus_hint": "", "scaffold_params": "", "impact_params": "", "clean_text": "", "truncated": False, "past_action_summary": f"code_gate failed: {error}"}
+    return failure_result("code_gate", error,
+                          defaults={"mode": mode, "clean": False, "ready": False, "findings": [], "finding_count": 0, "severity_counts": dict(_ZERO), "backlog": [], "top": [], "focus_hint": "", "scaffold_params": "", "impact_params": "", "clean_text": ""},
+                          summary=f"code_gate failed: {error}")
 def _cleared(mode):
     r = _fail("", mode); r.update({"success": True, "op": "clear", "clean": True, "ready": True, "past_action_summary": f"code_gate: cleared ({mode})"})
     return r
@@ -102,17 +97,12 @@ def _counts(findings):
         s = f.get("severity", "low")
         if s in c: c[s] += 1
     return c
+from apps._lib.scan import at_floor as _at_floor_shared, finding as _finding, norm_severity as _norm_severity_shared, scan_summary as _scan_summary
 def _summary(mode, **kv):
-    tail = " ".join(f"{k}={v}" for k, v in kv.items() if v != "")
-    return f"code_gate {mode}: {tail}"
+    return _scan_summary("code_gate", mode, **kv)
 def _norm_severity(raw):
-    s = str(raw or "").strip().lower()
-    return (_SEV_ALIASES[s], True) if s in _SEV_ALIASES else ("medium", False)
-def _at_floor(sev, floor): return _SEV_RANK.get(sev, 1) >= _SEV_RANK.get(floor, 0)
-def _finding(**kv):
-    f = {"severity": "medium", "rule": "", "file": "", "line": 0, "symbol": "", "message": "", "reason": ""}
-    f.update(kv)
-    return f
+    return _norm_severity_shared(raw, aliases=_SEV_ALIASES)
+def _at_floor(sev, floor): return _at_floor_shared(sev, floor, unknown_rank=1)
 def _read_direct(params, cfg):
     """Inline text or path-guarded file -> (text, kind, truncated); raises."""
     text = params.get("text")
@@ -220,7 +210,8 @@ R_TODO = re.compile(r"TODO|FIXME|XXX|HACK")
 R_COM = re.compile(r"^\s*#\s*(def\s+|class\s+|import\s+|from\s+|[A-Za-z_]\w*\s*=[^=])")
 R_VAL = re.compile(r"\bassert\b|\braise\b|\bif\s+not\b")
 def parse_diff(source, max_lines=MAX_LINES):
-    all_lines = source.splitlines(); lines = all_lines[:max_lines]
+    from apps._lib.diff import iter_diff_events  # shared boundary contract (issue #491)
+    all_lines = source.splitlines()
     out = {"lines_trunc": len(all_lines) > max_lines, "paths": [], "test_touched": False, "added": [], "removed": [], "added_defs": {}, "removed_defs": {}}
     seen, cur, nw, ol = set(), "", 0, 0
     def note(p):
@@ -238,26 +229,39 @@ def parse_diff(source, max_lines=MAX_LINES):
         m = D_CLS.match(line)
         if m: return m.group("n"), re.sub(r"\s+", "", m.group("p") or "")
         return None
-    for raw in lines:
-        m = D_GIT.match(raw)
-        if m: cur = note(m.group("b")); continue
-        m = D_PLUS.match(raw)
-        if m: cur = note(m.group("path")); continue
-        m = D_HUNK.match(raw)
-        if m: nw = int(m.group("new")); ol = int(m.group("old")); continue
-        if raw.startswith("\\"): continue
-        if raw.startswith("+"):
-            c = raw[1:]; s = sig(c)
-            if s: out["added_defs"][s[0]] = (nw, s[1], cur)
-            if cur: out["added"].append((cur, nw, c))
-            nw += 1
-        elif raw.startswith("-"):
+    for kind, payload in iter_diff_events(source, max_lines=max_lines):
+        if kind == "git":
+            m = D_GIT.match(payload)
+            if m: cur = note(m.group("b"))
+        elif kind == "plus":
+            # Only reachable outside hunks: the shared iterator keeps hunk-body
+            # '+++ ' lines as added text, closing the phantom-file hole.
+            m = D_PLUS.match(payload)
+            if m: cur = note(m.group("path"))
+        elif kind == "minus":
+            # Legacy replay: '--- ' headers fall into the removed-line path.
+            raw = payload
             c = raw[1:]; s = sig(c)
             if s: out["removed_defs"][s[0]] = (ol, s[1], cur)
             if cur and R_VAL.search(c): out["removed"].append((cur, max(1, nw), c))
             ol += 1
-        elif raw.startswith(" "):
-            nw += 1; ol += 1
+        elif kind == "hunk":
+            m = D_HUNK.match(payload)
+            if m: nw = int(m.group("new")); ol = int(m.group("old"))
+        elif kind == "line":
+            sub, c = payload
+            if sub == "add":
+                s = sig(c)
+                if s: out["added_defs"][s[0]] = (nw, s[1], cur)
+                if cur: out["added"].append((cur, nw, c))
+                nw += 1
+            elif sub == "del":
+                s = sig(c)
+                if s: out["removed_defs"][s[0]] = (ol, s[1], cur)
+                if cur and R_VAL.search(c): out["removed"].append((cur, max(1, nw), c))
+                ol += 1
+            elif c:
+                nw += 1; ol += 1
     return out
 def _command_hint(*commands, max_chars):
     # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
@@ -639,9 +643,12 @@ def run_ingest(params, cfg, max_findings, max_chars, floor):
             try: regex = re.compile(pat, re.I)
             except re.error: continue
             for hit in regex.finditer(line):
+                from apps._lib.snippet import context_window
                 matched, _ = _cap(hit.group(0), max_chars)
-                s = max(0, hit.start() - SNIP); e = min(len(line), hit.end() + SNIP)
-                snippet, _ = _cap(line[s:e], max_chars)
+                win, _ = context_window(line, hit.start(), before=SNIP,
+                                        after=SNIP + (hit.end() - hit.start()),
+                                        max_chars=len(line) + 1)
+                snippet, _ = _cap(win, max_chars)
                 spans.append({"line": lineno, "severity": sev, "rule": name, "matched": matched, "snippet": snippet, "_start": hit.start(), "_end": hit.end()})
     spans.sort(key=lambda m: (m["line"], m["_start"]))
     kept = spans[:max_findings]
@@ -780,7 +787,7 @@ def _render(result, max_chars=200):
     if result.get("truncated"): out.append("  (capped: files/findings/lines/chars)")
     return out
 def generate_code_gate_interface(params, tab_label=None):
-    result = params.get("result") or params.get("last_result")
+    result = tab_result(params)
     mode = params.get("mode") or (result or {}).get("mode", "")
     request_lines = []
     if mode: request_lines.append(f"  Mode: {mode}")

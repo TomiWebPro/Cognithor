@@ -18,8 +18,8 @@ import time
 from collections import defaultdict
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, finalize_interface
 from core.app.app_manager import AppHandler
 
 _VALID_MODES = ("shape", "order", "waves")
@@ -84,18 +84,12 @@ def _parse_obj(raw):
     return {}
 
 
+from apps._lib.params import as_list_result as _as_list_result
 def _as_list(raw):
-    if isinstance(raw, (list, tuple)):
+    if isinstance(raw, tuple):
         return list(raw)
-    if isinstance(raw, str) and raw.strip():
-        try:
-            parsed = json.loads(raw)
-        except (ValueError, TypeError):
-            return None
-        return list(parsed) if isinstance(parsed, (list, tuple)) else None
-    return []
-
-
+    data, _err = _as_list_result(raw)
+    return data
 def _json_line(obj, max_chars: int) -> str:
     """Canonical compact-JSON-then-cap body (issue #158 stand-in).
 
@@ -700,7 +694,7 @@ def generate_plan_validate_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     res = result if isinstance(result, dict) else {}
     agent = _clean_str(params.get("agent_id") or res.get("agent_id"), 64)
     mode = _clean_str(params.get("mode") or res.get("mode") or "shape", 16)
@@ -759,8 +753,7 @@ def generate_plan_validate_interface(
         '"known_apps":["file_search"]} .',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=12000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

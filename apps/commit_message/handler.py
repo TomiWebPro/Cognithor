@@ -13,10 +13,11 @@ import re
 from collections import Counter
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "commit_message"
 _MAX_DIFF_CHARS = 40_000
@@ -90,20 +91,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _fail(error: str) -> dict:
-    return {
-        "success": False,
-        "error": error,
-        "type": "",
-        "scope": "",
-        "subject": "",
-        "body": [],
-        "footer": "",
-        "message": "",
-        "files_changed": [],
-        "ready": False,
-        "truncated": False,
-        "past_action_summary": f"commit_message failed: {error}",
-    }
+    return failure_result("commit_message", error,
+                          defaults={"type": "", "scope": "", "subject": "", "body": [], "footer": "", "message": "", "files_changed": [], "ready": False},
+                          summary=f"commit_message failed: {error}")
 
 
 def _read_text_source(
@@ -180,6 +170,7 @@ def _read_source(params: dict, cfg: dict, max_chars: int):
 
 def parse_diff(text: str):
     """Return (files, hunks, added_symbols, add_verbs)."""
+    from apps._lib.diff import iter_diff_events  # shared boundary contract (issue #491)
     files: list[dict] = []
     by_path: dict[str, dict] = {}
     added_symbols: list[str] = []
@@ -196,13 +187,15 @@ def parse_diff(text: str):
         return by_path[path]
 
     current: Optional[dict] = None
-    for line in text.splitlines():
-        if line.startswith("diff --git "):
-            m = _RE_DIFF_GIT.match(line)
+    for kind, payload in iter_diff_events(text, max_lines=10 ** 9):
+        if kind == "git":
+            m = _RE_DIFF_GIT.match(payload)
             if m:
                 current = get_file(m.group(2) or m.group(1))
-        elif line.startswith("+++ "):
-            m = _RE_PLUS_FILE.match(line)
+        elif kind == "plus":
+            # Only reachable outside hunks: hunk-body '+++ ' lines arrive as
+            # added text, closing the phantom-file hole.
+            m = _RE_PLUS_FILE.match(payload)
             if m:
                 path = m.group(1).strip()
                 if path == "/dev/null":
@@ -210,9 +203,17 @@ def parse_diff(text: str):
                 if path.startswith("b/"):
                     path = path[2:]
                 current = get_file(path)
-        elif line.startswith("@@"):
+        elif kind == "hunk":
             hunks += 1
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif kind == "line":
+            sub, content = payload
+            if sub == "del":
+                if current is not None:
+                    current["deleted"] += 1
+                continue
+            if sub != "add":
+                continue
+            line = "+" + content
             if current is not None:
                 current["added"] += 1
             sym = _RE_SYMBOL.match(line)
@@ -220,9 +221,6 @@ def parse_diff(text: str):
                 added_symbols.append(sym.group(1))
             if _RE_ADD_VERB.match(line):
                 add_verbs += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            if current is not None:
-                current["deleted"] += 1
     return files, hunks, added_symbols, add_verbs
 
 
@@ -335,10 +333,10 @@ def execute_commit_message(params: dict, cfg: Optional[dict] = None) -> dict:
         "diff_chars": len(diff_text),
         "source": source,
         "truncated": bool(source_trunc or cap_hit or body_cap or message_trunc),
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"commit_message: ready={bool(secret_ok and has_diff)} type={ctype} "
-            f"files={len(files_changed)}"
-            + (" (truncated)" if (source_trunc or cap_hit or body_cap or message_trunc) else "")
+            f"files={len(files_changed)}",
+            (source_trunc or cap_hit or body_cap or message_trunc)
         ),
     }
     return result
@@ -350,7 +348,7 @@ def generate_commit_message_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     res = result or {}
 
     request_lines: list[str] = []
@@ -373,12 +371,8 @@ def generate_commit_message_interface(
             for i, f in enumerate(r.get("files_changed", []), 1)
         ]
         if rows:
-            preview, pre_trunc, _, _ = truncate_lines(
-                "\n".join(rows), max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
-            )
-            lines.extend("  " + line for line in preview.splitlines())
-            if pre_trunc:
-                lines.append("  ... (rows truncated)")
+            lines.extend(preview_lines(rows, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
+                         blank=False, marker="  ... (rows truncated)"))
         else:
             lines.append("  (no changed files)")
         if r.get("truncated"):

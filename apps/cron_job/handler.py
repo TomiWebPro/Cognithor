@@ -22,6 +22,7 @@ from apps._lib.interface import (
     join_lines,
     not_executed,
     status_open,
+    tab_result,
 )
 from core.app.app_manager import AppHandler
 
@@ -71,8 +72,7 @@ def _parse_interval(value) -> tuple[int | None, str | None]:
     return seconds, None
 
 
-def _fmt(dt: datetime.datetime) -> str:
-    return dt.isoformat(timespec="seconds")
+from apps._lib.schedule import iso_seconds as _fmt
 
 
 def _now(ctx) -> datetime.datetime:
@@ -280,7 +280,7 @@ def generate_cron_job_interface(
     lines = [app_header("cron_job", tab_label), status_open(), ""]
 
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     fired = params.get("fired") or (result or {}).get("fired")
     if fired:

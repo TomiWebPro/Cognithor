@@ -19,8 +19,8 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, append_request_tail
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from core.app.app_manager import AppHandler
 
 _APP_ID = "generality_audit"
@@ -154,22 +154,7 @@ def _parse_cap(value, default: int, lo: int, hi: int):
     return n, True
 
 
-def _as_list(raw):
-    """Return (list|None, error). Accept a list or a JSON string of a list."""
-    if raw in (None, ""):
-        return None, ""
-    if isinstance(raw, str):
-        try:
-            data = json.loads(raw)
-        except (ValueError, TypeError):
-            return None, "must be a valid JSON array"
-    else:
-        data = raw
-    if not isinstance(data, list):
-        return None, "must be a JSON array of objects"
-    return data, ""
-
-
+from apps._lib.params import as_list_result as _as_list
 def _detect_quantifiers(text: str):
     """Return (primary_name, primary_category, names, detected_list)."""
     hits = []
@@ -564,10 +549,10 @@ def execute_generality_audit(params: dict, config: dict, state: dict) -> dict:
             "scope_mode": scope_mode, "rows": rows,
             "rewrite_params": rewrite_params, "truncated": truncated,
         })
-        summary = (
+        summary = mark_truncated(
             f"generality_audit: dirty={'yes' if dirty else 'no'} "
-            f"overgeneralized={counts['overgeneralized']} claims={len(claims)}"
-            + (" (truncated)" if truncated else "")
+            f"overgeneralized={counts['overgeneralized']} claims={len(claims)}",
+            truncated,
         )
         result = _result_base("audit", nxt, summary)
         result["_state"] = nxt
@@ -617,9 +602,7 @@ def generate_generality_audit_interface(params: dict, tab_label: Optional[str] =
         f"Overgeneralized: {state.get('overgeneralized_count', 0)}  "
         f"Dirty: {'yes' if state.get('dirty') else 'no'}",
     ]
-    if state.get("truncated"):
-        request_lines.append("  ... (truncated)")
-    request_lines.append("")
+    append_request_tail(request_lines, state.get("truncated"))
 
     def success_lines(res: dict):
         lines = []
@@ -662,38 +645,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _tab_state(ctx, agent_id, tab_label) -> dict:
-    """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            if isinstance(row, dict):
-                data = row
-            elif hasattr(row, "keys"):  # sqlite3.Row
-                data = dict(row)
-            else:  # dataclass-style record
-                data = vars(row)
-            app_id = str(data.get("app_id") or "")
-            label = str(data.get("tab_label") or "")
-            raw = data.get("params")
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(params, dict) and isinstance(params.get("generality_state"), dict):
-            return params["generality_state"]
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "generality_state")
 def _seed_from(params: dict, key: str, max_rows: int, max_chars: int):
     """Return (rows|None, error) from an explicit *_state seed param."""
     raw = params.get(key)

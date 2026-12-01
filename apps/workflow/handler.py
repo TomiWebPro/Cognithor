@@ -5,8 +5,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import app_header, build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import app_header, build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, mark_truncated, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_MAX_STEPS = 8
@@ -1017,10 +1017,10 @@ def execute_workflow(
         "plan": plan,
         "truncated": truncated,
         "_open_tabs": open_tabs,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"Workflow '{recipe}' fanned out {len(selected)} step(s): {chain}"
             + (f", rejected {len(rejected)}" if rejected else "")
-            + (" (truncated)" if truncated else "")
+            , truncated
         ),
     }
 
@@ -1031,7 +1031,7 @@ def generate_workflow_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     agent = params.get("agent_id") or ""
     recipe = params.get("recipe", "search_read_edit_test")
@@ -1120,8 +1120,7 @@ def generate_workflow_interface(
             'Not executed yet. Run execute with a recipe to fan out staged tabs.',
         )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated output" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

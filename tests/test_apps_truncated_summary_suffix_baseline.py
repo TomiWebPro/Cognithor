@@ -82,37 +82,37 @@ def test_manifest_valid(app_id: str) -> None:
 
 
 def test_exactly_30_handlers_carry_the_suffix_inline() -> None:
-    """KNOWN BASELINE (#327): the idiom lives in each handler, not a helper."""
+    """FIXED (#327, batch-e2): the inline idiom is gone everywhere — all
+    past-action summaries route through ``mark_truncated``."""
     found = sorted(
         p.parent.name
         for p in (ROOT / "apps").glob("*/handler.py")
         if _SUFFIX_IDIOM in p.read_text(encoding="utf-8")
     )
-    assert found == sorted(CANONICAL_APPS)
-    assert len(found) == 30
+    assert found == []
 
 
 def test_no_shared_truncation_suffix_helper_exists() -> None:
-    """KNOWN BASELINE (#327): gate has not landed a shared helper."""
+    """FIXED (#327, batch-e2): the shared helper landed in
+    ``apps/_lib/output.py`` and the canonical apps import it."""
     lib_defs = [
         str(p.relative_to(ROOT))
         for p in (ROOT / "apps" / "_lib").glob("*.py")
         if "def mark_truncated(" in p.read_text(encoding="utf-8")
     ]
-    assert lib_defs == []
-    output_src = (ROOT / "apps" / "_lib" / "output.py").read_text(encoding="utf-8")
-    assert '" (truncated)" if truncated else ""' not in output_src
+    assert lib_defs == ["apps/_lib/output.py"]
     for app_id in CANONICAL_APPS:
-        assert "mark_truncated" not in _source(app_id)
+        assert "mark_truncated" in _source(app_id), app_id
 
 
 def test_two_variants_already_drifted() -> None:
-    """KNOWN BASELINE (#327): two apps render a different capped wording."""
+    """FIXED (#327, batch-e2): the variants route through ``mark_truncated``
+    with explicit suffixes, so output stays byte-identical."""
     ps = _source("python_sandbox")
-    assert 'f", {total_lines} lines / {total_chars} chars"' in ps
-    assert '" truncated" if truncated' in ps
+    assert 'mark_truncated(f", {total_lines} lines / {total_chars} chars"' in ps
+    assert 'suffix=" truncated"' in ps
     sd = _source("stage_digest")
-    assert '" (capped)" if truncated' in sd
+    assert '" (capped)" if truncated' in sd  # digest-row wording, not the summary
 
 
 def test_markers_reach_past_actions_verbatim() -> None:

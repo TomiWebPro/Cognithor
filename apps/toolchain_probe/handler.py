@@ -18,10 +18,11 @@ import os
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "toolchain_probe"
 _TASKS = ("test", "lint", "typecheck", "build")
@@ -480,13 +481,9 @@ def _prior_result(params: dict, handler: Optional[AppHandler]) -> Optional[dict]
 # result builders                                                             #
 # --------------------------------------------------------------------------- #
 def _fail(error: str, op: str = "probe", denied=None) -> dict:
-    return {
-        "success": False, "op": op, "working_dir": "", "files_scanned": [],
-        "commands": {}, "primary": "", "unknown": [], "run_hint": "",
-        "scorecard_hint": "", "selector_hint": "", "clean": False,
-        "truncated": False, "denied_paths": denied or [], "error": error,
-        "past_action_summary": f"toolchain_probe failed: {error}",
-    }
+    return failure_result("toolchain_probe", error,
+                          defaults={"op": op, "working_dir": "", "files_scanned": [], "commands": {}, "primary": "", "unknown": [], "run_hint": "", "scorecard_hint": "", "selector_hint": "", "clean": False, "denied_paths": denied or []},
+                          summary=f"toolchain_probe failed: {error}")
 
 
 def _cleared() -> dict:
@@ -651,10 +648,10 @@ def execute_toolchain_probe(params: dict, cfg: dict,
         "unknown": unknown, "run_hint": run_hint,
         "scorecard_hint": scorecard_hint, "selector_hint": selector_hint,
         "clean": clean, "truncated": truncated, "denied_paths": denied,
-        "past_action_summary": (
+        "past_action_summary": mark_truncated(
             f"toolchain_probe: probe -> files={len(scanned)} "
-            f"found={len(declared)}/{len(requested)} clean={bool(clean)}"
-            + (" (truncated)" if truncated else "")
+            f"found={len(declared)}/{len(requested)} clean={bool(clean)}",
+            truncated
         ),
     }
 
@@ -665,7 +662,7 @@ def execute_toolchain_probe(params: dict, cfg: dict,
 def generate_toolchain_probe_interface(params: dict, tab_label: Optional[str] = None,
                                        result: Optional[dict] = None) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request_lines: list[str] = []
     if params.get("working_dir"):
@@ -698,12 +695,9 @@ def generate_toolchain_probe_interface(params: dict, tab_label: Optional[str] = 
             rows.append(f"denied: {d.get('path', '')}")
         if res.get("primary"):
             rows.append("Next: " + str(res["primary"]) + " (confirm before running)")
-        body, pre_trunc, _, _ = truncate_lines(
-            "\n".join(rows), max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
-        )
-        lines.extend("  " + line for line in body.splitlines())
-        if pre_trunc or res.get("truncated"):
-            lines.append("  (capped: files/rows/chars)")
+        lines.extend(preview_lines(rows, max_lines=_INTERFACE_LINES, max_chars=_INTERFACE_CHARS,
+                                     blank=False, marker="  (capped: files/rows/chars)",
+                                     force_marker=bool(res.get("truncated"))))
         return lines
 
     return build_interface(

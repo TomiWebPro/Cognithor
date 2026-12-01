@@ -94,7 +94,7 @@ def test_body_cap_lives_only_on_execute_not_the_renderer_known_baseline() -> Non
     assert "_BODY_PREVIEW_CHARS" in inspect.getsource(execute_http_api)
     render_src = inspect.getsource(generate_http_api_interface)
     assert "_BODY_PREVIEW_CHARS" not in render_src
-    assert 'result = params.get("result") or params.get("last_result")' in render_src
+    assert "result = tab_result(params)" in render_src
     assert "body.splitlines()[:40]" in render_src
 
 

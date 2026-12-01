@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-from apps._lib.interface import app_header, join_lines, status_open
+from apps._lib.interface import app_header, join_lines, status_open, tab_result
 from core.app.app_manager import AppHandler
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 
@@ -507,7 +507,7 @@ def generate_http_api_interface(
 ) -> str:
     header = app_header("http_api", tab_label)
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request = []
     method = (result or {}).get("method") or params.get("method") or "GET"

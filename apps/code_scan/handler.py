@@ -11,7 +11,7 @@ from __future__ import annotations
 import ast, fnmatch, glob, json, math, os, re, sys, time
 from collections import Counter
 from typing import Optional
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, tab_result
 from apps._lib.output import truncate_text, truncate_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
@@ -112,15 +112,8 @@ def _cap(v, max_chars):
     out, tr, _ = truncate_text(s, max_chars=max_chars, marker="")
     return out, bool(tr)
 def _capstr(v, max_chars=200): return _cap(v, max_chars)[0]
-def _str_list(v):
-    # Local stand-in until gate lands apps._lib.params.str_list (issue #131).
-    if v is None: return []
-    raw = list(v) if isinstance(v, (list, tuple, set)) else (v.replace("\n", ",").split(",") if isinstance(v, str) else [v])
-    out = []
-    for s in raw:
-        s = str(s).strip()
-        if s and s not in out: out.append(s)
-    return out
+from apps._lib.params import str_list as _str_list
+from apps._lib.results import failure_result
 def _parse_list(raw):
     if isinstance(raw, (list, tuple)): return list(raw)
     if isinstance(raw, str) and raw.strip():
@@ -145,10 +138,10 @@ def _app_config_from(params, handler=None):
             if isinstance(loaded, dict): return loaded
         except Exception: pass
     return {}
+from apps._lib.scan import at_floor as _at_floor_shared, norm_severity as _norm_severity_shared
 def _norm_severity(raw):
-    s = str(raw or "").strip().lower()
-    return (_SEV_ALIASES[s], True) if s in _SEV_ALIASES else ("medium", False)
-def _at_floor(sev, floor): return _SEV_RANK.get(sev, 0) >= _SEV_RANK.get(floor, 0)
+    return _norm_severity_shared(raw, aliases=_SEV_ALIASES)
+def _at_floor(sev, floor): return _at_floor_shared(sev, floor, unknown_rank=0)
 def _fail_set(params, cfg, mode):
     raw = params.get("fail_on", cfg.get("fail_on"))
     vals = _str_list(raw) if raw else []
@@ -160,12 +153,9 @@ def _counts(rows):
         s = r.get("severity", "low")
         if s in c: c[s] += 1
     return c
+from apps._lib.scan import finding as _finding, scan_summary as _scan_summary
 def _summary(mode, **kv):
-    return f"code_scan {mode}: " + " ".join(f"{k}={v}" for k, v in kv.items() if v != "")
-def _finding(**kv):
-    f = {"severity": "medium", "rule": "", "file": "", "line": 0, "symbol": "", "message": "", "reason": ""}
-    f.update(kv)
-    return f
+    return _scan_summary("code_scan", mode, **kv)
 def _command_hint(*commands, max_chars):
     # Local stand-in until gate lands apps._lib.hints.command_hint (issue #132).
     # Each command is (app_id, params_dict); JSON-dump with ensure_ascii=False,
@@ -207,11 +197,9 @@ def _finish(mode, findings, scanned, skipped, fail_on, floor, max_findings, max_
     if extra: res.update(extra)
     return res
 def _fail(error, mode=""):
-    return {"success": False, "error": error, "mode": mode, "clean": False,
-            "findings": [], "finding_count": 0, "severity_counts": dict(_ZERO),
-            "files_scanned": 0, "skipped": [], "top": [], "focus_hint": "",
-            "impact_params": "", "verify_hint": "", "truncated": False,
-            "past_action_summary": f"code_scan failed: {error}"}
+    return failure_result("code_scan", error,
+                          defaults={"mode": mode, "clean": False, "findings": [], "finding_count": 0, "severity_counts": dict(_ZERO), "files_scanned": 0, "skipped": [], "top": [], "focus_hint": "", "impact_params": "", "verify_hint": ""},
+                          summary=f"code_scan failed: {error}")
 def _cleared(mode):
     r = _fail("", mode)
     r.update({"success": True, "op": "clear", "clean": True,
@@ -996,7 +984,7 @@ def _render(result, max_chars=240):
     if result.get("truncated"): out.append("  (capped: files/findings/rows/chars)")
     return out
 def generate_code_scan_interface(params, tab_label=None):
-    result = params.get("result") or params.get("last_result")
+    result = tab_result(params)
     mode = params.get("mode") or (result or {}).get("mode", "")
     request_lines = []
     if mode: request_lines.append(f"  Mode: {mode}")

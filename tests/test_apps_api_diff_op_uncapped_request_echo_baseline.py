@@ -39,8 +39,9 @@ def test_op_echo_is_raw_and_interface_return_has_no_final_cap_known_baseline() -
 
     assert "return build_interface(" in src
     # truncate_lines is used only for findings rows, never on the final render.
+    # (batch-e2 #245 routes the call through the shared preview_lines helper.)
     tail = src[src.index("def generate_api_diff_interface"):]
-    assert "truncate_lines(" in tail  # the findings preview ...
+    assert "truncate_lines(" in tail or "preview_lines(" in tail  # the findings preview ...
     assert "return truncate_lines(" not in tail  # ... but no final guard
 
 

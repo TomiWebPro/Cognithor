@@ -70,3 +70,44 @@ def compact_for_past_action(result: dict, max_chars: int = 1200) -> dict:
     if not compact:
         compact["success"] = result.get("success")
     return compact
+
+
+def preview_lines(rows: list[str], *, max_lines: int = 50, max_chars: int = 8000,
+                  indent: str = "  ", marker: str | None = "  ... (truncated)",
+                  blank: bool = True, force_marker: bool = False) -> list[str]:
+    """Render capped row previews: blank line, indented rows, optional marker.
+
+    Wraps :func:`truncate_lines`; callers pass their own caps/marker so output
+    stays byte-identical after migration. Returns a list of lines (no trailing newline).
+    ``marker=None`` disables the marker; ``force_marker`` appends it even when
+    the preview itself was not truncated (for callers OR-ing stored flags).
+    """
+    out_lines: list[str] = []
+    if blank:
+        out_lines.append("")
+    preview, was_truncated, _, _ = truncate_lines(
+        "\n".join(rows), max_lines=max_lines, max_chars=max_chars,
+    )
+    out_lines.extend(f"{indent}{line}" for line in preview.splitlines())
+    if marker and (was_truncated or force_marker):
+        if not out_lines or out_lines[-1] != marker:
+            out_lines.append(marker)
+    return out_lines
+
+
+def finalize_interface(out: str, was_truncated: bool,
+                       marker: str = "\n  ... (interface truncated to keep the tab compact)") -> str:
+    """Append the interface-tail truncation marker (idempotent)."""
+    if was_truncated and "[truncated" not in out and marker not in out:
+        out += marker
+    return out
+
+
+def mark_truncated(summary: str, truncated: bool, *,
+                   suffix: str = " (truncated)") -> str:
+    """Annotate a ``past_action_summary`` with the canonical truncation suffix."""
+    if not truncated:
+        return summary
+    if summary.endswith(suffix):
+        return summary
+    return summary + suffix

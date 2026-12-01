@@ -4,10 +4,11 @@ import ast
 import os
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "code_outline"
 _MODES = {"outline", "imports", "importers"}
@@ -80,17 +81,9 @@ def _within(path: str, root: str) -> bool:
 
 
 def _fail(error: str, mode: str = "") -> dict:
-    return {
-        "success": False,
-        "mode": mode,
-        "error": error,
-        "symbols": [],
-        "imports": [],
-        "importers": [],
-        "files_scanned": 0,
-        "truncated": False,
-        "past_action_summary": f"code_outline failed: {error}",
-    }
+    return failure_result("code_outline", error,
+                          defaults={"mode": mode, "symbols": [], "imports": [], "importers": [], "files_scanned": 0},
+                          summary=f"code_outline failed: {error}")
 
 
 def _unparse(node) -> str:
@@ -351,9 +344,9 @@ def execute_code_outline(
         importers.sort(key=lambda r: (r["file"], r["line"]))
         result.update(importers=importers, files_scanned=files_scanned, truncated=truncated)
         count = len(importers)
-        result["past_action_summary"] = (
+        result["past_action_summary"] = mark_truncated(
             f"code_outline: importers {target or '*'} -> {count} rows "
-            f"in {files_scanned} files" + (" (truncated)" if truncated else "")
+            f"in {files_scanned} files", truncated
         )
         return result
 
@@ -392,9 +385,9 @@ def execute_code_outline(
         truncated = file_trunc or len(all_rows) > sym_cap
         rows = all_rows[:sym_cap]
         result.update(symbols=rows, truncated=truncated)
-        result["past_action_summary"] = (
-            f"code_outline: outline {relpath} -> {len(rows)} symbols"
-            + (" (truncated)" if truncated else "")
+        result["past_action_summary"] = mark_truncated(
+            f"code_outline: outline {relpath} -> {len(rows)} symbols",
+            truncated,
         )
         return result
 
@@ -403,9 +396,9 @@ def execute_code_outline(
     truncated = file_trunc or len(all_rows) > imp_cap
     rows = all_rows[:imp_cap]
     result.update(imports=rows, truncated=truncated)
-    result["past_action_summary"] = (
-        f"code_outline: imports {relpath} -> {len(rows)} imports"
-        + (" (truncated)" if truncated else "")
+    result["past_action_summary"] = mark_truncated(
+        f"code_outline: imports {relpath} -> {len(rows)} imports",
+        truncated
     )
     return result
 
@@ -416,7 +409,7 @@ def generate_code_outline_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     mode = params.get("mode") or (result or {}).get("mode", "outline")
     path = params.get("path") or (result or {}).get("path", "")
@@ -459,14 +452,8 @@ def generate_code_outline_interface(
         if not shown:
             lines.append("  (no rows)")
             return lines
-        preview, pre_trunc, _, _ = truncate_lines(
-            "\n".join(shown),
-            max_lines=_INTERFACE_MAX_LINES,
-            max_chars=_INTERFACE_MAX_CHARS,
-        )
-        lines.extend("  " + line for line in preview.splitlines())
-        if pre_trunc:
-            lines.append("  ... (preview truncated)")
+            lines.extend(preview_lines(shown, max_lines=_INTERFACE_MAX_LINES, max_chars=_INTERFACE_MAX_CHARS,
+                         blank=False, marker="  ... (preview truncated)"))
         return lines
 
     return build_interface(

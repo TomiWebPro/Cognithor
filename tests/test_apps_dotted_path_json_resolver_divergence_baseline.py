@@ -54,7 +54,12 @@ def test_three_local_resolvers_with_divergent_contracts_known_baseline() -> None
     assert "seg.lstrip('-').isdigit()" in cr_src
 
     # No shared dotted-path helper exists yet (the gate owns apps/_lib).
-    assert not (ROOT / "apps" / "_lib" / "records.py").exists()
+    # NOTE (batch-e2): apps/_lib/records.py now exists for #488/#549/#312,
+    # but it deliberately carries no dotted-path resolver.
+    assert (ROOT / "apps" / "_lib" / "records.py").exists()
+    records_src = (ROOT / "apps" / "_lib" / "records.py").read_text(encoding="utf-8")
+    assert "get_dotted" not in records_src
+    assert "def dotted" not in records_src
     for src in (ld_src, rd_src, cr_src):
         assert "get_dotted" not in src
 

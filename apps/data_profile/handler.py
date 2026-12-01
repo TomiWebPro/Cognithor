@@ -16,8 +16,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_MAX_EMPTY_PCT = 20
@@ -111,13 +111,7 @@ def _parse_rows(raw, max_rows: int, max_chars: int):
     return rows, True, truncated
 
 
-def _columns_of(rows: list[dict]) -> list[str]:
-    cols = []
-    for row in rows:
-        for key in row:
-            if key not in cols:
-                cols.append(key)
-    return cols
+from apps._lib.records import columns_of as _columns_of
 
 
 def _is_empty(value) -> bool:
@@ -447,7 +441,7 @@ def generate_data_profile_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     res = result if isinstance(result, dict) else {}
     agent = _clean_str(params.get("agent_id") or res.get("agent_id"), 64)
     request_lines = []
@@ -491,8 +485,7 @@ def generate_data_profile_interface(
         '{\\"id\\":\\"\\",\\"score\\":7}]","key":"id"}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

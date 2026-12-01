@@ -15,8 +15,8 @@ import re
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_text, truncate_lines
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_text, truncate_lines, mark_truncated, finalize_interface
 from core.app.app_manager import AppHandler
 
 _DEFAULT_MAX_SETS = 8
@@ -154,13 +154,7 @@ def _parse_rows(raw):
     return rows, True
 
 
-def _columns_of(rows: list[dict]) -> list[str]:
-    cols = []
-    for row in rows:
-        for key in row:
-            if key not in cols:
-                cols.append(key)
-    return cols
+from apps._lib.records import columns_of as _columns_of
 
 
 def _signature(row: dict) -> tuple:
@@ -274,9 +268,9 @@ def execute_data_join(
             "error": err,
             "agent_id": agent_id,
             "sets_state": state,
-            "past_action_summary": (
-                f"data_join: {op} {left}+{right} -> {len(out_rows)} rows"
-                + (" (truncated)" if truncated else "")
+            "past_action_summary": mark_truncated(
+                f"data_join: {op} {left}+{right} -> {len(out_rows)} rows",
+                truncated
             ) if ok else f"data_join failed: {err}",
         }
 
@@ -395,7 +389,7 @@ def generate_data_join_interface(
     result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
     agent = _clean_str(params.get("agent_id") or (result or {}).get("agent_id"), 64)
     request_lines = []
     if agent:
@@ -428,8 +422,7 @@ def generate_data_join_interface(
         'Not executed yet. Run execute with {"op": "load", "name": "a", "rows": [...]}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
-    if was_truncated and "[truncated" not in out:
-        out += "\n  ... (interface truncated to keep the tab compact)"
+    out = finalize_interface(out, was_truncated)
     return out
 
 

@@ -56,23 +56,24 @@ def test_manifest_valid(app_id: str) -> None:
 
 @pytest.mark.parametrize("app_id", OWN_TAB_STATE_APPS)
 def test_each_app_carries_its_own_tab_state_reader_known_baseline(app_id: str) -> None:
-    """KNOWN BASELINE (#270): the sanctioned accessor is reimplemented in
-    every handler — list_open_tabs, filter by app/label, json.loads params,
-    guard the state key — with no shared helper imported.
+    """FIXED (#270, batch-e2): every handler delegates to the shared
+    ``apps._lib.state.own_tab_state``; the local scan is gone.
     """
     src = _source(app_id)
-    assert "ctx.list_open_tabs(agent_id" in src, app_id
-    assert "json.loads(" in src, app_id
-    assert "own_tab_state" not in src, app_id
-    assert "from apps._lib.state import" not in src, app_id
+    if app_id == "search_pool":
+        # one legitimate cross-app read (web_search tabs) remains; the
+        # own-tab reader itself delegates (see second assertion).
+        assert src.count("ctx.list_open_tabs(agent_id") == 1, app_id
+    else:
+        assert "ctx.list_open_tabs(agent_id" not in src, app_id
+    assert "own_tab_state(ctx, agent_id, _APP_ID, tab_label," in src, app_id
 
 
 def test_no_shared_own_tab_state_helper_exists_known_baseline() -> None:
-    """KNOWN BASELINE (#270): 14 local copies exist because the shared helper
-    gate owns has not landed — no apps/_lib/state.py and no own_tab_state
-    definition anywhere in the app tree.
+    """FIXED (#270, batch-e2): the shared helper landed once in
+    ``apps/_lib/state.py`` — no handler defines its own copy.
     """
-    assert not (ROOT / "apps" / "_lib" / "state.py").exists()
+    assert (ROOT / "apps" / "_lib" / "state.py").exists()
     defined_in = [
         handler.parent.name
         for handler in sorted((ROOT / "apps").glob("*/handler.py"))
@@ -82,10 +83,11 @@ def test_no_shared_own_tab_state_helper_exists_known_baseline() -> None:
 
 
 def test_local_readers_have_already_drifted_known_baseline() -> None:
-    """KNOWN BASELINE (#270): three of the copies already took different
-    shapes — a defensive row getter, a tuple-unpack predicate and a distinct
-    state-key guard — which is the duplication drift the issue names.
+    """FIXED (#270, batch-e2): the drifted variants are gone — one shared
+    reader with ``json_string`` / ``skip_empty`` policies covers all three.
     """
-    assert "def _row_get(" in _source("answer")
-    assert 'app_id, label, raw = str(row.get("app_id")' in _source("diagnose")
-    assert 'params.get("state_json")' in _source("change_brief")
+    for app_id in ("answer", "diagnose", "change_brief", "research_loop"):
+        handler_src = _source(app_id)
+        assert "return own_tab_state(ctx, agent_id, _APP_ID, tab_label," in handler_src
+        # no local max_tabs-bounded scan loop remains in the own-tab reader
+        assert "rows = ctx.list_open_tabs(agent_id, max_tabs=40)" not in handler_src

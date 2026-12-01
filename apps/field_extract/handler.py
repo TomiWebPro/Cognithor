@@ -20,9 +20,10 @@ import threading
 import time
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
+from apps._lib.state import commit_tab_state, load_tab_state
 
 _APP_ID = "field_extract"
 _OPS = {"extract", "clear"}
@@ -198,9 +199,12 @@ def _extract_one(field: dict, text: str, flags: int, max_chars: int, row_label: 
     value = value.strip()
     if not value:
         return None, "", input_capped
-    lo = max(0, match.start() - _SNIPPET_CONTEXT)
-    hi = min(len(search_text), match.end() + _SNIPPET_CONTEXT)
-    snippet, snippet_tr = _cap_ex(search_text[lo:hi], max_chars)
+    from apps._lib.snippet import context_window
+    win, win_tr = context_window(search_text, match.start(), before=_SNIPPET_CONTEXT,
+                                 after=_SNIPPET_CONTEXT + (match.end() - match.start()),
+                                 max_chars=len(search_text) + 1)
+    snippet, snippet_tr = _cap_ex(win, max_chars)
+    snippet_tr = bool(snippet_tr or win_tr)
     name = field.get("name", "")
     row = {
         "row_id": f"{row_label}:{name}" if row_label else name,
@@ -416,9 +420,7 @@ def generate_field_extract_interface(params: dict, tab_label: Optional[str] = No
     ]
     if row_label:
         request_lines.append(f"  Row label: {row_label}")
-    if truncated:
-        request_lines.append("  ... (truncated)")
-    request_lines.append("")
+    append_request_tail(request_lines, truncated)
 
     def success_lines(res: dict):
         lines = _render_rows(res.get("rows", []))
@@ -456,32 +458,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _tab_state(ctx, agent_id, tab_label) -> dict:
-    """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #143: read own tab state through the controlled context accessor
-    # instead of hardcoded SQL against the frozen `agent_open_apps` table.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in rows:
-        try:
-            app_id = str(row.get("app_id") or "")
-            label = str(row.get("tab_label") or "")
-            raw = row.get("params")
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(params, dict) and isinstance(params.get("rows_state"), dict):
-            return params["rows_state"]
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "rows_state")
 class FieldExtractHandler(AppHandler):
     def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
         return generate_field_extract_interface(params, tab_label=tab_label)
@@ -492,33 +471,16 @@ class FieldExtractHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         config = _app_config_from(params, self)
 
-        state = params.get("rows_state")
-        if not isinstance(state, dict) or not state:
-            state = _tab_state(getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""))
-        if not state:
-            state = _STATE.get(key, {})
+        state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
+                                   "rows_state", _STATE, tab_label=tab_label,
+                                   app_id=_APP_ID)
 
         result = execute_field_extract(params, config=config, state=state)
         new_state = result.pop("_state", {})
+        result = commit_tab_state(result, params, app_id=_APP_ID, state_key="rows_state",
+                                  new_state=new_state, state_map=_STATE,
+                                  fallback_state=state)
 
-        # Only adopt returned state when the op succeeded; errors leave the
-        # authoritative tab state untouched (clean failure semantics).
-        if result.get("success"):
-            _STATE[key] = dict(new_state)
-        else:
-            new_state = dict(state)
-            new_state["has_executed"] = True
-            new_state["last_error"] = result.get("error", "")
-
-        if tab_label:
-            result["_update_tabs"] = [{
-                "app_id": _APP_ID,
-                "tab_label": tab_label,
-                "params": {
-                    "rows_state": new_state,
-                    "agent_id": agent_id,
-                },
-            }]
         return result
 
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:

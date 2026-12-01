@@ -20,9 +20,10 @@ import re
 import unicodedata
 from typing import Optional
 
-from apps._lib.interface import build_interface
+from apps._lib.interface import build_interface, append_request_tail
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
+from apps._lib.state import load_tab_state
 
 _APP_ID = "change_brief"
 _OPS = {"assemble", "list", "clear"}
@@ -540,9 +541,7 @@ def generate_change_brief_interface(params: dict, tab_label: Optional[str] = Non
         f"Tests: {state.get('test_count', 0)}  Gates: {state.get('gate_count', 0)}  "
         f"Failed: {state.get('failed_count', 0)}  Untested: {state.get('untested_count', 0)}",
     ]
-    if state.get("truncated"):
-        request_lines.append("  ... (truncated)")
-    request_lines.append("")
+    append_request_tail(request_lines, state.get("truncated"))
 
     def success_lines(res: dict):
         lines = []
@@ -581,34 +580,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _tab_state(ctx, agent_id, tab_label) -> dict:
-    """Read this app's own tab state back through the injected context (read-only)."""
-    if not agent_id:
-        return {}
-    # Issue #196: read own tab state via the sanctioned context accessor
-    # (AppHandlerContext.list_open_tabs) instead of private _svc raw SQL.
-    try:
-        rows = ctx.list_open_tabs(agent_id, max_tabs=40) or []
-    except Exception:
-        rows = []
-    for row in (rows or []):
-        try:
-            app_id = str(row.get("app_id") or "")
-            label = str(row.get("tab_label") or "")
-            raw = row.get("params")
-            params = json.loads(raw) if raw else {}
-        except Exception:
-            continue
-        if app_id != _APP_ID:
-            continue
-        if tab_label and label and label != tab_label:
-            continue
-        if isinstance(params, dict) and params.get("state_json") not in (None, ""):
-            found = _as_dict(params.get("state_json"))
-            if found:
-                return found
-    return {}
-
-
+    """Read this app's own tab state (shared helper, issue #270)."""
+    from apps._lib.state import own_tab_state
+    return own_tab_state(ctx, agent_id, _APP_ID, tab_label, "state_json", json_string=True)
 class ChangeBriefHandler(AppHandler):
     def generate_interface(self, params: dict, tab_label: Optional[str] = None) -> str:
         return generate_change_brief_interface(params, tab_label=tab_label)
@@ -619,11 +593,9 @@ class ChangeBriefHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         config = _app_config_from(params, self)
 
-        state = _as_dict(params.get("state_json"))
-        if not state:
-            state = _tab_state(getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""))
-        if not state:
-            state = _STATE.get(key, {})
+        state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
+                                   "state_json", _STATE, tab_label=tab_label, json_string=True,
+                                   app_id=_APP_ID)
 
         result = execute_change_brief(params, config=config, state=state)
         new_state = result.pop("_state", {})

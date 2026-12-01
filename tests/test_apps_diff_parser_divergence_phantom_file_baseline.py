@@ -86,11 +86,12 @@ def _src(path: Path) -> str:
 
 
 def test_no_shared_diff_helper_in_lib_known_baseline() -> None:
-    """KNOWN BASELINE (#491): apps/_lib has no diff/hunk primitive."""
-    assert not (LIB / "diff.py").exists()
+    """FIXED (#491, batch-e2): the shared boundary contract landed as
+    ``apps/_lib/diff.py`` with ``iter_diff`` / ``iter_diff_events``."""
+    assert (LIB / "diff.py").exists()
     lib_src = "\n".join(_src(p) for p in LIB.glob("*.py"))
-    for token in ("def iter_diff(", "def parse_diff(", "class DiffParser"):
-        assert token not in lib_src, token
+    for token in ("def iter_diff(", "def iter_diff_events("):
+        assert token in lib_src, token
 
 
 def test_three_handlers_carry_local_diff_parsers_known_baseline() -> None:
@@ -105,16 +106,17 @@ def test_three_handlers_carry_local_diff_parsers_known_baseline() -> None:
 
 
 def test_hunk_body_plus_plus_line_invents_a_phantom_file_in_two_apps_known_baseline() -> None:
-    """KNOWN BASELINE (#491): same diff -> two phantoms, one correct parse."""
+    """FIXED (#491, batch-e2): the hunk-body ``+++ `` line is added text in
+    all three apps — no phantom file anywhere."""
     code_gate = _load_handler_module("code_gate")
     commit_message = _load_handler_module("commit_message")
     patch_apply = _load_handler_module("patch_apply")
 
     gate = code_gate.parse_diff(DIFF)
-    assert gate["paths"] == ["x.py", "evil.py"]  # evil.py is fabricated
+    assert gate["paths"] == ["x.py"]
 
     files, hunks, _symbols, _verbs = commit_message.parse_diff(DIFF)
-    assert [f["path"] for f in files] == ["x.py", "evil.py"]  # same fabrication
+    assert [f["path"] for f in files] == ["x.py"]
     assert hunks == 1  # only the one real hunk
 
     parsed, error, truncated = patch_apply._parse_diff(DIFF, 1, 5, 40)
@@ -126,7 +128,8 @@ def test_hunk_body_plus_plus_line_invents_a_phantom_file_in_two_apps_known_basel
 
 
 def test_phantom_test_path_downgrades_signature_change_known_baseline() -> None:
-    """KNOWN BASELINE (#491): a phantom test path weakens a safety finding."""
+    """FIXED (#491, batch-e2): no phantom test path is invented, so the
+    ``signature_change`` finding is no longer weakened."""
     code_gate = _load_handler_module("code_gate")
 
     clean = code_gate.parse_diff(CLEAN_DIFF)
@@ -135,8 +138,7 @@ def test_phantom_test_path_downgrades_signature_change_known_baseline() -> None:
     assert [f["severity"] for f in clean_findings] == ["high"]
 
     seeded = code_gate.parse_diff(TEST_PATH_DIFF)
-    assert seeded["test_touched"] is True
-    assert "tests/stub.py" in seeded["paths"]
+    assert seeded["test_touched"] is False
+    assert seeded["paths"] == ["x.py"]
     seeded_findings = code_gate.scan_diff(seeded, None, 10, 240)["findings"]
-    assert [f["severity"] for f in seeded_findings] == ["medium"]
-    assert "test file is in this diff" in seeded_findings[0]["reason"]
+    assert [f["severity"] for f in seeded_findings] == ["high"]

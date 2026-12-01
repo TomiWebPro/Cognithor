@@ -15,10 +15,11 @@ import json
 import re
 from typing import Optional
 
-from apps._lib.interface import build_interface
-from apps._lib.output import truncate_lines, truncate_text
+from apps._lib.interface import build_interface, tab_result
+from apps._lib.output import truncate_lines, truncate_text, mark_truncated
 from apps._lib.path_guard import path_error_result, resolve_fs_path
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 
 _APP_ID = "patch_sketch"
 
@@ -58,25 +59,9 @@ def _app_config_from(params: dict, handler: Optional[AppHandler] = None) -> dict
 
 
 def _fail(error: str, op: str = "build") -> dict:
-    return {
-        "success": False,
-        "error": error,
-        "op": op,
-        "exception_type": "",
-        "focus": "",
-        "function": "",
-        "failing_line": "",
-        "sketch": "",
-        "hunks": [],
-        "ready": False,
-        "concerns": [],
-        "read_params": "",
-        "test_params": "",
-        "patch_params": "",
-        "repro_params": "",
-        "truncated": False,
-        "past_action_summary": f"patch_sketch failed: {error}",
-    }
+    return failure_result("patch_sketch", error,
+                          defaults={"op": op, "exception_type": "", "focus": "", "function": "", "failing_line": "", "sketch": "", "hunks": [], "ready": False, "concerns": [], "read_params": "", "test_params": "", "patch_params": "", "repro_params": ""},
+                          summary=f"patch_sketch failed: {error}")
 
 
 def _parse_focus(value) -> tuple[str, int, str]:
@@ -203,15 +188,14 @@ def _acquire_source(
     if focus_line < 1 or focus_line > len(all_lines):
         raise ValueError(f"focus line {focus_line} beyond source file ({len(all_lines)} lines)")
     half = max_source_lines // 2
+    from apps._lib.snippet import context_window
+    source, src_trunc = context_window("\n".join(all_lines), focus_line - 1, mode="lines",
+                                       before=half, after=half,
+                                       max_chars=max(_MAX_DIAG_CHARS, max_source_lines * 300),
+                                       marker=None)
     lo = max(0, focus_line - 1 - half)
     hi = min(len(all_lines), focus_line + half)
-    window = all_lines[lo:hi]
-    if not window:
-        raise ValueError("empty source window")
-    source, src_trunc, _ = truncate_text(
-        "\n".join(window), max_chars=max(_MAX_DIAG_CHARS, max_source_lines * 300),
-    )
-    return source, lo + 1, resolved, str(raw_path), file_trunc or src_trunc or (lo > 0 or hi < len(all_lines)), focus_line
+    return source, lo + 1, resolved, str(raw_path), file_trunc or src_trunc, focus_line
 
 
 def _locate_function(source: str, start: int, focus_line: int) -> dict:
@@ -430,9 +414,9 @@ def _build_result(params: dict, cfg: dict) -> dict:
         "patch_params": patch_params,
         "repro_params": "",
         "truncated": truncated,
-        "past_action_summary": (
-            f"patch_sketch: build -> {focus} ready={str(ready).lower()} concerns={len(concerns)}"
-            + (" (truncated)" if truncated else "")
+        "past_action_summary": mark_truncated(
+            f"patch_sketch: build -> {focus} ready={str(ready).lower()} concerns={len(concerns)}",
+            truncated
         ),
     }
 
@@ -450,7 +434,7 @@ def generate_patch_sketch_interface(
     params: dict, tab_label: Optional[str] = None, result: Optional[dict] = None,
 ) -> str:
     if result is None:
-        result = params.get("result") or params.get("last_result")
+        result = tab_result(params)
 
     request_lines: list[str] = []
     if params.get("path") or (result or {}).get("path"):

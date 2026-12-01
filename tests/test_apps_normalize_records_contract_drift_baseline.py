@@ -79,8 +79,16 @@ def test_each_carrier_owns_a_local_composition_known_baseline(app_id: str) -> No
 
 
 def test_no_shared_records_helper_landed_known_baseline() -> None:
-    """KNOWN BASELINE (#312): gate has not landed apps/_lib/records.py."""
-    assert not (ROOT / "apps" / "_lib" / "records.py").exists()
+    """FIXED (#312, batch-e2): the shared composition landed as
+    ``apps/_lib/records.py::normalize_records``. Per-app validators keep
+    their bespoke item rules (documented deferral — migration would change
+    observable error contracts), so carriers still own local compositions.
+    """
+    assert (ROOT / "apps" / "_lib" / "records.py").exists()
+    lib_src = (ROOT / "apps" / "_lib" / "records.py").read_text(encoding="utf-8")
+    assert "def normalize_records(" in lib_src
+    assert "def row_get(" in lib_src
+    assert "def columns_of(" in lib_src
     defined_in = [
         path.parent.name
         for path in (ROOT / "apps").glob("*/handler.py")

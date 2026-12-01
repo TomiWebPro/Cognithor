@@ -13,6 +13,7 @@ from typing import Optional
 from apps._lib.interface import build_interface
 from apps._lib.output import truncate_lines, truncate_text
 from core.app.app_manager import AppHandler
+from apps._lib.results import failure_result
 _APP_ID = 'run_diagnose'; _MODES = ('check', 'drift', 'diagnose', 'replan', 'report', 'bridge', 'shape', 'lineage')
 _STATE_KEY = 'diagnose_state'
 _STATE: dict = {}  # offline/tab-less fallback only — tabs are authoritative (issue #202)
@@ -260,11 +261,11 @@ def _base(mode: str, op: str) -> dict:
 
 
 def _fail(mode: str, op: str, error: str) -> dict:
-    r = _base(mode, op)
-    r['success'] = False
-    r['error'] = _clean(error, 200)
-    r['verdict'] = 'error'
-    return r
+    base = _base(mode, op)
+    out = failure_result("run_diagnose", _clean(error, 200),
+                         defaults={**base, "verdict": "error"}, omit_summary=True)
+    base.update(out)
+    return base
 
 
 def _rule_ok(value, rule, deadline: float) -> bool:
