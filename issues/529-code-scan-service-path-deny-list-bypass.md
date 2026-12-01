@@ -1,6 +1,6 @@
 # [P1] `code_scan` reads service-denied credential files (`.env`, `*.pem`, `.git/config`) — the #182 deny-list is absent from this content reader
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -51,3 +51,4 @@ VISION.md:26-27 — "Safe by default: ... no secrets in code." VISION.md:31 — 
 App-shaped, zero core edits: add the local `_service_path_error()` stand-in from `apps/read_from_file/handler.py:12-41` to `apps/code_scan/handler.py`, and call it on the fully resolved path in `_read_text_source()` (`:224`) and on every `fp` returned by `_collect_paths()` before `open()` in `_secret_lines()` (`:584`) and the other readers (`:400`, `:586`). Return the existing `path_error_result(...)` denial shape with an observable `past_action_summary` so no denied bytes reach `findings`, `redacted_top`, tabs or past actions. Keep containment, NUL sniff and caps unchanged. Per `COORDINATION.md:19,24`, do **not** edit gate-owned `apps/_lib/`; file a `_lib` request for the shared `deny_service_path` helper. Verify by observation (agent.md rule 1), not assertions: via `python -m cli_service.server -s`, confirm a normal `src/**/*.py` secret scan still works while `path=".env"`, `.git/config` and `*.pem` show a visible denial with no excerpt.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

@@ -1,6 +1,6 @@
 # [P1] `PUT /time/config` accepts non-finite `ratio`, permanently wedging every agent clock
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -62,4 +62,5 @@ Core/API change is unavoidable here: `TimeService` is the authoritative owner of
 4. Observe, don't assert: in `python -m cli_service.server -s`, set an extreme ratio and READ the rebuilt context — `TimeService.now()` must keep returning a datetime and the `__time__`/`__diary__` tabs must still render. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

@@ -1,6 +1,6 @@
 # [P1] Timed-out bounded workers never release their sandbox slot — two slow PDF/image calls permanently brick both apps
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -45,4 +45,5 @@ VISION.md:26-27 — "Safe by default: ... timeouts enforced" and VISION.md:31 �
 4. Verify by observation, not assertion (agent.md testing rules): in `python -m cli_service.server -s`, force two timeouts in each app, confirm the next legitimate call succeeds and the busy count returns to 0; run `python3 tests/sim_observe.py` and read the full output. Keep existing result shapes and byte caps unchanged.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

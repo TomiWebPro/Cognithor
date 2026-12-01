@@ -1,6 +1,6 @@
 # [P1] Case-sensitive `Bearer` check in encryption middleware lets authenticated requests bypass AES-256-GCM entirely
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -92,4 +92,5 @@ used by #474/#198/#300.
    no field echoed in cleartext. No wording snapshots.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

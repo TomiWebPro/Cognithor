@@ -1,6 +1,6 @@
 # [P1] EncryptionMiddleware returns every 4xx/5xx response in plaintext on an otherwise valid Bearer request
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -40,4 +40,5 @@ Frozen-core change (state why in Builder notes), one session:
 3. Observe with the API test client (agent.md rule 1 — watch output, don't assert wording): send a valid Bearer request that yields a `422` and one that yields the `providers_router.py:154-155` `400`, and read the raw HTTP bodies with your own eyes — they must be `{"iv": ..., "data": ...}` like the 200 path, with the original error detail recoverable after decryption. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 
