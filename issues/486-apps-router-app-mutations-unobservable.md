@@ -1,6 +1,6 @@
 # [P2] Per-agent app install / enable / disable / config are REST-only world mutations with no cause line or replayable command
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -38,4 +38,5 @@ Frozen-`api_service` exception (as used by #310/#319/#320/#332), one session:
 3. Verify by observation: flip an app's config via REST, open the simulator, read `__list_apps__`, `__past_actions__` and a subsequent `execute` in the rebuilt context, and confirm one cause line explains the change and the same command reproduces it. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

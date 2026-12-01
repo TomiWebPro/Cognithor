@@ -1,6 +1,6 @@
 # [P1] Non-dict `_open_tabs` spec raises AttributeError and aborts the whole tab-ops batch
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-30 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -79,4 +79,5 @@ sanctioned exception described in open #353.
    `tests/test_core_tab_ops_malformed_state_smoke.py:62` to a passing smoke.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

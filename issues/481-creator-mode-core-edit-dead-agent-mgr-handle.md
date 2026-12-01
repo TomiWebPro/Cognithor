@@ -1,6 +1,6 @@
 # [P1] Frozen core gains a dead, app-specific `agent_mgr` handle for a nonexistent `creator_mode` app
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -83,3 +83,4 @@ leverage failure `VISION.md:34` calls out.
    tabs and `__past_actions__` are unchanged.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

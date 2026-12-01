@@ -1,6 +1,6 @@
 # [P2] memory_search's label/searchable-text shape is hard-coded in frozen core (`get_memory_tiers`); app ids shown in tabs are not searchable
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -40,3 +40,4 @@ Frozen-core + app-shaped, two files, one session (route through fix/gate, not a 
 4. Observe, don't assert: in `python -m cli_service.server -s` and `python3 tests/sim_observe.py`, drive an execute with a real app, read `__past_actions__`, then run `memory_search` with that app id as the query and confirm it now matches; confirm note/diary labels and result counts are unchanged. Read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

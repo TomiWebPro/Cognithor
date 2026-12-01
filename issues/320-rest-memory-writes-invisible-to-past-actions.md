@@ -1,6 +1,6 @@
 # [P2] REST writes into notes/diary/alarms leave no trace in the agent's `__past_actions__` world
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -38,3 +38,4 @@ This is distinct from the already-filed parity work: #052/#074/#164 fixed record
 Frozen-`api_service` exception (as used by #310/#319), one session: `app.state.past_actions_svc` already exists (`api_service/main.py:71`), so add it as a dependency to the three routers and emit one compact `record_action(agent_id, "assistant", json.dumps({"type": "...", ...}), app_id=..., time_svc=request.app.state.time_svc)` per successful write, mirroring the payload shape at `runner.py:496-499` (no full note/diary content, keep it bounded). Better long-term: route these mutations through one shared writer used by dispatch, simulator, and REST so the three cannot drift again. Verify by observation: create a note via REST, open the simulator, read `__notes__` and `__past_actions__` in the rebuilt context, and confirm a single cause line explains the new note. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

@@ -1,6 +1,6 @@
 # [P2] `PUT /agents/{id}` world-flags reshape the tab world with no cause line or replayable command
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -57,4 +57,5 @@ Not already filed: #335 is scoped strictly to the `status` field (a whole-turn f
 4. Verify by observation (agent.md rule 1): flip `show_time` via REST, reopen `python -m cli_service.server -s`, read `__past_actions__` and the rebuilt context, and confirm one cause line explains the missing clock tab and the same command reproduces it. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

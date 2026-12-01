@@ -1,6 +1,6 @@
 # [P2] The documented `_wait_seconds` composition primitive is inert in both dispatch paths
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -39,3 +39,4 @@ VISION.md:19-21 explicitly names `_wait_seconds` alongside `_open_tabs` and `_up
 Core-unavoidable for parity: wire `_wait_seconds` into the **shared** funnel so both paths consume it. Extend `AppTabManager.process_tab_operations` (`core/app/app_manager.py:928-951`) to read a bounded `_wait_seconds` from the app result and return a wait duration that both `core/agent/runner.py` and the simulator apply to their next-call scheduling; clamp it to the same positive limit the `wait` command uses (no negative, NaN, or unbounded values — see #037/#189). Keep the app-shaped emitters unchanged. Verify by observation, not assertion: in `python -m cli_service.server -s`, drive `agent_chat.poll` on an empty inbox, READ the context showing the wait hint, and confirm the simulated next call is actually deferred by the hinted seconds; repeat the same trace through a production `AgentRunner.run()` and confirm identical timing. Run `python3 tests/sim_observe.py` and read the full output. State explicitly that this touches frozen `core/` (per VISION.md:13) and must be done by the fix dept, not a dept builder.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

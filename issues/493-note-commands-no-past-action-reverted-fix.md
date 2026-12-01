@@ -1,6 +1,6 @@
 # [P1] Note commands leave no trace in the agent's own memory — the #052 fix was silently reverted
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -49,4 +49,5 @@ Core-unavoidable (note commands are built-in core commands per agent.md:21; reco
 5. Observe, do not assert (agent.md rule 1): in `python -m cli_service.server -s`, run `create_note` → `edit_note` → `reset_note_lifetime` → `delete_note`, then READ `__notes__` and `__past_actions__` — exactly one compact cause row per mutation, identical in production. Run `tests/sim_observe.py` and read the full output. No wording snapshots.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

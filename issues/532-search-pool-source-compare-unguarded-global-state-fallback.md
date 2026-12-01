@@ -1,6 +1,6 @@
 # [P1] `search_pool` and `source_compare` keep agent-global state fallbacks — a fresh labeled tab inherits another tab's state
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -95,4 +95,5 @@ state, confirm each `list` reads only its own tab and a fresh tab B reads
 empty, then read the rebuilt context to confirm the rendered world matches.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

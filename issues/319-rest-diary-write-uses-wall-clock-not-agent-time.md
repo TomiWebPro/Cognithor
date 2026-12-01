@@ -1,6 +1,6 @@
 # [P1] REST diary writes stamp wall-clock UTC date instead of the agent's simulated clock
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -37,3 +37,4 @@ This is a distinct call site from the ones already fixed: #028 wired `time_svc` 
 App-shaped / frozen-`api_service` exception (same as #310), one session: add a `_get_time_svc(request) -> TimeService` dependency in `api_service/routers/diary_router.py` returning `request.app.state.time_svc` (already created at `api_service/main.py:86`), and call `diary_svc.append_diary(agent_id, content, time_svc=time_svc)` at `:35`. Optionally make `DiaryService.append_diary` require `time_svc` (drop the real-UTC fallback) so every writer must supply a clock and the contract cannot be bypassed again. Verify by observation: set agent epoch to 2099 in `python -m cli_service.server -s`, write the same text via a dispatch `write_diary` and via the REST route, and confirm both land on the 2099 date and render in the `__diary__` "Today" tab. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

@@ -1,6 +1,6 @@
 # [P2] Simulator `apps` observation advertises the global registry, not the agent's usable app set
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -48,3 +48,4 @@ Simulator-only change (`sim_agent_service/` is not frozen; no core edit needed).
 3. Verify by observation: in `python -m cli_service.server -s`, for an agent with only a few apps installed, compare `{"command":"apps"}` with the `[Available Apps]` section of `{"command":"context"}`, then execute one listed and one unlisted app. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

@@ -1,6 +1,6 @@
 # [P2] patch_apply failure tab hides the blocked file and reason
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-app-audit-a (relay A, patch_apply review)
 - App/core paths:
@@ -65,3 +65,4 @@ App-shaped, no core/`_lib`/`tests` edit by the auditor:
    `Blocked:` in the rebuilt tab, while a clean dry-run is byte-identical.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

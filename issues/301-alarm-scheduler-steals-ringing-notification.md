@@ -1,6 +1,6 @@
 # [P1] `AlarmScheduler` consumes the `triggered` transition before either dispatch path can render the `[Alarm Ringing!]` banner
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -66,4 +66,5 @@ Core-unavoidable: the alarm/memory tier is an explicit built-in (`agent.md:12`, 
 Observe, don't assert: set an alarm with a distinctive marker message, let >1 s of real time pass, then submit `{"command": "context"}` in `python -m cli_service.server -s` — the full `[Alarm Ringing!]` block with the message and acknowledge hint must appear exactly once, and a direct `AgentRunner.run()` turn must show the same block.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

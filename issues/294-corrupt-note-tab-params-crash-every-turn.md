@@ -1,6 +1,6 @@
 # [P1] Corrupt `__note__` tab params crash every turn on both dispatch paths
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -68,4 +68,5 @@ Core-unavoidable (the crash is in `AppTabManager`'s per-turn path):
    Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

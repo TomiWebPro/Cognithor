@@ -1,6 +1,6 @@
 # [P1] Ten converted stateful apps keep an unguarded agent-global `_STATE` fallback — a fresh labeled tab inherits another tab's state
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -46,3 +46,4 @@ VISION.md:35-36 — "Vision breaks: ... anything a human can't observe via the s
 App-shaped, zero core edits: in all ten `execute()` methods change the fallback guard to `if not state and not tab_label: state = _STATE.get(key, {})` — exactly the #115 / #240 pattern already in `answer:866`, `research_loop:852`, `evidence_synth:895`, `diagnose:958`. Keep `_STATE` only for tab-less / offline callers; continue echoing the dict into `_update_tabs`. Verify by observation (agent.md rule 1): in the simulator, open two labeled tabs per app with different state and confirm each `show` / `list` reflects only its own tab and a fresh tab B reads empty, then confirm the rebuilt context matches.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
