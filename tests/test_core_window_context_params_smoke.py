@@ -61,12 +61,6 @@ def test_integer_context_params_build_context() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=("product bug: a non-numeric used_tokens/max_tokens on the "
-            "__context_window__ tab reaches arithmetic at "
-            "core/context_window/handler.py:18-19 and aborts get_agent_context"),
-)
 @pytest.mark.parametrize("params", [
     {"used_tokens": "abc", "max_tokens": 4096},
     {"used_tokens": 10, "max_tokens": "abc"},

@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from agents_service import AgentManager
+from agents_service.database import MAX_AGENT_NAME_CHARS
 from core.agent.command_input import is_paused, paused_error
 
 from ..agent_runs import (
@@ -21,6 +22,11 @@ from ..agent_runs import (
     MAX_TURNS_CAP,
     AgentRunRegistry,
     build_agent_runner,
+)
+from ..world_audit import (
+    past_actions_svc_dep,
+    record_world_mutation,
+    time_svc_dep,
 )
 from ..auth import get_current_user, require_agent_scope
 from ..database import ApiConfigManager
@@ -63,7 +69,7 @@ async def list_agents_runtime(
     past_actions_svc = getattr(request.app.state, "past_actions_svc", None) if request else None
     notes_mgr = getattr(request.app.state, "notes_manager", None) if request else None
     diary_svc = getattr(request.app.state, "diary_svc", None) if request else None
-    alarm_svc = getattr(request.app.state, "alarm_service", None) if request else None
+    alarm_svc = getattr(request.app.state, "alarm_svc", None) if request else None
     app_tab_mgr = getattr(request.app.state, "app_tab_mgr", None) if request else None
     agent_app_mgr = getattr(request.app.state, "agent_app_mgr", None) if request else None
 
@@ -426,7 +432,7 @@ def _build_runtime(agent, agent_mgr: AgentManager, request: Request) -> dict:
         result["diary_count"] = 0
         result["latest_diary"] = None
 
-    alarm_svc = getattr(request.app.state, "alarm_service", None) if request else None
+    alarm_svc = getattr(request.app.state, "alarm_svc", None) if request else None
     if alarm_svc is not None:
         alarms = alarm_svc.list_alarms(agent.agent_id)
         result["alarms"] = alarms or []
@@ -480,6 +486,12 @@ async def create_agent(
     name = payload.get("name")
     if not name:
         raise HTTPException(status_code=422, detail="Field 'name' is required")
+    # Issue #421: the name is prepended to every prompt; bound it at the
+    # write boundary (the manager also clamps defensively).
+    if len(str(name)) > MAX_AGENT_NAME_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"'name' must be at most {MAX_AGENT_NAME_CHARS} characters")
     context_window = payload.get("context_window", 4096)
     try:
         context_window = int(context_window)
@@ -512,6 +524,8 @@ async def update_agent(
     agent_id: str,
     payload: dict,
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     context_window = payload.get("context_window")
@@ -531,6 +545,10 @@ async def update_agent(
     agent_can_change = payload.get("agent_can_change_max_past_actions")
     show_time = payload.get("show_time")
     status = payload.get("status")
+    if payload.get("name") is not None and len(str(payload.get("name"))) > MAX_AGENT_NAME_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"'name' must be at most {MAX_AGENT_NAME_CHARS} characters")
     record = agent_mgr.update_agent(
         agent_id=agent_id,
         name=payload.get("name"),
@@ -544,6 +562,27 @@ async def update_agent(
     )
     if record is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    # Issues #335/#489: status and world-flags reshape (or freeze) the whole
+    # tab world with no replayable command; leave one cause row naming the
+    # changed fields so the simulator gap is at least observable.
+    changed = sorted(
+        key for key, marker in (
+            ("status", status), ("context_window", context_window),
+            ("max_past_actions", max_past_actions),
+            ("agent_can_change_max_past_actions", agent_can_change),
+            ("show_time", show_time),
+        )
+        if marker is not None
+    )
+    if changed:
+        record_world_mutation(
+            past_actions_svc, agent_id,
+            app_id="__context_window__" if "status" not in changed else None,
+            action="status_set" if changed == ["status"] else "flags_set",
+            summary=f"Agent updated via API ({', '.join(changed)})",
+            extra={"type": "agent", "fields": changed},
+            time_svc=time_svc,
+        )
     return vars(record)
 
 
@@ -554,8 +593,17 @@ async def delete_agent(
     request: Request = None,
     _: str = Depends(get_current_user),
 ):
-    if not agent_mgr.delete_agent(agent_id):
+    # Issue #514: record the operator deletion as the cause, then remove
+    # the whole agent-scoped world in one shared helper (no orphan tabs,
+    # notes, alarms or past actions; no live alarms for a dead id).
+    record_world_mutation(
+        getattr(request.app.state, "past_actions_svc", None)
+        if request is not None else None,
+        agent_id, app_id=None, action="deleted",
+        summary="Agent deleted via API", extra={"type": "agent"},
+        time_svc=getattr(request.app.state, "time_svc", None)
+        if request is not None else None,
+    )
+    if not agent_mgr.delete_agent_cascade(agent_id):
         raise HTTPException(status_code=404, detail="Agent not found")
-    if request is not None and hasattr(request.app.state, "agent_app_mgr"):
-        request.app.state.agent_app_mgr.uninstall_all_for_agent(agent_id)
     return {"deleted": True}

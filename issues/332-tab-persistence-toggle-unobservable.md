@@ -1,6 +1,6 @@
 # [P2] `PATCH /tabs/{tab_id}/persist` silently reshapes the agent's tab-world with no observable cause
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -38,4 +38,5 @@ Frozen-`api_service` exception (as used by #310/#319/#320), one session:
 3. Verify by observation: flip a tab via REST, open the simulator, read `__past_actions__` and the tab's affordances in the rebuilt context, and confirm one cause line explains the change and the same command can reproduce it. Run `tests/sim_observe.py` and `tests/test_core_command_set_parity.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

@@ -131,7 +131,7 @@ def test_missing_time_error_payload_shape_both_paths() -> None:
 
 
 def test_note_commands_record_no_assistant_action_both_paths() -> None:
-    """create/edit/reset/delete notes leave no assistant past action on either path."""
+    """FIXED (#493): note mutations leave one compact cause row on each path."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -151,8 +151,22 @@ def test_note_commands_record_no_assistant_action_both_paths() -> None:
                     {"command": "delete_note", "note_id": nid},
                 ):
                     _drive(services, aid, path, payload)
-                observed[path] = len(_assistant_rows(services, aid))
-            assert observed["sim"] == observed["run"] == 0
+                rows = _assistant_rows(services, aid)
+                # Random note ids differ per agent; compare shapes only.
+                normalized = []
+                for r in rows:
+                    try:
+                        payload = json.loads(r.content)
+                    except (ValueError, TypeError):
+                        payload = {}
+                    if isinstance(payload, dict):
+                        payload = {k: v for k, v in payload.items()
+                                   if k != "note_id"}
+                    normalized.append((r.app_id, json.dumps(payload, sort_keys=True)))
+                observed[path] = sorted(normalized)
+            assert len(observed["sim"]) == 4
+            assert observed["sim"] == observed["run"]
+            assert all(app == "__notes__" for app, _ in observed["run"])
         finally:
             stop_services(services)
 

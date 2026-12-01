@@ -1,6 +1,6 @@
 # [P2] Runtime-inspection endpoints always report zero alarms (wrong `app.state` attribute)
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -59,4 +59,5 @@ API-local, one session, no new capability and no `core/` change:
    `GET /agents/{id}/alarms` both before and after acknowledgement.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

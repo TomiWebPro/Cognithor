@@ -1,6 +1,6 @@
 # [P2] `__note__` tab tells the agent to recover truncated content via `list_notes` — a command neither dispatch path implements
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -83,3 +83,4 @@ Pick one contract and make both paths agree — do not leave the marker as-is:
    sanctioned-runtime-fix exception applies.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

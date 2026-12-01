@@ -17,7 +17,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated, preview_lines
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 
 _APP_ID = "call_site_audit"
@@ -100,6 +101,9 @@ def _attr_base(node) -> str:
 
 def _read_source(fp: str, byte_cap: int) -> tuple[Optional[str], bool, bool]:
     """Return (utf-8 text or None, binary_skip, oversized)."""
+    # Issue #534: deny service-owned/credential paths before any byte read.
+    if service_path_error(os.path.realpath(fp)):
+        return None, True, False
     try:
         if os.path.getsize(fp) > byte_cap:
             return None, False, True
@@ -149,6 +153,9 @@ def _collect_files(targets: list[str], base: str, file_glob: str,
         try:
             resolved = resolve_fs_path(fp, app_config=cfg, expect="file", must_exist=True)
         except Exception:
+            return
+        # Issue #534: deny service-owned/credential paths for collected files.
+        if service_path_error(resolved):
             return
         if resolved in seen:
             return
@@ -267,9 +274,14 @@ def execute_call_site_audit(params: dict, cfg: dict,
         for entry in entries:
             candidate = entry if os.path.isabs(entry) else os.path.join(base, entry)
             try:
-                targets.append(resolve_fs_path(candidate, app_config=cfg, must_exist=True))
+                resolved = resolve_fs_path(candidate, app_config=cfg, must_exist=True)
             except Exception as e:
                 return path_error_result(e, entry)
+            # Issue #534: deny service-owned roots before scanning.
+            _denied = service_path_error(resolved)
+            if _denied:
+                return path_error_result(PathAccessError(_denied), entry)
+            targets.append(resolved)
     else:
         targets.append(base)
 

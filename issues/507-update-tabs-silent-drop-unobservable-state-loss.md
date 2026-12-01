@@ -1,6 +1,6 @@
 # [P1] `_update_tabs` silently drops updates when no target tab is open; 71 apps still report success and `__past_actions__` erases the cause
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-28 by cognithor-audit (issue-finder)
 - App/core paths:
@@ -53,3 +53,4 @@ Core + shared-output change (fix dept), one session; keep the single-match behav
 5. Observe, don't assert (agent.md rule 1): in `python -m cli_service.server -s`, open a labeled tab, close it, re-execute with that label, and read the rebuilt context and `__past_actions__`. The human must see a visible failure, an unchanged tab with an explanation, and a past-action line naming the attempted tab. Repeat with a cross-app target and with the normal single-match path (which must remain unchanged). Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

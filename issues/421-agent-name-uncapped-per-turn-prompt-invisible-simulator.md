@@ -1,6 +1,6 @@
 # [P2] Unbounded REST-settable `agent.name` is re-paid in every production prompt but hidden from the simulator
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27-issue-finder)
 - App/core paths:
@@ -41,4 +41,5 @@ A core edit is unavoidable — the defect lives in the prompt builder and the fr
 4. Do not edit `issues/103`'s status or Builder notes — that work is done; this is a residual gap it created.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

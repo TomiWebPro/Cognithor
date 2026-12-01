@@ -518,7 +518,8 @@ class QueryReformerHandler(AppHandler):
         config = _app_config_from(params, self)
 
         state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
-                                   "reform_state", _STATE, tab_label=tab_label, json_string=True,
+                                   "reform_state", _STATE, tab_label=tab_label,
+                                   tab_authoritative=True, json_string=True,
                                    app_id=_APP_ID)
 
         result = execute_query_reformer(params, config=config, state=state)

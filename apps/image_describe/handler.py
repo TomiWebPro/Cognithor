@@ -29,6 +29,9 @@ _HARD_TIMEOUT = 60
 # One grayscale+resize of the source must stay bounded. 40 MP could keep the
 # thumbnail worker busy for many seconds even with a per-step deadline (#154).
 _HARD_PIXELS = 16_000_000
+# Issue #502: reject oversized files before Image.open() is attempted,
+# mirroring pdf_reader's _HARD_FILE_BYTES pre-check.
+_HARD_FILE_BYTES = 25 * 1024 * 1024
 _EXIF_VALUE_CHARS = 120
 _RAMP = " .:-=+*#%@"
 _INTERFACE_LINES = 48
@@ -81,7 +84,9 @@ def _run_bounded(fn, timeout_seconds: float):
     Returns ``(value, False)`` on completion, ``(None, True)`` on timeout, and
     raises ``_SandboxBusy`` when all slots are occupied (#234). Exceptions from
     ``fn`` are re-raised here so callers keep their existing error handling
-    (#154). The worker always releases its slot in ``finally``.
+    (#154). A timed-out worker is abandoned (its ``finally`` may never run),
+    so the slot is reclaimed here on the timeout path too — otherwise two
+    slow calls brick the app with permanent "sandbox busy" (#543).
     """
     global _outstanding_workers
     if timeout_seconds <= 0:
@@ -106,6 +111,8 @@ def _run_bounded(fn, timeout_seconds: float):
     thread.start()
     thread.join(timeout=timeout_seconds)
     if thread.is_alive():
+        with _worker_lock:
+            _outstanding_workers -= 1
         return None, True
     if "error" in state:
         raise state["error"]
@@ -203,61 +210,113 @@ def execute_image_describe(
         size_bytes = os.path.getsize(abs_path)
     except OSError:
         size_bytes = 0
+    # Issue #502: pre-check mirroring pdf_reader so an oversized image is
+    # rejected before Image.open() is attempted.
+    if size_bytes > _HARD_FILE_BYTES:
+        return {
+            "success": False,
+            "error": (
+                f"Image file size ({size_bytes} bytes) exceeds the "
+                f"{_HARD_FILE_BYTES} byte safety cap"
+            ),
+            "path": abs_path,
+            "size_bytes": size_bytes,
+            "too_large": True,
+        }
+
+    def _open_loaded(path: str):
+        # Load pixel data inside the worker: PIL defers decoding until first
+        # access, so returning a merely-opened image would leave the blocking
+        # decode on the main thread (#502).
+        im = Image.open(path)
+        try:
+            im.load()
+        except Exception:
+            pass
+        return im
 
     try:
-        with Image.open(abs_path) as img:
-            width, height = img.size
-            fmt = getattr(img, "format", "") or ""
-            mode = getattr(img, "mode", "") or ""
+        img, timed_out = _run_bounded(
+            lambda: _open_loaded(abs_path), deadline - time.monotonic()
+        )
+    except _SandboxBusy:
+        return _image_busy_result(abs_path, 0, 0)
+    except Exception as e:
+        return {"success": False, "error": f"Could not open image: {e}", "path": abs_path}
+    if timed_out or img is None:
+        return _image_timeout_result(abs_path, timeout_seconds, 0, 0)
+    try:
+        width, height = img.size
+        fmt = getattr(img, "format", "") or ""
+        mode = getattr(img, "mode", "") or ""
 
-            if width <= 0 or height <= 0 or width * height > _HARD_PIXELS:
-                return {
-                    "success": False,
-                    "error": f"Image dimensions {width}x{height} exceed the {_HARD_PIXELS} pixel safety cap",
-                    "path": abs_path,
-                    "width": width,
-                    "height": height,
-                }
+        if width <= 0 or height <= 0 or width * height > _HARD_PIXELS:
+            return {
+                "success": False,
+                "error": f"Image dimensions {width}x{height} exceed the {_HARD_PIXELS} pixel safety cap",
+                "path": abs_path,
+                "width": width,
+                "height": height,
+            }
 
-            truncated = False
-            exif: list[dict] = []
-            if max_exif > 0:
-                try:
-                    exif_obj = img.getexif()
-                    for idx, (tag, raw) in enumerate(exif_obj.items()):
-                        if idx >= max_exif:
-                            truncated = True
-                            break
-                        value = _sanitize_text(raw)
-                        if value:
-                            exif.append({"tag": str(tag), "value": value})
-                except Exception:
-                    pass  # EXIF is optional; a corrupt block must not fail the describe
+        truncated = False
+        exif: list[dict] = []
+        if max_exif > 0:
+            # Issue #502: EXIF parsing walks the full IFD tree — bound it
+            # like the thumbnail instead of running it on the main thread.
+            def _read_exif():
+                out = []
+                exif_obj = img.getexif()
+                for idx, (tag, raw) in enumerate(exif_obj.items()):
+                    if idx >= max_exif:
+                        break
+                    value = _sanitize_text(raw)
+                    if value:
+                        out.append({"tag": str(tag), "value": value})
+                return out, len(exif_obj) > max_exif
 
-            thumbnail = ""
-            thumb_w = 0
-            thumb_h = 0
-            if include_thumbnail:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return _image_timeout_result(abs_path, timeout_seconds, width, height)
-                try:
-                    # grayscale/resize/getdata are a single unbounded call;
-                    # check the deadline *around* it, not just before it (#154).
-                    rendered, timed_out = _run_bounded(
-                        lambda: _ascii_thumbnail(img, thumbnail_width, max_chars),
-                        remaining,
-                    )
-                except _SandboxBusy:
-                    return _image_busy_result(abs_path, width, height)
-                except Exception:
-                    rendered, timed_out = ("", 0, 0, True), False
-                if timed_out:
-                    return _image_timeout_result(abs_path, timeout_seconds, width, height)
-                thumbnail, thumb_w, thumb_h, t_trunc = rendered
-                truncated = truncated or t_trunc
+            try:
+                exif, timed_out = _run_bounded(
+                    _read_exif, deadline - time.monotonic()
+                )
+            except _SandboxBusy:
+                return _image_busy_result(abs_path, width, height)
+            except Exception:
+                exif, timed_out = ([], False), False
+            if timed_out:
+                return _image_timeout_result(abs_path, timeout_seconds, width, height)
+            exif, exif_truncated = exif
+            truncated = bool(exif_truncated)
+
+        thumbnail = ""
+        thumb_w = 0
+        thumb_h = 0
+        if include_thumbnail:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return _image_timeout_result(abs_path, timeout_seconds, width, height)
+            try:
+                # grayscale/resize/getdata are a single unbounded call;
+                # check the deadline *around* it, not just before it (#154).
+                rendered, timed_out = _run_bounded(
+                    lambda: _ascii_thumbnail(img, thumbnail_width, max_chars),
+                    remaining,
+                )
+            except _SandboxBusy:
+                return _image_busy_result(abs_path, width, height)
+            except Exception:
+                rendered, timed_out = ("", 0, 0, True), False
+            if timed_out:
+                return _image_timeout_result(abs_path, timeout_seconds, width, height)
+            thumbnail, thumb_w, thumb_h, t_trunc = rendered
+            truncated = truncated or t_trunc
     except Exception as e:
         return {"success": False, "error": f"Could not describe image: {e}", "path": abs_path}
+
+    try:
+        img.close()
+    except Exception:
+        pass
 
     text = thumbnail
     clipped, t_clip, _ = truncate_text(text, max_chars=max_chars)

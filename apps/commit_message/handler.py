@@ -230,14 +230,17 @@ def _infer_type(type_hint: str, paths: list[str], added_symbols: list[str], add_
         return hint
     if paths and all(_RE_DOC.search(p) for p in paths):
         return "docs"
-    if added_symbols or add_verbs:
-        return "feat"
+    # Issue #388: path identity outranks content hints — a test-only or
+    # config-only diff that adds a symbol is a test/chore change, not a
+    # feature. Check test/config before the symbol/verb feat branch.
     if paths and all(_RE_TEST.search(p) for p in paths):
         return "test"
+    if paths and all(_RE_CONFIG.search(p) for p in paths):
+        return "chore"
+    if added_symbols or add_verbs:
+        return "feat"
     if any(_RE_CI.search(p) for p in paths):
         return "ci"
-    if any(_RE_CONFIG.search(p) for p in paths):
-        return "chore"
     return "fix"
 
 

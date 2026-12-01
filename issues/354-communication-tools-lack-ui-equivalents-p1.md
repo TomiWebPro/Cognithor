@@ -31,3 +31,6 @@ The frontend vision requires communication parity: if the agent can communicate 
 7. Test parity: a message sent by the agent and the same message sent through the UI produce the same backend state and visible result.
 
 ## Builder notes
+
+## Builder notes (2026-12-02)
+Batch-M4 backend half done: scoped POST /agents/{id}/apps/{app}/actions/{action} human-action gateway (allowlist agent_mail/agent_chat), parity tests green (test_api_human_action_gateway_fix). UI composer/gateway screen in Cognithorin still missing — issue stays open until then.

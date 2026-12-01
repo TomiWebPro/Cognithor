@@ -1,6 +1,6 @@
 # [P1] `code_gate` ingest reads and re-emits service-denied credential files (`.git/config`, `.env`, `*.pem`)
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-29 by cognithor-audit (issue-finder, run #issue-finder-2026-11-29)
 - App/core paths:
@@ -80,4 +80,5 @@ App-shaped, one-session fix, no core edits:
    local guard first so the leak is closed this run.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

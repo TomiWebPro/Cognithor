@@ -1,12 +1,13 @@
-"""core/time alarm progression: a tick that loses the trigger race.
+"""core/time alarm progression: a tick that loses the wake race (#301).
 
 ``AlarmScheduler._tick`` selects due alarms, then marks them with a guarded
-UPDATE and skips the wake/log when ``rowcount == 0`` (scheduler.py:83-88).
-Sibling progression smokes tick repeatedly, but the second tick already sees no
-rows — so the guard branch itself is never entered. Here a service proxy fires
-the same alarm between SELECT and UPDATE, the way a concurrent runner/observer
-turn would, and observes that the tick neither double-fires nor wakes the
-agent. A control agent without the race fires and wakes normally.
+``scheduler_woken = 1`` UPDATE and skips the wake/log when ``rowcount == 0``.
+The tick never touches the agent-facing ``triggered`` transition — that is
+fired by a turn's ``check_alarms`` so the full ``[Alarm Ringing!]`` banner
+survives. Here a service proxy fires the same alarm between SELECT and UPDATE,
+the way a concurrent runner/observer turn would, and observes that the tick
+still wakes exactly once (its own marker) without double-firing. A control
+agent without the race wakes normally.
 
 Observations are alarm ids, pending/triggered counts and agent status — never
 log wording.
@@ -54,7 +55,7 @@ class _RaceSvc:
 
     def query(self, sql, params=None):
         rows = self._real.query(sql, params)
-        if "FROM agent_alarms" in sql and "triggered = 0" in sql and rows:
+        if "FROM agent_alarms" in sql and "scheduler_woken = 0" in sql and rows:
             self._alarm_svc.check_alarms(self._agent_id)
         return rows
 
@@ -78,6 +79,12 @@ def _seed(services: dict, name: str) -> tuple[str, str, str]:
     return aid, alarm_id, anchor.isoformat()
 
 
+def _woken(services: dict, alarm_id: str) -> int:
+    row = services["svc"].query_one(
+        "SELECT scheduler_woken FROM agent_alarms WHERE id = ?", (alarm_id,))
+    return int(row["scheduler_woken"]) if row else -1
+
+
 def _observed(services: dict, aid: str, alarm_id: str) -> tuple:
     alarms = services["alarm_svc"]
     agent = services["agent_mgr"].get_agent(aid)
@@ -86,11 +93,12 @@ def _observed(services: dict, aid: str, alarm_id: str) -> tuple:
         alarms.count_pending_alarms(aid),
         alarms.count_triggered_alarms(aid),
         getattr(agent, "status", None),
+        _woken(services, alarm_id),
     )
 
 
 def test_tick_that_loses_the_race_fires_once_and_does_not_wake() -> None:
-    """A competing check claims the row; the tick must leave agent idle."""
+    """A competing check claims the ring; the tick still wakes exactly once."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -103,11 +111,13 @@ def test_tick_that_loses_the_race_fires_once_and_does_not_wake() -> None:
                 interval=0.05,
             )
             scheduler._tick()
-            assert _observed(services, aid, alarm_id) == ([alarm_id], 0, 1, "idle")
+            # The competitor fired the ring (triggered); the tick claimed its
+            # own wake marker and woke the idle agent exactly once.
+            assert _observed(services, aid, alarm_id) == ([alarm_id], 0, 1, "active", 1)
 
-            # A later tick cannot re-fire or wake from the stale row either.
+            # A later tick cannot re-fire or re-wake from the stale row either.
             scheduler._tick()
-            assert _observed(services, aid, alarm_id) == ([alarm_id], 0, 1, "idle")
+            assert _observed(services, aid, alarm_id) == ([alarm_id], 0, 1, "active", 1)
         finally:
             stop_services(services)
 
@@ -124,6 +134,8 @@ def test_uncontended_tick_fires_and_wakes_the_idle_agent() -> None:
                 agent_mgr=services["agent_mgr"], interval=0.05,
             )
             scheduler._tick()
-            assert _observed(services, aid, alarm_id) == ([alarm_id], 0, 1, "active")
+            # No competitor: the tick wakes (marker set, agent active) but the
+            # ring itself stays fresh until a turn's check_alarms fires it.
+            assert _observed(services, aid, alarm_id) == ([], 1, 0, "active", 1)
         finally:
             stop_services(services)

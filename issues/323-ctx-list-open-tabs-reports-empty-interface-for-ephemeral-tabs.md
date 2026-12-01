@@ -1,6 +1,6 @@
 # [P1] ctx.list_open_tabs() reports zero-length interfaces for every ephemeral tab — audit apps see a false world
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -41,4 +41,5 @@ VISION.md:3-4 / agent.md:20: "An agent's whole world is its open tabs; every tur
 4. Verify by observation (not assertion): in the simulator open several ephemeral tabs with large interfaces, run `context_audit`, and read the rebuilt context — `chars` must match the text actually rendered in the tab; re-running three turns must add no `interface_text` UPDATEs (per #075).
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

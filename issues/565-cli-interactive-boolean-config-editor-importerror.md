@@ -1,6 +1,6 @@
 # [P2] Interactive CLI app-config editor raises ImportError on every boolean config field, so safety gates cannot be set from the human control plane
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -80,3 +80,4 @@ One session, no frozen-core edit:
    instead of the editor raising.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

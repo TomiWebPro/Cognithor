@@ -5,7 +5,8 @@ import ast, fnmatch, glob, json, math, os, re, sys, time
 from collections import Counter
 from typing import Optional
 from apps._lib.output import truncate_text, truncate_lines
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 
 __all__ = [
     "DEF_MAX_CHARS",
@@ -339,6 +340,10 @@ def _read_text_source(
     candidate = raw if os.path.isabs(raw) else (os.path.join(wd, raw) if join_working_dir else raw)
     try:
         resolved = resolve_fs_path(candidate, app_config=cfg, expect="file", must_exist=True)
+        # Issue #529: deny service-owned/credential paths before any byte read.
+        _denied = service_path_error(resolved)
+        if _denied:
+            raise PathAccessError(_denied)
         with open(resolved, "rb") as fh:
             data = fh.read(byte_cap + 1)
         file_trunc = len(data) > byte_cap
@@ -415,6 +420,11 @@ def _collect_paths(patterns, cfg, base, issues, limit=None, deadline=None):
             resolve_fs_path(fp, app_config=cfg, default=base, must_exist=True, expect="file")
         except Exception as e:
             issues.append({"path": pat or fp, "reason": _capstr(f"Path outside allowed roots: {e}", 200)})
+            return
+        # Issue #529: deny service-owned/credential paths for collected files.
+        _denied = service_path_error(os.path.realpath(fp))
+        if _denied:
+            issues.append({"path": pat or fp, "reason": _capstr(_denied, 200)})
             return
         if fp not in seen: seen.add(fp); files.append(fp)
     def stop():

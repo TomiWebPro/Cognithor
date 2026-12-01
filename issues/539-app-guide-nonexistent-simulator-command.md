@@ -1,6 +1,6 @@
 # [P2] Extension guide's mandatory simulator command (`python main.py -s`) does not exist
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -69,3 +69,4 @@ other docs.
    `core/` changes.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

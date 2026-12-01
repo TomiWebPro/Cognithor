@@ -1,6 +1,6 @@
 # [P2] patch_sketch ignores source nested in live `diagnose` output; the documented chain fails with "no source"
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -69,3 +69,4 @@ sent. The fix is app-shaped and changes no caps, guard or interface text.
    `python3 -m pytest tests/test_apps_patch_sketch.py -q`.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

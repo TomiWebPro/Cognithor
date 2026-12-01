@@ -80,8 +80,13 @@ def test_scheduler_tick_without_agent_manager_still_fires_alarm() -> None:
 
             AlarmScheduler(svc=services["svc"], time_svc=time_svc)._tick()
 
-            assert [a["id"] for a in alarms.get_triggered_alarms(aid)] == [alarm_id]
-            assert alarms.get_pending_alarms(aid) == []
+            # Issue #301: the tick claims only the wake marker; the ring is
+            # still pending until a turn fires it.
+            row = services["svc"].query_one(
+                "SELECT triggered, scheduler_woken FROM agent_alarms WHERE id = ?",
+                (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            assert len(alarms.get_pending_alarms(aid)) == 1
         finally:
             stop_services(services)
 

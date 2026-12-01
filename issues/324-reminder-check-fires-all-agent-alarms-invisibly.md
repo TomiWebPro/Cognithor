@@ -1,6 +1,6 @@
 # [P2] `reminder.check` fires every due agent alarm mid-turn but reports only its own — banners consumed invisibly
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -35,4 +35,5 @@ VISION.md:35-36 flags "anything a human can't observe via the simulator" as a vi
 3. Verify by observation (not assertion): set one plain `set_alarm` and one reminder due at the same agent time, run `reminder.check` in the simulator before the next turn, then READ the next context — both must appear as full `[Alarm Ringing!]` entries with messages and acknowledge hints.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

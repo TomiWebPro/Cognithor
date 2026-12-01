@@ -510,6 +510,7 @@ class SourceCompareHandler(AppHandler):
 
         state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
                                    "docs_state", _DOCS, tab_label=tab_label,
+                                   tab_authoritative=True,
                                    app_id=_APP_ID)
 
         result = execute_source_compare(params, config=config, docs=state)

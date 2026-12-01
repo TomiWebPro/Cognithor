@@ -13,7 +13,8 @@ import ast, fnmatch, glob, json, os, re
 from typing import Optional
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 _APP_ID = "code_gate"
 _MODES = ("asserts", "errors", "diff", "scope", "ingest", "triage", "sweep")
@@ -111,6 +112,10 @@ def _read_direct(params, cfg):
     wd = str(params.get("working_dir") or cfg.get("working_dir", ".") or ".").strip() or "."
     cand = raw_path if os.path.isabs(raw_path) else os.path.join(wd, raw_path)
     resolved = resolve_fs_path(cand, app_config=cfg, expect="file", must_exist=True)
+    # Issue #524: deny service-owned/credential paths before any byte read.
+    _denied = service_path_error(resolved)
+    if _denied:
+        raise PathAccessError(_denied)
     with open(resolved, "rb") as fh: data = fh.read(MAX_BYTES + 1)
     ftr = len(data) > MAX_BYTES
     if b"\0" in data[:8192]: raise ValueError("file appears to be binary (NUL byte found)")
@@ -158,6 +163,11 @@ def _collect_py(patterns, cfg, base):
         except Exception as e:
             issues.append({"file": pat or fp, "reason": _capstr(f"Path outside allowed roots: {e}", 200)})
             return
+        # Issue #524: deny service-owned/credential paths for collected files.
+        _denied = service_path_error(os.path.realpath(fp))
+        if _denied:
+            issues.append({"file": pat or fp, "reason": _capstr(_denied, 200)})
+            return
         if fp not in seen: seen.add(fp); files.append(fp)
     for pat in patterns:
         cand = pat if os.path.isabs(pat) else os.path.join(base, pat)
@@ -183,6 +193,10 @@ def _collect_py(patterns, cfg, base):
             else: issues.append({"file": pat, "reason": "path not found"})
     return files, issues
 def _read_file(fp, cap=MAX_BYTES):
+    # Issue #524: deny service-owned/credential paths before any byte read.
+    _denied = service_path_error(os.path.realpath(fp))
+    if _denied:
+        return None, _denied
     try:
         if os.path.getsize(fp) > cap: return None, "oversized file skipped"
         with open(fp, "rb") as fh: data = fh.read(cap + 1)

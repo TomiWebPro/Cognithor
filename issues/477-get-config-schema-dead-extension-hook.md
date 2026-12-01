@@ -1,6 +1,6 @@
 # [P1] `get_config_schema()` is a documented extension point with zero consumers — dynamic per-app config is unconfigurable
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #audit-2026-11-27)
 - App/core paths:
@@ -88,4 +88,5 @@ Verify by observing (not asserting): a probe app with a handler-level
 "Configure app for agent" menu and `GET /apps/{id}/config-schema`.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

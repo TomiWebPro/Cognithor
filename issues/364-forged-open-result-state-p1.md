@@ -1,6 +1,6 @@
 # [P1] Model-supplied `open` params forge app results and bypass execute-time caps
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -82,3 +82,4 @@ code echo, and #291 discarded interface copies. None closes the path that lets
 a model fabricate a successful app result before execution.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

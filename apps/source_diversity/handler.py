@@ -552,6 +552,7 @@ class SourceDiversityHandler(AppHandler):
 
         state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
                                    "sources_state", _STATE, tab_label=tab_label,
+                                   tab_authoritative=True,
                                    app_id=_APP_ID)
 
         result = execute_source_diversity(params, config=config, state=state)

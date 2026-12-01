@@ -1,6 +1,6 @@
 # [P1] REST `POST /agents/{id}/alarms` skips the 500-char alarm-message cap both dispatch paths enforce
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -44,4 +44,5 @@ Small, frozen-`api_service`/`core` change (same unavoidable-core exception alrea
 3. Verify by observation: create a long-message alarm through both the REST route and a dispatch `set_alarm` in the simulator, advance the clock, and read the ringing banner plus saved context — both must show the same clamped text. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.
 

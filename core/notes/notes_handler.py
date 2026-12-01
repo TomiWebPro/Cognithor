@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
 _NOTE_TAB_MAX_LINES = 12
 _NOTE_TAB_MAX_CHARS = 1200
 
+# Issue #457: bounds for the list_notes command payload (mirrors the diary's
+# LIST_DIARY_COMMAND_CAP/LIST_DIARY_CONTENT_CAP so the full-content recovery
+# path the __note__ tab advertises stays bounded on both dispatch paths).
+LIST_NOTES_COMMAND_CAP = 20
+LIST_NOTES_CONTENT_CAP = 2000
+
 # Issues #251/#258: the model-controlled title is rendered verbatim in the
 # __note__ header on every rebuild (the tab-label cap #242 does not cover it),
 # and max_interactions has no ceiling (immortal notes). Bound both here so
@@ -81,7 +87,7 @@ class NotesManager:
         # dispatch-path input caps.
         title = _truncate_note_title(title)
         try:
-            max_interactions = min(int(max_interactions), _NOTE_LIFETIME_CAP)
+            max_interactions = max(1, min(int(max_interactions), _NOTE_LIFETIME_CAP))
         except (TypeError, ValueError):
             max_interactions = 10
         note_id = self._generate_note_id()
@@ -198,6 +204,36 @@ class NotesManager:
             "total_lines": row["total_lines"] or 0,
             "head": row["head"] or "",
         }
+    def list_notes_command_payload(self, agent_id: str) -> dict:
+        """Single bounded payload for the ``list_notes`` command (#457).
+
+        Both ``AgentRunner`` and the simulator call this helper, so the full
+        note bodies the ``__note__`` tab's truncation marker promises ("full
+        content via list_notes") are reachable on both paths with the same
+        cap, per-note truncation and total_count/truncated flags. Mirrors
+        ``DiaryService.list_diary_command_payload`` (#203).
+        """
+        rows = self.list_notes(agent_id)
+        total = len(rows)
+        data = []
+        for r in rows[:LIST_NOTES_COMMAND_CAP]:
+            content = r["content"] or ""
+            if len(content) > LIST_NOTES_CONTENT_CAP:
+                content = content[:LIST_NOTES_CONTENT_CAP] + "\n...[truncated]"
+            data.append({
+                "note_id": r["id"],
+                "title": r["title"],
+                "content": content,
+                "max_interactions": r["max_interactions"],
+                "interaction_count": r["interaction_count"],
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            })
+        return {
+            "notes": data,
+            "total_count": total,
+            "truncated": total > len(data),
+        }
 
     def batch_list_notes(self, agent_ids: list[str]) -> dict[str, list]:
         if not agent_ids:
@@ -248,10 +284,12 @@ class NotesManager:
         agent_id: Optional[str] = None,
     ) -> None:
         # Issue #258: clamp the ceiling at the storage choke point too.
+        # Issue #562: floor at 1 and fall back to 10 (not silent no-op) so a
+        # poisoned REST value cannot wedge or silently kill the note.
         try:
-            max_interactions = min(int(max_interactions), _NOTE_LIFETIME_CAP)
+            max_interactions = max(1, min(int(max_interactions), _NOTE_LIFETIME_CAP))
         except (TypeError, ValueError):
-            return
+            max_interactions = 10
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if agent_id is None:
             self._svc.execute(
@@ -292,8 +330,17 @@ class NotesManager:
             )
         if row is None:
             return True
-        max_int = int(row["max_interactions"] or 10)
-        count = int(row["interaction_count"] or 0)
+        # Issue #562: tolerate legacy poisoned rows (e.g. "oops" written
+        # via REST before validation) with the default instead of wedging
+        # every context rebuild. New writes are validated at the router.
+        try:
+            max_int = max(1, int(row["max_interactions"] or 10))
+        except (TypeError, ValueError):
+            max_int = 10
+        try:
+            count = int(row["interaction_count"] or 0)
+        except (TypeError, ValueError):
+            count = 0
         if count >= max_int:
             self.delete_note(note_id, agent_id)
             return True
@@ -414,9 +461,18 @@ class NoteTabHandler(AppHandler):
             return "[Note]\n\n  (this note has been removed)"
 
         title = _truncate_note_title(row["title"]) or "untitled"
-        content = row["head"] or "(empty)"
-        max_int = int(row["max_interactions"] or 10)
-        count = int(row["interaction_count"] or 0)
+        content = row.get("head") or row.get("content") or "(empty)"
+        # Issue #562: tolerate legacy poisoned rows (e.g. "oops" written
+        # via REST before validation) with the default instead of wedging
+        # every context rebuild. New writes are validated at the router.
+        try:
+            max_int = max(1, int(row["max_interactions"] or 10))
+        except (TypeError, ValueError):
+            max_int = 10
+        try:
+            count = int(row["interaction_count"] or 0)
+        except (TypeError, ValueError):
+            count = 0
         remaining = max_int - count
 
         # Issue #199: render only a bounded preview of the body. Notes are

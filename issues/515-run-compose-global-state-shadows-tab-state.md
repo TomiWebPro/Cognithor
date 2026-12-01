@@ -1,6 +1,6 @@
 # [P1] `run_compose` reads the agent-global `_STATE` before the tab — a second labeled tab inherits another tab's state
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-28 by cognithor-audit (run #issue-finder-2026-11-28)
 - App/core paths:
@@ -53,4 +53,5 @@ App-local only; no `core/`, `api_service/` or `apps/_lib/` edit.
 4. Verify by observation, not assertion (`agent.md:27-42`): in `python -m cli_service.server -s`, open two labeled `run_compose` tabs with different boards and execute `show` on each; read both interfaces with your own eyes and confirm each reflects only its own tab. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

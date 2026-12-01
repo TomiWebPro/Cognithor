@@ -8,6 +8,7 @@ from typing import Optional
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
 from core.agent.command_input import (
+    agent_identity_line,
     app_not_found_error,
     apps_observation,
     array_element_error,
@@ -241,7 +242,9 @@ class AgentRunner:
             # re-serializing them here as an indented JSON banner paid for the
             # same tokens twice. Keep only the identity unique to this banner
             # and emit it as one compact line.
-            agent_info = f"agent={agent.name} id={agent.agent_id}"
+            # Issue #421: one bounded identity line, shared with the
+            # simulator's context panels so the human sees what the model saw.
+            agent_info = agent_identity_line(agent.name, agent.agent_id)
 
             context_text = agent_info + ("\n\n" + ctx if ctx else "")
 
@@ -584,6 +587,22 @@ class AgentRunner:
             self.past_actions_svc.record_action(
                 agent_id, "user", content, time_svc=self.time_svc)
 
+    def _record_note_outcome(self, agent_id: str, action: str, note_id: str, **extra) -> None:
+        """Persist a compact assistant past action for a note mutation.
+
+        Issue #493: all four agent-facing note commands change persistent
+        memory and the tab world, so each successful one leaves one bounded
+        cause row (``note_result`` shape, ``app_id="__notes__"``) — the same
+        way ``write_diary`` records its outcome. No title/body is stored, so
+        rebuilt contexts stay lean. Errors and owner-scoped no-ops stay
+        silent on both paths.
+        """
+        if self.past_actions_svc is not None:
+            self.past_actions_svc.record_action(
+                agent_id, "assistant", json.dumps(note_result(action, note_id, **extra)),
+                app_id="__notes__", time_svc=self.time_svc,
+            )
+
     def _record_command_outcome(self, agent_id: str, payload: dict) -> None:
         """Persist a structured assistant past action for a consumed command.
 
@@ -841,6 +860,7 @@ class AgentRunner:
                     is_persistent=False,
                 )
                 logger.info("Agent %s created note %s", agent_id, note_id)
+                self._record_note_outcome(agent_id, "created", note_id)
                 visible_results.append({"command": "create_note", "data":
                     note_result("created", note_id)})
                 consumed = True
@@ -866,8 +886,8 @@ class AgentRunner:
                 # validation instead of silently consuming a bad id. The error
                 # goes to visible_results — the runner's equivalent of the
                 # simulator's {"type":"error"} result — so a human/API observer
-                # sees it. Neither path records a note past action (#052/#180),
-                # so past-action parity is preserved.
+                # sees it. Only successful mutations record a note past action
+                # (issue #493); errors stay silent on both paths.
                 if not note_id:
                     err = error_result("note_id required for edit_note")
                     visible_results.append({"command": "error", "data": err})
@@ -884,6 +904,7 @@ class AgentRunner:
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                         logger.info("Agent %s wrote to note %s", agent_id, note_id)
+                        self._record_note_outcome(agent_id, "updated", note_id)
                         visible_results.append({"command": "edit_note", "data":
                             note_result("updated", note_id)})
                 consumed = True
@@ -925,6 +946,7 @@ class AgentRunner:
                         if tab:
                             self.app_tab_mgr.refresh_interface(tab.id, agent_id=agent_id)
                         logger.info("Agent %s extended note %s to %d max interactions", agent_id, note_id, max_int)
+                        self._record_note_outcome(agent_id, "extended", note_id, max_interactions=max_int)
                         visible_results.append({"command": "reset_note_lifetime", "data":
                             note_result("extended", note_id, max_interactions=max_int)})
                 consumed = True
@@ -968,8 +990,30 @@ class AgentRunner:
                                     except ValueError:
                                         pass
                         logger.info("Agent %s deleted note %s", agent_id, note_id)
+                        self._record_note_outcome(agent_id, "deleted", note_id)
                         visible_results.append({"command": "delete_note", "data":
                             note_result("deleted", note_id)})
+                consumed = True
+            elif command == "list_notes":
+                # Issue #457: the __note__ tab's truncation marker promises
+                # "full content via list_notes" — this command is that recovery
+                # path, mirroring list_diary's bounded payload on both paths.
+                if self.notes_manager is None:
+                    err = service_unavailable_error("notes")
+                    visible_results.append({"command": "error", "data": err})
+                    response, i = self._drop_command_block(response, brace_pos, end)
+                    continue
+                result = self.notes_manager.list_notes_command_payload(agent_id)
+                if self.past_actions_svc is not None:
+                    self.past_actions_svc.record_action(
+                        agent_id, "assistant", _json.dumps(result),
+                        app_id="__notes__",
+                        time_svc=self.time_svc,
+                    )
+                visible_results.append({"command": "list_notes", "data": result})
+                injected = "[list_notes result] " + _json.dumps(result, ensure_ascii=False)
+                injected_markers.append(injected)
+                logger.info("Agent %s listed notes", agent_id)
                 consumed = True
             elif command == "write_diary":
                 if self.diary_svc is None:
@@ -1201,6 +1245,20 @@ class AgentRunner:
                     label, result_data = outcome
                     visible_results.append(command_result(
                         label, result_data, app_id=cmd_obj.get("app_id", "")))
+                    # Issue #313: the shared funnel normalized the app-emitted
+                    # _wait_seconds into result_data; schedule the same pause
+                    # the wait command would, with an identical outcome row so
+                    # both paths record the pause in past actions.
+                    if label == "execute":
+                        _app_wait = is_positive_duration(result_data.get("_wait_seconds"))
+                        if _app_wait is not None:
+                            wait_seconds = _app_wait
+                            _wait_outcome = {
+                                "status": "finished_waiting",
+                                "duration_seconds": _app_wait,
+                            }
+                            self._record_command_outcome(agent_id, _wait_outcome)
+                            visible_results.append({"command": "wait", "data": _wait_outcome})
                     # Issue #275: the simulator emits a refreshed-context row
                     # after a handler fault; mirror it here (same shape as the
                     # runner's own in-turn context rows, no alarm banner).
@@ -1306,11 +1364,12 @@ class AgentRunner:
         import json as _json
         for rec in self.app_tab_mgr.list_open_apps(agent_id):
             if rec.app_id == "__note__":
-                # Issue #426: skip corrupt tab params like the simulator does
-                # (and like delete_note already does) — never raise mid-command.
                 try:
                     params = _json.loads(rec.params) if rec.params else {}
                 except (ValueError, TypeError):
+                    # Issues #294/#426: a corrupt params blob must not break
+                    # the turn; skip the tab like the guarded sync paths (and
+                    # the simulator) do.
                     continue
                 if params.get("note_id") == note_id:
                     return rec
@@ -1444,7 +1503,15 @@ class AgentRunner:
             # Same in-turn refresh contract as the handler-exception path.
             self._last_execute_handler_exception = True
             return "error", result
-        self.app_tab_mgr.process_tab_operations(result, agent_id)
+        dropped_tab_updates, _app_wait = self.app_tab_mgr.process_tab_operations(result, agent_id)
+        # Issue #507: surface a dropped tab update observably instead of
+        # reporting success with no effect.
+        if dropped_tab_updates:
+            result["_dropped_tab_updates"] = dropped_tab_updates
+        # Issue #313: normalize the advertised primitive once in the shared
+        # funnel so both paths schedule the identical pause.
+        if _app_wait is not None:
+            result["_wait_seconds"] = _app_wait
         if self.past_actions_svc is not None:
             # Issue #169: honor the app's documented get_action_summary() hook in
             # this dispatch path too (the simulator mirrors this exactly). The

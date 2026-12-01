@@ -1,6 +1,6 @@
 # [P2] cron_job re-arm cannot remove a triggered mirror alarm, leaking phantom rows into the alarm tab
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -53,4 +53,5 @@ App-shaped where possible, with one small, unavoidable core addition:
 3. Verify by observation (agent.md rule #1, `tests/sim_observe.py`): create a 1-second cron job, let a scheduler tick pass, run `cron_job check` twice, then read several rebuilt contexts — no stale `[cron:<id>]` remains in the "awaiting acknowledgement" line and `get_triggered_alarms()` count stops growing. Keep runner and simulator identical (both funnel through `AppTabManager.process_tab_operations`).
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

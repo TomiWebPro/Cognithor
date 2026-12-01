@@ -1,6 +1,6 @@
 # [P2] commit_message types new test/config changes as feat instead of test/chore
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -61,4 +61,5 @@ Add a regression case to `tests/test_apps_commit_message.py` asserting `type ==
 edit, no interface text added.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

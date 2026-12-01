@@ -1,6 +1,6 @@
 # [P2] Duplicate `(app_id, tab_label)` tabs route every `_update_tabs` to the first tab; the second tab never refreshes
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -53,3 +53,4 @@ Core-local, one session (fix dept owns `core/`), behavior-preserving for the sin
 4. Observe, don't assert: in `python -m cli_service.server -s`, open two same-labelled tabs of one app, execute against the second, and read the rebuilt context with `python3 tests/sim_observe.py`. Confirm the second tab now updates (or the duplicate open is cleanly rejected with a visible error) and no tab silently goes stale. Read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

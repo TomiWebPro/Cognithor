@@ -1,6 +1,6 @@
 # [P1] `image_describe` `Image.open()` and EXIF parse bypass the advertised `timeout_seconds` on the main thread
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-28 by cognithor-audit (run #audit-2026-11-28-issue-finder)
 - App/core paths:
@@ -84,3 +84,4 @@ App-local only, no core or `apps/_lib/` edits.
    Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

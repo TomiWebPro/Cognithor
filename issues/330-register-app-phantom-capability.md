@@ -1,6 +1,6 @@
 # [P1] `POST /apps` registers a phantom capability with no handler, bypassing the manifest+handler contract
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-25 by cognithor-test-audit (run #audit-2026-11-25-issue-finder)
 - App/core paths:
@@ -42,4 +42,5 @@ Not already filed: no open issue names `POST /apps`, `register_app`, `type="cust
 Keep `api_service/` frozen except as a thin validator over the file contract (the #310/#319 precedent): in `register_app`, require `<apps_dir>/<app_id>/manifest.py` and `handler.py` to exist and the posted manifest to match the on-disk `MANIFEST` before inserting the registry row; derive `is_available` from the on-disk scan in `apps_service/database.py:127` instead of the literal `1`. Alternatively, drop DB-only app creation entirely and let `AppRegistry.scan_apps_directory` be the sole registration path. Verify by observation: POST a custom app with no files and confirm it is rejected or never surfaced in `__list_apps__`; then confirm a real `manifest.py + handler.py` app still registers, opens and executes via `python -m cli_service.server -s`. Run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

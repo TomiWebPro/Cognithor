@@ -97,13 +97,11 @@ def test_runner_delete_note_survives_corrupt_tab_params() -> None:
 
 def test_simulator_delete_note_dies_on_corrupt_tab_params_known_baseline(
         monkeypatch) -> None:
-    """KNOWN BASELINE (#426): the simulator's unguarded tab-close loop raises.
+    """FIXED (#426/#294): the simulator tolerates the corrupt tab on delete.
 
-    ``advance_turn`` is stubbed out only to isolate the command handler from the
-    separate, already-masked #294 turn-boundary crash; the divergence recorded
-    here is the command handler's own unguarded params load. A fix that adopts
-    the runner's guarded accessor should flip this to a clean ``delete_note``
-    result with no raised exception.
+    ``advance_turn`` is stubbed out only to isolate the command handler; the
+    tab-close loop now skips the corrupt blob like the runner's guarded
+    accessor, so the dispatch yields a clean ``delete_note`` result.
     """
     monkeypatch.setattr(
         app_manager.AppTabManager, "advance_turn",
@@ -114,12 +112,9 @@ def test_simulator_delete_note_dies_on_corrupt_tab_params_known_baseline(
             services["alarm_scheduler"].stop()
             note_id = _note_with_corrupt_tab(services, aid)
 
-            with pytest.raises(json.JSONDecodeError):
-                dispatch(services, aid, {"command": "delete_note", "note_id": note_id})
+            results = dispatch(services, aid, {"command": "delete_note", "note_id": note_id})
+            assert any(r.get("command") == "delete_note" for r in results)
 
-            # The note was already deleted before the unguarded load killed the
-            # dispatch — so the human sees a dead session where production saw
-            # a clean success.
             assert services["notes_manager"].get_note(note_id, aid) is None
         finally:
             stop_services(services)

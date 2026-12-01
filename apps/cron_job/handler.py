@@ -106,7 +106,14 @@ def _mirror_alarm(ctx, agent_id: str, job: dict, next_run: datetime.datetime) ->
 def _drop_mirror_alarm(ctx, agent_id: str, job: dict) -> None:
     alarm_id = job.get("alarm_id")
     if alarm_id:
-        ctx.cancel_alarm(str(alarm_id), agent_id)
+        # Issue #328: cancel only removes pending mirrors; a mirror that
+        # already fired (triggered = 1) would leak a phantom row per re-arm.
+        # Fall back to acknowledgement, which deletes by id. getattr keeps
+        # older stub contexts working.
+        if not ctx.cancel_alarm(str(alarm_id), agent_id):
+            acknowledge = getattr(ctx, "acknowledge_alarm", None)
+            if callable(acknowledge):
+                acknowledge(str(alarm_id), agent_id)
 
 
 def _job_summary(row: dict) -> dict:

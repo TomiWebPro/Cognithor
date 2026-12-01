@@ -1,6 +1,6 @@
 # [P2] claim_audit reports `trustworthy=yes` for low-confidence claims
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-26 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -73,4 +73,5 @@ One-session, app-shaped change in `apps/claim_audit/handler.py` only:
 No core or `apps/_lib/` edit needed.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

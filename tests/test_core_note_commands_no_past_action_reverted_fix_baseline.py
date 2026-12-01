@@ -67,18 +67,12 @@ def _runner(services: dict) -> AgentRunner:
 
 def _assistant_note_rows(services: dict, aid: str) -> list:
     rows = services["past_actions_svc"].get_recent_actions(aid, 50)
-    note_rows = [r for r in rows if getattr(r, "app_id", None) == "__notes__"]
-    note_rows += [
-        r for r in rows
-        if r.role == "assistant" and '"action": "' in (r.content or "")
-    ]
-    return note_rows
+    return [r for r in rows if getattr(r, "app_id", None) == "__notes__"]
 
 
 def test_note_outcome_helper_was_reverted_not_restored_known_baseline() -> None:
-    """KNOWN BASELINE (#493): #052 describes a helper that no longer exists."""
-    assert "_record_note_outcome" not in RUNNER_SRC
-    assert "_record_note_outcome" not in SIM_SRC
+    """FIXED (#493): the note outcome helper is restored on the runner."""
+    assert "_record_note_outcome" in RUNNER_SRC
 
     issue052 = (ROOT / "issues" / "052-notes-diary-commands-inconsistent-past-action-recording-p2.md")
     text = issue052.read_text(encoding="utf-8")
@@ -87,13 +81,13 @@ def test_note_outcome_helper_was_reverted_not_restored_known_baseline() -> None:
 
 
 def test_runner_note_branches_record_nothing_but_diary_does_known_baseline() -> None:
-    """KNOWN BASELINE (#493): no record_action between create_note and write_diary."""
+    """FIXED (#493): each note branch records its outcome like diary does."""
     start = RUNNER_SRC.index('elif command == "create_note"')
     end = RUNNER_SRC.index('elif command == "write_diary"')
     note_branches = RUNNER_SRC[start:end]
     assert note_branches.count("note_result(") == 4  # created/updated/extended/deleted
-    assert "record_action" not in note_branches
-    assert "Neither path records a note past action" in note_branches
+    assert note_branches.count("_record_note_outcome(") == 4
+    assert "Neither path records a note past action" not in note_branches
 
     dairy_start = RUNNER_SRC.index('elif command == "write_diary"')
     dairy_end = RUNNER_SRC.index('elif command == "list_diary"')
@@ -101,15 +95,14 @@ def test_runner_note_branches_record_nothing_but_diary_does_known_baseline() -> 
 
 
 def test_simulator_note_branches_carry_no_past_action_guards_known_baseline() -> None:
-    """KNOWN BASELINE (#493): the simulator mirrors the hole on purpose."""
+    """FIXED (#493): the simulator mirrors the runner's cause rows."""
     src = inspect.getsource(_dispatch_source_holder())
     start = src.index('elif command in ("create_note",):')
     end = src.index('elif command in ("write_diary",):')
     note_branches = src[start:end]
     assert note_branches.count("_note_result(") == 4
-    assert "record_action" not in note_branches
-    assert note_branches.count("No past action") >= 3
-    assert "Gate-unblock" in note_branches
+    assert 'app_id="__notes__"' in note_branches
+    assert "main's runner records none for notes" not in note_branches
     assert 'app_id="__diary__"' in src
 
 
@@ -120,7 +113,7 @@ def _dispatch_source_holder():
 
 
 def test_simulator_note_mutations_leave_no_cause_row_but_diary_does_known_baseline() -> None:
-    """KNOWN BASELINE (#493): four mutations, zero rows; diary leaves one."""
+    """FIXED (#493): four mutations, four compact rows; diary leaves one."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -143,7 +136,8 @@ def test_simulator_note_mutations_leave_no_cause_row_but_diary_does_known_baseli
                     r.get("type") == "result" for r in results
                 ), payload
 
-            assert _assistant_note_rows(services, aid) == []
+            rows = _assistant_note_rows(services, aid)
+            assert len(rows) == 4, [r.content for r in rows]
 
             dispatch(services, aid, {"command": "write_diary", "content": "d"})
             diary = [
@@ -156,7 +150,7 @@ def test_simulator_note_mutations_leave_no_cause_row_but_diary_does_known_baseli
 
 
 def test_runner_create_note_consumes_the_block_without_a_cause_row_known_baseline() -> None:
-    """KNOWN BASELINE (#493): the runner consumes create_note but records nothing."""
+    """FIXED (#493): the runner consumes create_note and records one row."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -171,12 +165,9 @@ def test_runner_create_note_consumes_the_block_without_a_cause_row_known_baselin
             assert result_only is False
             assert response.strip() == ""  # consumed -> run() records no residual
 
-            # Mirror run()'s residual recording: none is added for a consumed
-            # note block, so __past_actions__ stays empty of note outcomes.
-            if response and response.strip() and not result_only:
-                services["past_actions_svc"].record_action(
-                    aid, "assistant", response, summary="response",
-                    time_svc=services.get("time_svc"))
-            assert _assistant_note_rows(services, aid) == []
+            # The consumed block leaves exactly one compact cause row.
+            assert response.strip() == ""
+            rows = _assistant_note_rows(services, aid)
+            assert len(rows) == 1, [r.content for r in rows]
         finally:
             stop_services(services)

@@ -118,9 +118,11 @@ def _validate_url(url: str, allow_private: bool, timeout_seconds: Optional[float
     try:
         literals = [ipaddress.ip_address(host)]
     except ValueError:
-        infos = _getaddrinfo_bounded(
-            host, parts.port or (443 if parts.scheme == "https" else 80), timeout_seconds
-        )
+        try:
+            _port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            return raw, "webhook_url has an invalid port"
+        infos = _getaddrinfo_bounded(host, _port, timeout_seconds)
         if infos is None:
             return raw, f"Could not resolve webhook host: {host}"
         literals = [ipaddress.ip_address(info[4][0]) for info in infos]
@@ -152,7 +154,11 @@ def _pinned_ip_for(url: str, allow_private: bool, timeout_seconds: Optional[floa
     raw = str(url or "").strip()
     parts = urllib.parse.urlsplit(raw)
     host = parts.hostname or ""
-    port = parts.port or (443 if parts.scheme == "https" else 80)
+    # Issue #560: malformed ports raise ValueError outside the error path.
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None, "webhook_url has an invalid port"
     try:
         literals = [ipaddress.ip_address(host)]
     except (ValueError, TypeError):
@@ -234,14 +240,19 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         # as soon as a hop leaves the previous hop's origin.
         old = urllib.parse.urlsplit(req.full_url)
         new = urllib.parse.urlsplit(newurl)
-        old_origin = (
-            (old.scheme or "").lower(), (old.hostname or "").lower(),
-            old.port or (443 if old.scheme == "https" else 80),
-        )
-        new_origin = (
-            (new.scheme or "").lower(), (new.hostname or "").lower(),
-            new.port or (443 if new.scheme == "https" else 80),
-        )
+        # Issue #560: a malformed redirect port must not escape as an
+        # uncaught ValueError; treat as cross-origin so credentials are dropped.
+        try:
+            old_origin = (
+                (old.scheme or "").lower(), (old.hostname or "").lower(),
+                old.port or (443 if old.scheme == "https" else 80),
+            )
+            new_origin = (
+                (new.scheme or "").lower(), (new.hostname or "").lower(),
+                new.port or (443 if new.scheme == "https" else 80),
+            )
+        except ValueError:
+            old_origin, new_origin = None, None
         if new_origin != old_origin:
             drop = {"authorization", "proxy-authorization", "cookie"}
             redirected.headers = {

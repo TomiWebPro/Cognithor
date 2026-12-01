@@ -169,10 +169,12 @@ def test_context_budget_compaction_is_ephemeral() -> None:
                 default_ctx = build()
                 persistent_before = persistent_ids()
 
-                mgr.context_char_budget = 3000
+                # Budget must sit below the fixture size (~1.9k after the
+                # list_directory tab caps) so compaction engages.
+                mgr.context_char_budget = 1000
                 compacted = build()
                 assert len(compacted) < len(default_ctx)
-                assert "[compacted:" in compacted
+                assert "tabs hidden by context budget" in compacted
                 # Persistent/system tabs are never compacted away.
                 assert persistent_ids() == persistent_before
 

@@ -78,9 +78,14 @@ def test_scheduler_tick_fires_dangling_agent_alarm() -> None:
             )
             scheduler._tick()
 
+            # Issue #301: the tick wakes the dangling row (marker only);
+            # the ring stays pending and no agent is woken.
             rows = services["alarm_svc"].list_alarms("deleted-agent")
             assert len(rows) == 1
-            assert rows[0]["triggered"] is True
+            assert rows[0]["triggered"] is False
+            woken = services["svc"].query_one(
+                "SELECT scheduler_woken FROM agent_alarms WHERE id = 'dangling-1'")
+            assert woken is not None and woken["scheduler_woken"] == 1
         finally:
             stop_services(services)
 

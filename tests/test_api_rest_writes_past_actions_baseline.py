@@ -64,7 +64,7 @@ def _run(route, **kwargs):
 
 
 def test_rest_diary_write_has_no_cause_line_known_baseline():
-    """KNOWN BASELINE (#320): a REST diary write is real but unaudited."""
+    """FIXED (#320): a REST diary write leaves one compact cause row."""
     from api_service.routers.diary_router import append_diary
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -77,6 +77,8 @@ def test_rest_diary_write_has_no_cause_line_known_baseline():
                 payload={"content": "via-rest"},
                 diary_svc=services["diary_svc"],
                 agent_mgr=_AgentMgrProxy(services["agent_mgr"]),
+                time_svc=services["time_svc"],
+                past_actions_svc=services["past_actions_svc"],
                 _="tester",
             )
             assert result["success"] is True
@@ -84,16 +86,18 @@ def test_rest_diary_write_has_no_cause_line_known_baseline():
             # The diary state is genuinely mutated ...
             entries = services["diary_svc"].list_entries(aid)
             assert any(e.content == "via-rest" for e in entries)
-            # ... but the audit tier has no cause line at all.
+            # ... and the audit tier carries exactly one bounded cause line.
             past = services["past_actions_svc"]
-            assert past.count_actions(aid) == 0
-            assert past.generate_tab_interface(aid) is None
+            assert past.count_actions(aid) == 1
+            rows = past.get_recent_actions(aid, 5)
+            assert rows[0].app_id == "__diary__"
+            assert past.generate_tab_interface(aid) is not None
         finally:
             stop_services(services)
 
 
 def test_rest_note_and_alarm_writes_leave_no_audit_trail_known_baseline():
-    """KNOWN BASELINE (#320): REST note + alarm writes are likewise invisible."""
+    """FIXED (#320): REST note + alarm writes each leave one cause row."""
     from api_service.routers.alarms_router import create_alarm
     from api_service.routers.notes_router import create_note
 
@@ -108,6 +112,8 @@ def test_rest_note_and_alarm_writes_leave_no_audit_trail_known_baseline():
                 payload={"title": "t", "content": "via-rest"},
                 notes_manager=services["notes_manager"],
                 agent_mgr=proxy,
+                past_actions_svc=services["past_actions_svc"],
+                time_svc=services["time_svc"],
                 _="tester",
             )
             assert note["content"] == "via-rest"
@@ -122,6 +128,8 @@ def test_rest_note_and_alarm_writes_leave_no_audit_trail_known_baseline():
                 payload={"time": AGENT_TIME, "time_type": "agent", "message": "m"},
                 alarm_svc=services["alarm_svc"],
                 agent_mgr=proxy,
+                past_actions_svc=services["past_actions_svc"],
+                time_svc=services["time_svc"],
                 _="tester",
             )
             assert alarm["message"] == "m"
@@ -130,22 +138,27 @@ def test_rest_note_and_alarm_writes_leave_no_audit_trail_known_baseline():
                 for a in services["alarm_svc"].list_alarms(aid)
             )
 
-            # Two successful writes, still zero cause lines in __past_actions__.
-            assert services["past_actions_svc"].count_actions(aid) == 0
+            # Two successful writes, two bounded cause lines in __past_actions__.
+            rows = services["past_actions_svc"].get_recent_actions(aid, 5)
+            assert len(rows) == 2
+            assert {r.app_id for r in rows} == {"__notes__", "__time__"}
         finally:
             stop_services(services)
 
 
 def test_api_service_has_no_past_action_writer_known_baseline():
-    """KNOWN BASELINE (#320): no record_action in api_service; dispatch has it."""
+    """FIXED (#320): the routers funnel through the shared cause-line writer."""
     routers = (
         "notes_router.py",
         "diary_router.py",
         "alarms_router.py",
+        "apps_router.py",
+        "agents_router.py",
+        "time_router.py",
     )
     for name in routers:
         src = (API_DIR / "routers" / name).read_text(encoding="utf-8")
-        assert "record_action" not in src
+        assert "record_world_mutation" in src or "record_global_mutation" in src
     # The write sites are present — it is only the audit step that is missing.
     assert "notes_manager.create_note(" in (
         API_DIR / "routers" / "notes_router.py"
@@ -156,11 +169,13 @@ def test_api_service_has_no_past_action_writer_known_baseline():
     assert "alarm_svc.set_alarm(" in (
         API_DIR / "routers" / "alarms_router.py"
     ).read_text(encoding="utf-8")
-    # No write hidden in any other api_service module either.
-    assert not [
+    # The shared writer lives in exactly one api_service module; the routers
+    # call it instead of writing past actions themselves.
+    writers = [
         p for p in API_DIR.rglob("*.py")
         if "record_action" in p.read_text(encoding="utf-8")
     ]
+    assert writers == [API_DIR / "world_audit.py"], writers
     # Contrast: both agent-facing dispatch paths DO record a cause line.
     assert "record_action" in RUNNER.read_text(encoding="utf-8")
     assert "record_action" in SIM.read_text(encoding="utf-8")

@@ -5,7 +5,7 @@ import hashlib
 import importlib.util
 import json
 import logging
-import random
+import secrets
 import string
 from dataclasses import dataclass
 from pathlib import Path
@@ -95,6 +95,10 @@ _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 # notes are bounded by lifetime + render cap (#258), persistent tiers are
 # singletons.
 _MAX_EPHEMERAL_TABS_PER_AGENT = 200
+# Issue #364: hard ceiling on serialized open params. Handlers render
+# params["result"] bodies, so an uncapped forged body would persist past every
+# execute-time cap and be re-sent every turn.
+_MAX_OPEN_PARAMS_BYTES = 32 * 1024
 # Issue #258: bound the number of per-note tabs rendered per rebuild; the rest
 # collapse into a single marker so the memory tier cannot defeat the budget.
 _MAX_NOTE_TABS_PER_CONTEXT = 25
@@ -158,7 +162,8 @@ def _json_persist_safe(value, _seen=None):
 
 def generate_tab_id() -> str:
     chars = string.ascii_lowercase + string.digits
-    return ''.join(random.choices(chars, k=6))
+    # Issue #487: CSPRNG draw (was random.choices — guessable). Same alphabet/length.
+    return ''.join(secrets.choice(chars) for _ in range(6))
 
 
 class AppRecordStore:
@@ -261,12 +266,8 @@ class AppRecordStore:
 class AppHandlerContext:
     """Lightweight context passed to every app handler for controlled service access."""
     def __init__(self, agent_app_mgr: Optional[AgentAppManager] = None,
-                 app_tab_mgr: Optional["AppTabManager"] = None,
-                 agent_mgr: Optional[object] = None):
+                 app_tab_mgr: Optional["AppTabManager"] = None):
         self._agent_app_mgr = agent_app_mgr
-        # World-control handle for the creator_mode app only (see world_*
-        # delegates below). None in unit contexts without a full stack.
-        self._agent_mgr = agent_mgr
         # Issue #163: the authoritative read path for an app's own tab state.
         # Handlers must never reach into ``_agent_app_mgr._svc`` with hardcoded
         # SQL against the frozen ``agent_open_apps`` table; they call this
@@ -307,8 +308,20 @@ class AppHandlerContext:
         records = self._app_tab_mgr.list_open_apps(agent_id)
         if max_tabs is not None:
             records = records[:max_tabs]
-        rows = []
+        out = []
         for rec in records:
+            text = rec.interface_text or ""
+            if not text and not rec.is_persistent:
+                # Issue #323: ephemeral tabs durably store NULL (#075) and
+                # render on demand during context assembly — but this
+                # sanctioned read path returned the raw NULL, so audit apps
+                # saw a false empty world. Render on read through the same
+                # cache-only path (no DB write); a failed render keeps "".
+                try:
+                    text = self._app_tab_mgr.refresh_interface(
+                        rec.id, agent_id, record=rec) or ""
+                except Exception:
+                    text = ""
             row = {
                 "id": rec.id or "",
                 "agent_id": rec.agent_id or "",
@@ -319,15 +332,43 @@ class AppHandlerContext:
                 "opened_at": rec.opened_at or "",
                 "updated_at": rec.updated_at or "",
             }
-            itext = rec.interface_text or ""
             if include_interface:
-                row["interface_text"] = itext
+                row["interface_text"] = text
             else:
-                row["interface_chars"] = len(itext)
+                row["interface_chars"] = len(text)
                 if interface_preview_chars > 0:
-                    row["interface_preview"] = itext[:interface_preview_chars]
-            rows.append(row)
-        return rows
+                    row["interface_preview"] = text[:interface_preview_chars]
+            out.append(row)
+        return out
+
+    def find_open_tab(self, agent_id: str, app_id: str,
+                      tab_label: Optional[str] = None) -> Optional[dict]:
+        """Precise labeled-tab read through the manager (issue #537).
+
+        Unlike the capped ``list_open_tabs`` prefix scan, this finds the tab
+        no matter how many tabs the agent has open — so a labeled execute
+        never falls back to another tab's global state. Read-only.
+        """
+        if not agent_id or self._app_tab_mgr is None:
+            return None
+        try:
+            finder = getattr(self._app_tab_mgr, "find_open_tab", None)
+            rec = finder(agent_id, app_id, tab_label) if callable(finder) else None
+        except Exception:
+            return None
+        if rec is None:
+            return None
+        return {
+            "id": rec.id or "",
+            "agent_id": rec.agent_id or "",
+            "app_id": rec.app_id or "",
+            "tab_label": rec.tab_label or "",
+            "params": rec.params or "",
+            "interface_text": rec.interface_text or "",
+            "is_persistent": bool(rec.is_persistent),
+            "opened_at": rec.opened_at or "",
+            "updated_at": rec.updated_at or "",
+        }
 
     def app_store(self, agent_id: str, app_id: str) -> Optional[AppRecordStore]:
         """Return the agent+app-scoped record store, or None if no DB handle.
@@ -385,8 +426,11 @@ class AppHandlerContext:
         if limit is not None:
             records = records[:limit]
         return [
+            # Issue #423: the label shows the app id (matching the
+            # __past_actions__ renderer), so the searchable text must carry it
+            # too — otherwise a displayed tag can never match a query.
             (f"{str(r.role or '').upper()}" + (f" [{r.app_id}]" if r.app_id else ""),
-             f"{r.summary or ''}\n{r.content or ''}",
+             f"{r.summary or ''}\n{r.content or ''}\n{r.app_id or ''}",
              str(r.created_at or ""))
             for r in records
         ]
@@ -451,9 +495,30 @@ class AppHandlerContext:
         _, alarm_svc = self._alarm_services()
         return alarm_svc.check_alarms(agent_id) if alarm_svc is not None else []
 
+    def check_due_tagged_alarms(self, agent_id: str, tag_prefix: str) -> list[dict]:
+        """Fire only due alarms carrying ``tag_prefix`` (issue #324).
+
+        An app's periodic check must not consume other apps' (or bare) alarms
+        as a side effect; those stay fresh for their own dispatch path.
+        """
+        _, alarm_svc = self._alarm_services()
+        return alarm_svc.check_tagged_alarms(agent_id, tag_prefix) if alarm_svc is not None else []
+
     def cancel_alarm(self, alarm_id: str, agent_id: str) -> bool:
         _, alarm_svc = self._alarm_services()
         return alarm_svc.cancel_alarm(alarm_id, agent_id) if alarm_svc is not None else False
+
+    def acknowledge_alarm(self, alarm_id: str, agent_id: str) -> bool:
+        """Delete an alarm regardless of triggered state (issue #328).
+
+        ``cancel_alarm`` only matches pending (``triggered = 0``) rows, so a
+        cron mirror that already fired can never be removed through it —
+        re-arm then leaks a phantom row per fire. Acknowledgement deletes by
+        id without the triggered guard, which is the correct cleanup for a
+        mirror the app itself owns.
+        """
+        _, alarm_svc = self._alarm_services()
+        return alarm_svc.acknowledge_alarm(alarm_id, agent_id) if alarm_svc is not None else False
 
 
 class AppHandler:
@@ -733,6 +798,21 @@ class AppTabManager:
         # and app-emitted _open_tabs. Cap before generating + persisting so the
         # stored label and the rendered header are both bounded.
         tab_label = _cap_tab_label(tab_label)
+        # Issue #476: (app_id, tab_label) is the only key _update_tabs and the
+        # execute path resolve by, so a second tab with the same label makes
+        # every later update land on the older tab while the newer one silently
+        # goes stale. Reject the duplicate at this single choke point with an
+        # observable ValueError (both dispatch paths already surface it).
+        # System tabs (``__*__``) are manager-owned — e.g. two notes may share
+        # a title — and label-less tabs carry no key to collide on, so both
+        # stay allowed and keep first-match resolution.
+        if not is_system and tab_label:
+            dup = self._find_tab_by_app_and_label(agent_id, app_id, tab_label)
+            if dup is not None:
+                raise ValueError(
+                    f"Tab '{tab_label}' for app '{app_id}' is already open "
+                    f"(tab {dup.id}); close it or reuse it instead of opening a duplicate"
+                )
         if not is_persistent and not is_system:
             # Issue #259: refuse unbounded ephemeral tab growth with an
             # observable error instead of letting headers defeat the budget.
@@ -754,13 +834,20 @@ class AppTabManager:
         # let a forged agent_id / _app_config win, get persisted in tab params
         # and steer render-time data scoping in handlers. This is the single
         # choke point shared by runner, simulator and process_tab_operations.
+        # Issue #364: also drop forged output-state keys (``result`` /
+        # ``last_result``) — no legitimate open flow seeds them; execution
+        # output is written via _update_tabs, never via open params.
         # Import lazily: core.agent.__init__ imports the runner, which imports
         # this module — a module-level import would close an import cycle.
-        from core.agent.command_input import strip_reserved_action_keys
+        from core.agent.command_input import strip_open_forged_params
 
-        params_dict = strip_reserved_action_keys(params) if isinstance(params, dict) else {}
+        params_dict = strip_open_forged_params(params)
         params_dict["agent_id"] = agent_id
         params_json = json.dumps(_json_persist_safe(params_dict))
+        if len(params_json.encode("utf-8")) > _MAX_OPEN_PARAMS_BYTES:
+            raise ValueError(
+                f"Open params too large (limit {_MAX_OPEN_PARAMS_BYTES} bytes)"
+            )
 
         interface = self._generate_interface(
             app_id, params_dict, tab_label=tab_label, app_record=app_record,
@@ -1023,7 +1110,7 @@ class AppTabManager:
                     params={"agent_id": agent_id},
                 )
 
-    def process_tab_operations(self, result: dict, agent_id: str) -> None:
+    def process_tab_operations(self, result: dict, agent_id: str) -> tuple:
         # Issue #582: a buggy/third-party handler may return a non-dict
         # instead of raising (None/list/str). result.get(...) below would
         # raise AttributeError and abort the whole turn on both dispatch
@@ -1033,8 +1120,28 @@ class AppTabManager:
             logger.warning(
                 "Rejected app-emitted tab operations: result is not an object"
             )
-            return
+            return (0, None)
+        # Issue #507: a target tab that is not open is silently skipped below.
+        # Count those drops so both dispatch paths can surface them instead of
+        # reporting success with no effect. Issue #313: honor the documented
+        # app-composition primitive ``_wait_seconds`` — read it once here with
+        # the same finite-positive predicate the ``wait`` command uses
+        # (is_positive_duration) so both dispatch paths schedule the same
+        # pause. Returns (dropped_updates, wait_seconds); existing callers
+        # that ignore the return are unaffected.
+        from core.agent.command_input import is_positive_duration
+        dropped = 0
+        wait_seconds = is_positive_duration(result.get("_wait_seconds"))
         for tab_spec in result.get("_open_tabs", []):
+            # Issue #566: mirror the _update_tabs entry guard (#260) — a
+            # non-dict spec has no .get, and the try below catches only
+            # ValueError, so without this the AttributeError aborts the
+            # whole batch on both dispatch paths.
+            if not isinstance(tab_spec, dict):
+                logger.warning(
+                    "Rejected app-emitted _open_tabs request: entry is not an object"
+                )
+                continue
             # #034: a model/app-emitted _open_tabs request may target an app
             # that is not installed or enabled for this agent. open_app now
             # rejects it with ValueError; skip that tab instead of letting an
@@ -1086,6 +1193,17 @@ class AppTabManager:
                 # Re-query here: existing.params is stale after the update, so
                 # the record shortcut (#269) must not be used on this path.
                 self.refresh_interface(existing.id, agent_id=agent_id)
+            else:
+                # Issue #507: no target tab is open — do not silently discard
+                # the update. Warn (bounded: one line per spec) and count it
+                # so the dispatch paths report the drop observably.
+                dropped += 1
+                logger.warning(
+                    "Dropped app-emitted _update_tabs request: no open tab for "
+                    "app '%s' label '%s' (agent %s)",
+                    tab_spec.get("app_id", ""), tab_spec.get("tab_label"), agent_id,
+                )
+        return (dropped, wait_seconds)
 
     def refresh_interface(self, tab_id: str, agent_id: Optional[str] = None,
                           record: Optional[AgentOpenAppRecord] = None) -> Optional[str]:
@@ -1181,7 +1299,7 @@ class AppTabManager:
         existing_tabs = [r for r in self.list_open_apps(agent_id) if r.app_id == "__note__"]
         tab_by_note = {}
         for tab in existing_tabs:
-            params = json.loads(tab.params) if tab.params else {}
+            params = self._get_params_dict(tab.params)
             nid = params.get("note_id")
             if nid:
                 tab_by_note[nid] = tab.id
@@ -1543,7 +1661,7 @@ class AppTabManager:
         note_tabs: list[tuple[str, str]] = []
         for rec in self.list_open_apps(agent_id):
             if rec.app_id == "__note__":
-                params = json.loads(rec.params) if rec.params else {}
+                params = self._get_params_dict(rec.params)
                 note_id = params.get("note_id", "")
                 if note_id:
                     note_tabs.append((rec.id, note_id))
@@ -1578,6 +1696,26 @@ class AppTabManager:
                 (int(persistent), now, tab_id, agent_id),
             )
         self._interface_cache.pop(tab_id, None)
+
+    def find_open_tab(self, agent_id: str, app_id: str,
+                      tab_label: Optional[str] = None) -> Optional[AgentOpenAppRecord]:
+        """Return the single open tab for (agent, app, label), if any (#537).
+
+        The capped ``list_open_tabs`` prefix scan can miss a labeled tab when
+        the agent has many tabs open, and the module-global fallback then
+        leaked another tab's state into a fresh tab. This direct bounded
+        query (one row) makes labeled reads precise regardless of tab count.
+        ``None`` labels match label-less tabs, mirroring the in-memory
+        ``_find_tab_by_app_and_label`` semantics.
+        """
+        row = self._svc.query_one(
+            """SELECT * FROM agent_open_apps
+             WHERE agent_id = ? AND app_id = ?
+               AND (tab_label = ? OR (tab_label IS NULL AND ? IS NULL))
+             ORDER BY opened_at LIMIT 1""",
+            (agent_id, app_id, tab_label, tab_label),
+        )
+        return self._row_to_record(row) if row else None
 
     def _find_tab_by_app_and_label(self, agent_id: str, app_id: str, tab_label: str) -> Optional[AgentOpenAppRecord]:
         # Issue #432: projected, owner-scoped lookup — the old body walked

@@ -101,11 +101,12 @@ def test_without_daemon_tick_the_full_ringing_banner_is_reachable() -> None:
 
 
 def test_daemon_tick_downgrades_banner_known_baseline() -> None:
-    """KNOWN BASELINE (#301): after the daemon tick, only the compact form survives.
+    """FIXED (#301): after the daemon tick, the full ring still survives.
 
-    The daemon flipped ``triggered`` and logged; ``check_alarms()`` now sees no
-    fresh alarm, so the message and the acknowledge affordance are gone. A fix
-    that preserves the full ring until a real turn renders it flips this.
+    The daemon now claims only its wake marker; ``check_alarms()`` still fires
+    the row fresh, so the message and the acknowledge affordance reach the
+    turn. Exactly one delivery: a second collection degrades to the compact
+    reminder.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -115,19 +116,24 @@ def test_daemon_tick_downgrades_banner_known_baseline() -> None:
 
             services["alarm_scheduler"]._tick()
             banner = collect_alarm_notification(services["alarm_svc"], aid)
-            assert "[Alarm Ringing!]" not in banner
-            assert MESSAGE not in banner
-            assert "awaiting acknowledgement" in banner
+            assert "[Alarm Ringing!]" in banner
+            assert MESSAGE in banner
+            assert "awaiting acknowledgement" not in banner
+            # Second collection: the ring was consumed by the first turn.
+            again = collect_alarm_notification(services["alarm_svc"], aid)
+            assert "[Alarm Ringing!]" not in again
+            assert "awaiting acknowledgement" in again
         finally:
             stop_services(services)
 
 
 def test_both_dispatch_paths_only_see_compact_reminder_known_baseline() -> None:
-    """KNOWN BASELINE (#301): sim and production agree on the downgraded ring.
+    """FIXED (#301): sim and production agree on the full ring.
 
     Both paths call the same ``collect_alarm_notification`` once per turn, so
-    neither human nor deployed agent is shown the full banner in normal use.
-    Structural facts only: ringing marker, message and compact reminder.
+    the human and the deployed agent are shown the same full banner after a
+    daemon tick. Structural facts only: ringing marker, message and compact
+    reminder.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -140,13 +146,19 @@ def test_both_dispatch_paths_only_see_compact_reminder_known_baseline() -> None:
             results = dispatch(services, aid, {"command": "context"})
             sim_context = next(
                 r["content"] for r in results if r.get("type") == "context")
+            assert "[Alarm Ringing!]" in sim_context
+            assert MESSAGE in sim_context
+            assert "awaiting acknowledgement" not in sim_context
+
+            # One alarm yields one full ring: the sim turn consumed it, so
+            # re-arm an identical alarm for the production turn.
+            _insert_due_alarm(services, aid)
+            services["alarm_scheduler"]._tick()
 
             _runner(services).run(aid)
             run_context = services["agent_mgr"].get_agent(aid).last_context or ""
-
-            for context in (sim_context, run_context):
-                assert "[Alarm Ringing!]" not in context
-                assert MESSAGE not in context
-                assert "awaiting acknowledgement" in context
+            assert "[Alarm Ringing!]" in run_context
+            assert MESSAGE in run_context
+            assert "awaiting acknowledgement" not in run_context
         finally:
             stop_services(services)

@@ -1,6 +1,6 @@
 # [P2] Log DB grows without bound — retention primitive is dead code
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-25 by cognithor-test-audit (issue-finder)
 - App/core paths:
@@ -68,3 +68,4 @@ Keep the logging behaviour but bound the store:
    the unavoidable core change and why no app-shaped fix exists.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

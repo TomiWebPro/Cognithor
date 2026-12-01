@@ -17,6 +17,9 @@ from typing import Any, Callable, Optional, Union
 _request_cnx: contextvars.ContextVar[tuple | None] = (
     contextvars.ContextVar("_secure_db_request_cnx", default=None)
 )
+# Stored value is (owner_service, sqlite3.Connection): connection() reuses it
+# only when the owner IS self, so a LogDatabase insert can never run on the
+# main-DB handle the API middleware pinned (issue #461).
 
 from .key_manager import (
     DEFAULT_KEY_ENV_VAR,
@@ -253,19 +256,20 @@ class SecureDbService:
         # durable immediately — identical to the old per-call connection,
         # minus the connect/chmod/PRAGMA/close cycle every accessor paid.
         scoped = _request_cnx.get()
-        if scoped is not None and scoped[0] is self:
-            conn = scoped[1]
-            conn.execute("SAVEPOINT cognithor_call")
-            try:
-                yield conn
-            except BaseException:
-                conn.execute("ROLLBACK TO cognithor_call")
-                conn.execute("RELEASE cognithor_call")
-                raise
-            else:
-                conn.execute("RELEASE cognithor_call")
-                conn.commit()
-            return
+        if scoped is not None:
+            owner, conn = scoped
+            if owner is self:
+                conn.execute("SAVEPOINT cognithor_call")
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute("ROLLBACK TO cognithor_call")
+                    conn.execute("RELEASE cognithor_call")
+                    raise
+                else:
+                    conn.execute("RELEASE cognithor_call")
+                    conn.commit()
+                return
         conn = self.connect()
         try:
             yield conn

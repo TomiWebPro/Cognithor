@@ -17,7 +17,8 @@ from typing import Optional
 
 from apps._lib.interface import build_interface, tab_result, action_summary
 from apps._lib.output import truncate_lines, truncate_text, mark_truncated
-from apps._lib.path_guard import path_error_result, resolve_fs_path
+from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs_path,
+                                  service_path_error)
 from core.app.app_manager import AppHandler
 from apps._lib.results import failure_result
 
@@ -121,12 +122,22 @@ def _decode_diagnosis(params: dict) -> dict:
         if isinstance(data.get("source"), str):
             diag_source = data["source"]
         focus_file, focus_line, func = _parse_focus(data.get("focus"))
+        # Issue #575: the live diagnose app nests source in focus.source and
+        # frames[].source rather than at the top level — accept those so the
+        # documented diagnose -> patch_sketch chain resolves.
+        if not diag_source:
+            focus_obj = data.get("focus")
+            if isinstance(focus_obj, dict) and isinstance(focus_obj.get("source"), str):
+                diag_source = focus_obj["source"]
         if not focus_line:
             frames = data.get("frames")
             if isinstance(frames, list) and frames and isinstance(frames[-1], dict):
                 focus_file, focus_line, frame_fn = _parse_focus(frames[-1])
                 if not func:
                     func = frame_fn
+                last_frame = frames[-1]
+                if not diag_source and isinstance(last_frame.get("source"), str):
+                    diag_source = last_frame["source"]
         if not func:
             func = str(data.get("function") or data.get("func") or "").strip()
 
@@ -179,6 +190,10 @@ def _acquire_source(
     if not raw_path or not str(raw_path).strip():
         raise ValueError("no source: pass inline 'source' or a path-guarded 'path'")
     resolved = resolve_fs_path(raw_path, app_config=cfg, expect="file", must_exist=True)
+    # Issue #534: deny service-owned/credential paths before any byte read.
+    _denied = service_path_error(resolved)
+    if _denied:
+        raise PathAccessError(_denied)
     with open(resolved, "rb") as handle:
         data = handle.read(_MAX_FILE_BYTES + 1)
     file_trunc = len(data) > _MAX_FILE_BYTES

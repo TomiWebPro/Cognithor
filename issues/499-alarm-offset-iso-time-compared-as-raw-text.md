@@ -1,6 +1,6 @@
 # [P1] Alarms with a non-UTC ISO offset are compared as raw text, so they fire hours early or late
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-28 by cognithor-audit (issue-finder run)
 - App/core paths:
@@ -42,4 +42,5 @@ One session, in `core/time/alarm_service.py` (state explicitly why the "core is 
 4. Verify by observation, not assertion (`agent.md:27-42`): with `python -m cli_service.server -s`, set an alarm at a `+02:00` offset, read the `__time__` tab, advance the simulated clock past the true UTC instant and confirm the `[Alarm Ringing!]` banner appears then (not two hours later). Repeat with a negative offset and with `time_type:"real"`. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

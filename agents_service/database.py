@@ -1,7 +1,7 @@
 from __future__ import annotations
 import datetime
 import logging
-import random
+import secrets
 import string
 from typing import Optional
 
@@ -14,7 +14,23 @@ from .models import AgentRecord
 
 def generate_agent_id() -> str:
     chars = string.ascii_letters + string.digits
-    return ''.join(random.choices(chars, k=6))
+    # Issue #487: CSPRNG draw (was random.choices — guessable). Same alphabet/length.
+    return ''.join(secrets.choice(chars) for _ in range(6))
+
+
+# Issue #421: the agent name is prepended to every production prompt, so an
+# unbounded REST-writable name is re-paid on every turn. Bound it like the
+# model-controlled tab label (#242).
+MAX_AGENT_NAME_CHARS = 120
+
+
+def cap_agent_name(name) -> str:
+    """Return ``name`` bounded to MAX_AGENT_NAME_CHARS (non-strings coerce)."""
+    if not isinstance(name, str):
+        return ""
+    if len(name) <= MAX_AGENT_NAME_CHARS:
+        return name
+    return name[:MAX_AGENT_NAME_CHARS]
 
 
 class AgentManager:
@@ -127,6 +143,7 @@ class AgentManager:
     ) -> AgentRecord:
         max_past_actions = max(3, max_past_actions)
         agent_id = self._ensure_unique_id()
+        name = cap_agent_name(name)
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         self._svc.execute(
             """INSERT INTO agents
@@ -187,7 +204,7 @@ class AgentManager:
                 status = COALESCE(?, status),
                 updated_at = ?
              WHERE agent_id = ?""",
-            (name, context_window, model_ref, backup_model_ref, max_past_actions,
+            (cap_agent_name(name) if name is not None else None, context_window, model_ref, backup_model_ref, max_past_actions,
              int(show_context_window) if show_context_window is not None else None,
              int(agent_can_change_max_past_actions) if agent_can_change_max_past_actions is not None else None,
              int(show_notes) if show_notes is not None else None,
@@ -202,6 +219,42 @@ class AgentManager:
         existing = self.get_agent(agent_id)
         if existing is None:
             return False
+        self._svc.execute("DELETE FROM agents WHERE agent_id = ?", (agent_id,))
+        return True
+
+    # Issue #514: agent-scoped rows in the sibling tiers (tabs, app records,
+    # notes, diary, alarms, past actions, installs) share this database but
+    # have no ON CASCADE, so deleting the agent stranded a whole orphan world
+    # — including live alarms the scheduler kept firing for a dead id. One
+    # shared helper deletes every agent-scoped row with the agents row, used
+    # by both the REST route and the CLI operator console. The global
+    # time_config table is intentionally untouched (no agent_id).
+    AGENT_SCOPED_TABLES = (
+        "agent_apps",
+        "agent_open_apps",
+        "agent_app_records",
+        "agent_notes",
+        "agent_diary",
+        "agent_alarms",
+        "past_actions",
+    )
+
+    def delete_agent_cascade(self, agent_id: str) -> bool:
+        existing = self.get_agent(agent_id)
+        if existing is None:
+            return False
+        for table in self.AGENT_SCOPED_TABLES:
+            try:
+                self._svc.execute(
+                    f"DELETE FROM {table} WHERE agent_id = ?", (agent_id,)
+                )
+            except Exception:
+                # A tier table may not exist in older/partial databases;
+                # the cascade must still remove the agent row itself.
+                logger.warning(
+                    "Cascade delete skipped missing table %s for agent %s",
+                    table, agent_id,
+                )
         self._svc.execute("DELETE FROM agents WHERE agent_id = ?", (agent_id,))
         return True
 

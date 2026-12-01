@@ -1,6 +1,6 @@
 # [P2] Interactive CLI (`-i`) is a third control plane that reshapes the agent world with no cause line or replayable command
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-audit (run #issue-finder-2026-11-27)
 - App/core paths:
@@ -60,3 +60,4 @@ No new capability logic in core, and no change to the extension-only rule:
 3. Verify by observation (agent.md rule 1): toggle `show_notes` in `-i`, open `-s`, read `__notes__` and `__past_actions__`, confirm one cause line explains the missing tier and the same command reproduces it; repeat for one app enable/config change; run `tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

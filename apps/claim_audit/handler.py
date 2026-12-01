@@ -242,8 +242,12 @@ def _run_drift(p, state, caps):
         rows, tr = rows[:caps["max_rows"]], True
     flipped, contested = flipped[:caps["max_rows"]], contested[:caps["max_rows"]]
     latest = snaps[-1]["verdicts"]
+    # Issue #365: confidence_delta is a *change* threshold for eroded/escalated
+    # detection — it must not double as the absolute confidence floor. A
+    # stable claim rated 20/100 used to count as trustworthy. Use the
+    # challenge mode's min_confidence floor (default 60) instead.
     trustworthy = (not flipped and not contested and all(
-        v["stance"] != "uncertain" and (v["confidence"] is None or v["confidence"] >= caps["threshold"])
+        v["stance"] != "uncertain" and (v["confidence"] is None or v["confidence"] >= caps["min_conf"])
         for v in latest))
     targets = list(dict.fromkeys(flipped + contested))[:caps["max_rows"]]
     refresh = ({"queries": [v["claim"] for v in latest if v["key"] in targets],
@@ -824,7 +828,9 @@ class ClaimAuditHandler(AppHandler):
         state = _load_state(params.get(_STATE_KEY))
         if not state:
             state = _tab_state(getattr(self, "ctx", None), str(agent_id or ""), str(tab_label or ""))
-        if not state:
+        # Issue #530: tab state is authoritative — a fresh labeled tab reads
+        # empty rather than inheriting another tab's agent-global state.
+        if not state and not tab_label:
             state = _STATE.get(str(agent_id or ""), {})
         result = execute_claim_audit(params, config=_app_config_from(params, self), state=state)
         new_state = result.get("_state", {})

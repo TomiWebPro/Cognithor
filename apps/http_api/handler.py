@@ -215,6 +215,12 @@ def _validate_destination(url: str, allowed_hosts: Optional[set[str]] = None, ti
     hostname = parsed.hostname
     if not hostname:
         return "URL must include a host"
+    # Issue #560: ParseResult.port raises ValueError on malformed ports.
+    try:
+        _port_probe = parsed.port
+    except ValueError:
+        return "Invalid URL port"
+    del _port_probe
     if _host_matches_allowlist(hostname, allowed_hosts):
         return None
 
@@ -259,7 +265,11 @@ def _pinned_ip_for(url: str, allowed_hosts: set[str], timeout_seconds: Optional[
     hostname = parsed.hostname or ""
     if not hostname:
         return None, "URL must include a host"
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    # Issue #560: malformed ports raise ValueError outside the error path.
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return None, "Invalid URL port"
     if _host_matches_allowlist(hostname, allowed_hosts):
         infos = _getaddrinfo_bounded(hostname, port, timeout_seconds)
         ips = [info[4][0] for info in (infos or []) if info[4]]

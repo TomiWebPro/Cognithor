@@ -176,12 +176,26 @@ def _field(rec, name: str, default=None):
         return rec[name]
     except Exception:
         return getattr(rec, name, default)
-def _live_tabs(ctx, agent_id: str, limit: int=40) -> list:
+def _live_tabs(ctx, agent_id: str, limit: int=40, tab_label=None) -> list:
     # Issue #273: use only the sanctioned ctx.list_open_tabs accessor. The old
     # silent fallback to ctx._agent_app_mgr.list_open_apps was dead (no such
     # method exists) and swallowed transient errors as "no tabs".
     if not agent_id or ctx is None:
         return []
+    # Issue #537: a labeled read must be precise — the capped prefix scan can
+    # miss the tab once the agent has many tabs open.
+    if tab_label:
+        try:
+            finder = getattr(ctx, 'find_open_tab', None)
+            row = finder(agent_id, _APP_ID, tab_label) if callable(finder) else None
+        except Exception:
+            row = None
+        if not isinstance(row, dict):
+            return []
+        params = _parse_obj(row.get('params')) or {}
+        return [{'app_id': _clean(row.get('app_id', ''), 64),
+                 'tab_label': _clean(row.get('tab_label', ''), 80) or None,
+                 'params': params}]
     raw = ctx.list_open_tabs(agent_id, max_tabs=limit) or []
     out = []
     for tab in raw[:limit]:
@@ -758,13 +772,19 @@ def execute_run_compose(params: dict, handler=None) -> dict:
     agent_id = _clean(p.get('agent_id'), 64); op = _clean(p.get('op'), 24).lower() or 'run'
     if op == 'run':
         op = {'route': 'eval', 'merge': 'merge', 'repeat': 'step', 'capture': 'capture', 'match': 'rank', 'select': 'match', 'decompose': 'decompose', 'plan': 'show'}[mode]
-    state = _seed_state(p.get('state_json')) if p.get('state_json') else dict(_STATE.get(agent_id, _seed_state('')))
+    state = _seed_state(p.get('state_json')) if p.get('state_json') else _seed_state('')
     if not any(state.values()):
-        for tab in _live_tabs(getattr(handler, 'ctx', None), agent_id):
+        for tab in _live_tabs(getattr(handler, 'ctx', None), agent_id,
+                            tab_label=p.get('_tab_label') or None):
             if tab['app_id'] == _APP_ID and (not p.get('_tab_label') or tab['tab_label'] == p.get('_tab_label')):
                 seed = tab['params'].get('state_json') or tab['params'].get('result')
                 if seed:
                     state = _seed_state(seed); break
+    # Issue #515: the module map is only a fallback for tab-less calls — a
+    # fresh labeled tab reads empty rather than inheriting another tab's
+    # agent-global state. Tab order now matches run_control: inline, tab, map.
+    if not any(state.values()) and not p.get('_tab_label'):
+        state = dict(_STATE.get(agent_id, _seed_state('')))
     engines = {'route': _mode_route, 'merge': _mode_merge, 'repeat': _mode_repeat, 'capture': _mode_capture, 'match': _mode_match, 'select': _mode_select, 'decompose': _mode_decompose, 'plan': _mode_plan}
     # Issue #379: the merge engine honors the admin-configured default strategy.
     if mode == 'merge':

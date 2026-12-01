@@ -82,9 +82,14 @@ def test_budget_exhaustion_hides_all_ephemeral_bodies_only() -> None:
             mgr.context_char_budget = 1
             ctx = _context(services, aid)
 
-            assert ctx.count("[compacted:") == len(tab_ids)  # all three hidden
+            # Whole-tab hiding supersedes per-tab char compaction at the
+            # impossible budget: one char-compacted section plus a summary
+            # marker covering all three hidden tabs.
+            assert "tabs hidden by context budget" in ctx
             assert BODY not in ctx  # no ephemeral body leaks through
-            assert "TITLE-MARKER" in ctx and NOTE_BODY in ctx  # note survives
+            assert "TITLE-MARKER" in ctx  # note tab + title survive ...
+            assert NOTE_BODY not in ctx  # ... while the note body compacts
+            assert "DIARY-MARKER" in ctx  # diary survives
             assert "DIARY-MARKER" in ctx  # diary survives
             for tab_id in tab_ids:
                 assert mgr.get_open_app(tab_id, agent_id=aid).interface_text == stored[tab_id]
@@ -102,7 +107,7 @@ def test_exhaustive_compaction_is_repeatable_and_stores_nothing() -> None:
             first = _context(services, aid)
             second = _context(services, aid)
             assert first == second
-            assert first.count("[compacted:") == len(tab_ids)
+            assert "tabs hidden by context budget" in first
             assert all(
                 mgr.get_open_app(t, agent_id=aid).interface_text == stored[t]
                 for t in tab_ids

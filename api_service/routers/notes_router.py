@@ -7,6 +7,7 @@ from core import NotesManager
 from core.agent.command_input import clamp_note_lifetime, truncate_note_title
 
 from ..auth import get_current_user, require_agent_scope
+from ..world_audit import past_actions_svc_dep, record_world_mutation, time_svc_dep
 
 router = APIRouter(tags=["notes"], dependencies=[Depends(require_agent_scope)])
 
@@ -68,6 +69,8 @@ async def create_note(
     payload: dict,
     notes_manager: NotesManager = Depends(_get_notes_manager),
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     agent = agent_mgr.get_agent(agent_id)
@@ -79,6 +82,10 @@ async def create_note(
     # clamps defensively too, but the echo below must match stored state).
     max_interactions = clamp_note_lifetime(payload.get("max_interactions", 10))
     note_id = notes_manager.create_note(agent_id, title=title, content=content, max_interactions=max_interactions)
+    record_world_mutation(past_actions_svc, agent_id, app_id="__notes__",
+                          action="created", summary=f"Note created via API ({note_id})",
+                          extra={"note_id": note_id, "type": "notes"},
+                          time_svc=time_svc)
     return {"agent_id": agent_id, "note_id": note_id, "title": title, "content": content}
 
 
@@ -113,6 +120,8 @@ async def update_note(
     # Issue #144: owner scoping (see GET above).
     agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     note = notes_manager.get_note(note_id, agent_id)
@@ -123,6 +132,10 @@ async def update_note(
     # Issue #251: same title bound as the dispatch paths.
     title = truncate_note_title(title) if title is not None else None
     notes_manager.update_note(note_id, content=content, title=title, agent_id=agent_id)
+    record_world_mutation(past_actions_svc, agent_id, app_id="__notes__",
+                          action="updated", summary=f"Note updated via API ({note_id})",
+                          extra={"note_id": note_id, "type": "notes"},
+                          time_svc=time_svc)
     return {"note_id": note_id, "content": content, "title": title}
 
 
@@ -132,12 +145,18 @@ async def delete_note(
     # Issue #144: owner scoping (see GET above).
     agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
     notes_manager.delete_note(note_id, agent_id=agent_id)
+    record_world_mutation(past_actions_svc, agent_id, app_id="__notes__",
+                          action="deleted", summary=f"Note deleted via API ({note_id})",
+                          extra={"note_id": note_id, "type": "notes"},
+                          time_svc=time_svc)
     return {"note_id": note_id, "status": "deleted"}
 
 
@@ -148,11 +167,23 @@ async def extend_note(
     # Issue #144: owner scoping (see GET above).
     agent_id: str,
     notes_manager: NotesManager = Depends(_get_notes_manager),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     note = notes_manager.get_note(note_id, agent_id)
     if note is None:
         raise HTTPException(status_code=404, detail="Note not found")
-    max_interactions = payload.get("max_interactions", 10)
+    # Issue #562: the dispatch paths int-coerce this field; REST must reject
+    # non-integers with 422 instead of persisting them (SQLite keeps TEXT and
+    # the readers' int() then wedges every turn). clamp floors/ceils range.
+    try:
+        max_interactions = clamp_note_lifetime(int(payload.get("max_interactions", 10)))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="max_interactions must be an integer")
     notes_manager.extend_note(note_id, max_interactions=max_interactions, agent_id=agent_id)
+    record_world_mutation(past_actions_svc, agent_id, app_id="__notes__",
+                          action="extended", summary=f"Note lifetime extended via API ({note_id})",
+                          extra={"note_id": note_id, "type": "notes"},
+                          time_svc=time_svc)
     return {"note_id": note_id, "max_interactions": max_interactions, "status": "extended"}

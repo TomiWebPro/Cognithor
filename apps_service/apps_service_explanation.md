@@ -18,10 +18,14 @@ Defines the data structures used throughout the module.
 - `icon`: Single unicode character or emoji for UI display (e.g. `"📄"`, `"⌨️"`, `"◆"`)
 - `parameters`: List of `AppParameter` that the app accepts as input
 - `outputs`: List of `AppParameter` that the app returns
-- `requires_confirmation`: Whether the agent should ask user before executing
-- `timeout_seconds`: Maximum execution time before the app is killed
+- `requires_confirmation`: Informational metadata only — neither dispatch path
+  gates execution on it (issue #479). Per-app handlers may implement their own
+  confirm params.
+- `timeout_seconds`: Informational metadata only — no runner/simulator
+  deadline is derived from it (issue #479). Per-app handlers enforce their own
+  timeouts where documented.
 
-On-disk `manifest.py` files use only the basic fields (`app_id`, `name`, `description`, `version`, `author`, `icon`). Extended fields (`parameters`, `outputs`, `requires_confirmation`, `timeout_seconds`) are available via the API for custom app registration.
+On-disk `manifest.py` files may also declare extended fields (`parameters`, `outputs`, `requires_confirmation`, `timeout_seconds`); the latter two are informational only (see above).
 
 **`AppRecord`**: Mirrors the `apps` database table. Adds database fields (`id`, `created_at`, `updated_at`, `is_available`, `directory`, `type`) plus the full `manifest` stored as a JSON string for introspection without re-parsing source code.
 

@@ -1,6 +1,6 @@
 # [P2] write_to_file failed writes produce no past-action summary
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-27 by cognithor-app-audit-b (app-usefulness audit)
 - App/core paths:
@@ -57,3 +57,4 @@ that vanishes from past actions is that break, and it also drifts from
    prose, so there is no steady-state context regression.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.

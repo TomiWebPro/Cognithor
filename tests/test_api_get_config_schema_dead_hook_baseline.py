@@ -66,7 +66,7 @@ def test_get_config_schema_is_a_single_empty_stub_in_core_known_baseline() -> No
 
 
 def test_no_production_call_site_or_handler_override_known_baseline() -> None:
-    """KNOWN BASELINE (#477): the hook is never called anywhere in production."""
+    """FIXED (#477): the CLI form and the API route call the hook."""
     calls: list[str] = []
     sources: list[Path] = []
     for sub in ("core", "cli_service", "api_service", "apps"):
@@ -85,16 +85,19 @@ def test_no_production_call_site_or_handler_override_known_baseline() -> None:
                 )
                 if called == "get_config_schema":
                     calls.append(str(path.relative_to(ROOT)))
-    assert calls == [], calls
+    assert sorted(calls) == [
+        "api_service/routers/apps_router.py",
+        "cli_service/interactive.py",
+    ], calls
 
 
 def test_both_consumers_read_only_the_manifest_key_known_baseline() -> None:
-    """KNOWN BASELINE (#477): CLI form and API route read manifest.config_schema."""
+    """FIXED (#477): both consumers try the hook first, manifest second."""
     cli_src = _src(CLI)
     api_src = _src(API)
     for src, label in ((cli_src, "cli"), (api_src, "api")):
         assert 'get("config_schema", [])' in src, label
-        assert "get_config_schema" not in src, label
+        assert "get_config_schema" in src, label
     doc = _src(DOC)
     assert "get_config_schema()" in doc
     assert "The CLI reads this schema" in doc

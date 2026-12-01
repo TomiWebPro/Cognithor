@@ -63,7 +63,9 @@ def _run_bounded(fn, timeout_seconds: float):
     Returns ``(value, False)`` on completion, ``(None, True)`` on timeout, and
     raises ``_SandboxBusy`` when all slots are occupied (#234). Exceptions from
     ``fn`` are re-raised here so callers keep their existing error handling
-    (#154). The worker always releases its slot in ``finally``.
+    (#154). A timed-out worker is abandoned (its ``finally`` may never run),
+    so the slot is reclaimed here on the timeout path too — otherwise two
+    slow calls brick the app with permanent "sandbox busy" (#543).
     """
     global _outstanding_workers
     if timeout_seconds <= 0:
@@ -88,6 +90,8 @@ def _run_bounded(fn, timeout_seconds: float):
     thread.start()
     thread.join(timeout=timeout_seconds)
     if thread.is_alive():
+        with _worker_lock:
+            _outstanding_workers -= 1
         return None, True
     if "error" in state:
         raise state["error"]
@@ -201,8 +205,16 @@ def execute_pdf_reader(
 
     encrypted = bool(getattr(reader, "is_encrypted", False))
     if encrypted:
+        # Issue #450: decrypt() verifies attacker-controlled entries and can
+        # block past the deadline — route it through the bounded worker like
+        # the constructor and extract_text().
         try:
-            decrypted = reader.decrypt(password or "")
+            decrypted, timed_out = _run_bounded(
+                lambda: reader.decrypt(password or ""),
+                deadline - time.monotonic(),
+            )
+        except _SandboxBusy:
+            return _pdf_busy_result(abs_path)
         except Exception as e:
             return {
                 "success": False,
@@ -210,7 +222,18 @@ def execute_pdf_reader(
                 "path": abs_path,
                 "encrypted": True,
             }
-        if not decrypted:
+        if timed_out:
+            return _pdf_timeout_result(abs_path, timeout_seconds, "decrypting the PDF")
+        try:
+            decrypted_ok = bool(decrypted)
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Decryption failed: {e}",
+                "path": abs_path,
+                "encrypted": True,
+            }
+        if not decrypted_ok:
             return {
                 "success": False,
                 "error": "PDF is encrypted; provide the correct password",
@@ -219,9 +242,15 @@ def execute_pdf_reader(
             }
 
     try:
-        page_count = len(reader.pages)
+        page_count, timed_out = _run_bounded(
+            lambda: len(reader.pages), deadline - time.monotonic()
+        )
+    except _SandboxBusy:
+        return _pdf_busy_result(abs_path)
     except Exception as e:
         return {"success": False, "error": f"Could not read pages: {e}", "path": abs_path}
+    if timed_out:
+        return _pdf_timeout_result(abs_path, timeout_seconds, "walking the PDF page tree")
 
     if page_count < 1:
         return {

@@ -53,13 +53,13 @@ def _context_content(results: list[dict]) -> str:
 
 
 def test_global_registry_delete_put_write_no_cause_row_known_baseline() -> None:
-    """KNOWN BASELINE (#492): the two routes persist, nothing is recorded."""
+    """FIXED (#492): the two routes persist and record one cause row per agent."""
     delete_src = inspect.getsource(apps_router.unregister_app)
     put_src = inspect.getsource(apps_router.update_app)
     assert "app_registry.unregister_app(app_id)" in delete_src
-    for token in ("record_action", "past_actions_svc", "record_past_action"):
-        assert token not in delete_src, token
-        assert token not in put_src, token
+    for token in ("record_global_mutation", "past_actions_svc"):
+        assert token in delete_src, token
+        assert token in put_src, token
     for flag in ("is_available", "requires_confirmation", "timeout_seconds"):
         assert flag in put_src, flag
 

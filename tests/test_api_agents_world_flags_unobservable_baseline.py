@@ -51,7 +51,7 @@ def _isolate_db_log_handlers():
 
 
 def test_update_agent_accepts_world_flags_without_a_cause_writer_known_baseline() -> None:
-    """KNOWN BASELINE (#489): the four flags are persisted, nothing is recorded."""
+    """FIXED (#489/#335): flag/status writes funnel through the cause writer."""
     src = inspect.getsource(agents_router.update_agent)
     assert "def update_agent" in src
     for token in (
@@ -61,8 +61,8 @@ def test_update_agent_accepts_world_flags_without_a_cause_writer_known_baseline(
         "show_time",
     ):
         assert token in src, token
-    for token in ("record_action", "past_actions_svc", "record_past_action"):
-        assert token not in src, token
+    assert "record_world_mutation" in src
+    assert "past_actions_svc" in src
 
     db_src = (Path(ROOT) / "agents_service" / "database.py").read_text(encoding="utf-8")
     assert "def update_agent" in db_src

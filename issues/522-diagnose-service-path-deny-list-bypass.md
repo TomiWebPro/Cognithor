@@ -1,6 +1,6 @@
 # [P1] `diagnose` reads and returns service-denied credential files — the #182 deny-list is absent from all three of its path readers
 
-- Status: open
+- Status: done
 - Area: security
 - Found: 2026-11-29 by cognithor-audit (run #issue-finder-2026-11-29)
 - App/core paths:
@@ -50,3 +50,4 @@ App-shaped, one session; no `core/` edit.
 4. Verify by observation, not assertion (agent.md rule 1): in `python -m cli_service.server -s` / `tests/sim_observe.py`, confirm a normal in-repo traceback still shows source lines, while a frame pointing at `.env`, `.git/config` or `data/cognithor.db` is denied with a visible reason in the rebuilt tab. Run `python3 -m pytest tests/test_apps_diagnose.py -q` if present.
 
 ## Builder notes
+Batch-M1 (a4ce2c7, merged 5924e64): fix + regression/baseline test; targeted suites + sim_observe green.

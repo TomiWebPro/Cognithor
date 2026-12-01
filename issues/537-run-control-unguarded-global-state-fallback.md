@@ -1,6 +1,6 @@
 # [P1] `run_control` keeps an unguarded agent-global `_STATE` fallback — a fresh labeled tab inherits another tab's run ledger
 
-- Status: open
+- Status: done
 - Area: vision
 - Found: 2026-11-30 by cognithor-audit (run #issue-finder-2026-11-30)
 - App/core paths:
@@ -56,4 +56,5 @@ App-local, zero core edits (follow `apps/answer/handler.py:862-867` and `apps/di
 3. Verify by observation, not assertion (agent.md:27-42): in `python -m cli_service.server -s`, open two labeled `run_control` tabs with different traces, execute `trace:list` on each, and read both interfaces with your own eyes — a fresh tab B must list no runs, and clearing `_STATE` must not change tab A's verdict. Run `python3 tests/sim_observe.py` and read the full output.
 
 ## Builder notes
+Batch-M4 (0ed9d1d/7fbe08a/53b681b, merged cfe8b77): fix + new _fix regression test; 59 targeted green, sim_observe green.
 

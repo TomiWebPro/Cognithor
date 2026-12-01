@@ -14,6 +14,14 @@ class DbLogHandler(logging.Handler):
         self._svc = log_service
 
     def emit(self, record: logging.LogRecord) -> None:
+        # Issue #461: logging must never abort a request — a failed log
+        # write (e.g. wrong-DB connection) is swallowed, not raised.
+        try:
+            self._emit_inner(record)
+        except Exception:
+            pass
+
+    def _emit_inner(self, record: logging.LogRecord) -> None:
         level_map = {
             logging.CRITICAL: LogLevel.CODE_ERROR,
             logging.ERROR: LogLevel.CODE_ERROR,

@@ -64,7 +64,7 @@ def _drive(services: dict, aid: str, path: str, payload) -> None:
 
 
 def _outcomes(services: dict, aid: str) -> list[dict]:
-    """Assistant outcome payloads, with volatile alarm ids removed."""
+    """Assistant outcome payloads, with volatile alarm/note ids removed."""
     outcomes = []
     for row in services["past_actions_svc"].get_recent_actions(aid, 50):
         if row.role != "assistant":
@@ -74,7 +74,10 @@ def _outcomes(services: dict, aid: str) -> list[dict]:
         except (ValueError, TypeError):
             payload = row.content
         if isinstance(payload, dict):
-            payload = {k: v for k, v in payload.items() if k != "alarm_id"}
+            # Issue #493: note mutations now record a cause row like alarms
+            # do; both ids are random per agent, so strip them for comparison.
+            payload = {k: v for k, v in payload.items()
+                       if k not in ("alarm_id", "note_id")}
         outcomes.append(payload)
     return outcomes
 
