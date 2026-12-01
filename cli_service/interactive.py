@@ -118,13 +118,14 @@ def _init_services(use_encryption: bool = False) -> None:
     CONFIG["app_registry"] = app_registry
     CONFIG["agent_app_mgr"] = AgentAppManager(svc=svc)
 
-    from core import AppTabManager, TimeService, DiaryService, AlarmService, AlarmScheduler
+    from core import AppTabManager, TimeService, DiaryService, AlarmService, AlarmScheduler, PastActionsService
 
     app_tab_mgr = AppTabManager(svc=svc, app_registry=app_registry, agent_app_mgr=CONFIG["agent_app_mgr"])
     app_tab_mgr.scan_app_handlers(str(APPS_DIR))
     CONFIG["app_tab_mgr"] = app_tab_mgr
     CONFIG["time_svc"] = TimeService(svc=svc)
     CONFIG["diary_svc"] = DiaryService(svc=svc)
+    CONFIG["past_actions_svc"] = PastActionsService(svc=svc)
     CONFIG["alarm_svc"] = AlarmService(svc=svc, time_svc=CONFIG["time_svc"])
     alarm_scheduler = AlarmScheduler(
         svc=svc,
@@ -140,6 +141,34 @@ def _init_services(use_encryption: bool = False) -> None:
     enc_label = "encrypted" if use_encryption else "plain-text"
     print_success(f"Database initialized ({enc_label})")
     print_hint("Next: Set up providers with API keys in 'Provider management'")
+
+
+def _cli_record(agent_id: str, app_id, action: str, summary: str, extra=None) -> None:
+    """One compact cause row for an operator-console world mutation (#497).
+
+    Mirrors the REST shared writer (api_service/world_audit.py): same compact
+    shape, bounded summary, never content bodies, never raises.
+    """
+    try:
+        import json as _json
+
+        past = CONFIG.get("past_actions_svc")
+        time_svc = CONFIG.get("time_svc")
+        if past is None or not agent_id:
+            return
+        payload = {"success": True, "action": action}
+        if extra:
+            for key, value in extra.items():
+                if isinstance(value, str) and len(value) > 300:
+                    value = value[:297] + "..."
+                payload[key] = value
+        past.record_action(
+            agent_id, "assistant", _json.dumps(payload),
+            app_id=app_id, summary=(summary or "")[:300], time_svc=time_svc,
+        )
+    except Exception:
+        logger.exception(
+            "CLI cause line failed for agent %s action %s", agent_id, action)
 
 
 def cmd_status() -> None:
@@ -439,6 +468,9 @@ def cmd_agents_menu() -> None:
                 print_warning("Minimum is 3, using 3")
                 mpa = 3
             agent = agent_mgr.create_agent(name=name, context_window=cw, max_past_actions=mpa)
+            _cli_record(agent.agent_id, None, "created",
+                        f"Agent created via operator console ({name})",
+                        extra={"type": "agent"})
             print_success(f"Created agent {agent.agent_id} ({name})")
 
         elif choice == 1:
@@ -461,6 +493,9 @@ def cmd_agents_menu() -> None:
                 print_error("Invalid number")
                 continue
             agent_mgr.update_agent(agent.agent_id, context_window=cw)
+            _cli_record(agent.agent_id, "__context_window__", "flags_set",
+                        "Agent context_window changed via operator console",
+                        extra={"type": "agent", "fields": ["context_window"]})
             print_success(f"Updated {agent.agent_id} context window → {cw}")
 
         elif choice == 2:
@@ -486,6 +521,9 @@ def cmd_agents_menu() -> None:
                 print_warning("Minimum is 3, using 3")
                 mpa = 3
             agent_mgr.update_agent(agent.agent_id, max_past_actions=mpa)
+            _cli_record(agent.agent_id, "__past_actions__", "flags_set",
+                        "Agent max_past_actions changed via operator console",
+                        extra={"type": "agent", "fields": ["max_past_actions"]})
             print_success(f"Updated {agent.agent_id} past actions limit → {mpa}")
 
         elif choice == 3:
@@ -499,6 +537,9 @@ def cmd_agents_menu() -> None:
             agent = agents[aidx]
             new_val = not agent.show_context_window
             agent_mgr.update_agent(agent.agent_id, show_context_window=new_val)
+            _cli_record(agent.agent_id, "__context_window__", "flags_set",
+                        f"Agent show_context_window set to {new_val} via operator console",
+                        extra={"type": "agent", "fields": ["show_context_window"]})
             status = "ON" if new_val else "OFF"
             print_success(f"Context window tab for '{agent.name}' → {status}")
 
@@ -513,6 +554,9 @@ def cmd_agents_menu() -> None:
             agent = agents[aidx]
             new_val = not agent.agent_can_change_max_past_actions
             agent_mgr.update_agent(agent.agent_id, agent_can_change_max_past_actions=new_val)
+            _cli_record(agent.agent_id, None, "flags_set",
+                        f"Agent agent_can_change_max_past_actions set to {new_val} via operator console",
+                        extra={"type": "agent", "fields": ["agent_can_change_max_past_actions"]})
             status = "YES" if new_val else "no"
             print_success(f"Agent '{agent.name}' can change past actions limit → {status}")
 
@@ -527,6 +571,9 @@ def cmd_agents_menu() -> None:
             agent = agents[aidx]
             new_val = not agent.show_notes
             agent_mgr.update_agent(agent.agent_id, show_notes=new_val)
+            _cli_record(agent.agent_id, "__notes__", "flags_set",
+                        f"Agent show_notes set to {new_val} via operator console",
+                        extra={"type": "agent", "fields": ["show_notes"]})
             status = "ON" if new_val else "OFF"
             print_success(f"Notes tab for '{agent.name}' → {status}")
 
@@ -541,6 +588,9 @@ def cmd_agents_menu() -> None:
             agent = agents[aidx]
             new_val = not agent.show_diary
             agent_mgr.update_agent(agent.agent_id, show_diary=new_val)
+            _cli_record(agent.agent_id, "__diary__", "flags_set",
+                        f"Agent show_diary set to {new_val} via operator console",
+                        extra={"type": "agent", "fields": ["show_diary"]})
             status = "ON" if new_val else "OFF"
             print_success(f"Diary feature for '{agent.name}' → {status}")
 
@@ -555,6 +605,9 @@ def cmd_agents_menu() -> None:
             agent = agents[aidx]
             new_val = not getattr(agent, "show_time", True)
             agent_mgr.update_agent(agent.agent_id, show_time=new_val)
+            _cli_record(agent.agent_id, "__time__", "flags_set",
+                        f"Agent show_time set to {new_val} via operator console",
+                        extra={"type": "agent", "fields": ["show_time"]})
             status = "ON" if new_val else "OFF"
             print_success(f"Time tab for '{agent.name}' → {status}")
 
@@ -597,6 +650,9 @@ def cmd_agents_menu() -> None:
             if ref is None:
                 continue
             agent_mgr.update_agent(agent.agent_id, model_ref=ref)
+            _cli_record(agent.agent_id, None, "flags_set",
+                        "Agent primary model changed via operator console",
+                        extra={"type": "agent", "fields": ["model_ref"]})
             print_success(f"Linked {agent.agent_id} primary → {ref}")
 
         elif choice == 10:
@@ -612,6 +668,9 @@ def cmd_agents_menu() -> None:
             if ref is None:
                 continue
             agent_mgr.update_agent(agent.agent_id, backup_model_ref=ref)
+            _cli_record(agent.agent_id, None, "flags_set",
+                        "Agent backup model changed via operator console",
+                        extra={"type": "agent", "fields": ["backup_model_ref"]})
             print_success(f"Linked {agent.agent_id} backup → {ref}")
 
         elif choice == 11:
@@ -624,10 +683,12 @@ def cmd_agents_menu() -> None:
             aidx = choose(alist, title="Select agent to DELETE")
             agent = agents[aidx]
             if confirm(f"DELETE agent '{agent.name}' ({agent.agent_id}) permanently?", default=False):
-                agent_app_mgr = CONFIG.get("agent_app_mgr")
-                if agent_app_mgr:
-                    agent_app_mgr.uninstall_all_for_agent(agent.agent_id)
-                agent_mgr.delete_agent(agent.agent_id)
+                # Issue #514: same shared cascade as the REST route — remove
+                # the whole agent-scoped world, not just the agents row.
+                _cli_record(agent.agent_id, None, "deleted",
+                            "Agent deleted via operator console",
+                            extra={"type": "agent"})
+                agent_mgr.delete_agent_cascade(agent.agent_id)
                 print_success(f"Deleted agent: {agent.agent_id}")
             else:
                 print_warning("Cancelled")
@@ -759,6 +820,9 @@ def cmd_apps_menu() -> None:
             if result is None:
                 print_warning(f"App '{app.app_id}' is already installed for '{agent.name}'")
             else:
+                _cli_record(agent.agent_id, "__list_apps__", "installed",
+                            f"App installed via operator console ({app.app_id})",
+                            extra={"type": "apps", "app_id": app.app_id})
                 print_success(f"Installed '{app.name}' on '{agent.name}'")
             pause()
 
@@ -784,6 +848,9 @@ def cmd_apps_menu() -> None:
 
             if confirm(f"Uninstall '{target.app_id}' from '{agent.name}'?", default=False):
                 agent_app_mgr.uninstall_app(agent.agent_id, target.app_id)
+                _cli_record(agent.agent_id, "__list_apps__", "uninstalled",
+                            f"App uninstalled via operator console ({target.app_id})",
+                            extra={"type": "apps", "app_id": target.app_id})
                 print_success(f"Uninstalled '{target.app_id}' from '{agent.name}'")
             else:
                 print_warning("Cancelled")
@@ -811,9 +878,15 @@ def cmd_apps_menu() -> None:
 
             if target.is_enabled:
                 agent_app_mgr.disable_app(agent.agent_id, target.app_id)
+                _cli_record(agent.agent_id, "__list_apps__", "disabled",
+                            f"App disabled via operator console ({target.app_id})",
+                            extra={"type": "apps", "app_id": target.app_id})
                 print_success(f"Disabled '{target.app_id}' for '{agent.name}'")
             else:
                 agent_app_mgr.enable_app(agent.agent_id, target.app_id)
+                _cli_record(agent.agent_id, "__list_apps__", "enabled",
+                            f"App enabled via operator console ({target.app_id})",
+                            extra={"type": "apps", "app_id": target.app_id})
                 print_success(f"Enabled '{target.app_id}' for '{agent.name}'")
             pause()
 
@@ -866,7 +939,17 @@ def cmd_apps_menu() -> None:
 
             app_record = app_registry.get_app(target.app_id)
             config_schema = []
-            if app_record and app_record.manifest:
+            # Issue #477: honor the documented handler-level dynamic schema
+            # hook first; the static manifest is only the fallback.
+            try:
+                tab_mgr = CONFIG.get("app_tab_mgr")
+                handler = (tab_mgr._handlers or {}).get(target.app_id) if tab_mgr else None
+                dynamic = handler.get_config_schema() if handler is not None else []
+                if dynamic:
+                    config_schema = dynamic
+            except Exception:
+                pass
+            if not config_schema and app_record and app_record.manifest:
                 try:
                     m = _json.loads(app_record.manifest) if isinstance(app_record.manifest, str) else app_record.manifest
                     config_schema = m.get("config_schema", [])
@@ -928,6 +1011,9 @@ def cmd_apps_menu() -> None:
 
             if confirm("Save configuration?", default=True):
                 agent_app_mgr.set_app_config(agent.agent_id, target.app_id, _json.dumps(values))
+                _cli_record(agent.agent_id, "__list_apps__", "config_set",
+                            f"App config changed via operator console ({target.app_id})",
+                            extra={"type": "apps", "app_id": target.app_id})
                 print_success(f"Configuration saved for '{target.app_id}' on '{agent.name}'")
             else:
                 print_warning("Cancelled")
@@ -965,6 +1051,10 @@ def cmd_apps_menu() -> None:
             new_val = not target.is_persistent
             app_tab_mgr.set_tab_persistence(target.id, new_val, agent_id=target.agent_id)
             app_tab_mgr.refresh_interface(target.id, agent_id=target.agent_id)
+            _cli_record(target.agent_id, target.app_id, "persistence_set",
+                        f"Tab persistence set to {new_val} via operator console ({target.id})",
+                        extra={"type": "tabs", "tab_id": target.id,
+                               "is_persistent": bool(new_val)})
             status = "persistent" if new_val else "closable"
             print_success(f"Tab '{target.app_id}' is now {status}")
             pause()
@@ -1529,6 +1619,11 @@ def cmd_time_menu() -> None:
             if val:
                 try:
                     time_svc.set_config(real_epoch=str(val))
+                    for _a in (CONFIG.get("agent_mgr").list_agents()
+                               if CONFIG.get("agent_mgr") else []):
+                        _cli_record(_a.agent_id, "__time__", "clock_set",
+                                    "Simulated clock changed via operator console",
+                                    extra={"type": "time"})
                     print_success("Real epoch updated")
                 except Exception as e:
                     print_error(str(e))
@@ -1542,6 +1637,11 @@ def cmd_time_menu() -> None:
             if val:
                 try:
                     time_svc.set_config(agent_epoch=str(val))
+                    for _a in (CONFIG.get("agent_mgr").list_agents()
+                               if CONFIG.get("agent_mgr") else []):
+                        _cli_record(_a.agent_id, "__time__", "clock_set",
+                                    "Simulated clock changed via operator console",
+                                    extra={"type": "time"})
                     print_success("Agent epoch updated")
                 except Exception as e:
                     print_error(str(e))
@@ -1555,6 +1655,11 @@ def cmd_time_menu() -> None:
             if val:
                 try:
                     time_svc.set_config(ratio=float(val))
+                    for _a in (CONFIG.get("agent_mgr").list_agents()
+                               if CONFIG.get("agent_mgr") else []):
+                        _cli_record(_a.agent_id, "__time__", "clock_set",
+                                    "Simulated clock changed via operator console",
+                                    extra={"type": "time"})
                     print_success(f"Ratio set to {float(val)}x")
                 except (ValueError, Exception) as e:
                     print_error(str(e))
@@ -1567,6 +1672,11 @@ def cmd_time_menu() -> None:
                     agent_epoch=_DEFAULT_AGENT_EPOCH,
                     ratio=_DEFAULT_RATIO,
                 )
+                for _a in (CONFIG.get("agent_mgr").list_agents()
+                           if CONFIG.get("agent_mgr") else []):
+                    _cli_record(_a.agent_id, "__time__", "clock_set",
+                                "Simulated clock reset via operator console",
+                                extra={"type": "time"})
                 print_success("Reset to defaults")
 
 

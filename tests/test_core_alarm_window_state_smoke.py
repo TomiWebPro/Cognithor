@@ -73,7 +73,11 @@ def test_due_alarms_all_transition_to_triggered_state() -> None:
 
 
 def test_scheduler_fires_alarm_but_keeps_non_idle_status() -> None:
-    """A due alarm triggers for a busy agent without changing its status."""
+    """A due alarm is woken for a busy agent without changing its status.
+
+    Issue #301: the tick claims only its wake marker — the ring stays fresh
+    (pending) until a turn's check_alarms fires it.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         scheduler = None
@@ -94,8 +98,14 @@ def test_scheduler_fires_alarm_but_keeps_non_idle_status() -> None:
                 svc=services["svc"], time_svc=time_svc, agent_mgr=agent_mgr)
             scheduler._tick()
 
-            assert alarm_id in _triggered_ids(services, agent_id)
+            row = services["svc"].query_one(
+                "SELECT scheduler_woken FROM agent_alarms WHERE id = ?", (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            assert alarm_id not in _triggered_ids(services, agent_id)
             assert agent_mgr.get_agent(agent_id).status == "busy"
+            # The turn still fires the full ring afterwards.
+            assert alarm_id in [
+                a["id"] for a in services["alarm_svc"].check_alarms(agent_id)]
         finally:
             if scheduler is not None:
                 scheduler.stop()

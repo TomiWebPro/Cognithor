@@ -110,9 +110,16 @@ def test_repeated_manual_tick_fires_once_and_wakes_idle_agent() -> None:
             scheduler._tick()
             scheduler._tick()
 
-            assert [a["id"] for a in alarms.get_triggered_alarms(aid)] == [alarm_id]
-            assert alarms.count_pending_alarms(aid) == 0
+            # Issue #301: repeated ticks stay idempotent on the wake marker;
+            # the ring itself is still pending until the turn fires it.
+            row = services["svc"].query_one(
+                "SELECT triggered, scheduler_woken FROM agent_alarms WHERE id = ?",
+                (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            assert row["triggered"] == 0
+            assert alarms.count_pending_alarms(aid) == 1
             assert agent_mgr.get_agent(aid).status == "active"
+            assert [a["id"] for a in alarms.check_alarms(aid)] == [alarm_id]
         finally:
             if scheduler is not None:
                 scheduler.stop()

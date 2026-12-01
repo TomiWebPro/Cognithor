@@ -26,6 +26,7 @@ from core.time.alarm_service import (
     render_alarm_notification,
 )
 from core.agent.command_input import (
+    agent_identity_line as _agent_identity_line,
     app_not_found_error as _app_not_found_error,
     array_element_error as _array_element_error,
     clamp_max_past_actions,
@@ -313,8 +314,8 @@ def _handle_close(args: dict, services: dict, agent_id: str) -> Optional[dict]:
         return error_result(str(e))
 
 
-def _process_tab_operations(result: dict, services: dict, agent_id: str) -> None:
-    services["app_tab_mgr"].process_tab_operations(result, agent_id)
+def _process_tab_operations(result: dict, services: dict, agent_id: str) -> tuple:
+    return services["app_tab_mgr"].process_tab_operations(result, agent_id)
 
 
 def _handle_input(
@@ -529,7 +530,11 @@ def _dispatch(
         # Re-resolve flags each call so config-command updates are respected.
         nonlocal _ctx_called
         _ctx_called = True
-        return _context(
+        # Issue #421: the same bounded identity line production prepends to
+        # the model prompt, so the rehearsed world shows what the model saw.
+        shown_agent = agent if agent is not None else None
+        shown_name = getattr(shown_agent, "name", "") if shown_agent is not None else ""
+        return _agent_identity_line(shown_name, agent_id) + "\n\n" + _context(
             agent_id, services["app_tab_mgr"],
             notes_manager=notes_manager,
             agent_mgr=services.get("agent_mgr") if persist else None,
@@ -699,11 +704,29 @@ def _dispatch(
                     agent_id, "assistant", json.dumps(tabs_observation(data)), time_svc=time_svc,
                 )
         elif command in ("apps",):
-            apps = services["app_registry"].list_available_apps()
-            data = [
-                {"app_id": a.app_id, "name": a.name, "description": a.description, "icon": a.icon}
-                for a in apps
-            ]
+            # Issue #490: show the agent's usable set, not the global
+            # registry — the agent's own [Available Apps] tab and the execute
+            # gate both use list_enabled_agent_apps(agent_id), so the
+            # observation must agree or rehearsal misleads. Metadata still
+            # comes from the registry join, exactly like the tab renderer.
+            agent_app_mgr = services.get("agent_app_mgr")
+            if agent_app_mgr is not None:
+                registry = services["app_registry"]
+                data = []
+                for r in agent_app_mgr.list_enabled_agent_apps(agent_id):
+                    app = registry.get_app(r.app_id)
+                    data.append({
+                        "app_id": r.app_id,
+                        "name": (app.name if app else r.app_id),
+                        "description": (app.description if app else ""),
+                        "icon": (app.icon if app else ""),
+                    })
+            else:
+                apps = services["app_registry"].list_available_apps()
+                data = [
+                    {"app_id": a.app_id, "name": a.name, "description": a.description, "icon": a.icon}
+                    for a in apps
+                ]
             results.append({"type": "result", "command": "apps", "data": data})
             if past_actions_svc:
                 past_actions_svc.record_action(
@@ -802,7 +825,22 @@ def _dispatch(
                         results.append({"type": "context", "content": _ctx(persist=False)})
                     else:
                         results.append({"type": "result", **_command_result("execute", result, app_id=app_id)})
-                        _process_tab_operations(result, services, agent_id)
+                        _dropped, _app_wait = _process_tab_operations(result, services, agent_id)
+                        # Issue #507: mirror production — a dropped tab update
+                        # is observable in the in-turn result, not silent.
+                        if _dropped:
+                            result["_dropped_tab_updates"] = _dropped
+                        # Issue #313: mirror the production turn pause for the
+                        # app-emitted primitive with the same outcome shape as
+                        # the `wait` command, so the human can step through it.
+                        if _app_wait is not None:
+                            result["_wait_seconds"] = _app_wait
+                            _waited = {"status": "finished_waiting", "duration_seconds": _app_wait}
+                            results.append({"type": "result", "command": "wait", "data": _waited})
+                            if past_actions_svc:
+                                past_actions_svc.record_action(
+                                    agent_id, "assistant", json.dumps(_waited), time_svc=time_svc,
+                                )
                         if past_actions_svc:
                             # Issue #169: call the same get_action_summary() hook the
                             # production runner calls, so the human-visible past
@@ -902,10 +940,13 @@ def _dispatch(
                 )
                 result = _note_result("created", note_id)
                 results.append({"type": "result", "command": "create_note", "data": result})
-                # Gate-unblock: main's AgentRunner logs note commands but records
-                # no assistant past action for them. Keep the in-turn result for
-                # the human in the simulator, but do not persist a past action
-                # that production never creates (sim==runner outcome parity).
+                # Issue #493: mirror the runner — a successful note mutation
+                # leaves one compact cause row (no title/body).
+                if past_actions_svc:
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(result),
+                        app_id="__notes__", time_svc=time_svc,
+                    )
                 results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("edit_note",):
             if not notes_manager:
@@ -916,7 +957,7 @@ def _dispatch(
                 # Issue #192: mirror AgentRunner's str() coercion so a non-string
                 # id (dict/list/int) cannot reach the SQLite bind and kill the
                 # human's rehearsal session. A coerced id simply matches no note,
-                # exactly like production. Keep the existing errors/no-past-action.
+                # exactly like production. Only successes record a cause row (#493).
                 if note_id is not None:
                     note_id = str(note_id)
                 # A missing ``content`` means "no edit" in the runner (it guards
@@ -943,7 +984,12 @@ def _dispatch(
                         notes_manager.update_note(note_id, content=str(content), title=(_truncate_note_title(title) if title is not None else None), agent_id=agent_id)
                         result = _note_result("updated", note_id)
                         results.append({"type": "result", "command": "edit_note", "data": result})
-                        # No past action: main's runner records none for notes.
+                        # Issue #493: mirror the runner's cause row.
+                        if past_actions_svc:
+                            past_actions_svc.record_action(
+                                agent_id, "assistant", json.dumps(result),
+                                app_id="__notes__", time_svc=time_svc,
+                            )
                         results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("reset_note_lifetime",):
             if not notes_manager:
@@ -954,7 +1000,7 @@ def _dispatch(
                 # Issue #192: mirror AgentRunner's str() coercion so a non-string
                 # id (dict/list/int) cannot reach the SQLite bind and kill the
                 # human's rehearsal session. A coerced id simply matches no note,
-                # exactly like production. Keep the existing errors/no-past-action.
+                # exactly like production. Only successes record a cause row (#493).
                 if note_id is not None:
                     note_id = str(note_id)
                 # Gate-unblock: main's runner requires an explicit
@@ -986,7 +1032,12 @@ def _dispatch(
                         notes_manager.extend_note(note_id, max_interactions=max_int, agent_id=agent_id)
                         result = _note_result("extended", note_id, max_interactions=max_int)
                         results.append({"type": "result", "command": "reset_note_lifetime", "data": result})
-                        # No past action: main's runner records none for notes.
+                        # Issue #493: mirror the runner's cause row.
+                        if past_actions_svc:
+                            past_actions_svc.record_action(
+                                agent_id, "assistant", json.dumps(result),
+                                app_id="__notes__", time_svc=time_svc,
+                            )
                         results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("delete_note",):
             if not notes_manager:
@@ -997,7 +1048,7 @@ def _dispatch(
                 # Issue #192: mirror AgentRunner's str() coercion so a non-string
                 # id (dict/list/int) cannot reach the SQLite bind and kill the
                 # human's rehearsal session. A coerced id simply matches no note,
-                # exactly like production. Keep the existing errors/no-past-action.
+                # exactly like production. Only successes record a cause row (#493).
                 if note_id is not None:
                     note_id = str(note_id)
                 if not note_id:
@@ -1014,8 +1065,6 @@ def _dispatch(
                         for tab in services["app_tab_mgr"].list_open_apps(agent_id):
                             if tab.app_id == "__note__":
                                 import json as _j
-                                # Issue #426: skip corrupt tab params like the
-                                # runner does — never die mid-command on them.
                                 try:
                                     tp = _j.loads(tab.params) if tab.params else {}
                                 except (ValueError, TypeError):
@@ -1027,8 +1076,28 @@ def _dispatch(
                                         pass
                         result = _note_result("deleted", note_id)
                         results.append({"type": "result", "command": "delete_note", "data": result})
-                        # No past action: main's runner records none for notes.
+                        # Issue #493: mirror the runner's cause row.
+                        if past_actions_svc:
+                            past_actions_svc.record_action(
+                                agent_id, "assistant", json.dumps(result),
+                                app_id="__notes__", time_svc=time_svc,
+                            )
                         results.append({"type": "context", "content": _ctx(persist=False)})
+        elif command in ("list_notes",):
+            # Issue #457: mirror the runner's bounded list_notes payload so
+            # the truncation marker's recovery path works in rehearsal too.
+            if not notes_manager:
+                err = service_unavailable_error("notes")
+                results.append({"type": "error", "data": err})
+            else:
+                result = notes_manager.list_notes_command_payload(agent_id)
+                results.append({"type": "result", "command": "list_notes", "data": result})
+                if past_actions_svc:
+                    past_actions_svc.record_action(
+                        agent_id, "assistant", json.dumps(result),
+                        app_id="__notes__", time_svc=time_svc,
+                    )
+                results.append({"type": "context", "content": _ctx(persist=False)})
         elif command in ("write_diary",):
             if not diary_svc:
                 err = service_unavailable_error("diary")

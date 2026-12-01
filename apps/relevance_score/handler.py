@@ -403,6 +403,7 @@ class RelevanceScoreHandler(AppHandler):
 
         state = load_tab_state(params, getattr(self, "ctx", None), str(agent_id or ""),
                                    "results_state", _STATE, tab_label=tab_label,
+                                   tab_authoritative=True,
                                    app_id=_APP_ID)
 
         result = execute_relevance_score(params, config=config, state=state)

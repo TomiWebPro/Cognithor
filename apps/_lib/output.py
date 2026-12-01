@@ -61,7 +61,7 @@ def compact_for_past_action(result: dict, max_chars: int = 1200) -> dict:
     # Preserve key outcome fields
     for k in ("success", "status", "error", "tab_id", "app_id", "path", "file_path",
               "exit_code", "match_count", "returned_count", "truncated", "size", "line_count",
-              "past_action_summary"):
+              "past_action_summary", "_dropped_tab_updates"):
         if k in result and result[k] is not None:
             v = result[k]
             if isinstance(v, str):

@@ -98,12 +98,25 @@ def _field(rec, name: str, default=None):
     if isinstance(rec, dict):
         return rec.get(name, default)
     return getattr(rec, name, default)
-def _live_tabs(ctx, agent_id: str, limit: int = 40) -> list:
+def _live_tabs(ctx, agent_id: str, limit: int = 40, tab_label=None) -> list:
     # Issue #273: use only the sanctioned ctx.list_open_tabs accessor. The old
     # silent fallback to ctx._agent_app_mgr.list_open_apps was dead (no such
     # method exists) and swallowed transient errors as "no tabs".
     if not agent_id or ctx is None:
         return []
+    # Issue #537: a labeled read must be precise — the capped prefix scan can
+    # miss the tab once the agent has many tabs open.
+    if tab_label:
+        try:
+            finder = getattr(ctx, "find_open_tab", None)
+            row = finder(agent_id, _APP_ID, tab_label) if callable(finder) else None
+        except Exception:
+            row = None
+        if not isinstance(row, dict):
+            return []
+        params = _parse_obj(row.get("params")) or {}
+        return [{"app_id": row.get("app_id", ""), "tab_label": row.get("tab_label", ""),
+                 "params": params}]
     raw = ctx.list_open_tabs(agent_id, max_tabs=limit) or []
     out = []
     for tab in raw[:limit]:
@@ -623,12 +636,15 @@ def execute_run_control(params: dict, handler=None) -> dict:
     raw = p.get('state_json')
     if raw in (None, ''):
         raw = None
-        for tab in _live_tabs(getattr(handler, 'ctx', None), agent_id):
+        for tab in _live_tabs(getattr(handler, 'ctx', None), agent_id,
+                            tab_label=p.get('_tab_label') or None):
             if tab['app_id'] == _APP_ID and (not p.get('_tab_label') or tab['tab_label'] == p.get('_tab_label')):
                 candidate = tab['params'].get('state_json')
                 if candidate:
                     raw = candidate; break
-        if raw is None:
+        if raw is None and not p.get('_tab_label'):
+            # Issue #537: the agent-global map is only a fallback for
+            # tab-less calls; a fresh labeled tab must read empty.
             raw = _STATE.get(agent_id, {})
     state = _seed_state(raw)
     engines = {'trace': _mode_trace, 'budget': _mode_budget, 'checkpoint': _mode_checkpoint, 'memo': _mode_memo,

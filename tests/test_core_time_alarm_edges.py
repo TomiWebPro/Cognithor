@@ -150,14 +150,20 @@ def test_scheduler_does_not_wake_non_idle_agents(status) -> None:
                 svc=services["svc"], time_svc=time_svc, agent_mgr=agent_mgr)
             scheduler._tick()
 
-            assert alarm_id in [a["id"] for a in alarm_svc.get_triggered_alarms(aid)]
+            # Issue #301: the tick wakes (marker only) without consuming the
+            # ring; a non-idle agent keeps its status.
+            row = services["svc"].query_one(
+                "SELECT triggered, scheduler_woken FROM agent_alarms WHERE id = ?",
+                (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            assert row["triggered"] == 0
             assert agent_mgr.get_agent(aid).status == status
         finally:
             stop_services(services)
 
 
 def test_scheduler_tick_without_agent_manager_is_safe() -> None:
-    """A scheduler with no agent_mgr still fires alarms without waking anything."""
+    """A scheduler with no agent_mgr still wakes alarms without waking anything."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -172,7 +178,12 @@ def test_scheduler_tick_without_agent_manager_is_safe() -> None:
             scheduler = AlarmScheduler(svc=services["svc"], time_svc=time_svc)
             scheduler._tick()
 
-            assert [a["id"] for a in alarm_svc.get_triggered_alarms(aid)] == [alarm_id]
+            # Issue #301: the ring stays pending; only the wake marker is set.
+            row = services["svc"].query_one(
+                "SELECT triggered, scheduler_woken FROM agent_alarms WHERE id = ?",
+                (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            assert row["triggered"] == 0
         finally:
             stop_services(services)
 

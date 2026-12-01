@@ -71,19 +71,26 @@ def test_first_match_and_no_unambiguous_target_known_baseline() -> None:
 
 
 def test_process_tab_operations_routes_to_older_tab_only_known_baseline() -> None:
-    """KNOWN BASELINE (#476): the second same-label tab never refreshes."""
+    """FIXED (#476): a duplicate (app_id, tab_label) open is rejected.
+
+    ``AppTabManager.open_app()`` refuses a second tab with the same label for
+    a non-system app, so the ambiguity can never arise: the rejection is an
+    observable ValueError at the single choke point shared by the runner,
+    the simulator and ``_open_tabs``.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             mgr = services["app_tab_mgr"]
             install_app(services, aid, APP)
             first, _ = mgr.open_app(aid, APP, tab_label=LABEL, params={"path": tmp})
-            second, _ = mgr.open_app(aid, APP, tab_label=LABEL, params={"path": tmp})
-            assert first != second
+            with pytest.raises(ValueError, match="already open"):
+                mgr.open_app(aid, APP, tab_label=LABEL, params={"path": tmp})
 
             assert mgr._find_tab_by_app_and_label(aid, APP, LABEL).id == first
 
-            mgr.process_tab_operations(
+            # With no ambiguity left, a labeled update reaches the one tab.
+            dropped, _ = mgr.process_tab_operations(
                 {"_update_tabs": [{
                     "app_id": APP,
                     "tab_label": LABEL,
@@ -91,15 +98,16 @@ def test_process_tab_operations_routes_to_older_tab_only_known_baseline() -> Non
                 }]},
                 aid,
             )
+            assert dropped == 0
             recs = {r.id: r for r in mgr.list_open_apps(aid) if r.app_id == APP}
+            assert len(recs) == 1
             assert "result" in _params(recs[first])
-            assert "result" not in _params(recs[second])
         finally:
             stop_services(services)
 
 
 def test_simulator_execute_updates_first_tab_not_the_watched_second_known_baseline() -> None:
-    """KNOWN BASELINE (#476): a real execute through the simulator path agrees."""
+    """FIXED (#476): the duplicate open is rejected before any execute."""
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "work"
         work.mkdir()
@@ -110,7 +118,8 @@ def test_simulator_execute_updates_first_tab_not_the_watched_second_known_baseli
             mgr = services["app_tab_mgr"]
             install_app(services, aid, APP)
             first, _ = mgr.open_app(aid, APP, tab_label=LABEL, params={"path": str(work)})
-            second, _ = mgr.open_app(aid, APP, tab_label=LABEL, params={"path": str(work)})
+            with pytest.raises(ValueError, match="already open"):
+                mgr.open_app(aid, APP, tab_label=LABEL, params={"path": str(work)})
 
             executed = result_of(dispatch(services, aid, {
                 "command": "execute",
@@ -121,9 +130,8 @@ def test_simulator_execute_updates_first_tab_not_the_watched_second_known_baseli
             assert executed["success"] is True
 
             recs = {r.id: r for r in mgr.list_open_apps(aid) if r.app_id == APP}
-            # The older tab received the self-referential result; the tab the
-            # human believes it executed against is still at its opened state.
+            # Exactly one tab exists and it received the self-referential result.
+            assert list(recs) == [first]
             assert "result" in _params(recs[first])
-            assert "result" not in _params(recs[second])
         finally:
             stop_services(services)

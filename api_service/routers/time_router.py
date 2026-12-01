@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from core import TimeService, TimeConfig
 
 from ..auth import get_current_user
+from ..world_audit import (
+    get_past_actions_svc,
+    record_global_mutation,
+)
 
 router = APIRouter(tags=["time"])
 
@@ -29,6 +33,7 @@ async def get_time_config(
 @router.put("/time/config")
 async def set_time_config(
     payload: dict,
+    request: Request,
     time_svc: TimeService = Depends(_get_time_svc),
     _: str = Depends(get_current_user),
 ):
@@ -47,6 +52,18 @@ async def set_time_config(
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+    # Issue #334: a clock jump refires every due alarm and re-dates diary
+    # entries for every agent; leave one cause row per agent (bounded).
+    try:
+        agent_ids = [a.agent_id for a in request.app.state.agent_mgr.list_agents()]
+    except Exception:
+        agent_ids = []
+    record_global_mutation(
+        get_past_actions_svc(request), agent_ids, app_id="__time__",
+        action="clock_set", summary="Simulated clock changed via API",
+        extra={"type": "time"}, time_svc=time_svc,
+    )
 
     return {
         "real_epoch": cfg.real_epoch,

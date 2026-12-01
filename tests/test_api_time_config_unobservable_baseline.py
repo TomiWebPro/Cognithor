@@ -55,15 +55,19 @@ def _py_files(*parts: str) -> list[Path]:
 
 
 def test_clock_is_global_rest_only_and_records_no_cause() -> None:
-    """KNOWN BASELINE (#334): one key/value clock, no writer-side past action."""
+    """FIXED (#334): the REST clock write records one cause row per agent."""
     assert "agent_id" not in inspect.getsource(TimeService._init_db)
     src = inspect.getsource(time_router.set_time_config)
     assert "time_svc.set_config(" in src
-    assert "record_action" not in src
-    assert "past_action" not in src
-    api_hits = [str(p) for p in _py_files("api_service")
-                if "record_action" in p.read_text(encoding="utf-8")]
-    assert api_hits == []
+    assert "record_global_mutation" in src
+    assert "past_actions_svc" in src
+
+    # Still no brace command in either dispatch path: replayability is the
+    # documented remainder.
+    for parts in (("core", "agent", "runner.py"), ("sim_agent_service", "simulator.py")):
+        text = Path(ROOT).joinpath(*parts).read_text(encoding="utf-8")
+        for token in ("set_time", "time_config", "real_epoch", "agent_epoch"):
+            assert token not in text, (parts, token)
 
     # No brace command in either dispatch path can set or jump the clock.
     for parts in (("core", "agent", "runner.py"), ("sim_agent_service", "simulator.py")):

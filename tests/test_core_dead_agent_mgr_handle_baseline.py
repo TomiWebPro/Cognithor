@@ -1,18 +1,18 @@
-"""The handler context exposes exactly three sanctioned service handles (#481).
+"""The handler context exposes exactly two sanctioned service handles (#481).
 
-``AppHandlerContext`` deliberately carries three typed/known handles:
+``AppHandlerContext`` deliberately carries two typed/known handles:
 
 * ``agent_app_mgr`` — per-agent app install/config state,
-* ``app_tab_mgr`` — the authoritative tab read path (issue #163),
-* ``agent_mgr`` — the world-control handle used by the ``agent_mgr`` app.
+* ``app_tab_mgr`` — the authoritative tab read path (issue #163).
 
-Issue #481 pinned the older two-handle surface while that third handle was an
-untyped dead parameter. The handle is now a sanctioned part of the context, so
-these invariants assert the *exact* three-handle surface: the constructor takes
-those three names (plus ``self``), assigns exactly their private attributes,
-production construction sites may pass only those keywords, and a live context
-built by ``scan_app_handlers`` carries no fourth manager handle. Extra handles
-are still a regression.
+Issue #481 removed the third ``agent_mgr`` parameter: it was an untyped dead
+handle named after a nonexistent ``creator_mode``/``agent_mgr`` app, never
+passed by any production construction site, with no ``world_*`` delegates to
+consume it. These invariants assert the *exact* two-handle surface: the
+constructor takes those two names (plus ``self``), assigns exactly their
+private attributes, production construction sites may pass only those keywords,
+and a live context built by ``scan_app_handlers`` carries no third manager
+handle. Extra handles are still a regression.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from app_check import ROOT, make_services, stop_services
 
 APP_MANAGER = ROOT / "core" / "app" / "app_manager.py"
 PRODUCTION_ROOTS = ("core", "sim_agent_service", "api_service", "cli_service", "apps")
-SANCTIONED_KWARGS = {"agent_app_mgr", "app_tab_mgr", "agent_mgr"}
-SANCTIONED_ATTRS = {"_agent_app_mgr", "_app_tab_mgr", "_agent_mgr"}
+SANCTIONED_KWARGS = {"agent_app_mgr", "app_tab_mgr"}
+SANCTIONED_ATTRS = {"_agent_app_mgr", "_app_tab_mgr"}
 APP = "answer"
 
 
@@ -49,11 +49,11 @@ def _init_of(cls: ast.ClassDef) -> ast.FunctionDef:
 
 
 def test_handler_context_constructor_has_exactly_the_three_sanctioned_handles() -> None:
-    """Exactly agent_app_mgr + app_tab_mgr + agent_mgr; no fourth handle."""
+    """Exactly agent_app_mgr + app_tab_mgr; no third handle."""
     cls = _class_def(ast.parse(_src(APP_MANAGER)), "AppHandlerContext")
     init = _init_of(cls)
     args = [a.arg for a in init.args.args]
-    assert args == ["self", "agent_app_mgr", "app_tab_mgr", "agent_mgr"], args
+    assert args == ["self", "agent_app_mgr", "app_tab_mgr"], args
 
     assigned = {
         node.attr
@@ -120,12 +120,11 @@ def test_sanctioned_accessors_still_cover_app_state() -> None:
         assert name in methods, name
 
 
-def test_live_handler_context_carries_the_three_sanctioned_handles() -> None:
+def test_live_handler_context_carries_the_two_sanctioned_handles() -> None:
     """Observe a context built by scan_app_handlers through the simulator path.
 
-    It exposes the three sanctioned handles and their delegates, but no fourth
-    ``_*_mgr`` handle. The world-control handle is ``None`` for this unit
-    construction (no full agent stack), which is the documented contract.
+    It exposes the two sanctioned handles and their delegates, but no third
+    ``_*_mgr`` handle.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, _agent_id = make_services(Path(tmp))
@@ -135,8 +134,7 @@ def test_live_handler_context_carries_the_three_sanctioned_handles() -> None:
             assert type(ctx).__name__ == "AppHandlerContext"
             assert ctx._agent_app_mgr is services["agent_app_mgr"]
             assert ctx._app_tab_mgr is services["app_tab_mgr"]
-            assert hasattr(ctx, "_agent_mgr")
-            assert ctx._agent_mgr is None
+            assert not hasattr(ctx, "_agent_mgr")
             manager_attrs = {k for k in vars(ctx) if k.endswith("_mgr")}
             assert manager_attrs == SANCTIONED_ATTRS, manager_attrs
             for name in ("get_app_config", "list_open_tabs", "app_store"):

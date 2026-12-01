@@ -79,11 +79,6 @@ def test_set_alarm_rejects_past_instant_with_future_sorting_offset(pinned_servic
     assert alarms.count_pending_alarms(aid) == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="product bug: check_alarms compares stored ISO text, so a future "
-           "instant with a negative offset fires immediately (alarm_service.py:79-85)",
-)
 def test_future_instant_with_negative_offset_stays_pending_until_due(pinned_services) -> None:
     """2023-12-31T20:00:00-05:00 is 2024-01-01T01:00Z — an hour in the future.
 

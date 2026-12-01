@@ -171,4 +171,14 @@ class WriteFileHandler(AppHandler):
     def get_action_summary(self, params: dict, result: dict) -> Optional[str]:
         if result.get("success"):
             return f"Wrote {result['bytes_written']} bytes to {result['path']}"
-        return result.get("past_action_summary")
+        # Issue #578: every failure needs a cause line, not just the #231
+        # service-path denial that sets past_action_summary. Mirror the
+        # edit_file "failed: <error>" shape, bounded.
+        summary = result.get("past_action_summary")
+        if summary:
+            return summary
+        err = result.get("error")
+        if err:
+            text = f"Write failed: {err}"
+            return text if len(text) <= 300 else text[:297] + "..."
+        return None

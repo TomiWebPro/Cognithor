@@ -157,14 +157,12 @@ def test_command_level_corrupt_tab_runner_skips_the_tab() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(
-    reason="drift: simulator.py:877 json.loads on corrupt __note__ params is "
-           "unguarded and escapes _dispatch; runner.py:555-556 skips it. "
-           "Not reachable via a full turn (advance_turn corrupts first on both).",
-    strict=True,
-)
 def test_command_level_corrupt_tab_same_outcome_on_both_paths() -> None:
-    """The command-handler contract should agree even on a corrupt tab."""
+    """FIXED (#294/#426): the command-handler contract agrees on a corrupt tab.
+
+    Both paths skip the unreadable tab, delete the note and emit the same
+    bounded result; the corrupt tab itself is left in place.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -192,7 +190,7 @@ def test_command_level_corrupt_tab_same_outcome_on_both_paths() -> None:
 
 
 def test_full_turn_corrupt_tab_is_a_clean_error_on_both_paths() -> None:
-    """A corrupt tab breaks the turn before delete on both paths, state intact."""
+    """FIXED (#294): a corrupt tab no longer breaks the turn on either path."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -214,8 +212,10 @@ def test_full_turn_corrupt_tab_is_a_clean_error_on_both_paths() -> None:
                     _tab_state(services, aid, tab_id),
                 )
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == (
-                "JSONDecodeError", True, (True, False, "{not-json"),
-            )
+            # No crash; the note is deleted on both paths while the
+            # unreadable tab row itself is left in place.
+            assert observed["run"][0] is None
+            assert observed["run"][1] is False
+            assert observed["run"][2] == (True, False, "{not-json")
         finally:
             stop_services(services)

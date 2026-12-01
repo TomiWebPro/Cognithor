@@ -56,10 +56,11 @@ def _corrupt_note_tab(services: dict, agent_id: str) -> None:
 
 
 def test_each_per_turn_note_reader_raises_on_corrupt_params() -> None:
-    """KNOWN BASELINE (#294): all three per-turn calls escape the JSON error.
+    """FIXED (#294): all three per-turn calls tolerate the corrupt blob.
 
-    A fix that switches both note readers to ``_get_params_dict`` must make
-    these calls succeed with the empty-params fallback; flip them then.
+    Both note readers use ``_get_params_dict`` now, so the corrupt tab falls
+    back to empty params: the note id never resolves, no lifetime is ticked,
+    and the turn completes.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
@@ -68,18 +69,18 @@ def test_each_per_turn_note_reader_raises_on_corrupt_params() -> None:
             mgr = services["app_tab_mgr"]
             nm = services["notes_manager"]
 
-            with pytest.raises(json.JSONDecodeError):
-                mgr.sync_notes_tabs(agent_id, nm)
-            with pytest.raises(json.JSONDecodeError):
-                mgr._increment_note_counts(agent_id, nm)
-            with pytest.raises(json.JSONDecodeError):
-                mgr.get_agent_context(agent_id, notes_manager=nm)
+            mgr.sync_notes_tabs(agent_id, nm)
+            # The corrupt tab resolves to no note id; sync re-opens the note's
+            # tab, so the tick proceeds through the fresh tab.
+            assert mgr._increment_note_counts(agent_id, nm) is True
+            context = mgr.get_agent_context(agent_id, notes_manager=nm)
+            assert isinstance(context, str) and context
         finally:
             stop_services(services)
 
 
 def test_crash_repeats_on_every_turn_with_no_self_healing() -> None:
-    """KNOWN BASELINE (#294): the wedge persists across turn boundaries."""
+    """FIXED (#294): the corrupt tab no longer wedges the turn boundary."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -88,10 +89,9 @@ def test_crash_repeats_on_every_turn_with_no_self_healing() -> None:
             nm = services["notes_manager"]
 
             for _ in range(2):
-                with pytest.raises(json.JSONDecodeError):
-                    mgr.advance_turn(agent_id, notes_manager=nm)
-                with pytest.raises(json.JSONDecodeError):
-                    mgr.get_agent_context(agent_id, notes_manager=nm)
+                mgr.advance_turn(agent_id, notes_manager=nm)
+                context = mgr.get_agent_context(agent_id, notes_manager=nm)
+                assert isinstance(context, str) and context
 
             note_tabs = [t for t in mgr.list_open_apps(agent_id)
                          if t.app_id == "__note__"]

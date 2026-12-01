@@ -70,12 +70,11 @@ def _available_apps_section(content: str) -> str:
 
 
 def test_apps_observation_reads_the_global_registry_known_baseline() -> None:
-    """KNOWN BASELINE (#490): the branch uses list_available_apps, not enabled."""
+    """FIXED (#490): the branch uses the per-agent enabled set like the tab."""
     src = inspect.getsource(simulator._dispatch)
     i = src.index('command in ("apps",)')
     branch = src[i:i + 450]
-    assert "list_available_apps()" in branch
-    assert "list_enabled_agent_apps" not in branch
+    assert "list_enabled_agent_apps(" in branch
 
     from core.agent.command_input import help_catalog
 
@@ -86,7 +85,7 @@ def test_apps_observation_reads_the_global_registry_known_baseline() -> None:
 
 
 def test_apps_observation_is_a_superset_of_the_enabled_tab_known_baseline() -> None:
-    """KNOWN BASELINE (#490): a global-only app is listed but cannot execute."""
+    """FIXED (#490): observation and tab agree; a global-only app is absent."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -95,15 +94,14 @@ def test_apps_observation_is_a_superset_of_the_enabled_tab_known_baseline() -> N
 
             observed = result_of(dispatch(services, aid, {"command": "apps"}), "apps")
             ids = {a["app_id"] for a in observed}
-            assert "list_directory" in ids
-            assert "web_search" in ids  # global, but not installed for this agent
-            assert len(observed) > 1  # a strict superset of the one enabled app
+            assert ids == {"list_directory"}  # exactly the usable set
+            assert "web_search" not in ids  # global, but not installed
 
             section = _available_apps_section(
                 _context_content(dispatch(services, aid, {"command": "context"}))
             )
             assert 'open_app:"list_directory"' in section
-            assert 'open_app:"web_search"' not in section  # tab disagrees with observation
+            assert 'open_app:"web_search"' not in section  # tab agrees now
 
             errors = [
                 r for r in dispatch(services, aid, {

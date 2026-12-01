@@ -6,6 +6,7 @@ from agents_service import AgentManager
 from core import AlarmService
 
 from ..auth import get_current_user, require_agent_scope
+from ..world_audit import past_actions_svc_dep, record_world_mutation, time_svc_dep
 
 router = APIRouter(tags=["alarms"], dependencies=[Depends(require_agent_scope)])
 
@@ -38,6 +39,8 @@ async def create_alarm(
     payload: dict,
     alarm_svc: AlarmService = Depends(_get_alarm_svc),
     agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     agent = agent_mgr.get_agent(agent_id)
@@ -56,6 +59,10 @@ async def create_alarm(
     alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
     if alarm_id is None:
         raise HTTPException(status_code=422, detail="Alarm time is in the past")
+    record_world_mutation(past_actions_svc, agent_id, app_id="__time__",
+                          action="created", summary=f"Alarm set via API ({alarm_id})",
+                          extra={"alarm_id": alarm_id, "type": "alarm"},
+                          time_svc=time_svc)
     return {"agent_id": agent_id, "alarm_id": alarm_id, "time": alarm_time, "message": message}
 
 
@@ -66,8 +73,14 @@ async def cancel_alarm(
     # scoped to that owner's rows (foreign id -> 404, same as unknown).
     agent_id: str,
     alarm_svc: AlarmService = Depends(_get_alarm_svc),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
     _: str = Depends(get_current_user),
 ):
     if not alarm_svc.cancel_alarm(alarm_id, agent_id):
         raise HTTPException(status_code=404, detail="Alarm not found or already triggered")
+    record_world_mutation(past_actions_svc, agent_id, app_id="__time__",
+                          action="cancelled", summary=f"Alarm cancelled via API ({alarm_id})",
+                          extra={"alarm_id": alarm_id, "type": "alarm"},
+                          time_svc=time_svc)
     return {"alarm_id": alarm_id, "status": "cancelled"}

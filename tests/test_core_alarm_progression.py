@@ -98,8 +98,14 @@ def test_scheduler_tick_fires_and_wakes_idle_agent() -> None:
                 agent_epoch=(now + datetime.timedelta(seconds=2)).isoformat())
             scheduler._tick()
 
-            assert [a["id"] for a in alarm_svc.get_triggered_alarms(agent_id)] == [alarm_id]
+            # Issue #301: the tick wakes but does not consume the ring.
+            row = services["svc"].query_one(
+                "SELECT triggered, scheduler_woken FROM agent_alarms WHERE id = ?",
+                (alarm_id,))
+            assert row is not None and row["scheduler_woken"] == 1
+            assert row["triggered"] == 0
             assert agent_mgr.get_agent(agent_id).status == "active"
+            assert [a["id"] for a in alarm_svc.check_alarms(agent_id)] == [alarm_id]
         finally:
             stop_services(services)
 

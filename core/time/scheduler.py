@@ -83,9 +83,16 @@ class AlarmScheduler:
     def _tick(self) -> None:
         now = self._time_svc.now().isoformat()
 
+        # Issue #301: the scheduler owns only its wake marker
+        # (scheduler_woken), never the agent-facing `triggered` transition.
+        # Flipping `triggered` here consumed the fresh ring before either
+        # dispatch path could render the full [Alarm Ringing!] banner, so the
+        # agent only ever saw the bare-id compact reminder. A turn's
+        # check_alarms still fires these rows (triggered = 0 still matches),
+        # and the wake/callback still happen exactly once per alarm.
         rows = self._svc.query(
             """SELECT * FROM agent_alarms
-             WHERE triggered = 0 AND alarm_time <= ?
+             WHERE scheduler_woken = 0 AND alarm_time <= ?
              ORDER BY alarm_time ASC""",
             (now,),
         )
@@ -96,7 +103,7 @@ class AlarmScheduler:
             message = r["message"] or "(no message)"
 
             cursor = self._svc.execute(
-                "UPDATE agent_alarms SET triggered = 1 WHERE id = ? AND triggered = 0",
+                "UPDATE agent_alarms SET scheduler_woken = 1 WHERE id = ? AND scheduler_woken = 0",
                 (alarm_id,),
             )
             if cursor.rowcount == 0:

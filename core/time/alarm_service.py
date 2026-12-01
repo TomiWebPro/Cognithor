@@ -145,11 +145,21 @@ class AlarmService:
                 time_type     TEXT DEFAULT 'agent',
                 message       TEXT DEFAULT '',
                 triggered     INTEGER DEFAULT 0,
+                scheduler_woken INTEGER DEFAULT 0,
                 created_at    TEXT DEFAULT (datetime('now'))
             );
             CREATE INDEX IF NOT EXISTS idx_agent_alarms_agent
                 ON agent_alarms(agent_id, triggered);
         """)
+        # Issue #301: the scheduler's wake marker must exist on databases
+        # created before the column was added. ADD COLUMN is idempotent here
+        # via the duplicate-column guard — a failed migration must never
+        # break service construction.
+        try:
+            self._svc.execute(
+                "ALTER TABLE agent_alarms ADD COLUMN scheduler_woken INTEGER DEFAULT 0")
+        except Exception:
+            pass
 
     def set_alarm(
         self,
@@ -178,11 +188,19 @@ class AlarmService:
             converted = now + datetime.timedelta(seconds=agent_offset)
             alarm_time = converted.isoformat()
         else:
-            if alarm_dt.tzinfo is None:
-                alarm_dt = alarm_dt.replace(tzinfo=datetime.timezone.utc)
+            aware_input = alarm_dt.tzinfo is not None
+            if not aware_input:
+                alarm_dt = alarm_dt.replace(tzinfo=now.tzinfo or datetime.timezone.utc)
             if alarm_dt <= now:
                 logger.warning("Alarm time %s is in the past (agent time %s)", alarm_dt, now)
                 return None
+            if aware_input:
+                # Issue #499: persist the instant in UTC. The due test in
+                # check_alarms (and the scheduler's) is a TEXT compare against
+                # now().isoformat() (+00:00); storing the raw offset string
+                # compares offsets lexicographically and fires hours
+                # early/late. Naive input keeps its legacy raw storage.
+                alarm_time = alarm_dt.astimezone(datetime.timezone.utc).isoformat()
 
         alarm_id = _generate_alarm_id()
         now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -219,6 +237,41 @@ class AlarmService:
                  ORDER BY alarm_time ASC""",
                 (agent_id, now, *scope),
             )
+        results = []
+        for r in rows:
+            self._svc.execute(
+                "UPDATE agent_alarms SET triggered = 1 WHERE id = ?",
+                (r["id"],),
+            )
+            results.append({
+                "id": r["id"],
+                "agent_id": r["agent_id"],
+                "alarm_time": r["alarm_time"],
+                "time_type": r["time_type"],
+                "message": r["message"] or "",
+            })
+        return results
+
+    def check_tagged_alarms(self, agent_id: str, tag_prefix: str) -> list[dict]:
+        """Fire only due alarms whose message starts with ``tag_prefix``.
+
+        Issue #324: the reminder app's ``check`` used the agent-wide
+        ``check_alarms``, flipping ``triggered = 1`` for every due alarm of
+        the agent — including other apps' and bare alarms — while reporting
+        only its own. Those consumed alarms then rendered as bare-id compact
+        reminders with no message and no acknowledge path. Scoping the firing
+        UPDATE to the tag leaves foreign alarms fresh for their own path.
+        """
+        now = self._time_svc.now().isoformat()
+        escaped = (str(tag_prefix).replace("\\", "\\\\")
+                   .replace("%", "\\%").replace("_", "\\_") + "%")
+        rows = self._svc.query(
+            """SELECT * FROM agent_alarms
+             WHERE agent_id = ? AND triggered = 0 AND alarm_time <= ?
+             AND message LIKE ? ESCAPE '\\'
+             ORDER BY alarm_time ASC""",
+            (agent_id, now, escaped),
+        )
         results = []
         for r in rows:
             self._svc.execute(
