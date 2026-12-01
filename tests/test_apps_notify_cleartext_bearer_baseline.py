@@ -109,14 +109,16 @@ def test_validate_url_has_no_scheme_credential_coupling() -> None:
     assert module._validate_url(WEBHOOK, False) == (WEBHOOK, None)
 
 
-def test_http_webhook_sends_the_configured_bearer_in_cleartext() -> None:
-    """KNOWN BASELINE (#262): the first request carries the credential."""
+def test_http_webhook_with_api_key_is_refused_over_cleartext() -> None:
+    """REGRESSION (#262): an http webhook with a configured api_key is refused
+    before any request is sent — the bearer token never crosses the wire."""
     module = _handler_module()
     result, captured = _flush_capture(
         module, {"webhook_url": WEBHOOK, "api_key": SECRET})
-    assert len(captured) == 1
-    assert captured[0]["Authorization"] == f"Bearer {SECRET}"
-    assert result["delivered"] == 1 and result["failed"] == 0
+    assert captured == []
+    assert result["success"] is False
+    assert "cleartext" in result["error"]
+    assert SECRET not in str(result)
 
 
 def test_control_uncredentialed_http_webhook_sends_no_authorization() -> None:

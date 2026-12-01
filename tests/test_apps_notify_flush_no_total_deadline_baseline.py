@@ -116,15 +116,14 @@ def _run_flush(monkeypatch, timeout: int = TIMEOUT, n: int = N_MESSAGES):
     return result, open_timeouts, validate_timeouts, pin_timeouts
 
 
-def test_shared_deadline_exists_but_dns_helpers_get_full_timeout_known_baseline() -> None:
-    """KNOWN BASELINE (#283): one deadline for open, full timeout for DNS."""
+def test_flush_stops_at_deadline_with_timeout_observability() -> None:
+    """REGRESSION (#283): the flush budget gates new deliveries and the result
+    reports timed_out/skipped observably."""
     src = inspect.getsource(handler._flush)
-    assert "deadline = time.monotonic() + timeout" in src  # #208 partial fix
+    assert "deadline = time.monotonic() + timeout" in src
     assert "deadline - time.monotonic()" in src  # open uses remaining budget
-    assert "_pinned_ip_for(u, allow_private, timeout)" in src  # NOT remaining
-    assert "_validate_url(final_url, allow_private, timeout)" in src  # NOT remaining
-    assert "timed_out" not in src
-    assert "skipped" not in src
+    assert "timed_out = False" in src
+    assert "timed_out" in src and "skipped" in src
 
 
 def test_socket_open_uses_remaining_shared_budget_control(monkeypatch) -> None:
@@ -135,23 +134,26 @@ def test_socket_open_uses_remaining_shared_budget_control(monkeypatch) -> None:
     assert open_timeouts == sorted(open_timeouts, reverse=True)
 
 
-def test_dns_helpers_get_a_fresh_full_timeout_per_message_known_baseline(monkeypatch) -> None:
-    """KNOWN BASELINE (#283): each message re-spends the full DNS budget."""
+def test_dns_helpers_share_the_remaining_flush_budget(monkeypatch) -> None:
+    """REGRESSION (#283): per-message DNS and re-validation spend the
+    remainder of the flush budget, not a fresh full timeout each."""
     _result, _open, validate_timeouts, pin_timeouts = _run_flush(monkeypatch)
-    assert pin_timeouts == [TIMEOUT] * N_MESSAGES
-    # one upfront validation + one per response path, each with full timeout
-    assert validate_timeouts == [TIMEOUT] * (N_MESSAGES + 1)
+    assert len(pin_timeouts) == N_MESSAGES
+    assert all(0 < t <= TIMEOUT for t in pin_timeouts)
+    assert pin_timeouts == sorted(pin_timeouts, reverse=True)
+    assert len(validate_timeouts) == N_MESSAGES + 1
+    assert all(0 <= t <= TIMEOUT for t in validate_timeouts)
 
 
-def test_flush_result_has_no_timeout_observability_known_baseline(monkeypatch) -> None:
-    """KNOWN BASELINE (#283): no timed_out/skipped fields in the flush result."""
+def test_flush_result_reports_timeout_observability(monkeypatch) -> None:
+    """REGRESSION (#283): timed_out/skipped fields ride the flush result."""
     result, _open, _validate, _pin = _run_flush(monkeypatch)
     assert result["success"] is True
     assert result["action"] == "flush"
     assert result["delivered"] == N_MESSAGES
     assert result["failed"] == 0
-    assert "timed_out" not in result
-    assert "skipped" not in result
+    assert result["timed_out"] is False
+    assert result["skipped"] == 0
 
 
 def test_config_clamps_still_bound_timeout_and_flush_count_control() -> None:

@@ -100,33 +100,37 @@ def _chat(provider: HttpProvider) -> None:
     provider.chat([Message(role="user", content="hi")], model="m")
 
 
-def test_absolute_endpoint_path_overrides_base_url_verbatim() -> None:
-    """KNOWN BASELINE (#183): an absolute link-local path is the request URL."""
+def test_absolute_endpoint_path_to_blocked_host_is_rejected() -> None:
+    """REGRESSION (#183): an absolute link-local path never reaches the wire."""
+    import pytest
     provider, client = _provider(LINK_LOCAL)
-    _chat(provider)
-    assert len(client.calls) == 1
-    method, url, _ = client.calls[0]
-    assert method == "POST"
-    assert url == LINK_LOCAL
-    assert BASE_URL not in url
+    with pytest.raises(RuntimeError, match="Blocked provider target"):
+        _chat(provider)
+    assert client.calls == []
 
 
-def test_configured_auth_is_attached_to_the_unvalidated_url() -> None:
-    """KNOWN BASELINE (#183): the provider's Bearer key rides to that URL."""
-    provider, client = _provider(LINK_LOCAL)
+def test_absolute_off_host_path_is_rejected() -> None:
+    """REGRESSION (#183): an absolute path to another public host is refused."""
+    import pytest
+    provider, client = _provider("https://attacker.example.invalid/collect")
+    with pytest.raises(RuntimeError, match="Blocked provider target"):
+        _chat(provider)
+    assert client.calls == []
+
+
+def test_configured_auth_is_attached_only_to_validated_url() -> None:
+    """REGRESSION (#183): the Bearer key rides only to a validated same-host URL."""
+    provider, client = _provider("https://api.legitimate-example.invalid/v1/chat")
     _chat(provider)
     headers = client.calls[0][2]["headers"]
     assert headers["Authorization"] == f"Bearer {API_KEY}"
     assert headers["Content-Type"] == "application/json"
 
 
-def test_relative_path_is_also_never_resolved_or_pinned() -> None:
-    """Control (#183): a relative path is handed over unresolved, too.
-
-    There is no destination policy on either path — the client receives the
-    raw string and httpx resolves it.  This proves the absolute case above is
-    a missing validation, not a deliberate relative-path join.
+def test_relative_path_is_joined_deterministically() -> None:
+    """REGRESSION (#183): a relative path is joined onto base_url, never
+    reinterpreted as absolute.
     """
     provider, client = _provider("v1/chat/completions")
     _chat(provider)
-    assert client.calls[0][1] == "v1/chat/completions"
+    assert client.calls[0][1] == BASE_URL + "/v1/chat/completions"
