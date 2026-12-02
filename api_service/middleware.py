@@ -6,6 +6,7 @@ import logging
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from .encryption import (
     decrypt_payload,
@@ -55,7 +56,8 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
             aad = request_aad(getattr(request, "method", ""), path)
             try:
                 app = getattr(request, "app", None)
-                server_secret = load_server_key(getattr(getattr(app, "state", None), "config_mgr", None))
+                config_mgr = getattr(getattr(app, "state", None), "config_mgr", None)
+                server_secret = await run_in_threadpool(load_server_key, config_mgr)
                 key = derive_key(jwt, server_secret)
             except Exception as e:
                 logger.error("Transport key unavailable: %s", e)

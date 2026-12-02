@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from starlette.concurrency import run_in_threadpool
+
 import threading
 import time
 
@@ -112,23 +114,26 @@ async def login(
     username = body.get("username", "")
     password = body.get("password", "")
 
-    if not authenticate_user(config_mgr, username, password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
+    def authenticate():
+        if not authenticate_user(config_mgr, username, password):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect username or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        # Success does not consume brute-force budget (#517).
+        _refund_login_attempt(client_ip)
+
+        version = config_mgr.increment_token_version(username)
+        access_token = create_access_token(
+            data={"sub": username},
+            config_mgr=config_mgr,
+            token_version=version,
         )
+        return {"access_token": access_token, "transport_key": transport_key_for_token(access_token, config_mgr), "token_type": "bearer"}
 
-    # Success does not consume brute-force budget (#517).
-    _refund_login_attempt(client_ip)
-
-    version = config_mgr.increment_token_version(username)
-    access_token = create_access_token(
-        data={"sub": username},
-        config_mgr=config_mgr,
-        token_version=version,
-    )
-    return {"access_token": access_token, "transport_key": transport_key_for_token(access_token, config_mgr), "token_type": "bearer"}
+    return await run_in_threadpool(authenticate)
 
 
 @router.get("/users/me")

@@ -725,20 +725,18 @@ def truncate_note_title(value) -> str:
     return text[:keep] + NOTE_TITLE_TRUNCATION_SUFFIX
 
 
-def clamp_note_lifetime(value, default: int = 10) -> int:
-    """Int-coerce a ``max_interactions`` value and clamp it to a sane ceiling (#258).
-
-    Mirrors the existing per-path ``int()`` coercion with ``default`` fallback
-    (#029/#137); only the upper clamp is new, so ordinary values pass through
-    byte-for-byte identical on both paths.
-    """
+def parse_note_lifetime(value) -> int | None:
+    """Coerce a supplied lifetime to the supported range."""
     try:
         number = int(value)
-    except (TypeError, ValueError):
-        return default
-    # Issue #562: floor at 1 — a zero/negative lifetime makes
-    # count >= max_int true and silently deletes the note next turn.
+    except (TypeError, ValueError, OverflowError):
+        return None
     return max(1, min(number, NOTE_MAX_INTERACTIONS_CAP))
+
+
+def clamp_note_lifetime(value, default: int = 10) -> int:
+    lifetime = parse_note_lifetime(value)
+    return default if lifetime is None else lifetime
 
 
 def resolve_context_window(value):

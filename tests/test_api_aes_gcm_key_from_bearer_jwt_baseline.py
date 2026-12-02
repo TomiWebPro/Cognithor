@@ -104,14 +104,19 @@ def test_derive_key_needs_a_server_secret_fix() -> None:
         derive_key(JWT, "")
 
 
-def test_middleware_consults_the_server_secret_fix() -> None:
-    """#474 fixed: the key comes from load_server_key, not the header alone."""
-    src = inspect.getsource(EncryptionMiddleware.dispatch)
-    assert "load_server_key(" in src
-    assert "derive_key(jwt, " in src
-    assert "src.count" not in src
-    assert "key = derive_key(jwt)" not in src  # the bare-JWT form is gone
-    assert "request_aad(" in src
+def test_middleware_consults_the_server_secret_fix(monkeypatch) -> None:
+    from api_service import middleware
+
+    calls = []
+
+    def load_key(config):
+        calls.append(config)
+        return SERVER_SECRET
+
+    monkeypatch.setattr(middleware, "load_server_key", load_key)
+
+    assert _dispatch("/agents/a1/notes").status_code == 200
+    assert len(calls) == 1
 
 
 def test_captured_response_does_not_decrypt_with_only_the_bearer_token_fix() -> None:

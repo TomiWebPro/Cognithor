@@ -24,6 +24,10 @@ classifiers = [
 ]
 dynamic = ["dependencies"]
 
+[project.optional-dependencies]
+media = ["pillow==12.2.0", "pypdf==6.20.0"]
+encryption = ["pysqlcipher3==1.2.0"]
+
 [project.scripts]
 cognithor = "cli_service.server:main"
 

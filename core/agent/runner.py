@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import time
+from contextlib import ExitStack
 from typing import Optional
 
 from agents_service import AgentManager, parse_model_ref
@@ -32,8 +34,8 @@ from core.agent.command_input import (
     normalize_item,
     normalize_time_type,
     note_result,
-    NOTE_MAX_INTERACTIONS_CAP,
     clamp_note_lifetime,
+    parse_note_lifetime,
     open_result,
     parse_json_block as _parse_json_block_shared,
     past_actions_error,
@@ -118,7 +120,7 @@ class AgentRunner:
         try:
             sink(run_id, event_type, data or {})
         except Exception:
-            logger.exception("Run event emission failed for run %s", run_id)
+            logger.exception("Failed to emit %s for run %s", event_type, run_id)
 
     def _turn_connection_scope(self):
         """Enter a turn-scoped DB connection shared by this turn's delegates."""
@@ -127,11 +129,7 @@ class AgentRunner:
                        self.agent_app_mgr, self.notes_manager):
             svc = getattr(holder, "_svc", None)
             if svc is not None and not getattr(svc, "degraded", False):
-                try:
-                    return svc.request_connection()
-                except Exception:
-                    logger.exception("Turn-scoped connection unavailable; continuing unscoped")
-                    return None
+                return svc.request_connection()
         return None
 
     def _build_agent_context(self, agent_id: str, agent, max_pa: int) -> str:
@@ -192,11 +190,11 @@ class AgentRunner:
         # Per-call commit/rollback semantics are preserved by savepoints in
         # SecureDbService.connection, and the scope only ever reuses the
         # connection of the same service instance (no #461 cross-DB leak).
-        _turn_scope = self._turn_connection_scope()
-        if _turn_scope is not None:
-            _turn_scope.__enter__()
-
+        turn_connections = ExitStack()
         try:
+            turn_scope = self._turn_connection_scope()
+            if turn_scope is not None:
+                turn_connections.enter_context(turn_scope)
             agent = self.agent_mgr.get_agent(agent_id)
             if agent is None:
                 raise ValueError(f"Agent not found: {agent_id}")
@@ -396,6 +394,17 @@ class AgentRunner:
                 t_handle_end = now
             raise
         finally:
+            scope_error = None
+            try:
+                turn_connections.__exit__(*sys.exc_info())
+            except Exception as exc:
+                logger.exception("Failed to close turn-scoped connection for %s", agent_id)
+                if status == "completed":
+                    status = "failed"
+                    scope_error = exc
+                    error = f"{type(exc).__name__}: {exc}"
+                    self.emit_event("error", {"error": error})
+
             import datetime as _dt
             t_end = time.perf_counter()
             now = _dt.datetime.now(_dt.timezone.utc).isoformat()
@@ -421,15 +430,8 @@ class AgentRunner:
                 )
             except Exception:
                 logger.exception("Failed to record agent run stats for %s", agent_id)
-            # Issue #554: close the turn-scoped connection (commits on success,
-            # rolls back only the uncommitted tail on failure — per-call work
-            # already committed via savepoints, as before).
-            if _turn_scope is not None:
-                try:
-                    _turn_scope.__exit__(None, None, None)
-                except Exception:
-                    logger.exception("Failed to close turn-scoped connection for %s", agent_id)
-                _turn_scope = None
+            if scope_error is not None:
+                raise scope_error
 
         result = {"response": response}
         if command_results:
@@ -594,8 +596,7 @@ class AgentRunner:
         memory and the tab world, so each successful one leaves one bounded
         cause row (``note_result`` shape, ``app_id="__notes__"``) — the same
         way ``write_diary`` records its outcome. No title/body is stored, so
-        rebuilt contexts stay lean. Errors and owner-scoped no-ops stay
-        silent on both paths.
+        rebuilt contexts stay lean.
         """
         if self.past_actions_svc is not None:
             self.past_actions_svc.record_action(
@@ -935,16 +936,11 @@ class AgentRunner:
                 if note_id is not None:
                     note_id = str(note_id)
                 if content is None:
-                    # Missing content stays a no-op on both paths (issue #127).
-                    response, i = self._drop_command_block(response, brace_pos, end)
-                    continue
-                # Issue #209 (re-applied #147): mirror the simulator's explicit
-                # validation instead of silently consuming a bad id. The error
-                # goes to visible_results — the runner's equivalent of the
-                # simulator's {"type":"error"} result — so a human/API observer
-                # sees it. Only successful mutations record a note past action
-                # (issue #493); errors stay silent on both paths.
-                if not note_id:
+                    err = error_result("content required for edit_note")
+                    visible_results.append({"command": "error", "data": err})
+                    self._record_command_outcome(agent_id, err)
+                    self._last_commands_mutated = True
+                elif not note_id:
                     err = error_result("note_id required for edit_note")
                     visible_results.append({"command": "error", "data": err})
                 else:
@@ -974,21 +970,13 @@ class AgentRunner:
                 # Issue #192: same str() coercion as the simulator.
                 if note_id is not None:
                     note_id = str(note_id)
-                max_int = cmd_obj.get("max_interactions")
-                if max_int is not None:
-                    try:
-                        # Issue #258: clamp the ceiling so a lifetime cannot be
-                        # made immortal; invalid values stay a no-op (#112).
-                        max_int = min(int(max_int), NOTE_MAX_INTERACTIONS_CAP)
-                    except (TypeError, ValueError):
-                        max_int = None
+                max_int = parse_note_lifetime(cmd_obj.get("max_interactions"))
                 if max_int is None:
-                    # Missing/invalid cap is a no-op on both paths (issue #112).
-                    response, i = self._drop_command_block(response, brace_pos, end)
-                    continue
-                # Issue #209 (re-applied #147): explicit validation, same error
-                # payloads as the simulator, surfaced in visible_results.
-                if not note_id:
+                    err = error_result("max_interactions must be an integer for reset_note_lifetime")
+                    visible_results.append({"command": "error", "data": err})
+                    self._record_command_outcome(agent_id, err)
+                    self._last_commands_mutated = True
+                elif not note_id:
                     err = error_result("note_id required for reset_note_lifetime")
                     visible_results.append({"command": "error", "data": err})
                 else:

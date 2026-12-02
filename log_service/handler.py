@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 import traceback as tb_module
 from pathlib import Path
 
 from .models import LogLevel
 from .service import LogService
+
+_db_write = threading.local()
 
 
 class DbLogHandler(logging.Handler):
@@ -13,13 +16,19 @@ class DbLogHandler(logging.Handler):
         super().__init__()
         self._svc = log_service
 
+    def filter(self, record: logging.LogRecord):
+        # The database may log an error while persisting a log entry. Filter
+        # nested records before taking a handler lock and let other sinks see them.
+        return not getattr(_db_write, "active", False) and super().filter(record)
+
     def emit(self, record: logging.LogRecord) -> None:
-        # Issue #461: logging must never abort a request — a failed log
-        # write (e.g. wrong-DB connection) is swallowed, not raised.
+        _db_write.active = True
         try:
             self._emit_inner(record)
         except Exception:
-            pass
+            self.handleError(record)
+        finally:
+            _db_write.active = False
 
     def _emit_inner(self, record: logging.LogRecord) -> None:
         level_map = {

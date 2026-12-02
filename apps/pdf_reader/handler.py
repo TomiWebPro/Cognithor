@@ -151,7 +151,7 @@ def execute_pdf_reader(
         return {"success": False, "error": "filePath is required"}
 
     if PdfReader is None:
-        return {"success": False, "error": "pypdf is not available in this environment"}
+        return {"success": False, "error": "pypdf is not available in this environment. Install cognithor[media]."}
 
     max_pages = _clamp_int(max_pages, _DEFAULT_MAX_PAGES, 1, _HARD_MAX_PAGES)
     max_chars = _clamp_int(max_chars, _DEFAULT_MAX_CHARS, 1, _HARD_MAX_CHARS)

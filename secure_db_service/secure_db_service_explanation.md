@@ -33,17 +33,17 @@ This three-tier fallback (env var → keyring → hardcoded) matches the pattern
 
 ## File: service.py
 
-Provides `SecureDbService`, a deterministic non-blocking wrapper around `sqlite3` (and optionally `pysqlcipher3`/`sqlcipher3` for encryption).
+Provides `SecureDbService`, a synchronous wrapper around `sqlite3` (and optionally `pysqlcipher3`/`sqlcipher3` for encryption).
 
 **Constructor parameters**:
 - `db_path`: Path to the SQLite database file. The parent directory is created automatically if it does not exist.
-- `use_encryption`: If `True`, attempts to use `pysqlcipher3` (or `sqlcipher3`) for SQLCipher encryption. Falls back to plain `sqlite3` if neither is installed.
+- `use_encryption`: If `True`, attempts to use `pysqlcipher3` (or `sqlcipher3`) for SQLCipher encryption. Raises `NoCipherDriverError` if neither is installed.
 - `wal_mode`: Enables WAL (Write-Ahead Logging) for better concurrent read performance. Default `True`.
 - `retry_attempts`: Number of times to retry if the database is locked. Default `5`.
 - `retry_delay_seconds`: Delay between retry attempts. Default `0.1`.
 - `service_name`, `key_name`, `key_env_var`: Passed through to `resolve_key()` for encryption key resolution.
 
-**`_get_driver()`**: Returns the appropriate database driver module. If `use_encryption` is `False`, returns standard `sqlite3`. If encryption is requested, tries to import `pysqlcipher3.dbapi2`, then `sqlcipher3.dbapi2`, and falls back to `sqlite3` with a warning log if neither is installed. The module is cached in `_cipher_module` after the first successful import.
+**`_get_driver()`**: Returns the appropriate database driver module. If `use_encryption` is `False`, returns standard `sqlite3`. If encryption is requested, tries to import `pysqlcipher3.dbapi2`, then `sqlcipher3.dbapi2`, and raises `NoCipherDriverError` if neither is installed. The module is cached in `_cipher_module` after the first successful import.
 
 **`connect()`**: Opens a new database connection with the following deterministic setup:
 1. Resolves the encryption key via `resolve_key()`.

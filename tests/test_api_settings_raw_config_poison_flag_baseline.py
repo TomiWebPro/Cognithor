@@ -17,7 +17,8 @@ the flag through the toggle flips these.  No api_service or cli_service edits.
 from __future__ import annotations
 
 import asyncio
-import inspect
+import sqlite3
+from contextlib import closing
 
 import pytest
 from fastapi import HTTPException
@@ -27,7 +28,7 @@ from api_service.routers.settings_router import (
     _SENSITIVE_SETTINGS_KEYS,
     update_settings,
 )
-from cli_service.server import _check_config_encryption, detect_db_encryption
+from cli_service import server
 
 FLAG = "database_encryption_enabled"
 FORGED_VALUE = "true"
@@ -74,13 +75,12 @@ def test_secret_key_is_still_rejected_control() -> None:
     assert mgr.writes == []
 
 
-def test_startup_trusts_db_format_over_stored_flag() -> None:
-    """Fixed (#459): the on-disk format decides; the flag is only a hint that
-    must agree with it."""
-    detect_src = inspect.getsource(detect_db_encryption)
-    assert "plain_ok" in detect_src
-    assert "encrypted_ok" in detect_src
-    assert "Trusting the on-disk format" in detect_src
-    # The old flag-first behavior is gone: no bare `return result` that lets
-    # a forged flag override the probed format.
-    assert "if result is not None:\n            return result\n        return False" not in detect_src
+def test_startup_trusts_db_format_over_stored_flag(tmp_path, monkeypatch) -> None:
+    db_path = tmp_path / "cognithor.db"
+    monkeypatch.setattr(server, "DB_PATH", db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            conn.execute("CREATE TABLE api_config (key TEXT, value TEXT)")
+            conn.execute("INSERT INTO api_config VALUES (?, ?)", (FLAG, FORGED_VALUE))
+
+    assert server.detect_db_encryption() is False

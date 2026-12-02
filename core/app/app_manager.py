@@ -7,6 +7,8 @@ import json
 import logging
 import secrets
 import string
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -561,6 +563,9 @@ class AgentOpenAppRecord:
 
 
 class AppTabManager:
+    _INTERFACE_CACHE_MAX_ENTRIES = 256
+    _INTERFACE_CACHE_MAX_CHARS = 16_384
+
     def __init__(self, svc: SecureDbService, app_registry: AppRegistry, agent_app_mgr: Optional[AgentAppManager] = None, context_char_budget: Optional[int] = None):
         self._svc = svc
         self._app_registry = app_registry
@@ -578,8 +583,19 @@ class AppTabManager:
         # whose interface is derived on demand rather than durably stored —
         # persistent tabs keep their rendered text in the DB and leave the text
         # slot here as None so a fresh record is always read from storage.
-        self._interface_cache: dict[str, tuple[str, Optional[str]]] = {}
+        self._interface_cache: OrderedDict[str, tuple[str | None, str | None]] = OrderedDict()
+        self._interface_cache_lock = threading.Lock()
         self._init_db()
+
+    def _cache_interface(self, tab_id: str, render_key: str | None, text: str | None) -> None:
+        with self._interface_cache_lock:
+            if text is not None and len(text) > self._INTERFACE_CACHE_MAX_CHARS:
+                self._interface_cache.pop(tab_id, None)
+                return
+            self._interface_cache[tab_id] = (render_key, text)
+            self._interface_cache.move_to_end(tab_id)
+            if len(self._interface_cache) > self._INTERFACE_CACHE_MAX_ENTRIES:
+                self._interface_cache.popitem(last=False)
 
     def register_handler(self, app_id: str, handler: AppHandler) -> None:
         self._handlers[app_id] = handler
@@ -882,9 +898,7 @@ class AppTabManager:
                 is_persistent=is_persistent,
             )
         )
-        self._interface_cache[tab_id] = (
-            render_key, None if is_persistent else interface,
-        )
+        self._cache_interface(tab_id, render_key, None if is_persistent else interface)
 
         return tab_id, interface
 
@@ -915,7 +929,8 @@ class AppTabManager:
                 "DELETE FROM agent_open_apps WHERE id = ? AND agent_id = ?",
                 (tab_id, agent_id),
             )
-        self._interface_cache.pop(tab_id, None)
+        with self._interface_cache_lock:
+            self._interface_cache.pop(tab_id, None)
         return True
 
     def close_tabs_by_app(self, agent_id: str, app_id: str) -> int:
@@ -930,7 +945,8 @@ class AppTabManager:
             (agent_id, app_id),
         )
         for tid in affected:
-            self._interface_cache.pop(tid, None)
+            with self._interface_cache_lock:
+                self._interface_cache.pop(tid, None)
         return self._svc.changes if hasattr(self._svc, 'changes') else 0
 
     def close_all_tabs(self, agent_id: str) -> int:
@@ -945,7 +961,8 @@ class AppTabManager:
             (agent_id,),
         )
         for tid in affected:
-            self._interface_cache.pop(tid, None)
+            with self._interface_cache_lock:
+                self._interface_cache.pop(tid, None)
         return self._svc.changes if hasattr(self._svc, 'changes') else 0
 
     def list_open_apps(self, agent_id: str) -> list[AgentOpenAppRecord]:
@@ -1080,7 +1097,8 @@ class AppTabManager:
                         "UPDATE agent_open_apps SET is_persistent = 1, params = ?, updated_at = ? WHERE id = ?",
                         (json.dumps(new_params), now, existing["id"]),
                     )
-                    self._interface_cache.pop(existing["id"], None)
+                    with self._interface_cache_lock:
+                        self._interface_cache.pop(existing["id"], None)
                 continue
             if app_id == "__list_apps__":
                 self.open_app(agent_id, app_id, is_persistent=True, params={"agent_id": agent_id})
@@ -1255,16 +1273,16 @@ class AppTabManager:
             # per-turn cache and never rewrite interface_text/updated_at in the
             # DB. refresh_interfaces still assigns it to the in-memory record,
             # so get_agent_context renders it exactly as before.
-            self._interface_cache[tab_id] = (render_key, new_interface)
+            self._cache_interface(tab_id, render_key, new_interface)
             return new_interface
 
         # Persistent/system tab: keep the durable interface_text as today.
-        self._interface_cache[tab_id] = (render_key, None)
         if new_interface == record.interface_text:
             # The regenerated text is byte-for-byte what is already persisted.
             # Skip the UPDATE so idle turns do not churn updated_at or pay for
             # a redundant write (issue #064). The render key is still cached so
             # later calls this turn keep skipping regeneration (issue #018).
+            self._cache_interface(tab_id, render_key, None)
             return new_interface
 
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1272,6 +1290,7 @@ class AppTabManager:
             "UPDATE agent_open_apps SET interface_text = ?, updated_at = ? WHERE id = ?",
             (new_interface, now, tab_id),
         )
+        self._cache_interface(tab_id, render_key, None)
 
         return new_interface
 
@@ -1318,7 +1337,8 @@ class AppTabManager:
                 self._svc.execute(
                     "DELETE FROM agent_open_apps WHERE id = ?", (tab_id,)
                 )
-                self._interface_cache.pop(tab_id, None)
+                with self._interface_cache_lock:
+                    self._interface_cache.pop(tab_id, None)
 
     def close_note_tabs(self, agent_id: str) -> None:
         """Delete every per-note ``__note__`` tab for ``agent_id`` (#256).
@@ -1332,7 +1352,8 @@ class AppTabManager:
                 self._svc.execute(
                     "DELETE FROM agent_open_apps WHERE id = ?", (rec.id,)
                 )
-                self._interface_cache.pop(rec.id, None)
+                with self._interface_cache_lock:
+                    self._interface_cache.pop(rec.id, None)
 
     def advance_turn(self, agent_id: str, notes_manager=None, show_notes: bool = True) -> None:
         """Progress state that advances once per agent interaction step.
@@ -1346,7 +1367,8 @@ class AppTabManager:
         """
         # Turn boundary: drop all cached interface renders so system tabs that
         # read live service state are regenerated for the new turn (issue #018).
-        self._interface_cache.clear()
+        with self._interface_cache_lock:
+            self._interface_cache.clear()
         if notes_manager is None:
             return
         # Issue #256: no note-tab sync when notes are hidden — otherwise the
@@ -1466,7 +1488,8 @@ class AppTabManager:
         # each build keeps the within-build reuse while preventing a second
         # build in the same turn from replaying pre-mutation text for tabs whose
         # handlers read live service state (notes, diary, past actions, clock).
-        self._interface_cache.clear()
+        with self._interface_cache_lock:
+            self._interface_cache.clear()
         self.ensure_persistent_tabs(agent_id, max_past_actions, show_context_window, agent_can_change_max_past_actions, show_notes, show_diary, show_time)
         if notes_manager is not None:
             if show_notes:
@@ -1695,7 +1718,8 @@ class AppTabManager:
                 "UPDATE agent_open_apps SET is_persistent = ?, updated_at = ? WHERE id = ? AND agent_id = ?",
                 (int(persistent), now, tab_id, agent_id),
             )
-        self._interface_cache.pop(tab_id, None)
+        with self._interface_cache_lock:
+            self._interface_cache.pop(tab_id, None)
 
     def find_open_tab(self, agent_id: str, app_id: str,
                       tab_label: Optional[str] = None) -> Optional[AgentOpenAppRecord]:
@@ -1783,7 +1807,8 @@ class AppTabManager:
             # redundant JSON serialize + write (issue #064). Still invalidate
             # the interface cache exactly as a real update does, preserving
             # the refresh side effect callers rely on.
-            self._interface_cache.pop(tab_id, None)
+            with self._interface_cache_lock:
+                self._interface_cache.pop(tab_id, None)
             return
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if agent_id is None:
@@ -1796,7 +1821,8 @@ class AppTabManager:
                 "UPDATE agent_open_apps SET params = ?, updated_at = ? WHERE id = ? AND agent_id = ?",
                 (json.dumps(persisted), now, tab_id, agent_id),
             )
-        self._interface_cache.pop(tab_id, None)
+        with self._interface_cache_lock:
+            self._interface_cache.pop(tab_id, None)
 
     def _row_to_record(self, row) -> AgentOpenAppRecord:
         return AgentOpenAppRecord(

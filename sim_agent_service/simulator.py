@@ -58,7 +58,7 @@ from core.agent.command_input import (
     normalize_item as _normalize,
     note_result as _note_result,
     RECOGNIZED_COMMANDS as _RECOGNIZED_COMMANDS_SHARED,
-    NOTE_MAX_INTERACTIONS_CAP as _NOTE_MAX_INTERACTIONS_CAP,
+    parse_note_lifetime,
     clamp_note_lifetime as _clamp_note_lifetime,
     truncate_note_title as _truncate_note_title,
     resolve_context_window,
@@ -1049,13 +1049,15 @@ def _dispatch_inner(
                 # exactly like production. Only successes record a cause row (#493).
                 if note_id is not None:
                     note_id = str(note_id)
-                # A missing ``content`` means "no edit" in the runner (it guards
-                # on ``content is None``). Defaulting to "" here used to erase the
-                # note body and still apply a title-only change (#127).
                 content = item.get("content")
                 title = item.get("title")
                 if content is None:
-                    pass  # no-op, including the title — matches AgentRunner
+                    err = error_result("content required for edit_note")
+                    results.append({"type": "error", "data": err})
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                        )
                 elif not note_id:
                     err = {"error": "note_id required for edit_note"}
                     results.append({"type": "error", "data": err})
@@ -1092,22 +1094,14 @@ def _dispatch_inner(
                 # exactly like production. Only successes record a cause row (#493).
                 if note_id is not None:
                     note_id = str(note_id)
-                # Gate-unblock: main's runner requires an explicit
-                # max_interactions and ignores the command when it is absent —
-                # no #112-style default while core is frozen.
-                max_int = item.get("max_interactions")
-                if max_int is not None:
-                    # Issue #137: same coercion as AgentRunner — an invalid
-                    # value becomes None and the command is consumed as a no-op
-                    # instead of reaching the SQLite bind or notes handler.
-                    # Issue #258: clamp the ceiling so lifetimes cannot be
-                    # made immortal.
-                    try:
-                        max_int = min(int(max_int), _NOTE_MAX_INTERACTIONS_CAP)
-                    except (TypeError, ValueError):
-                        max_int = None
+                max_int = parse_note_lifetime(item.get("max_interactions"))
                 if max_int is None:
-                    pass  # no-op, matches AgentRunner's guard
+                    err = error_result("max_interactions must be an integer for reset_note_lifetime")
+                    results.append({"type": "error", "data": err})
+                    if past_actions_svc:
+                        past_actions_svc.record_action(
+                            agent_id, "assistant", json.dumps(err), time_svc=time_svc,
+                        )
                 elif not note_id:
                     err = {"error": "note_id required for reset_note_lifetime"}
                     results.append({"type": "error", "data": err})

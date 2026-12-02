@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from starlette.concurrency import run_in_threadpool
+
 import math
 from datetime import datetime, timedelta, timezone
 
@@ -117,30 +119,33 @@ async def get_current_user(
     if auth_token:
         token = auth_token
 
-    try:
-        secret = get_secret_key(config_mgr)
-        algorithm = get_algorithm(config_mgr)
-        payload = jwt.decode(token, secret, algorithms=[algorithm])
-        username = payload.get("sub")
-        if username is None:
+    def validate_token():
+        try:
+            secret = get_secret_key(config_mgr)
+            algorithm = get_algorithm(config_mgr)
+            payload = jwt.decode(token, secret, algorithms=[algorithm])
+            username = payload.get("sub")
+            if username is None:
+                raise credentials_exception
+        except JWTError:
             raise credentials_exception
-    except JWTError:
-        raise credentials_exception
 
-    if not config_mgr.user_exists(username):
-        raise credentials_exception
+        if not config_mgr.user_exists(username):
+            raise credentials_exception
 
-    token_ver = payload.get("ver")
-    # Issue #290: the claim is required, not optional. Both legitimate issuers
-    # always embed ``ver``; a signed token without it can only come from a
-    # leaked signing key, and the old ``is not None`` short-circuit made such
-    # a token permanently unrevocable. Any mismatch — missing or stale — is a
-    # superseded token.
-    current_ver = config_mgr.get_token_version(username)
-    if token_ver != current_ver:
-        raise superseded_exception
+        token_ver = payload.get("ver")
+        # Issue #290: the claim is required, not optional. Both legitimate issuers
+        # always embed ``ver``; a signed token without it can only come from a
+        # leaked signing key, and the old ``is not None`` short-circuit made such
+        # a token permanently unrevocable. Any mismatch — missing or stale — is a
+        # superseded token.
+        current_ver = config_mgr.get_token_version(username)
+        if token_ver != current_ver:
+            raise superseded_exception
 
-    return username
+        return username
+
+    return await run_in_threadpool(validate_token)
 
 
 async def require_admin(
@@ -153,7 +158,7 @@ async def require_admin(
     through ``POST /settings/users`` are ordinary users and cannot repoint,
     delete or test shared providers.
     """
-    if not config_mgr.is_admin(current_user):
+    if not await run_in_threadpool(config_mgr.is_admin, current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator privileges required",
@@ -205,9 +210,9 @@ async def require_agent_scope(
         tab_id = request.path_params.get("tab_id")
         if tab_id:
             tab_mgr = getattr(request.app.state, "app_tab_mgr", None)
-            tab = tab_mgr.get_open_app(tab_id) if tab_mgr is not None else None
+            tab = await run_in_threadpool(tab_mgr.get_open_app, tab_id) if tab_mgr is not None else None
             agent_id = tab.agent_id if tab is not None else None
     if not agent_id:
         return
 
-    require_agent_owner(agent_mgr, agent_id, current_user, config_mgr)
+    await run_in_threadpool(require_agent_owner, agent_mgr, agent_id, current_user, config_mgr)

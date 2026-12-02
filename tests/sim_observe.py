@@ -5,7 +5,7 @@ Usage: python3 tests/sim_observe.py
 Boots the full stack on temp DBs, replays exactly what a human would type
 into `python -m cli_service.server -s`, and prints everything the agent would see.
 Exit code is 0 unless something raised — there are no assertions here.
-Reading the output below IS the test (see agent.md Testing rules).
+Review the output for qualitative changes. Pytest checks the deterministic contracts.
 """
 
 import sys

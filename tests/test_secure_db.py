@@ -8,7 +8,9 @@ import shutil
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from secure_db_service import SecureDbService
+from secure_db_service import DEFAULT_KEY_ENV_VAR, NoCipherDriverError, SecureDbService
+
+os.environ.pop(DEFAULT_KEY_ENV_VAR, None)
 
 
 passed = 0
@@ -211,10 +213,8 @@ except ImportError:
     except ImportError:
         has_cipher = False
 
-import logging
-from io import StringIO
-
 if has_cipher:
+    os.environ[DEFAULT_KEY_ENV_VAR] = "sqlcipher-validator-test-key"
     enc_path = os.path.join(tmpdir, "encrypted.db")
     enc_svc = SecureDbService(enc_path, use_encryption=True)
     test("encrypted service created", True)
@@ -230,25 +230,15 @@ if has_cipher:
     test("encrypted DB is not plain SQLite (first bytes not 'SQLite format')", not raw.startswith(b"SQLite format"))
 
 else:
-    log_capture = StringIO()
-    handler = logging.StreamHandler(log_capture)
-    handler.setLevel(logging.WARNING)
-    logging.getLogger("secure_db_service.service").addHandler(handler)
-
-    enc_path = os.path.join(tmpdir, "encrypted_fallback.db")
+    enc_path = os.path.join(tmpdir, "no_driver.db")
     enc_svc = SecureDbService(enc_path, use_encryption=True)
-    test("enc fallback service created", True)
-
-    enc_svc.execute("CREATE TABLE IF NOT EXISTS secret (k INTEGER, v TEXT)")
-    enc_svc.execute("INSERT INTO secret VALUES (?, ?)", (1, "hello"))
-    row = enc_svc.query_one("SELECT v FROM secret WHERE k=?", (1,))
-    test("enc fallback DB works for CRUD", row is not None and row["v"] == "hello")
-
-    log_output = log_capture.getvalue()
-    test("fallback warning was logged", "Encryption requested but neither" in log_output)
-    test("use_encryption reset to False after fallback", enc_svc.use_encryption is False)
-
-    logging.getLogger("secure_db_service.service").removeHandler(handler)
+    try:
+        enc_svc.execute("CREATE TABLE secret (k INTEGER, v TEXT)")
+    except NoCipherDriverError:
+        test("encryption without a driver fails closed", True)
+    else:
+        test("encryption without a driver fails closed", False)
+    test("refusal leaves no database file", not os.path.exists(enc_path))
 
 # --- Summary ---
 print(f"\n{'='*40}")

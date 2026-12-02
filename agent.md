@@ -26,15 +26,12 @@ Cognithor is NOT a message-history + native function-calling harness. Key facts:
 
 ## Testing rules (binding for all agents and scheduler jobs)
 
-1. **Observe output, don't assert it.** Testing here means a human or agent
-   directly watches what the agent sees: drive the simulator
-   (`python -m cli_service.server -s`, or scripted via `tests/sim_observe.py`) and read the
-   context/results with your own eyes. Deterministic pytest assertions rot
-   (they assert yesterday's wording); observed sessions stay truthful.
-2. **Essential tests only.** One smoke per app (manifest valid + one real
-   execute through the simulator path), one protocol loop check
-   (open→execute→see→close). No exhaustive matrices, no wording snapshots.
-   If a test isn't protecting the human-simulation loop, delete it.
+1. **Assert stable contracts in pytest.** Cover security boundaries, persisted state,
+   command results and simulator/runner parity. Assert structured fields and meaningful
+   protocol markers. Use regression tests for fixed defects and important edge cases.
+2. **Use observation for qualitative behavior.** Review simulator sessions
+   (`python -m cli_service.server -s` or `python tests/sim_observe.py`) for agent-facing
+   wording and context usability. CI runs the deterministic regression suite.
 3. **The simulator is the contract.** `sim_agent_service/simulator.py`
    `_dispatch` must always accept exactly what production
    `AgentRunner` accepts, and both must funnel through

@@ -6,7 +6,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
@@ -167,6 +167,9 @@ class SecureDbService:
                 "Encryption requested but neither pysqlcipher3 nor sqlcipher3 "
                 "is installed; refusing to fall back to plaintext SQLite."
             )
+        with closing(cipher.connect(":memory:")) as conn:
+            if not conn.execute("PRAGMA cipher_version").fetchone():
+                raise NoCipherDriverError("The installed database driver does not provide SQLCipher.")
         self._cipher_module = cipher
         self._cipher_available = True
         return cipher
@@ -198,6 +201,7 @@ class SecureDbService:
             )
 
         for attempt in range(self.retry_attempts):
+            conn = None
             try:
                 conn = driver.connect(str(self.db_path))
                 # Issue #318: harden the file itself — SQLite creates it 0644
@@ -212,6 +216,7 @@ class SecureDbService:
 
                 if encryption_key:
                     conn.execute(f"PRAGMA key = '{_sql_escape(encryption_key)}'")
+                    conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
 
                 if self.wal_mode:
                     conn.execute("PRAGMA journal_mode=WAL")
@@ -222,6 +227,8 @@ class SecureDbService:
                 return conn
 
             except driver.OperationalError as e:
+                if conn is not None:
+                    conn.close()
                 if "database is locked" in str(e).lower() and attempt < self.retry_attempts - 1:
                     logger.warning(
                         "Database locked, retrying in %ss (attempt %d/%d)",
@@ -235,6 +242,8 @@ class SecureDbService:
                     raise
 
             except Exception as e:
+                if conn is not None:
+                    conn.close()
                 err_str = str(e).lower()
                 if "file is not a database" in err_str or "not a database" in err_str:
                     reason = (
@@ -283,6 +292,10 @@ class SecureDbService:
     @contextmanager
     def request_connection(self) -> sqlite3.Connection:
         conn = self.connect()
+        if self.use_encryption and not self.degraded:
+            # pysqlcipher3's implicit transaction handling commits before
+            # SAVEPOINT/RELEASE. Let the per-call savepoints own transactions.
+            conn.isolation_level = None
         token = _request_cnx.set((self, conn))
         try:
             yield conn

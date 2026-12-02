@@ -187,7 +187,7 @@ def execute_image_describe(
         return {"success": False, "error": "filePath is required"}
 
     if Image is None or ImageOps is None:
-        return {"success": False, "error": "Pillow (PIL) is not available in this environment"}
+        return {"success": False, "error": "Pillow (PIL) is not available in this environment. Install cognithor[media]."}
 
     thumbnail_width = _clamp_int(thumbnail_width, _DEFAULT_THUMB_W, 2, _HARD_THUMB_W)
     max_exif = _clamp_int(max_exif, _DEFAULT_MAX_EXIF, 0, _HARD_MAX_EXIF)

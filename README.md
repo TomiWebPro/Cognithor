@@ -24,12 +24,10 @@ plain Python service; a frontend (separate repository) talks to it over HTTP.
 
 - Linux or macOS with Python 3.11 or newer (`python3 --version`)
 - git
-- On Debian/Ubuntu, two runtime/system libraries: `libsqlcipher-dev` is needed
-  only to build the optional encrypted-SQLite driver, `libzbar0` for image
-  metadata:
+- For SQLCipher on Debian/Ubuntu, install the build dependencies:
 
   ```bash
-  sudo apt-get install -y build-essential libsqlcipher-dev libzbar0
+  sudo apt-get install -y build-essential libsqlcipher-dev
   ```
 
 ### 1. Install
@@ -38,7 +36,10 @@ plain Python service; a frontend (separate repository) talks to it over HTTP.
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install .
+# Optional features
+pip install '.[media]'                # image metadata and PDF reading
+pip install '.[encryption]'           # encrypted storage via SQLCipher
 pip install -r requirements-dev.txt   # only needed to run the test suite
 ```
 
@@ -53,10 +54,12 @@ python3 -m cli_service.onboarding init --no-encrypt
 
 This creates `data/cognithor.db` (agents, providers, apps) and
 `data/cognithor_logs.db` (structured logs), seeds the default providers, and
-creates the `admin` user. **The generated admin password is printed once** —
-store it before continuing. Use `python3 -m cli_service.onboarding status` to
-inspect what exists. Drop `--no-encrypt` to use SQLCipher (requires
-`pysqlcipher3` and `libsqlcipher-dev`).
+creates the `admin` user. Read the generated password from the one-time
+credential file reported by the command, store it securely, then delete the file. Use `python3 -m cli_service.onboarding status` to
+inspect what exists. For encrypted storage, install the encryption extra,
+configure `COGNITHOR_DB_KEY` or a system keyring, and run initialization
+without `--no-encrypt`. The API refuses startup if it cannot read the
+existing database.
 
 ### 3. Start the API
 

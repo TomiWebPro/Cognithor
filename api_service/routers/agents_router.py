@@ -62,71 +62,74 @@ async def list_agents_runtime(
     config_mgr: ApiConfigManager = Depends(get_config_mgr),
     current_user: str = Depends(get_current_user),
 ):
-    agents = agent_mgr.list_agents()
-    if not config_mgr.is_admin(current_user):
-        agents = [a for a in agents if a.owner == current_user]
-    if not agents:
-        return []
-    agent_ids = [a.agent_id for a in agents]
+    def build_runtime_list():
+        agents = agent_mgr.list_agents()
+        if not config_mgr.is_admin(current_user):
+            agents = [a for a in agents if a.owner == current_user]
+        if not agents:
+            return []
+        agent_ids = [a.agent_id for a in agents]
 
-    past_actions_svc = getattr(request.app.state, "past_actions_svc", None) if request else None
-    notes_mgr = getattr(request.app.state, "notes_manager", None) if request else None
-    diary_svc = getattr(request.app.state, "diary_svc", None) if request else None
-    alarm_svc = getattr(request.app.state, "alarm_svc", None) if request else None
-    app_tab_mgr = getattr(request.app.state, "app_tab_mgr", None) if request else None
-    agent_app_mgr = getattr(request.app.state, "agent_app_mgr", None) if request else None
+        past_actions_svc = getattr(request.app.state, "past_actions_svc", None) if request else None
+        notes_mgr = getattr(request.app.state, "notes_manager", None) if request else None
+        diary_svc = getattr(request.app.state, "diary_svc", None) if request else None
+        alarm_svc = getattr(request.app.state, "alarm_svc", None) if request else None
+        app_tab_mgr = getattr(request.app.state, "app_tab_mgr", None) if request else None
+        agent_app_mgr = getattr(request.app.state, "agent_app_mgr", None) if request else None
 
-    batch_past = past_actions_svc.batch_get_recent_actions(agent_ids, 5) if past_actions_svc else {}
-    # Issue #315: preview-shaped batches — no full diary/note bodies cross
-    # the wire for a count + 200-char preview.
-    batch_notes = notes_mgr.batch_note_previews(agent_ids) if notes_mgr and hasattr(notes_mgr, "batch_note_previews") else (notes_mgr.batch_list_notes(agent_ids) if notes_mgr else {})
-    batch_diary_counts = diary_svc.batch_counts(agent_ids) if diary_svc and hasattr(diary_svc, "batch_counts") else {}
-    batch_diary_latest = diary_svc.batch_latest_previews(agent_ids) if diary_svc and hasattr(diary_svc, "batch_latest_previews") else {}
-    batch_alarms = alarm_svc.batch_list_alarms(agent_ids) if alarm_svc else {}
-    batch_tabs = app_tab_mgr.batch_list_open_apps(agent_ids) if app_tab_mgr else {}
-    batch_apps = agent_app_mgr.batch_list_agent_apps(agent_ids) if agent_app_mgr else {}
+        batch_past = past_actions_svc.batch_get_recent_actions(agent_ids, 5) if past_actions_svc else {}
+        # Issue #315: preview-shaped batches — no full diary/note bodies cross
+        # the wire for a count + 200-char preview.
+        batch_notes = notes_mgr.batch_note_previews(agent_ids) if notes_mgr and hasattr(notes_mgr, "batch_note_previews") else (notes_mgr.batch_list_notes(agent_ids) if notes_mgr else {})
+        batch_diary_counts = diary_svc.batch_counts(agent_ids) if diary_svc and hasattr(diary_svc, "batch_counts") else {}
+        batch_diary_latest = diary_svc.batch_latest_previews(agent_ids) if diary_svc and hasattr(diary_svc, "batch_latest_previews") else {}
+        batch_alarms = alarm_svc.batch_list_alarms(agent_ids) if alarm_svc else {}
+        batch_tabs = app_tab_mgr.batch_list_open_apps(agent_ids) if app_tab_mgr else {}
+        batch_apps = agent_app_mgr.batch_list_agent_apps(agent_ids) if agent_app_mgr else {}
 
-    results = []
-    for a in agents:
-        aid = a.agent_id
-        result = {"agent": vars(a)}
+        results = []
+        for a in agents:
+            aid = a.agent_id
+            result = {"agent": vars(a)}
 
-        records = batch_past.get(aid, [])
-        result["recent_actions"] = [
-            {"role": r.role, "summary": r.summary, "content": (r.content or "")[:200], "created_at": r.created_at}
-            for r in records
-        ]
+            records = batch_past.get(aid, [])
+            result["recent_actions"] = [
+                {"role": r.role, "summary": r.summary, "content": (r.content or "")[:200], "created_at": r.created_at}
+                for r in records
+            ]
 
-        notes = batch_notes.get(aid, [])
-        result["notes"] = [
-            {"id": n["id"], "title": n["title"], "content": (n["content"] or "")[:200], "created_at": n["created_at"]}
-            for n in notes
-        ]
-        result["notes_count"] = len(result["notes"])
+            notes = batch_notes.get(aid, [])
+            result["notes"] = [
+                {"id": n["id"], "title": n["title"], "content": (n["content"] or "")[:200], "created_at": n["created_at"]}
+                for n in notes
+            ]
+            result["notes_count"] = len(result["notes"])
 
-        # entries[0].content[:200] on the full batch == the SQL head slice.
-        result["diary_count"] = batch_diary_counts.get(aid, 0)
-        result["latest_diary"] = batch_diary_latest.get(aid)
+            # entries[0].content[:200] on the full batch == the SQL head slice.
+            result["diary_count"] = batch_diary_counts.get(aid, 0)
+            result["latest_diary"] = batch_diary_latest.get(aid)
 
-        alarms = batch_alarms.get(aid, [])
-        result["alarms"] = alarms
-        result["alarms_count"] = len(alarms)
+            alarms = batch_alarms.get(aid, [])
+            result["alarms"] = alarms
+            result["alarms_count"] = len(alarms)
 
-        tabs = batch_tabs.get(aid, [])
-        result["open_tabs"] = [
-            {"tab_id": t.id, "app_id": t.app_id, "label": t.tab_label, "persistent": t.is_persistent}
-            for t in tabs
-        ]
+            tabs = batch_tabs.get(aid, [])
+            result["open_tabs"] = [
+                {"tab_id": t.id, "app_id": t.app_id, "label": t.tab_label, "persistent": t.is_persistent}
+                for t in tabs
+            ]
 
-        apps = batch_apps.get(aid, [])
-        result["installed_apps_count"] = len(apps)
-        result["enabled_apps_count"] = sum(1 for a in apps if a.is_enabled)
+            apps = batch_apps.get(aid, [])
+            result["installed_apps_count"] = len(apps)
+            result["enabled_apps_count"] = sum(1 for a in apps if a.is_enabled)
 
-        result["context_window"] = a.context_window
+            result["context_window"] = a.context_window
 
-        results.append(result)
+            results.append(result)
 
-    return results
+        return results
+
+    return await run_in_threadpool(build_runtime_list)
 
 
 @router.get("/agents/{agent_id}/runtime")
@@ -136,10 +139,13 @@ async def get_agent_runtime(
     request: Request = None,
     _: str = Depends(get_current_user),
 ):
-    existing = agent_mgr.get_agent(agent_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Agent not found")
-    return _build_runtime(existing, agent_mgr, request)
+    def build_runtime():
+        existing = agent_mgr.get_agent(agent_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        return _build_runtime(existing, agent_mgr, request)
+
+    return await run_in_threadpool(build_runtime)
 
 
 @router.get("/agents/{agent_id}/context")
@@ -233,12 +239,8 @@ def _run_goal_in_worker(
 ) -> dict:
     """Execute the blocking turn loop outside the event loop.
 
-    ``run_in_threadpool`` copies the request context, including the connection
-    the DB middleware pinned to the event-loop thread. SQLite connections are
-    thread-bound, so drop that copied handle before the runner opens its own
-    per-operation connections in this worker thread. The goal past action is
-    written here too: writing it on the request connection first would leave an
-    uncommitted write transaction that blocks the worker's own writes.
+    Clear any inherited connection scope before opening a worker-local
+    connection. Record the goal on the same worker as the turn loop.
 
     Issue #355: when a run id + event log are given, the runner emits the
     live event lane (run/turn/inference/tool markers) into the log.

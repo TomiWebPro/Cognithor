@@ -4,6 +4,9 @@
 import sys
 import os
 
+import keyring
+from keyring.backend import KeyringBackend
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from secure_db_service.key_manager import (
@@ -19,6 +22,28 @@ from secure_db_service.key_manager import (
     get_or_create_key,
     resolve_key,
 )
+
+
+class MemoryKeyring(KeyringBackend):
+    """Isolate key operations from the desktop keyring and CI services."""
+
+    priority = 1
+
+    def __init__(self):
+        self.passwords = {}
+
+    def get_password(self, service, username):
+        return self.passwords.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.passwords[service, username] = password
+
+    def delete_password(self, service, username):
+        del self.passwords[service, username]
+
+
+keyring.set_keyring(MemoryKeyring())
+os.environ.pop(DEFAULT_KEY_ENV_VAR, None)
 
 
 passed = 0

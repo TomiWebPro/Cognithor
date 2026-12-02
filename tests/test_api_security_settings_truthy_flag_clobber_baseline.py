@@ -78,18 +78,8 @@ def _put(payload: dict[str, str]):
     return mgr, request, result
 
 
-class _StartupSvc:
-    """Stand-in whose query_one returns whatever flag value was stored."""
-
-    def __init__(self, stored: str) -> None:
-        self.stored = stored
-
-    def query_one(self, _sql: str) -> dict[str, str]:
-        return {"value": self.stored}
-
-
 def _startup_sees_encrypted(stored: str):
-    return _check_config_encryption(_StartupSvc(stored))
+    return _check_config_encryption({"value": stored})
 
 
 @pytest.mark.parametrize("raw", ["yes", "1", "YES"])

@@ -50,9 +50,11 @@ def _drive(monkeypatch, flags, detected, cipher_available=True):
     """Run the real non-interactive main() and capture its observable edges."""
     seen = {"banner": None, "status": [], "warnings": [], "errors": [],
             "target": None, "target_is_string": None, "created_with": []}
-    real_create_app = None
 
     monkeypatch.setattr(sys, "argv", ["cli_service.server", *flags])
+    if "--interactive" in flags:
+        from cli_service import interactive
+        monkeypatch.setattr(interactive, "interactive_main", lambda: True)
     monkeypatch.setattr(server, "PYSQLCIPHER_AVAILABLE", True, raising=False)
     monkeypatch.setattr(server, "CIPHER_AVAILABLE", cipher_available, raising=False)
     monkeypatch.setattr(server, "detect_db_encryption", lambda: detected)
@@ -68,7 +70,6 @@ def _drive(monkeypatch, flags, detected, cipher_available=True):
     monkeypatch.setattr(dbmod, "ApiConfigManager", _StubConfig)
 
     import api_service.main as api_main
-    real_create_app = api_main.create_app
 
     def recording_create_app(**kwargs):
         seen["created_with"].append(kwargs)
@@ -122,6 +123,11 @@ def test_encrypt_without_driver_fails_closed_fix(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         _drive(monkeypatch, ["--encrypt"], detected=False, cipher_available=False)
     assert exc.value.code == 2
+
+
+def test_interactive_launch_honors_explicit_encryption(monkeypatch):
+    seen = _drive(monkeypatch, ["--interactive", "--encrypt"], detected=False)
+    assert seen["created_with"] == [{"use_encryption": True}]
 
 
 def test_driver_probe_matches_service_layer_fix():

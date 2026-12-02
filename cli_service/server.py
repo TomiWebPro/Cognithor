@@ -8,6 +8,7 @@ create_app() stays in api_service/main.py for module-level app export.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -44,115 +45,77 @@ def _cipher_driver_available() -> bool:
     return _import_cipher_driver() is not None
 
 
-PYSQLCIPHER_AVAILABLE = False
-try:
-    from pysqlcipher3 import dbapi2 as _pysqlcipher
-    PYSQLCIPHER_AVAILABLE = True
-except ImportError:
-    pass
-# Issue #475: the startup guard must accept every driver the service layer
-# accepts; a host with only `sqlcipher3` used to silently downgrade.
 CIPHER_AVAILABLE = _cipher_driver_available()
 
 
-def _check_config_encryption(svc) -> Optional[bool]:
-    try:
-        row = svc.query_one(
-            "SELECT value FROM api_config WHERE key = 'database_encryption_enabled'",
-        )
-        if row is not None:
-            val = row["value"].strip().lower()
+def _check_config_encryption(row) -> Optional[bool]:
+    if row is not None and isinstance(row["value"], str):
+        val = row["value"].strip().lower()
+        if val in ("true", "false"):
             return val == "true"
-    except Exception:
-        pass
     return None
 
 
 def detect_db_encryption() -> bool:
-    """Decide encryption from the DB's actual format first (#459).
-
-    The stored ``database_encryption_enabled`` flag is only a hint: a forged
-    flag (written through the old generic settings writer, or a stale
-    non-canonical value) must never override what the file on disk actually
-    is. On a flag/format mismatch we log a warning and let the format win so
-    the API can still boot.
-    """
-    if not DB_PATH.exists():
-        return CIPHER_AVAILABLE
-
+    """Authenticate and read the existing database before choosing its mode."""
     import sqlite3
-    from secure_db_service import SecureDbService
+    from contextlib import closing
 
-    tried_plain = False
-    tried_encrypted = False
-    plain_ok = False
-    encrypted_ok = False
+    from secure_db_service.key_manager import DEFAULT_KEY_ENV_VAR, resolve_key
+    from secure_db_service.service import _import_cipher_driver, _sql_escape
 
     try:
-        conn = sqlite3.connect(str(DB_PATH))
-        conn.execute("SELECT name FROM sqlite_master LIMIT 1")
-        conn.close()
-        tried_plain = True
-        plain_ok = True
+        size = DB_PATH.stat().st_size
+    except FileNotFoundError:
+        # A dangling symlink is an existing, inaccessible database path.
+        if DB_PATH.is_symlink():
+            raise RuntimeError(f"Database link target is missing: {DB_PATH}")
+        return CIPHER_AVAILABLE or bool(os.environ.get(DEFAULT_KEY_ENV_VAR))
+    if not size:
+        raise RuntimeError(f"Database file is empty: {DB_PATH}")
+
+    uri = DB_PATH.resolve().as_uri() + "?mode=ro"
+
+    def probe(driver, key=None):
+        with closing(driver.connect(uri, uri=True)) as conn:
+            conn.row_factory = driver.Row
+            if key is not None:
+                if not conn.execute("PRAGMA cipher_version").fetchone():
+                    raise RuntimeError("The installed database driver does not provide SQLCipher.")
+                conn.execute(f"PRAGMA key = '{_sql_escape(key)}'")
+            # SELECT 1 never reads a database page and can succeed with a wrong key.
+            conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
+            try:
+                row = conn.execute(
+                    "SELECT value FROM api_config WHERE key = 'database_encryption_enabled'"
+                ).fetchone()
+            except driver.OperationalError as exc:
+                if "no such table: api_config" not in str(exc):
+                    raise
+                row = None
+            return _check_config_encryption(row)
+
+    actual = False
+    try:
+        flag = probe(sqlite3)
     except sqlite3.DatabaseError:
-        pass
-
-    try:
-        svc = SecureDbService(db_path=DB_PATH, use_encryption=True)
-        svc.query_one("SELECT 1")
-        tried_encrypted = True
-        encrypted_ok = True
-    except Exception:
-        pass
-
-    if plain_ok and not encrypted_ok:
-        actual = False
-    elif encrypted_ok and not plain_ok:
-        actual = True
-    elif plain_ok and encrypted_ok:
-        # Ambiguous (e.g. empty file opens both ways): fall back to the flag,
-        # then to the driver default.
-        svc = SecureDbService(db_path=DB_PATH, use_encryption=False)
-        result = _check_config_encryption(svc)
-        return result if result is not None else False
-    else:
+        cipher = _import_cipher_driver()
+        if cipher is None:
+            raise RuntimeError(f"Cannot read {DB_PATH} as SQLite. A SQLCipher driver may be required.") from None
+        key = resolve_key(use_encryption=True)
+        if not key:
+            raise RuntimeError(f"Cannot read {DB_PATH} as SQLite. Configure the SQLCipher key.") from None
         try:
-            svc = SecureDbService(db_path=DB_PATH, use_encryption=False)
-            svc.query_one("SELECT 1")
-            tried_plain = True
-        except Exception:
-            pass
-        if tried_plain or tried_encrypted:
-            return tried_encrypted
-        console.print(Panel(
-            Text(f"File: {DB_PATH}\n\nCannot open as plain or encrypted database.\nServer will start in degraded mode.", style="yellow"),
-            title="[bold red]Database Cannot Be Opened[/bold red]",
-            box=rich_box.HEAVY,
-            border_style="red",
-            padding=(1, 2),
-        ))
-        return PYSQLCIPHER_AVAILABLE
+            flag = probe(cipher, key)
+            actual = True
+        except cipher.DatabaseError as exc:
+            raise RuntimeError(f"Cannot open {DB_PATH}. Check the SQLCipher key and database integrity.") from exc
 
-    # Format is unambiguous — compare against the flag hint.
-    try:
-        svc = SecureDbService(db_path=DB_PATH, use_encryption=actual)
-        flag = _check_config_encryption(svc)
-    except Exception:
-        flag = None
     if flag is not None and flag != actual:
-        console.print(Panel(
-            Text(
-                f"File: {DB_PATH}\n\nStored database_encryption_enabled={str(flag).lower()} "
-                f"contradicts the on-disk format "
-                f"({'encrypted' if actual else 'plain-text'}). "
-                f"Trusting the on-disk format.",
-                style="yellow",
-            ),
-            title="[bold yellow]Encryption Flag Mismatch[/bold yellow]",
-            box=rich_box.HEAVY,
-            border_style="yellow",
-            padding=(1, 2),
-        ))
+        print_warning(
+            f"{DB_PATH}: database_encryption_enabled={str(flag).lower()} contradicts "
+            f"the database format. Trusting the on-disk format."
+        )
     return actual
 
 
@@ -234,37 +197,15 @@ def main() -> None:
         simulation_main()
         return
 
-    if args.interactive:
-        from cli_service.interactive import interactive_main
-        start_server = interactive_main()
-        if not start_server:
-            return
-
-    if args.interactive and start_server:
-        use_encryption = detect_db_encryption()
-        from api_service.main import create_app
-        app = create_app(use_encryption=use_encryption)
-        from api_service.database import ApiConfigManager
-        config_mgr = ApiConfigManager(use_encryption=use_encryption, key_name="db_key")
-        config = config_mgr.get_all_config()
-        host = config.get("api_host", "0.0.0.0")
-        port = int(config.get("api_port", "4464"))
-        print_empty()
-        print_status_panel([
-            ("Status", "Starting server"),
-            ("Host", host),
-            ("Port", str(port)),
-            ("Database", str(DB_PATH)),
-            ("Encryption", "ENCRYPTED" if use_encryption else "plain-text"),
-        ])
-        print_empty()
-        import uvicorn
-        uvicorn.run(app, host=host, port=port)
-        return
-
     if args.encrypt and args.no_encrypt:
         print_error("Cannot specify both --encrypt and --no-encrypt.")
         sys.exit(1)
+
+    if args.interactive:
+        from cli_service.interactive import interactive_main
+
+        if not interactive_main():
+            return
 
     if args.no_encrypt:
         use_encryption = False
@@ -310,17 +251,8 @@ def main() -> None:
     ])
     print_empty()
 
-    # Import app to trigger create_app before uvicorn starts
-    # Issue #475: the CLI flags must reach the served app. The module-level
-    # `api_service.main:app` was built at import time from
-    # `detect_db_encryption()` and ignored --encrypt/--no-encrypt entirely
-    # (only the banner reflected the flag). Build explicitly and serve the
-    # object, like the interactive branch already does.
     from api_service.main import create_app
     _app = create_app(use_encryption=use_encryption)
-    api_main = sys.modules.get("api_service.main")
-    if api_main is not None:
-        api_main.app = _app
 
     import uvicorn
     uvicorn.run(

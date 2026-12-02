@@ -5,6 +5,7 @@ import io
 import json
 
 import qrcode
+from qrcode.image.pure import PyPNGImage
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
@@ -40,9 +41,9 @@ def _encode_passkey(data: dict) -> str:
 
 
 def _generate_qr(text: str) -> bytes:
-    qr = qrcode.make(text)
+    qr = qrcode.make(text, image_factory=PyPNGImage)
     buf = io.BytesIO()
-    qr.save(buf, format="PNG")
+    qr.save(buf)
     return buf.getvalue()
 
 
