@@ -204,3 +204,7 @@ what the agent sees. CI also checks the catalog below and imports the API
 | 📝 | `write_to_file` | Write To File | 1.0.1 | Write content to a file on the local filesystem. Can create new files or overwrite existing ones. Payloads are capped at 1 MiB (configurable downward via app config `max_file_bytes`) to keep turns responsive. |
 
 <!-- APP-CATALOG:END -->
+
+## Contributors
+
+- **Krishna Dahale** ([@krishyaid-coder](https://github.com/krishyaid-coder)) — proposed `desk_keywords` for compacted-tab recall ([PR #1](https://github.com/TomiWebPro/Cognithor/pull/1))
