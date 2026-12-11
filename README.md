@@ -208,3 +208,4 @@ what the agent sees. CI also checks the catalog below and imports the API
 ## Contributors
 
 - **Krishna Dahale** ([@krishyaid-coder](https://github.com/krishyaid-coder)) — proposed `desk_keywords` for compacted-tab recall ([PR #1](https://github.com/TomiWebPro/Cognithor/pull/1))
+- **zyy2365** ([@zyy2365](https://github.com/zyy2365)) — contributor
