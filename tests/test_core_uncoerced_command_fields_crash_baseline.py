@@ -31,7 +31,7 @@ from pathlib import Path
 
 import pytest
 
-from app_check import ROOT, dispatch, make_services, stop_services
+from app_check import dispatch, make_services, stop_services
 from core.agent import command_input
 from core.agent.runner import AgentRunner
 from core.app import app_manager
@@ -105,26 +105,6 @@ def test_both_open_paths_coerce_tab_label() -> None:
         assert "tab_label=tab_label" in src
         assert "except ValueError" in src
         assert "coerce_tab_label" in src
-
-
-def test_execute_coerces_app_id_in_both_dispatch_paths() -> None:
-    """Parity (#485): execute shares the #207 open-path coercion."""
-    runner_exec = inspect.getsource(AgentRunner._do_execute)
-    runner_open = inspect.getsource(AgentRunner._do_open_app)
-    assert 'app_id = cmd.get("app_id", "")' in runner_exec
-    assert 'not app_id.startswith("__")' in runner_exec
-    assert "coerce_app_id" in runner_open  # open was hardened ...
-    assert "coerce_app_id" in runner_exec  # ... and execute now shares it
-
-    sim_src = (Path(ROOT) / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
-    # _dispatch is a thin scoped-connection wrapper since #554; the command
-    # handling lives in _dispatch_inner.
-    sim_dispatch = inspect.getsource(simulator._dispatch_inner)
-    sim_open = inspect.getsource(simulator._handle_open)
-    assert 'app_id = item.get("app_id", "")' in sim_dispatch
-    assert 'not app_id.startswith("__")' in sim_dispatch
-    assert "_coerce_app_id" in sim_open
-    assert "_coerce_app_id" in sim_dispatch
 
 
 def test_simulator_malformed_open_tab_label_bounded() -> None:

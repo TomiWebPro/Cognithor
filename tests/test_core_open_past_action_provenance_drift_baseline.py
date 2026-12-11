@@ -1,19 +1,4 @@
-"""Simulator `open` records its past action without `app_id` provenance (#253).
-
-agent.md Testing rule 3 makes the simulator the contract: the same `open`
-turn on both dispatch paths must rebuild an identical ``__past_actions__``
-world. ``_dispatch``'s open branch omits the row-level ``app_id`` that
-production ``_do_open_app`` sets, and the renderer appends ``[<app_id>]`` to
-the role label only when that column is truthy. A human rehearsing ``open``
-therefore observes ``HARNESS: {...}`` while the agent rebuilds
-``HARNESS [<app>]: {...}`` — false world state (and a different collapse key
-for consecutive opens).
-
-Observation smokes: structural facts only (record ``app_id``, the rendered
-label, the presence of an ``app_id=`` kwarg in each open branch), never tab
-ids, timestamps or rendered wording beyond the label itself. Pinned as a
-KNOWN BASELINE so the frozen-core alignment flips these into parity.
-"""
+"""Regression tests for the app ID on a tab-open history record (#253)."""
 
 from __future__ import annotations
 
@@ -24,12 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from app_check import ROOT, dispatch, install_app, make_services, stop_services
+from app_check import dispatch, install_app, make_services, stop_services
 from core.agent.runner import AgentRunner
 from log_service import DbLogHandler
 
-SIM = ROOT / "sim_agent_service" / "simulator.py"
-RUNNER = ROOT / "core" / "agent" / "runner.py"
 APP = "list_directory"
 
 
@@ -95,7 +78,8 @@ def test_simulator_open_row_carries_app_id_parity() -> None:
             opened = _opened_rows(services, aid)
             assert len(opened) == 1
             row, payload = opened[0]
-            assert payload["app_id"] == APP          # content matches prod
+            assert payload["app_id"] == APP
+            assert "interface" not in payload
             assert row.app_id == APP                 # column matches too
 
             rendered = services["past_actions_svc"].generate_tab_interface(aid, 50)
@@ -120,24 +104,10 @@ def test_runner_open_row_carries_app_id_control() -> None:
             assert len(opened) == 1
             row, payload = opened[0]
             assert payload["app_id"] == APP
-            assert row.app_id == APP                  # the divergence
+            assert "interface" not in payload
+            assert row.app_id == APP
 
             rendered = services["past_actions_svc"].generate_tab_interface(aid, 50)
             assert f"HARNESS [{APP}]:" in rendered
         finally:
             stop_services(services)
-
-
-def test_open_record_app_id_kwarg_parity() -> None:
-    """Parity (#253): both paths pass app_id= to record_action for open."""
-    sim_src = SIM.read_text(encoding="utf-8")
-    sim_open = sim_src.split('if command in ("open",):', 1)[1].split(
-        'elif command in ("close",):', 1)[0]
-    assert "json.dumps(pa)" in sim_open           # interface stripped, as designed
-    assert "app_id=result.get(" in sim_open       # row provenance preserved
-
-    runner_src = RUNNER.read_text(encoding="utf-8")
-    runner_open = runner_src.split("def _do_open_app", 1)[1].split(
-        "def _do_close_tab", 1)[0]
-    assert "app_id=app_id" in runner_open          # row provenance preserved
-    assert '"status": "opened"' in runner_open

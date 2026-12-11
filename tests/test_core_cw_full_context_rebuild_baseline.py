@@ -1,19 +1,4 @@
-"""CW fixed-point loop rebuilds the whole assembled context just to count it (#298).
-
-In the deployed no-tiktoken path (``_TIKTOKEN_ENCODING is None``), the
-fixed-point loop in ``get_agent_context`` calls ``_render_cw_section`` up to
-six times (bounded by #017) and converges on the final count. That helper is not a length calculation: it re-renders the CW
-handler and copies/joins *every* assembled section into a full context string,
-yet the caller reads the result only as ``len(candidate) // 4``. With two
-context builds per turn that is several throwaway full-context joins on the
-hottest path in the harness. The value actually returned comes from a separate
-``refresh_interface()`` render, so none of those strings reach the model.
-
-Observation smokes: structural facts only (how many full-context-sized strings
-are measured inside a single build, and how many CW renders the loop performs
-at distinct candidate counts), never interface wording. The waste is pinned as
-a KNOWN BASELINE so a section-length-only count flips these assertions.
-"""
+"""Regression tests for the context-window fallback count (#298)."""
 
 from __future__ import annotations
 
@@ -52,13 +37,8 @@ def _force_token_fallback(monkeypatch):
     monkeypatch.setattr(app_manager_mod, "_TIKTOKEN_AVAILABLE", False)
 
 
-def test_full_context_strings_are_measured_several_times_per_build(monkeypatch) -> None:
-    """KNOWN BASELINE (#298): the loop counts full strings, not section lengths.
-
-    A fix that computes ``len(context_without_cw) + 1 + len(cw_section)`` from
-    section lengths never passes a full assembled string to ``len()``, so the
-    count of full-context measurements drops and this assertion flips.
-    """
+def test_fallback_measures_the_body_without_building_full_candidates(monkeypatch) -> None:
+    """The fallback counts the large body and the small window section separately."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -91,22 +71,14 @@ def test_full_context_strings_are_measured_several_times_per_build(monkeypatch) 
             stored = json.loads(cw_tabs[0].params)
             assert stored["used_tokens"] == real_len(context) // 4
 
-            # Baseline (#298): several full-context strings are materialized
-            # and measured at more than one candidate count in one build.
-            assert real_len(measured) >= 3, measured
-            assert real_len(set(measured)) >= 2, measured
+            assert measured
+            assert all(length < real_len(context) for length in measured)
         finally:
             stop_services(services)
 
 
 def test_loop_rerenders_cw_across_multiple_candidate_counts(monkeypatch) -> None:
-    """KNOWN BASELINE (#298): the fixed point converges over several renders.
-
-    Each loop step re-invokes the CW handler's ``generate_interface``; the
-    trailing two identical renders are the #267 dead assignment and refresh.
-    A fix that derives the count from section sizes leaves a shorter render
-    sequence, flipping these assertions.
-    """
+    """The same final token count is rendered and persisted."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:

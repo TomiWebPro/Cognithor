@@ -49,7 +49,7 @@ def _ephemeral(mgr, aid: str) -> list:
     return [t for t in mgr.list_open_apps(aid) if not t.is_persistent]
 
 
-def test_duplicate_labels_stay_distinct_and_update_targets_one() -> None:
+def test_legacy_duplicate_labels_update_only_the_first_tab() -> None:
     assert check_manifest(APP) == []
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -66,9 +66,11 @@ def test_duplicate_labels_stay_distinct_and_update_targets_one() -> None:
 
             first, _ = mgr.open_app(aid, APP, tab_label=LABEL,
                                     params={"path": str(first_dir)})
-            second, _ = mgr.open_app(aid, APP, tab_label=LABEL,
+            second, _ = mgr.open_app(aid, APP, tab_label="Legacy",
                                      params={"path": str(second_dir)})
-            assert first != second  # two records, not a relabel of one tab
+            services["svc"].execute("UPDATE agent_open_apps SET tab_label = ? WHERE id = ?",
+                                    (LABEL, second))
+            assert first != second
             assert len(_ephemeral(mgr, aid)) == 2
 
             # An app-emitted update naming the shared label may touch one of
@@ -77,9 +79,9 @@ def test_duplicate_labels_stay_distinct_and_update_targets_one() -> None:
                 "app_id": APP, "tab_label": LABEL, "params": {"marker": "set"},
             }]}, aid)
             written = [_params(mgr, first, aid), _params(mgr, second, aid)]
-            assert sum("marker" in p for p in written) == 1
-            assert any(p.get("path") in (str(first_dir), str(second_dir))
-                       for p in written)
+            assert written[0]["marker"] == "set"
+            assert "marker" not in written[1]
+            assert [p["path"] for p in written] == [str(first_dir), str(second_dir)]
 
             # Ownership: a foreign agent cannot read or close either tab.
             foreign = services["agent_mgr"].create_agent(name="foreign").agent_id

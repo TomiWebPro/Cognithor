@@ -100,7 +100,8 @@ def test_finalized_count_matches_returned_context_in_both_builds() -> None:
             assert c_params["used_tokens"] == len(compacted) // 4
             assert 0 < c_params["used_tokens"] < g_params["used_tokens"]
             assert len(compacted) < len(generous)
-            assert compacted.count("[compacted:") == 3
+            assert "[+3 tabs hidden by context budget" in compacted
+            assert BODY not in compacted
             assert f'{c_params["used_tokens"]:,}' in c_tab.interface_text
         finally:
             stop_services(services)

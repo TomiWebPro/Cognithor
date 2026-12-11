@@ -167,13 +167,13 @@ def test_duplicate_labels_update_only_the_first_opened_tab() -> None:
         try:
             install_app(services, agent_id, APP)
             first = _open_tab(services, agent_id, "Dup", "a")
-            second = _open_tab(services, agent_id, "Dup", "b")
+            second = _open_tab(services, agent_id, "Old", "b")
             for tab_id, opened_at in (
                 (first, "2020-01-01 00:00:01"), (second, "2020-01-01 00:00:02"),
             ):
                 services["svc"].execute(
-                    "UPDATE agent_open_apps SET opened_at = ? WHERE id = ?",
-                    (opened_at, tab_id),
+                    "UPDATE agent_open_apps SET opened_at = ?, tab_label = ? WHERE id = ?",
+                    (opened_at, "Dup", tab_id),
                 )
 
             services["app_tab_mgr"].process_tab_operations({

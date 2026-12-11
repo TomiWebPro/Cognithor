@@ -1,18 +1,4 @@
-"""Non-numeric ``__context_window__`` params crash the window build (#257).
-
-``ContextWindowHandler.generate_interface`` computes ``max_tokens > 0`` and
-``used_tokens / max_tokens`` on raw stored params with no coercion. A model can
-set those params on the shared system tab through the ``open`` command (or an
-app-emitted ``_open_tabs``) on both the simulator and production paths, and
-``open_app`` renders the interface synchronously. A non-numeric value therefore
-raises ``TypeError`` out of the dispatch funnel instead of producing a bounded
-usage line (open issue #257).
-
-These are observation smokes: structural facts only (that a numeric build
-succeeds and stores the values we set, and that a non-numeric value raises),
-never rendered wording, ids or timestamps. The crash is pinned as a KNOWN
-BASELINE so a defensive-coercion fix can flip the last assertion.
-"""
+"""Regression tests for opening a context window with arbitrary params (#257)."""
 
 from __future__ import annotations
 
@@ -23,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from app_check import dispatch, make_services, stop_services
+from app_check import dispatch, make_services, result_of, stop_services
+from core.app.app_manager import _count_tokens
 from log_service import DbLogHandler
 
 
@@ -82,12 +69,7 @@ def test_numeric_window_params_open_and_build_cleanly() -> None:
     {"used_tokens": "abc"},
     {"max_tokens": "abc"},
 ])
-def test_nonnumeric_window_params_crash_the_open_path(params: dict) -> None:
-    """KNOWN BASELINE (#257): a non-numeric param escapes the open funnel.
-
-    A coercion fix at the renderer (and/or the open choke point) must make the
-    same dispatch succeed with a bounded usage line; flip this assertion then.
-    """
+def test_nonnumeric_window_params_recover_during_open_and_rebuild(params: dict) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -95,10 +77,17 @@ def test_nonnumeric_window_params_crash_the_open_path(params: dict) -> None:
             aid = services["agent_mgr"].create_agent(
                 name="window-nonnumeric").agent_id
 
-            with pytest.raises(TypeError):
-                dispatch(services, aid, {
-                    "command": "open", "app_id": "__context_window__",
-                    "params": params,
-                })
+            results = dispatch(services, aid, {
+                "command": "open", "app_id": "__context_window__", "params": params,
+            })
+            assert result_of(results, "open")["status"] == "opened"
+
+            manager = services["app_tab_mgr"]
+            context = manager.get_agent_context(aid, show_context_window=True)
+            (tab,) = _window_tabs(services, aid)
+            stored = json.loads(tab.params)
+            assert stored["used_tokens"] == _count_tokens(context)
+            assert stored["max_tokens"] == 4096
+            assert stored["agent_id"] == aid
         finally:
             stop_services(services)

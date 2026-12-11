@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from agents_service import AgentManager
 from core import AlarmService
+from core.agent.command_input import normalize_time_type
+from core.time.alarm_service import normalize_alarm_message
 
 from ..auth import get_current_user, require_agent_scope
 from ..world_audit import past_actions_svc_dep, record_world_mutation, time_svc_dep
@@ -49,13 +51,8 @@ async def create_alarm(
     alarm_time = payload.get("time")
     if not alarm_time:
         raise HTTPException(status_code=422, detail="Field 'time' is required")
-    message = payload.get("message", "")
-    time_type = payload.get("time_type", "agent")
-    # Issue #310: mirror the dispatch clamp at the REST boundary; set_alarm
-    # also enforces it authoritatively.
-    message = str(message or "")[:500]
-    if time_type not in ("agent", "real"):
-        time_type = "agent"
+    message = normalize_alarm_message(payload.get("message"))
+    time_type = normalize_time_type(payload.get("time_type", "agent"))
     alarm_id = alarm_svc.set_alarm(agent_id, alarm_time, time_type=time_type, message=message)
     if alarm_id is None:
         raise HTTPException(status_code=422, detail="Alarm time is in the past")

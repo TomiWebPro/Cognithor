@@ -91,10 +91,25 @@ def test_log_orders_replays_and_bounds() -> None:
     assert all(e["v"] == 1 for e in events)
     # Replay after a seq, cross-agent isolation, unknown-run empty.
     assert [e["data"]["turn"] for e in log.read("run-1", "agent-1", after_seq=seqs[0])] == [4, 5]
+    assert [e["seq"] for e in log.read("run-1", "agent-1", after_seq=seqs[0], limit=1)] == [seqs[1]]
     assert log.read("run-1", "other-agent") == []
     assert log.read("missing-run", "agent-1") == []
     with pytest.raises(ValueError):
         log.append("run-1", "agent-1", "thinking_delta", {})
+
+
+@pytest.mark.parametrize("operation", ["append", "read"])
+def test_log_returns_independent_event_snapshots(operation: str) -> None:
+    log = RunEventLog()
+    original = {"steps": [{"label": "initial"}]}
+    appended = log.append("run-1", "agent-1", "turn_started", original)
+    original["steps"][0]["label"] = "changed by producer"
+
+    snapshot = appended if operation == "append" else log.read("run-1", "agent-1")[0]
+    snapshot["data"]["steps"][0]["label"] = "changed by consumer"
+    snapshot["data"]["steps"].append({"label": "added by consumer"})
+
+    assert log.read("run-1", "agent-1")[0]["data"] == {"steps": [{"label": "initial"}]}
 
 
 class _FakeEndpoint:

@@ -1,22 +1,7 @@
-"""``_find_tab_by_app_and_label()`` materializes the whole tab store (#432).
-
-Issue #432 names the shared execute-path helper that loops over
-``list_open_apps(agent_id)`` and reads only ``app_id`` / ``tab_label`` from every
-record. ``list_open_apps`` is ``SELECT *`` and rebuilds a full
-``AgentOpenAppRecord`` per row, including each tab's entire stored
-``interface_text`` — so every ``_update_tabs`` entry pays a full-store fetch and
-throws the other columns away.
-
-Observation smokes, no wording snapshots: structural facts (the helper's loop
-and the ``SELECT *`` it calls) plus a real multi-tab world with fat interfaces
-where the lookup still returns the correct record with its full render intact.
-Pinned as a KNOWN BASELINE so a projected query flips the structural checks
-while the behavior contract stays green. No core/app edits.
-"""
+"""Regression tests for identity and full-record tab lookups (#432)."""
 
 from __future__ import annotations
 
-import inspect
 import logging
 import tempfile
 from pathlib import Path
@@ -24,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app_check import install_app, make_services, stop_services
-from core.app.app_manager import AppHandler, AppTabManager
+from core.app.app_manager import AppHandler
 
 APP = "list_directory"
 
@@ -48,20 +33,7 @@ def _isolate_db_log_handlers():
         root.handlers = saved
 
 
-def test_lookup_scans_the_full_store_and_list_open_apps_selects_star_known_baseline() -> None:
-    """KNOWN BASELINE (#432): no projected query; the whole store is fetched."""
-    helper = inspect.getsource(AppTabManager._find_tab_by_app_and_label)
-    assert "for rec in self.list_open_apps(agent_id):" in helper
-    assert "rec.app_id == app_id and rec.tab_label == tab_label" in helper
-    assert "SELECT" not in helper  # no column projection
-
-    listing = inspect.getsource(AppTabManager.list_open_apps)
-    assert "SELECT * FROM agent_open_apps WHERE agent_id = ? ORDER BY opened_at" in listing
-    assert "self._row_to_record(r)" in listing
-
-
-def test_fat_tab_lookup_still_returns_the_matching_full_record_known_baseline() -> None:
-    """KNOWN BASELINE (#432): behavior is unchanged despite the discarded columns."""
+def test_identity_lookup_omits_body_and_full_lookup_returns_it() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -89,7 +61,14 @@ def test_fat_tab_lookup_still_returns_the_matching_full_record_known_baseline() 
             found = mgr._find_tab_by_app_and_label(aid, APP, "Target")
             assert found is not None
             assert found.id == target
-            assert len(found.interface_text or "") >= 20000
+            assert found.params is None
+            assert found.interface_text is None
+
+            full = mgr.find_open_tab(aid, APP, "Target")
+            assert full is not None
+            assert full.id == target
+            assert "x" * 20000 in full.interface_text
+            assert mgr.find_open_tab(aid, APP, "Missing") is None
             assert mgr._find_tab_by_app_and_label(aid, APP, "Missing") is None
         finally:
             stop_services(services)

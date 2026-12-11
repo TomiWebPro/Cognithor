@@ -17,6 +17,13 @@ logger = logging.getLogger(__name__)
 # list (issue #114). Both live here so the two surfaces cannot drift apart.
 ALARM_NOTICE_CAP = 10
 ALARM_MSG_CAP = 80
+MAX_ALARM_MESSAGE_CHARS = 500
+
+
+def normalize_alarm_message(value) -> str:
+    """Coerce and bound an alarm message before storing or returning it."""
+    message = value if isinstance(value, str) else str(value or "")
+    return message[:MAX_ALARM_MESSAGE_CHARS]
 
 
 def _generate_alarm_id() -> str:
@@ -170,9 +177,7 @@ class AlarmService:
     ) -> Optional[str]:
         # Issue #310: bound the message at the authoritative layer so every
         # writer (dispatch, simulator, REST, app accessor) is capped alike.
-        if not isinstance(message, str):
-            message = str(message or "")
-        message = message[:500]
+        message = normalize_alarm_message(message)
         if time_type not in ("agent", "real"):
             time_type = "agent"
         now = self._time_svc.now()

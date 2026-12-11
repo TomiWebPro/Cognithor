@@ -69,17 +69,9 @@ def test_clock_is_global_rest_only_and_records_no_cause() -> None:
         assert "time_svc.set_config(" in text, parts
 
 
-def test_only_config_command_handles_max_past_actions() -> None:
-    """FIXED (#334): the shared command surface includes set_time clock control."""
-    runner_src = inspect.getsource(AgentRunner._handle_commands_in_order)
-    assert 'if command == "config":' in runner_src
-    assert 'raw_max = cmd_obj.get("max_past_actions")' in runner_src
-    assert 'elif command == "set_time":' in runner_src
-
-    sim_src = inspect.getsource(simulator._dispatch_inner)
-    assert 'elif command in ("config",):' in sim_src
-    assert 'new_max = item.get("max_past_actions")' in sim_src
-    assert 'elif command in ("set_time",):' in sim_src
+def test_both_runtimes_register_config_and_set_time() -> None:
+    for dispatcher in (AgentRunner, simulator._SimulationCommands):
+        assert {"config", "set_time"} <= dispatcher._COMMAND_HANDLERS.keys()
 
 
 def test_time_tab_renders_the_value_but_no_cause_line() -> None:
