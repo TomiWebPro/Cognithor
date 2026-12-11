@@ -58,8 +58,8 @@ def test_list_open_tabs_cap_boundaries() -> None:
             stop_services(services)
 
 
-def test_duplicate_label_tabs_close_scope() -> None:
-    """Two tabs may share a label; closing one (or by app) leaves the owner's set coherent."""
+def test_close_scope_for_tabs_of_the_same_app() -> None:
+    """Closing by ID or by app leaves the owner's remaining tabs coherent."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -67,7 +67,7 @@ def test_duplicate_label_tabs_close_scope() -> None:
             other = services["agent_mgr"].create_agent(name="other").agent_id
             mgr = services["app_tab_mgr"]
             first, _ = mgr.open_app(aid, APP, tab_label="same", params={"path": "/tmp/one"})
-            second, _ = mgr.open_app(aid, APP, tab_label="same", params={"path": "/tmp/two"})
+            second, _ = mgr.open_app(aid, APP, tab_label="other", params={"path": "/tmp/two"})
             assert first != second
 
             mgr.update_tab_params(second, {"path": "/tmp/three"}, agent_id=aid)

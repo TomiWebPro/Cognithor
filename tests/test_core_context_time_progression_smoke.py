@@ -172,7 +172,6 @@ def test_single_and_batch_recent_actions_agree_with_tied_timestamps() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="drift: ensure_persistent_tabs hides __notes__ (app_manager.py:801-814) but get_agent_context still syncs per-note tabs at :1091-1093, rendering their bodies", strict=True)
 def test_hidden_notes_flag_does_not_leak_note_body() -> None:
     """Hiding notes should keep the note body out of the rebuilt world."""
     with tempfile.TemporaryDirectory() as tmp:

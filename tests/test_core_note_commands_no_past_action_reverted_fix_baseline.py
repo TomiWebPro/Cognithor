@@ -23,7 +23,6 @@ flips. Restoring the compact note outcome on both paths flips these pins.
 
 from __future__ import annotations
 
-import inspect
 import logging
 import tempfile
 from pathlib import Path
@@ -48,7 +47,6 @@ def _isolate_db_log_handlers():
 
 
 RUNNER_SRC = (ROOT / "core" / "agent" / "runner.py").read_text(encoding="utf-8")
-SIM_SRC = (ROOT / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
 
 
 def _runner(services: dict) -> AgentRunner:
@@ -78,38 +76,6 @@ def test_note_outcome_helper_was_reverted_not_restored_known_baseline() -> None:
     text = issue052.read_text(encoding="utf-8")
     assert "- Status: done" in text  # stale: still done after the revert
     assert "_record_note_outcome" in text  # Builder notes describe absent code
-
-
-def test_runner_note_branches_record_nothing_but_diary_does_known_baseline() -> None:
-    """FIXED (#493): each note branch records its outcome like diary does."""
-    start = RUNNER_SRC.index('elif command == "create_note"')
-    end = RUNNER_SRC.index('elif command == "write_diary"')
-    note_branches = RUNNER_SRC[start:end]
-    assert note_branches.count("note_result(") == 4  # created/updated/extended/deleted
-    assert note_branches.count("_record_note_outcome(") == 4
-    assert "Neither path records a note past action" not in note_branches
-
-    dairy_start = RUNNER_SRC.index('elif command == "write_diary"')
-    dairy_end = RUNNER_SRC.index('elif command == "list_diary"')
-    assert 'app_id="__diary__"' in RUNNER_SRC[dairy_start:dairy_end]
-
-
-def test_simulator_note_branches_carry_no_past_action_guards_known_baseline() -> None:
-    """FIXED (#493): the simulator mirrors the runner's cause rows."""
-    src = inspect.getsource(_dispatch_source_holder())
-    start = src.index('elif command in ("create_note",):')
-    end = src.index('elif command in ("write_diary",):')
-    note_branches = src[start:end]
-    assert note_branches.count("_note_result(") == 4
-    assert 'app_id="__notes__"' in note_branches
-    assert "main's runner records none for notes" not in note_branches
-    assert 'app_id="__diary__"' in src
-
-
-def _dispatch_source_holder():
-    """Return the simulator module so inspect.getsource works on _dispatch."""
-    import sim_agent_service.simulator as simulator
-    return simulator._dispatch
 
 
 def test_simulator_note_mutations_leave_no_cause_row_but_diary_does_known_baseline() -> None:

@@ -23,7 +23,9 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
+from copy import deepcopy
+from itertools import islice
 from typing import Optional
 
 EVENT_SCHEMA_VERSION = 1
@@ -82,11 +84,7 @@ class RunEventLog:
         self._max = max(1, int(max_events_per_run))
         self._lock = threading.Lock()
         self._seq = 0
-        self._buffers: dict[str, deque] = defaultdict(deque)
-
-    def _next_seq(self) -> int:
-        self._seq += 1
-        return self._seq
+        self._buffers: dict[str, deque[dict]] = {}
 
     def append(
         self,
@@ -95,24 +93,27 @@ class RunEventLog:
         event_type: str,
         data: Optional[dict] = None,
     ) -> dict:
-        """Store one event; returns the stored record (with ``seq``)."""
+        """Store one event and return an independent snapshot with its sequence ID."""
         if event_type not in EVENT_TYPES:
             raise ValueError(f"Unknown run event type: {event_type!r}")
+        payload = redact_event_data(data or {})
         with self._lock:
+            self._seq += 1
             record = {
                 "v": EVENT_SCHEMA_VERSION,
-                "seq": self._next_seq(),
+                "seq": self._seq,
                 "ts": time.time(),
                 "run_id": run_id,
                 "agent_id": agent_id,
                 "type": event_type,
-                "data": redact_event_data(data or {}),
+                "data": payload,
             }
-            buf = self._buffers[run_id]
+            buf = self._buffers.get(run_id)
+            if buf is None:
+                buf = deque(maxlen=self._max)
+                self._buffers[run_id] = buf
             buf.append(record)
-            while len(buf) > self._max:
-                buf.popleft()
-            return dict(record)
+        return deepcopy(record)
 
     def read(
         self,
@@ -121,18 +122,19 @@ class RunEventLog:
         after_seq: int = 0,
         limit: int = 200,
     ) -> list[dict]:
-        """Replay buffered events for ``run_id`` after ``after_seq``.
+        """Replay independent snapshots for ``run_id`` after ``after_seq``.
 
         Cross-agent reads return [] (same 404 contract as the run record
         itself is enforced by the route); the log only filters by run.
         """
         limit = max(1, min(int(limit), 1000))
         with self._lock:
-            events = [
-                dict(e) for e in self._buffers.get(run_id, ())
+            matching_events = (
+                e for e in self._buffers.get(run_id, ())
                 if e["seq"] > after_seq and e["agent_id"] == agent_id
-            ]
-        return events[:limit]
+            )
+            events = list(islice(matching_events, limit))
+        return deepcopy(events)
 
     def discard(self, run_id: str) -> None:
         with self._lock:

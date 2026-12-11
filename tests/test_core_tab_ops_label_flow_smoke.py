@@ -94,8 +94,8 @@ def _work(tmp: Path) -> Path:
     return work
 
 
-def test_duplicate_label_execute_updates_first_tab_on_both_paths() -> None:
-    """Two same-label tabs: one execute updates only the first-opened tab."""
+def test_duplicate_label_open_is_rejected_on_both_paths() -> None:
+    """Both dispatch paths keep the original tab addressable after rejecting a duplicate."""
     with tempfile.TemporaryDirectory() as tmp:
         work = _work(Path(tmp))
         services, _ = make_services(Path(tmp))
@@ -105,28 +105,23 @@ def test_duplicate_label_execute_updates_first_tab_on_both_paths() -> None:
                 aid = services["agent_mgr"].create_agent(
                     name=f"dup-label-{path}").agent_id
                 install_app(services, aid, APP)
-                tab_ids = []
-                for sub in ("a", "b"):
-                    subdir = work / sub
-                    subdir.mkdir(exist_ok=True)
-                    opened = _data(_drive(services, aid, path, {
-                        "command": "open", "app_id": APP, "tab_label": "Dup",
-                        "params": {"path": str(subdir)},
-                    }), "open")
-                    assert opened["status"] == "opened"
-                    assert opened["app_id"] == APP
-                    tab_ids.append(opened["tab_id"])
+                command = {
+                    "command": "open", "app_id": APP, "tab_label": "Dup",
+                    "params": {"path": str(work)},
+                }
+                tab_id = _data(_drive(services, aid, path, command), "open")["tab_id"]
+                rejected = _data(_drive(services, aid, path, command), "open")
+                assert "already open" in rejected["error"]
 
                 executed = _data(_drive(services, aid, path, {
                     "command": "execute", "app_id": APP, "tab_label": "Dup",
                     "action": {"path": str(work)},
                 }), "execute")
                 assert executed["success"] is True
-                observed[path] = tuple(
-                    "result" in _tab_params(services, aid, tid) for tid in tab_ids
-                )
-            assert observed["sim"] == observed["run"]
-            assert observed["run"] == (True, False)
+                records = services["app_tab_mgr"].list_open_apps(aid)
+                assert [rec.id for rec in records if rec.app_id == APP] == [tab_id]
+                observed[path] = "result" in _tab_params(services, aid, tab_id)
+            assert observed["sim"] is observed["run"] is True
         finally:
             stop_services(services)
 

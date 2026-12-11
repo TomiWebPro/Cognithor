@@ -19,10 +19,14 @@ accepted input set cannot drift again.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import re
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.time.time_service import TimeService
 
 # Top-level shortcut key -> (canonical command, value property). Kept identical
 # to the simulator's original _SHORTCUTS table.
@@ -477,6 +481,38 @@ def error_result(error: str, **extra) -> dict:
     data = {"error": error}
     data.update(extra)
     return data
+
+
+def wait_duration_outcome(value) -> dict:
+    """Build the observable result of a relative wait command."""
+    duration = is_positive_duration(value)
+    if duration is None:
+        return error_result("duration must be a positive number")
+    return {"status": "finished_waiting", "duration_seconds": duration}
+
+
+def wait_until_outcome(target: str, time_type, time_svc: TimeService | None) -> dict:
+    """Convert an absolute target into a real wait duration."""
+    target_time = datetime.datetime.fromisoformat(target)
+    if normalize_time_type(time_type) == "agent" and time_svc is not None:
+        now = time_svc.now()
+        if target_time.tzinfo is None:
+            target_time = target_time.replace(tzinfo=now.tzinfo or datetime.timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=target_time.tzinfo or datetime.timezone.utc)
+        duration = (target_time - now).total_seconds()
+        ratio = float(time_svc.get_ratio() or 1.0)
+        if ratio > 0:
+            duration /= ratio
+    else:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if target_time.tzinfo is None:
+            target_time = target_time.replace(tzinfo=datetime.timezone.utc)
+        duration = (target_time - now).total_seconds()
+
+    if duration > 0:
+        return {"status": "finished_waiting", "duration_seconds": duration, "until": target}
+    return error_result("Target time is in the past")
 
 
 def unknown_command_error(command: str) -> dict:

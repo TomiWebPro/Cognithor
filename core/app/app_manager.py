@@ -17,6 +17,14 @@ from secure_db_service import SecureDbService
 from apps_service import AppRegistry, AppRecord, AgentAppManager
 from apps_service.source_guard import source_file_import_error
 
+from .context_render import (
+    _compact_tab_section as _compact_tab_section,
+    format_tab_section,
+    render_context_sections,
+)
+
+from .tab_queries import find_tab_row, get_tab_row, list_batch_tab_rows, list_tab_rows
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,24 +65,6 @@ _CIRCULAR_REF_MARKER = "<circular reference>"
 # again and future turns pay nothing extra. Generous default keeps ordinary
 # sessions byte-for-byte unchanged; tune via AppTabManager.context_char_budget.
 _DEFAULT_CONTEXT_CHAR_BUDGET = 32000
-_CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"
-
-
-def _compact_tab_section(text: str) -> str:
-    """Collapse a tab section to its header line + a compacted marker (#041).
-
-    The header keeps ``[tab N]`` and the app label/tab id; only the body is
-    hidden. Returns the original text untouched when there is nothing to drop.
-    Issue #568: never inflate — a short body whose marker would be longer
-    than the text itself is left alone, so compaction is monotonic.
-    """
-    header, sep, body = text.partition("\n")
-    if not sep or not body:
-        return text
-    replacement = f"{header}\n  {_CONTEXT_COMPACT_MARKER.format(n=len(body))}"
-    if len(replacement) >= len(text):
-        return text
-    return replacement
 
 
 # Issue #242: ``tab_label`` is model-controlled via the brace-parsed open
@@ -101,13 +91,6 @@ _MAX_EPHEMERAL_TABS_PER_AGENT = 200
 # params["result"] bodies, so an uncapped forged body would persist past every
 # execute-time cap and be re-sent every turn.
 _MAX_OPEN_PARAMS_BYTES = 32 * 1024
-# Issue #258: bound the number of per-note tabs rendered per rebuild; the rest
-# collapse into a single marker so the memory tier cannot defeat the budget.
-_MAX_NOTE_TABS_PER_CONTEXT = 25
-_NOTE_TABS_HIDDEN_MARKER = "[+{n} more notes — execute list_notes to view]"
-# Issue #259: when headers alone exceed the budget, whole low-priority
-# sections are dropped behind one marker so the budget is never defeated.
-_HIDDEN_TABS_MARKER = "[+{n} tabs hidden by context budget — reopen to view]"
 
 
 def _cap_tab_label(tab_label):
@@ -966,20 +949,11 @@ class AppTabManager:
         return self._svc.changes if hasattr(self._svc, 'changes') else 0
 
     def list_open_apps(self, agent_id: str) -> list[AgentOpenAppRecord]:
-        rows = self._svc.query(
-            "SELECT * FROM agent_open_apps WHERE agent_id = ? ORDER BY opened_at",
-            (agent_id,),
-        )
+        rows = list_tab_rows(self._svc, agent_id)
         return [self._row_to_record(r) for r in rows]
 
     def batch_list_open_apps(self, agent_ids: list[str]) -> dict[str, list[AgentOpenAppRecord]]:
-        if not agent_ids:
-            return {}
-        placeholders = ",".join("?" for _ in agent_ids)
-        rows = self._svc.query(
-            f"SELECT * FROM agent_open_apps WHERE agent_id IN ({placeholders}) ORDER BY opened_at",
-            agent_ids,
-        )
+        rows = list_batch_tab_rows(self._svc, agent_ids)
         grouped: dict[str, list] = {aid: [] for aid in agent_ids}
         for r in rows:
             aid = r["agent_id"]
@@ -994,15 +968,7 @@ class AppTabManager:
         never observe another agent's tab by id (issue #027). Omitting it keeps
         the legacy unscoped behaviour for internal/maintenance paths.
         """
-        if agent_id is None:
-            row = self._svc.query_one(
-                "SELECT * FROM agent_open_apps WHERE id = ?", (tab_id,)
-            )
-        else:
-            row = self._svc.query_one(
-                "SELECT * FROM agent_open_apps WHERE id = ? AND agent_id = ?",
-                (tab_id, agent_id),
-            )
+        row = get_tab_row(self._svc, tab_id, agent_id)
         if row is None:
             return None
         return self._row_to_record(row)
@@ -1379,96 +1345,6 @@ class AppTabManager:
             self.close_note_tabs(agent_id)
         self._increment_note_counts(agent_id, notes_manager)
 
-    def _apply_context_budget(
-        self, sections: list[str], records: list[AgentOpenAppRecord],
-        budget: Optional[int] = None,
-    ) -> None:
-        """Ephemerally compact oversized tab sections in place (issue #041).
-
-        ``sections`` is the parallel assembly list built by get_agent_context:
-        real tab sections sit at even indices, blank separators at odd ones.
-        Only non-persistent, non-system app tabs are eligible — persistent and
-        system tabs (notes, diary, time, past actions, context window, ...) keep
-        their full text. The largest bodies are collapsed first (oldest tab
-        breaks ties), so savings are maximised with the fewest hidden tabs.
-
-        Stored ``interface_text`` is never modified: compaction is a pure
-        assembly-time transform, so it costs no DB writes and a human still
-        sees the full tab by reopening or re-executing it.
-        """
-        if budget is None:
-            budget = getattr(self, "context_char_budget", _DEFAULT_CONTEXT_CHAR_BUDGET)
-        if not budget or budget <= 0 or len(sections) < 2:
-            return
-        # Issue #528: the join exists only to measure — sum the parts.
-        total = sum(len(s) for s in sections) + max(0, len(sections) - 1)
-        if total <= budget:
-            return
-
-        candidates: list[tuple[int, str, int]] = []
-        for pos, rec in enumerate(records):
-            if rec.is_persistent:
-                continue
-            # Issue #258: per-note tabs are system tabs but agent-writable and
-            # unbounded in count — make them eligible for body compaction so
-            # they count toward (rather than defeat) the budget. Other system
-            # tabs (clock, past actions, ...) keep their full text.
-            if self._is_system_app(rec.app_id) and rec.app_id != "__note__":
-                continue
-            sec_pos = pos * 2
-            if sec_pos < len(sections):
-                candidates.append((len(sections[sec_pos]), str(rec.opened_at or ""), sec_pos))
-        # Largest first; on equal size, oldest opened_at (lowest priority) first.
-        candidates.sort(key=lambda c: (-c[0], c[1]))
-
-        for _size, _opened, sec_pos in candidates:
-            if total <= budget:
-                break
-            old = sections[sec_pos]
-            new = _compact_tab_section(old)
-            # Issue #568: a compaction can never increase the total — skip
-            # anything that did not shrink (monotonic pass, guaranteed end).
-            if new != old and len(new) < len(old):
-                total -= len(old) - len(new)
-                sections[sec_pos] = new
-
-        if total <= budget:
-            return
-
-        # Issue #259: compaction only hides bodies — headers/separators survive,
-        # so an uncapped tab count can still defeat the budget. Drop whole
-        # low-priority (largest, non-note) sections behind one marker. Note
-        # tabs stay visible (already compacted + count-capped above); stored
-        # interface_text is untouched and reopening restores the full tab.
-        drop_pool = [
-            (len(sections[sec_pos]), str(rec.opened_at or ""), pos, sec_pos)
-            for pos, rec in enumerate(records)
-            if (not rec.is_persistent
-                and not self._is_system_app(rec.app_id)
-                and (sec_pos := pos * 2) < len(sections)
-                and sections[pos * 2])
-        ]
-        drop_pool.sort(key=lambda c: (-c[0], c[1]))
-        dropped = 0
-        for _size, _opened, pos, sec_pos in drop_pool:
-            if total <= budget:
-                break
-            total -= len(sections[sec_pos]) + 1  # section + its separator
-            sections[sec_pos] = ""
-            dropped += 1
-        if dropped:
-            # Squeeze out emptied sections, re-joining the survivors with
-            # single separators (the even/odd assembly layout is rebuilt).
-            kept = [sections[i] for i in range(0, len(sections), 2)
-                    if sections[i]]
-            sections[:] = []
-            for i, s in enumerate(kept):
-                if i:
-                    sections.append("")
-                sections.append(s)
-            sections.append("")
-            sections.append(_HIDDEN_TABS_MARKER.format(n=dropped))
-
     def get_agent_context(
         self,
         agent_id: str,
@@ -1521,52 +1397,19 @@ class AppTabManager:
             else:
                 other_records.append(rec)
 
-        def _format_section(rec: AgentOpenAppRecord, index: int) -> str:
-            # Issue #528: the old idx split rejoined text[:idx]+text[idx:],
-            # i.e. the whole text, in both branches — one format, no split.
-            return f"[tab {index}] {rec.interface_text}"
-
-        filtered_records = [rec for rec in other_records if rec.interface_text]
-        # Issue #258: cap the number of per-note tabs rendered per rebuild.
-        # The rest collapse into a single marker; full notes stay available
-        # via list_notes and re-render when the count drops.
-        hidden_notes = 0
-        note_seen = 0
-        kept_records: list[AgentOpenAppRecord] = []
-        for rec in filtered_records:
-            if rec.app_id == "__note__":
-                note_seen += 1
-                if note_seen > _MAX_NOTE_TABS_PER_CONTEXT:
-                    hidden_notes += 1
-                    continue
-            kept_records.append(rec)
-        filtered_records = kept_records
-        sections: list[str] = []
-        for i, rec in enumerate(filtered_records, start=1):
-            if sections:
-                sections.append("")
-            sections.append(_format_section(rec, i))
-
-        # Issue #041: apply the soft assembled-context budget before the final
-        # join / token accounting so __context_window__ reports post-compaction
-        # usage. Compaction is ephemeral (assembly list only), never a DB write.
-        # Issue #498: the char budget is tokens-blind — with a small
-        # context_window the CW tab could report >100% usage while the
-        # budget never engaged. Clamp to the same char<->token mapping the
-        # no-tiktoken counter uses so Usage stays <=100% at the ceiling.
+        # Respect both the configured character budget and the agent's window.
         derived = context_window * 4 if context_window and context_window > 0 else None
         configured = getattr(self, "context_char_budget", _DEFAULT_CONTEXT_CHAR_BUDGET)
-        effective = min(b for b in (configured, derived)
-                        if isinstance(b, int) and b > 0) or None
-        self._apply_context_budget(sections, filtered_records, budget=effective)
-        if hidden_notes:
-            sections.append("")
-            sections.append(_NOTE_TABS_HIDDEN_MARKER.format(n=hidden_notes))
+        effective = min(
+            (budget for budget in (configured, derived) if isinstance(budget, int) and budget > 0),
+            default=None,
+        )
+        sections, tab_count = render_context_sections(other_records, effective, self._is_system_app)
 
         context_without_cw = "\n".join(sections)
 
         if cw_record is not None:
-            cw_index = len(filtered_records) + 1
+            cw_index = tab_count + 1
             cw_is_system = self._is_system_app(cw_record.app_id)
             cw_app_record = None if cw_is_system else self._app_registry.get_app(cw_record.app_id)
 
@@ -1588,16 +1431,7 @@ class AppTabManager:
                 )
                 if not iface:
                     return ""
-                return _format_section(
-                    AgentOpenAppRecord(
-                        id=cw_record.id,
-                        agent_id=cw_record.agent_id,
-                        app_id=cw_record.app_id,
-                        interface_text=iface,
-                        is_persistent=cw_record.is_persistent,
-                    ),
-                    cw_index,
-                )
+                return format_tab_section(iface, cw_index)
 
             def _render_cw_section(used: int) -> str:
                 """Render the CW section for a candidate count without any DB writes."""
@@ -1650,17 +1484,7 @@ class AppTabManager:
             if cw_interface:
                 if sections:
                     sections.append("")
-                cw_text = _format_section(
-                    AgentOpenAppRecord(
-                        id=cw_record.id,
-                        agent_id=cw_record.agent_id,
-                        app_id=cw_record.app_id,
-                        interface_text=cw_interface,
-                        is_persistent=cw_record.is_persistent,
-                    ),
-                    cw_index,
-                )
-                sections.append(cw_text)
+                sections.append(format_tab_section(cw_interface, cw_index))
 
         return "\n".join(sections)
 
@@ -1732,36 +1556,18 @@ class AppTabManager:
         ``None`` labels match label-less tabs, mirroring the in-memory
         ``_find_tab_by_app_and_label`` semantics.
         """
-        row = self._svc.query_one(
-            """SELECT * FROM agent_open_apps
-             WHERE agent_id = ? AND app_id = ?
-               AND (tab_label = ? OR (tab_label IS NULL AND ? IS NULL))
-             ORDER BY opened_at LIMIT 1""",
-            (agent_id, app_id, tab_label, tab_label),
-        )
+        row = find_tab_row(self._svc, agent_id, app_id, tab_label)
         return self._row_to_record(row) if row else None
 
-    def _find_tab_by_app_and_label(self, agent_id: str, app_id: str, tab_label: str) -> Optional[AgentOpenAppRecord]:
-        # Issue #432: projected, owner-scoped lookup — the old body walked
-        # list_open_apps() (SELECT * incl. multi-KB params/interface_text)
-        # on every _update_tabs funnel call. Identity columns only; strict
-        # equality preserves the old Python `==` semantics exactly (NULL
-        # rows match only a None lookup).
-        rows = self._svc.query(
-            "SELECT id, app_id, tab_label FROM agent_open_apps "
-            "WHERE agent_id = ? AND app_id = ? ORDER BY opened_at",
-            (agent_id, app_id),
+    def _find_tab_by_app_and_label(
+        self, agent_id: str, app_id: str, tab_label: str | None,
+    ) -> AgentOpenAppRecord | None:
+        row = find_tab_row(self._svc, agent_id, app_id, tab_label, identity_only=True)
+        if row is None:
+            return None
+        return AgentOpenAppRecord(
+            id=row["id"], agent_id=agent_id, app_id=row["app_id"], tab_label=row["tab_label"],
         )
-        want = tab_label if tab_label is not None else None
-        for r in rows:
-            if r["tab_label"] == want:
-                rec = AgentOpenAppRecord()
-                rec.id = r["id"]
-                rec.agent_id = agent_id
-                rec.app_id = r["app_id"]
-                rec.tab_label = r["tab_label"]
-                return rec
-        return None
 
     def update_tab_params(self, tab_id: str, params: dict, agent_id: Optional[str] = None) -> None:
         if agent_id is None:

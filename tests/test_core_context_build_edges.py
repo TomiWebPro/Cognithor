@@ -91,7 +91,7 @@ def test_context_budget_compacts_assembled_text_only() -> None:
             stored_before = mgr.get_open_app(big, agent_id=aid).interface_text
 
             mgr.context_char_budget = 100_000
-            generous = mgr.get_agent_context(aid)
+            generous = mgr.get_agent_context(aid, context_window=30_000)
             assert "[compacted:" not in generous
             assert "x" * 20000 in generous
 
@@ -107,7 +107,7 @@ def test_context_budget_compacts_assembled_text_only() -> None:
             mgr.context_char_budget = 15_000
             svc.execute = spy
             try:
-                tight = mgr.get_agent_context(aid)
+                tight = mgr.get_agent_context(aid, context_window=30_000)
             finally:
                 svc.execute = real_execute
 

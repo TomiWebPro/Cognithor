@@ -1,23 +1,7 @@
-"""Duplicate ``(app_id, tab_label)`` tabs send every update to the first (#476).
-
-Issue #476: ``AppTabManager.open_app()`` caps label length but never rejects a
-duplicate ``(agent_id, app_id, tab_label)``. Both dispatch paths stamp only
-``_tab_label`` into the action, and ``process_tab_operations()`` resolves that
-label with the first-match ``_find_tab_by_app_and_label()`` (ordered by
-``opened_at``). Execute against the second tab therefore refreshes the older
-one; the tab a human is watching stays stale — the simulator can no longer show
-what the agent believes it changed.
-
-Observation smokes (agent.md rule 1: observe, don't assert wording): pin the
-first-match/first-target contract structurally, then build a real two-tab world
-and READ which tab's params change after an execute driven through the
-simulator. Pinned as a KNOWN BASELINE so a tab_id-aware fix flips these pins.
-No core/app/simulator edits.
-"""
+"""Regression tests for duplicate app-tab labels (#476)."""
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 import tempfile
@@ -26,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from app_check import dispatch, install_app, make_services, result_of, stop_services
-from core.app.app_manager import AppTabManager
 
 APP = "list_directory"
 LABEL = "Dup"
@@ -46,28 +29,6 @@ def _isolate_root_logging():
 
 def _params(record):
     return json.loads(record.params or "{}")
-
-
-def test_first_match_and_no_unambiguous_target_known_baseline() -> None:
-    """KNOWN BASELINE (#476): first match wins; only a label reaches lookup."""
-    find_src = inspect.getsource(AppTabManager._find_tab_by_app_and_label)
-    assert "for rec in self.list_open_apps(agent_id):" in find_src
-    assert "return rec" in find_src  # first match, ordered by opened_at
-
-    proc_src = inspect.getsource(AppTabManager.process_tab_operations)
-    assert "_find_tab_by_app_and_label(" in proc_src
-    assert 'tab_spec.get("tab_label")' in proc_src
-    assert "tab_id" not in proc_src  # no unambiguous target is carried through
-
-    open_src = inspect.getsource(AppTabManager.open_app)
-    assert "_cap_tab_label(tab_label)" in open_src
-    assert "INSERT INTO agent_open_apps" in open_src
-    assert "UNIQUE" not in open_src  # no duplicate-label constraint at the choke point
-
-    import sim_agent_service.simulator as simulator
-    import core.agent.runner as runner
-    assert 'action["_tab_label"] = tab_label' in inspect.getsource(simulator)
-    assert 'action["_tab_label"] = tab_label' in inspect.getsource(runner)
 
 
 def test_process_tab_operations_routes_to_older_tab_only_known_baseline() -> None:

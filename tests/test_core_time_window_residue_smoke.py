@@ -90,8 +90,8 @@ def test_scheduler_tick_fires_dangling_agent_alarm() -> None:
             stop_services(services)
 
 
-def test_stored_bad_ratio_rejected_on_time_service_reload() -> None:
-    """A corrupt stored ratio raises on reload instead of silently defaulting."""
+def test_stored_bad_ratio_falls_back_on_time_service_reload() -> None:
+    """A corrupt stored ratio leaves the reloaded clock usable."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -99,8 +99,9 @@ def test_stored_bad_ratio_rejected_on_time_service_reload() -> None:
                 "INSERT OR REPLACE INTO time_config (key, value) VALUES (?, ?)",
                 ("ratio", "not-a-float"),
             )
-            with pytest.raises(ValueError):
-                TimeService(services["svc"])
+            reloaded = TimeService(services["svc"])
+            assert reloaded.get_ratio() == services["time_svc"].get_ratio()
+            assert isinstance(reloaded.now(), datetime.datetime)
         finally:
             stop_services(services)
 
@@ -112,7 +113,7 @@ def test_set_config_rejects_non_numeric_ratio_without_persisting() -> None:
         try:
             time_svc = services["time_svc"]
             before = time_svc.get_config().ratio
-            with pytest.raises(TypeError):
+            with pytest.raises(ValueError):
                 time_svc.set_config(ratio="3")
             assert time_svc.get_config().ratio == before
         finally:

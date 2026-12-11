@@ -24,6 +24,7 @@ from core.app.app_manager import AppHandler
 from log_service import DbLogHandler
 
 APP = "list_directory"
+LARGE_WINDOW = 40_000
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +54,7 @@ def _note_tabs(services: dict, aid: str) -> list:
 def _budget_needing_two_compactions(mgr, aid: str, sizes: tuple[int, ...]) -> None:
     """Pick a budget that needs the two largest bodies collapsed, not three."""
     mgr.context_char_budget = 10 ** 9
-    generous_len = len(mgr.get_agent_context(aid))
+    generous_len = len(mgr.get_agent_context(aid, context_window=LARGE_WINDOW))
     largest, second = sizes[0], sizes[1]
     mgr.context_char_budget = generous_len - largest - second + 3000
 
@@ -101,12 +102,12 @@ def test_tight_budget_compacts_multiple_tabs_largest_first() -> None:
                 mgr.open_app(aid, APP, tab_label=label, params={"n": n})
 
             mgr.context_char_budget = 10 ** 9
-            ctx_generous = mgr.get_agent_context(aid)
+            ctx_generous = mgr.get_agent_context(aid, context_window=LARGE_WINDOW)
             for n in sizes:
                 assert "x" * n in ctx_generous
 
             _budget_needing_two_compactions(mgr, aid, sizes)
-            ctx_tight = mgr.get_agent_context(aid)
+            ctx_tight = mgr.get_agent_context(aid, context_window=LARGE_WINDOW)
 
             assert ctx_tight.count("[compacted:") >= 2
             assert "x" * sizes[0] not in ctx_tight
@@ -115,7 +116,7 @@ def test_tight_budget_compacts_multiple_tabs_largest_first() -> None:
 
             # Compaction is ephemeral: a fresh generous build restores full bodies.
             mgr.context_char_budget = 10 ** 9
-            ctx_again = mgr.get_agent_context(aid)
+            ctx_again = mgr.get_agent_context(aid, context_window=LARGE_WINDOW)
             for n in sizes:
                 assert "x" * n in ctx_again
         finally:
@@ -136,17 +137,17 @@ def test_nonpersistent_system_tab_is_not_a_compaction_candidate() -> None:
             mgr.open_app(aid, APP, tab_label="Normal", params={"n": 8000, "ch": "x"})
 
             mgr.context_char_budget = 10 ** 9
-            generous_len = len(mgr.get_agent_context(aid))
+            generous_len = len(mgr.get_agent_context(aid, context_window=LARGE_WINDOW))
             mgr.context_char_budget = generous_len - (8000 - 100)
 
-            ctx = mgr.get_agent_context(aid)
+            ctx = mgr.get_agent_context(aid, context_window=LARGE_WINDOW)
             assert "[compacted:" in ctx
             assert "s" * 8000 in ctx      # system tab body intact
             assert "x" * 8000 not in ctx  # normal app tab collapsed
 
             # Neither stored body was rewritten by compaction.
             mgr.context_char_budget = 10 ** 9
-            ctx_again = mgr.get_agent_context(aid)
+            ctx_again = mgr.get_agent_context(aid, context_window=LARGE_WINDOW)
             assert "s" * 8000 in ctx_again
             assert "x" * 8000 in ctx_again
         finally:

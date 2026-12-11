@@ -202,7 +202,6 @@ def test_set_alarm_message_nonstring_survives_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.xfail(reason="known drift #155: simulator omits the assistant past action for set_alarm with missing time", strict=True)
 def test_set_alarm_missing_time_records_same_past_action() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
