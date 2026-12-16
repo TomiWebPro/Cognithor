@@ -26,6 +26,7 @@ machine, so it reads the server secret from the local DB and decrypts.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import sqlite3
@@ -217,10 +218,18 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
                 "elapsed_seconds": round(time.monotonic() - t0, 1),
                 "final_response": str((run or {}).get("final_response") or "")[:2000],
                 "usage": (run or {}).get("usage"),
+                # Research E3: the runner's corrective-hint counters and the
+                # guard that ended a stalled run, kept in the raw report.
+                "hints": (run or {}).get("hints"),
+                "stall_reason": (run or {}).get("stall_reason"),
+                "repeat_streak": (run or {}).get("repeat_streak"),
+                "target_repeat_streak": (run or {}).get("target_repeat_streak"),
+                "turns_without_commands": (run or {}).get("turns_without_commands"),
                 "temperature": TEMPERATURE,
                 "error": (run or {}).get("error"),
                 "checks": checks,
-                "ok": all(c["ok"] for c in checks),
+                # An HTTP error is a failed run even though it has no checks.
+                "ok": (r.status_code < 400) and all(c["ok"] for c in checks),
             })
         result["passed"] = all_ok
     finally:
@@ -268,6 +277,40 @@ def _write_reports(results: list[dict], model_ref: str) -> Path:
 
 TEMPERATURE = None
 
+CSV_FIELDS = [
+    "model", "task", "arm", "temperature", "pass", "status", "turns",
+    "elapsed_s", "input_tokens", "output_tokens", "cost",
+]
+
+
+def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
+    """One row per agent run (a goal), so multi-goal tasks contribute one row
+    per goal with ``#<index>`` appended to the task id."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    new_file = not csv_path.exists()
+    temperature = TEMPERATURE if TEMPERATURE is not None else 0.7
+    with csv_path.open("a", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
+        if new_file:
+            writer.writeheader()
+        for task in results:
+            for goal in task["goals"]:
+                usage = goal.get("usage") or {}
+                writer.writerow({
+                    "model": model_ref,
+                    "task": (task["id"] if len(task["goals"]) == 1
+                             else f"{task['id']}#{goal['index']}"),
+                    "arm": "cognithor",
+                    "temperature": temperature,
+                    "pass": str(bool(goal.get("ok"))).lower(),
+                    "status": goal.get("status"),
+                    "turns": goal.get("turn_count"),
+                    "elapsed_s": goal.get("elapsed_seconds"),
+                    "input_tokens": usage.get("input_tokens", 0),
+                    "output_tokens": usage.get("output_tokens", 0),
+                    "cost": usage.get("cost", 0.0),
+                })
+
 
 def main() -> int:
     global TEMPERATURE
@@ -282,6 +325,7 @@ def main() -> int:
                         help="do not delete the per-task agents afterwards")
     parser.add_argument("--clean-workdirs", action="store_true",
                         help="delete a task's workdir when it passes")
+    parser.add_argument("--csv", help="append one row per run to this results CSV")
     args = parser.parse_args()
     TEMPERATURE = args.temperature
 
@@ -311,6 +355,8 @@ def main() -> int:
                   f"({', '.join(str(g.get('status')) for g in res['goals'])})",
                   flush=True)
         md_path = _write_reports(results, model_ref)
+        if args.csv:
+            _append_csv(Path(args.csv).expanduser(), results, model_ref)
         passed = sum(1 for r in results if r["passed"])
         print(f"\nScore: {passed}/{len(results)}  report: {md_path}")
         return 0 if passed == len(results) else 1

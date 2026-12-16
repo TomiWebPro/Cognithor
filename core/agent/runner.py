@@ -542,6 +542,15 @@ class AgentRunner:
         target_repeat = 0
         wrap_up_hinted = False
         final_response = ""
+        # Observability (research E3): count every corrective hint the loop
+        # emits and remember which guard ended a stalled run, so evaluators can
+        # measure hint rate and stall cause per model without parsing hints out
+        # of the past-actions projection.
+        hint_counts = {"protocol_repair": 0, "wrap_up": 0, "repeat": 0}
+        stall_reason = None
+        repeat_streak = 0
+        target_repeat_streak = 0
+        turns_without_commands = 0
         # Issue #355: scope the live lane to this loop when a run id is given.
         previous_run_id = self.event_run_id
         if run_id is not None:
@@ -606,8 +615,11 @@ class AgentRunner:
                 repeat_count = 0
                 last_signature = signature
             if repeat_count >= 2:
+                repeat_streak = max(repeat_streak, repeat_count + 1)
                 status = "stalled"
+                stall_reason = "exact_repeat"
                 break
+            repeat_streak = max(repeat_streak, repeat_count + 1)
             # Soft repeat guard: the same app touching the same target on
             # consecutive turns, even with new output, is a refinement loop
             # with no stop criterion (observed: 9 rewrites of one file).
@@ -617,15 +629,19 @@ class AgentRunner:
             else:
                 target_repeat = 0
                 last_target_key = target_key
+            target_repeat_streak = max(target_repeat_streak, target_repeat + 1)
             if target_repeat == 3:
+                hint_counts["repeat"] += 1
                 self._hint_repeat(agent_id)
             elif target_repeat >= 5:
                 status = "stalled"
+                stall_reason = "target_repeat"
                 break
             # The model never sees max_turns; when two turns remain and it is
             # still acting, say so once so it can close out with an answer.
             if not wrap_up_hinted and (max_turns - len(turns)) == 2:
                 wrap_up_hinted = True
+                hint_counts["wrap_up"] += 1
                 self._hint_wrap_up(agent_id)
 
             # A turn that dispatched nothing is normally the model's final
@@ -633,9 +649,11 @@ class AgentRunner:
             # an unexecuted tool-call dialect gets a bounded corrective retry,
             # and a completely empty reply is recorded as empty_response.
             if not turn.get("command_results"):
+                turns_without_commands += 1
                 if (repair_attempts < max_repairs
                         and _looks_like_unexecuted_tool_call(final_response)):
                     repair_attempts += 1
+                    hint_counts["protocol_repair"] += 1
                     self._hint_protocol_repair(agent_id)
                     continue
                 status = "completed" if final_response.strip() else "empty_response"
@@ -656,6 +674,11 @@ class AgentRunner:
                 "model": last_model,
             },
             "elapsed_seconds": time.monotonic() - started,
+            "hints": hint_counts,
+            "stall_reason": stall_reason,
+            "repeat_streak": repeat_streak,
+            "target_repeat_streak": target_repeat_streak,
+            "turns_without_commands": turns_without_commands,
         }
         # Issue #355: terminal live-lane marker, then release the lane.
         self.emit_event("run_ended", {"status": summary["status"],
