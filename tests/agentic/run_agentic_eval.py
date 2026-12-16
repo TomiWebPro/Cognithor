@@ -241,12 +241,30 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
     return result
 
 
+def _report_paths(out_dir: Path, stamp: str, slug: str) -> tuple[Path, Path]:
+    """Return a free JSON/Markdown report pair for this run.
+
+    Two runs can finish inside the same second (same timestamp and model
+    slug).  Overwriting the earlier report loses evidence, so append the
+    first free ``-<n>`` suffix instead; the JSON and Markdown of one run
+    always share the same suffix.
+    """
+    n = 0
+    while True:
+        suffix = "" if n == 0 else f"-{n}"
+        json_path = out_dir / f"{stamp}-{slug}{suffix}.json"
+        md_path = out_dir / f"{stamp}-{slug}{suffix}.md"
+        if not json_path.exists() and not md_path.exists():
+            return json_path, md_path
+        n += 1
+
+
 def _write_reports(results: list[dict], model_ref: str) -> Path:
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = re.sub(r"[^A-Za-z0-9]+", "-", model_ref)
-    json_path = out_dir / f"{stamp}-{slug}.json"
+    json_path, md_path = _report_paths(out_dir, stamp, slug)
     json_path.write_text(json.dumps({
         "model_ref": model_ref,
         "timestamp": stamp,
@@ -270,7 +288,6 @@ def _write_reports(results: list[dict], model_ref: str) -> Path:
             f"| {r['id']} | {r['category']} | {'PASS' if r['passed'] else 'FAIL'} "
             f"| {last.get('status')} | {sum((g.get('turn_count') or 0) for g in r['goals'])} | {notes} |"
         )
-    md_path = out_dir / f"{stamp}-{slug}.md"
     md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
     return md_path
 
