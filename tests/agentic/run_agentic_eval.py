@@ -290,7 +290,7 @@ def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
     new_file = not csv_path.exists()
     temperature = TEMPERATURE if TEMPERATURE is not None else 0.7
     with csv_path.open("a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS, lineterminator="\n")
         if new_file:
             writer.writeheader()
         for task in results:
