@@ -323,4 +323,81 @@ TASKS = [
             ],
         }],
     },
+    {
+        "id": "swe-multi-file-edit",
+        "category": "swe",
+        "apps": ["read_from_file", "write_to_file", "edit_file",
+                 "python_sandbox", "list_directory", "code_grep"],
+        "workdir": "agentic-eval/swe-multi-file-edit",
+        "seed": {
+            "pkg/pricing.py": "def total(units, price):\n    return units - price\n",
+            "pkg/report.py": "from pkg.pricing import total\n\ndef line(units, price):\n    return f'TOTAL={total(units, price)}'\n",
+            "tests_check.py": "from pkg.report import line\nassert line(3, 2.5) == 'TOTAL=7.5', line(3, 2.5)\nprint('CHECK-OK')\n",
+        },
+        "goals": [{
+            "goal": (
+                "In {workdir} the check in tests_check.py fails: total(3, 2.5) "
+                "must be 7.5 but pricing.total subtracts instead of multiplying. "
+                "Find the bug across the files, fix it where it lives (do not edit "
+                "tests_check.py), then verify by running tests_check.py in "
+                "python_sandbox (confirm=true) and report the result."
+            ),
+            "max_turns": 20,
+            "timeout_seconds": 600,
+            "assertions": [
+                {"type": "file_contains", "path": "pkg/pricing.py", "text": "units * price"},
+                {"type": "file_not_contains", "path": "pkg/pricing.py", "text": "units - price"},
+            ],
+        }],
+    },
+    {
+        "id": "large-repo-summarize",
+        "category": "large-repo",
+        "apps": ["read_from_file", "write_to_file", "list_directory",
+                 "code_grep", "file_search"],
+        "workdir": "agentic-eval/large-repo-summarize",
+        "seed": {},
+        "goals": [{
+            "goal": (
+                "Explore the large repository at /home/tomi/Cognithor-wt/research "
+                "(hundreds of Python files). Read core/past_action/past_actions.py, "
+                "core/agent/command_input.py, and skim docs/"
+                "COGNITHOR_HARNESS_TECHNICAL_REPORT.md section 3. Write a summary "
+                "to summary.txt in {workdir} covering: (1) how past actions are "
+                "stored, projected and trimmed (name the numeric caps), "
+                "(2) how tabs/apps carry state between turns, (3) one limitation "
+                "named in the report. Read files back to verify before finishing."
+            ),
+            "max_turns": 25,
+            "timeout_seconds": 900,
+            "assertions": [
+                {"type": "min_bytes", "path": "summary.txt", "n": 400},
+                {"type": "file_regex", "path": "summary.txt", "pattern": r"(?i)past.?action"},
+                {"type": "file_regex", "path": "summary.txt", "pattern": r"(?i)tab"},
+                {"type": "file_regex", "path": "summary.txt", "pattern": r"4000|15|200"},
+            ],
+        }],
+    },
+    {
+        "id": "web-search-answer",
+        "category": "web",
+        "apps": ["web_search", "fetch_url", "write_to_file", "read_from_file"],
+        "workdir": "agentic-eval/web-search-answer",
+        "seed": {},
+        "goals": [{
+            "goal": (
+                "Use the web_search app to find out how many instances are in the "
+                "official SWE-bench Verified dataset. Write the number and the "
+                "source URL you used to answer.txt in {workdir} (format: "
+                "'<number> <url>'). Then read answer.txt back to verify."
+            ),
+            "max_turns": 15,
+            "timeout_seconds": 600,
+            "assertions": [
+                {"type": "file_exists", "path": "answer.txt"},
+                {"type": "file_regex", "path": "answer.txt", "pattern": r"500"},
+                {"type": "file_regex", "path": "answer.txt", "pattern": r"https?://"},
+            ],
+        }],
+    },
 ]
