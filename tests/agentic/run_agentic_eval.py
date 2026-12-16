@@ -191,12 +191,15 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
         for index, goal_spec in enumerate(task["goals"], start=1):
             goal = goal_spec["goal"].replace("{workdir}", str(workdir))
             t0 = time.monotonic()
-            r, run = client.call("POST", f"/agents/{agent_id}/runs", json={
+            payload = {
                 "goal": goal,
                 "max_turns": goal_spec.get("max_turns", 20),
                 "timeout_seconds": goal_spec.get("timeout_seconds", 600),
                 "max_tokens": 32768,
-            })
+            }
+            if TEMPERATURE is not None:
+                payload["temperature"] = TEMPERATURE
+            r, run = client.call("POST", f"/agents/{agent_id}/runs", json=payload)
             checks = []
             if r.status_code >= 400:
                 run = {"status": f"http-{r.status_code}", "error": str(run)[:500]}
@@ -213,6 +216,8 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
                 "turn_count": (run or {}).get("turn_count"),
                 "elapsed_seconds": round(time.monotonic() - t0, 1),
                 "final_response": str((run or {}).get("final_response") or "")[:2000],
+                "usage": (run or {}).get("usage"),
+                "temperature": TEMPERATURE,
                 "error": (run or {}).get("error"),
                 "checks": checks,
                 "ok": all(c["ok"] for c in checks),
@@ -261,8 +266,14 @@ def _write_reports(results: list[dict], model_ref: str) -> Path:
     return md_path
 
 
+TEMPERATURE = None
+
+
 def main() -> int:
+    global TEMPERATURE
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--temperature", type=float, default=None,
+                        help="pin run temperature (default: server 0.7)")
     parser.add_argument("--only", help="comma-separated task ids")
     parser.add_argument("--model-ref", help="provider::model override (default: template agent's)")
     parser.add_argument("--template-agent", default="test-agent",
@@ -272,6 +283,7 @@ def main() -> int:
     parser.add_argument("--clean-workdirs", action="store_true",
                         help="delete a task's workdir when it passes")
     args = parser.parse_args()
+    TEMPERATURE = args.temperature
 
     client = Client()
     try:
