@@ -71,7 +71,7 @@ logger = logging.getLogger(__name__)
 # bounded corrective row back instead of silently declaring the goal finished.
 _UNEXECUTED_TOOL_CALL_RE = re.compile(
     r"</?(?:tool_call|tool_calls|invoke|execute|function|parameter)\b"
-    r"|<function=|｜DSML｜",
+    r"|<function=|<\|DSML\|",
     re.IGNORECASE,
 )
 
