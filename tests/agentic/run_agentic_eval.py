@@ -175,6 +175,22 @@ def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
     return False, f"unknown assertion type {kind!r}"
 
 
+def _run_payload(goal_spec: dict, goal: str) -> dict:
+    """POST /agents/{id}/runs payload for one goal.
+
+    ``--max-turns`` overrides every task's own ``max_turns`` (research arm
+    knob: e.g. compare the T-2 wrap-up hint window at 12 vs 20); without it the
+    task definition wins, defaulting to 20.
+    """
+    return {
+        "goal": goal,
+        "max_turns": (MAX_TURNS if MAX_TURNS is not None
+                      else goal_spec.get("max_turns", 20)),
+        "timeout_seconds": goal_spec.get("timeout_seconds", 600),
+        "max_tokens": 32768,
+    }
+
+
 def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
              clean_workdirs: bool) -> dict:
     workdir = REPO / task["workdir"]
@@ -192,12 +208,7 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
         for index, goal_spec in enumerate(task["goals"], start=1):
             goal = goal_spec["goal"].replace("{workdir}", str(workdir))
             t0 = time.monotonic()
-            payload = {
-                "goal": goal,
-                "max_turns": goal_spec.get("max_turns", 20),
-                "timeout_seconds": goal_spec.get("timeout_seconds", 600),
-                "max_tokens": 32768,
-            }
+            payload = _run_payload(goal_spec, goal)
             if TEMPERATURE is not None:
                 payload["temperature"] = TEMPERATURE
             r, run = client.call("POST", f"/agents/{agent_id}/runs", json=payload)
@@ -293,6 +304,8 @@ def _write_reports(results: list[dict], model_ref: str) -> Path:
 
 
 TEMPERATURE = None
+MAX_TURNS = None
+ARM = "cognithor"
 
 CSV_FIELDS = [
     "model", "task", "arm", "temperature", "pass", "status", "turns",
@@ -317,7 +330,7 @@ def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
                     "model": model_ref,
                     "task": (task["id"] if len(task["goals"]) == 1
                              else f"{task['id']}#{goal['index']}"),
-                    "arm": "cognithor",
+                    "arm": ARM,
                     "temperature": temperature,
                     "pass": str(bool(goal.get("ok"))).lower(),
                     "status": goal.get("status"),
@@ -330,10 +343,14 @@ def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
 
 
 def main() -> int:
-    global TEMPERATURE
+    global TEMPERATURE, MAX_TURNS, ARM
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--temperature", type=float, default=None,
                         help="pin run temperature (default: server 0.7)")
+    parser.add_argument("--max-turns", type=int, default=None,
+                        help="override every task goal's max_turns")
+    parser.add_argument("--arm", default="cognithor",
+                        help="arm label written to the results CSV")
     parser.add_argument("--only", help="comma-separated task ids")
     parser.add_argument("--model-ref", help="provider::model override (default: template agent's)")
     parser.add_argument("--template-agent", default="test-agent",
@@ -345,6 +362,8 @@ def main() -> int:
     parser.add_argument("--csv", help="append one row per run to this results CSV")
     args = parser.parse_args()
     TEMPERATURE = args.temperature
+    MAX_TURNS = args.max_turns
+    ARM = args.arm
 
     client = Client()
     try:
