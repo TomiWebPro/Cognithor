@@ -131,10 +131,25 @@ def execute_list_directory(
         if truncated:
             result["next_offset"] = next_offset
             result["omitted_count"] = entry_count - (offset + returned_count)
+        # The past-action row is the only channel a non-tab execute result
+        # reaches the model on the next turn: compact_for_past_action keeps
+        # `past_action_summary` but drops `entries`. Without the names a
+        # successful listing is unusable and the model re-runs the identical
+        # call until the repeat guard stalls it (probe 2026-12-16: 12/12
+        # executes carried names, 0/12 past-action summaries did).
+        names = []
+        for entry in sliced[:8]:
+            name = str(entry.get("name") or "")
+            names.append(name if len(name) <= 40 else name[:37] + "...")
+        omitted = entry_count - len(names)
+        preview = ", ".join(names)
+        if omitted > 0:
+            preview += f", +{omitted} more"
         result["past_action_summary"] = mark_truncated(
             f"Listed {resolved}: {entry_count} entries "
             f"({dir_count} dirs, {file_count} files), "
-            f"returned {returned_count}", truncated
+            f"returned {returned_count}"
+            + (f": {preview}" if preview else ""), truncated
         )
         return result
     except PermissionError as e:
