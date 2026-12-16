@@ -41,12 +41,14 @@ def _service_path_error(resolved: str) -> Optional[str]:
     return "Service configuration paths are not accessible to apps (issue #182)"
 
 
-_MAX_CONTENT_CHARS = 4000
-_HARD_MAX_CONTENT_CHARS = 16000
-# Issue #051: the execute result may carry the full windowed preview, but the
-# copy persisted into tab params (re-rendered every turn) is capped to a short
-# excerpt. Metadata (char/line counts, size) always stays accurate.
-_MAX_PERSISTED_PREVIEW_CHARS = 1000
+_MAX_CONTENT_CHARS = 16000
+_HARD_MAX_CONTENT_CHARS = 128000
+# The execute result may carry the full windowed preview, and the copy
+# persisted into tab params is what the agent sees on later turns - so it gets
+# the same hard bound instead of a short excerpt. Metadata (char/line counts,
+# size) always stays accurate. The tab-params byte cap in AppTabManager bounds
+# the absolute worst case.
+_MAX_PERSISTED_PREVIEW_CHARS = _HARD_MAX_CONTENT_CHARS
 _TRUNC_MARKER = "\n... [truncated]"
 # Issue #086: read in bounded character chunks instead of materializing the
 # whole decoded file. Text mode preserves decoding + universal-newline
@@ -246,7 +248,7 @@ def generate_read_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath": "...", "offset": 0, "max_chars": 4000} to read.',
+        'Not executed yet. Run execute with {"filePath": "...", "offset": 0, "max_chars": 16000} to read.',
     )
 
 

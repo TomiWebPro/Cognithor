@@ -26,12 +26,14 @@ import json
 import logging
 from typing import Any, Optional
 
+from fastapi import Request
+
 logger = logging.getLogger(__name__)
 
 _MAX_SUMMARY_CHARS = 300
 
 
-def get_past_actions_svc(request) -> Optional[Any]:
+def get_past_actions_svc(request: Optional[Request]) -> Optional[Any]:
     """The shared audit writer off app.state (None when unmounted)."""
     try:
         return getattr(request.app.state, "past_actions_svc", None) if request else None
@@ -39,7 +41,7 @@ def get_past_actions_svc(request) -> Optional[Any]:
         return None
 
 
-def get_time_svc(request) -> Optional[Any]:
+def get_time_svc(request: Optional[Request]) -> Optional[Any]:
     """The shared clock off app.state (None when unmounted)."""
     try:
         return getattr(request.app.state, "time_svc", None) if request else None
@@ -47,12 +49,12 @@ def get_time_svc(request) -> Optional[Any]:
         return None
 
 
-def past_actions_svc_dep(request) -> Optional[Any]:
+def past_actions_svc_dep(request: Request) -> Optional[Any]:
     """FastAPI dependency: the shared audit writer (may be None in tests)."""
     return get_past_actions_svc(request)
 
 
-def time_svc_dep(request) -> Optional[Any]:
+def time_svc_dep(request: Request) -> Optional[Any]:
     """FastAPI dependency: the shared clock (may be None in tests)."""
     return get_time_svc(request)
 

@@ -23,6 +23,7 @@ cli_service edits.
 from __future__ import annotations
 
 import inspect
+import sys as _sys
 from types import SimpleNamespace
 
 import pytest
@@ -76,6 +77,9 @@ def test_seed_defaults_never_prints_the_live_password_fix(
     carries the file path only, never the password.
     """
     import stat as _stat
+
+    if _sys.platform == "win32":
+        pytest.skip("Windows does not enforce POSIX permission bits; ACLs inherit from the profile")
 
     created: list = []
     _record_create_user(monkeypatch, created)

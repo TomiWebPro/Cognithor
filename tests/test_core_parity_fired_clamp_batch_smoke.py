@@ -150,6 +150,17 @@ def test_clamped_message_survives_firing_on_both_paths() -> None:
 
 def test_missing_time_batch_preserves_outcome_order_on_both_paths() -> None:
     """A time-less first command does not reorder the rest of a batched turn."""
+    def _scrub(value):
+        """Drop random ids: they differ per path and say nothing about order."""
+        if isinstance(value, dict):
+            return {
+                k: ("<id>" if k.endswith("_id") and isinstance(v, str) else _scrub(v))
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [_scrub(v) for v in value]
+        return value
+
     batch = [
         {"command": "set_alarm", "time": ""},
         {"command": "create_note", "title": "ordered", "content": "body"},
@@ -170,7 +181,7 @@ def test_missing_time_batch_preserves_outcome_order_on_both_paths() -> None:
                 state = _domain_state(services, aid)
                 assert len(state["notes"]) == 1
                 assert state["diary"] == ["entry"]
-                seen[path] = (outcomes, state)
+                seen[path] = (_scrub(outcomes), _scrub(state))
             assert seen["sim"] == seen["run"]
         finally:
             stop_services(services)

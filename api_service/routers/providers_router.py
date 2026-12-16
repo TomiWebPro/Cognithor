@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from endpoint import EndpointManager, ProviderRecord
-from endpoint.providers import validate_provider_target
+from endpoint.providers import DEFAULT_BODY_TEMPLATE, validate_provider_target
 
 from ..auth import get_current_user, require_admin
 
@@ -111,7 +111,7 @@ async def create_provider(
         headers_template=payload.get("headers_template", {}),
         auth_type=payload.get("auth_type", "bearer"),
         auth_header_name=payload.get("auth_header_name"),
-        body_template=payload.get("body_template", ""),
+        body_template=payload.get("body_template") or DEFAULT_BODY_TEMPLATE,
         response_content_path=payload.get("response_content_path", "choices.0.message.content"),
         response_usage_input_path=payload.get("response_usage_input_path", "usage.prompt_tokens"),
         response_usage_output_path=payload.get("response_usage_output_path", "usage.completion_tokens"),
@@ -161,7 +161,11 @@ async def update_provider(
         headers_template=payload.get("headers_template", existing.headers_template),
         auth_type=payload.get("auth_type", existing.auth_type),
         auth_header_name=payload.get("auth_header_name", existing.auth_header_name),
-        body_template=payload.get("body_template", existing.body_template),
+        body_template=(
+            payload.get("body_template")
+            or existing.body_template
+            or DEFAULT_BODY_TEMPLATE
+        ),
         response_content_path=payload.get("response_content_path", existing.response_content_path),
         response_usage_input_path=payload.get("response_usage_input_path", existing.response_usage_input_path),
         response_usage_output_path=payload.get("response_usage_output_path", existing.response_usage_output_path),

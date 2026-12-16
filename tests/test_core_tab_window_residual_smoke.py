@@ -150,14 +150,17 @@ def test_context_renders_persistent_tabs_before_ephemeral() -> None:
 
 
 def test_diary_tab_renders_bounded_char_tail() -> None:
-    """A diary entry within the line cap but over the char cap renders only its tail."""
+    """A diary entry over the char cap renders only its tail."""
+    from core.diary.diary_handler import _DIARY_TAB_MAX_CHARS
+
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
+            filler = _DIARY_TAB_MAX_CHARS // 3
             content = (
-                "HEAD" + "X" * 596 + "\n"
-                + "MID" + "Y" * 597 + "\n"
-                + "TAIL" + "Z" * 596
+                "HEAD" + "X" * filler + "\n"
+                + "MID" + "Y" * filler + "\n"
+                + "TAIL" + "Z" * filler
             )
             services["diary_svc"].append_diary(aid, content)
             mgr = services["app_tab_mgr"]
@@ -177,7 +180,7 @@ def test_diary_tab_renders_bounded_char_tail() -> None:
                     and not ln.startswith("  Entry:")
                     and not ln.startswith("  ...")
                     and not ln.startswith("  Commands:")]
-            assert len("\n".join(body)) <= 1200
+            assert len("\n".join(body)) <= _DIARY_TAB_MAX_CHARS
             assert "HEAD" not in text
             assert "TAIL" in text
         finally:

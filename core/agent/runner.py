@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import time
 from contextlib import ExitStack
@@ -63,6 +64,25 @@ from endpoint import EndpointManager, Message
 from apps_service import AgentAppManager
 
 logger = logging.getLogger(__name__)
+
+# Tool-call dialects a model emits when it ignores the JSON command protocol
+# (XML wrappers, DSML markers, function-call tags). A turn whose reply matches
+# but dispatched no command produced nothing executable, so the loop feeds one
+# bounded corrective row back instead of silently declaring the goal finished.
+_UNEXECUTED_TOOL_CALL_RE = re.compile(
+    r"</?(?:tool_call|tool_calls|invoke|execute|function|parameter)\b"
+    r"|<function=|｜DSML｜",
+    re.IGNORECASE,
+)
+
+_PROTOCOL_REPAIR_HINT = (
+    'Invalid tool-call format. Use JSON instead: '
+    '{"command":"open_app","app_id":"<id>"}'
+)
+
+
+def _looks_like_unexecuted_tool_call(text: str) -> bool:
+    return bool(text and _UNEXECUTED_TOOL_CALL_RE.search(text))
 
 
 def _stored_max_pa(agent) -> int:
@@ -514,6 +534,13 @@ class AgentRunner:
         total_cost = 0.0
         last_model = ""
         consecutive_failures = 0
+        repair_attempts = 0
+        max_repairs = 2
+        last_signature = None
+        repeat_count = 0
+        last_target_key = None
+        target_repeat = 0
+        wrap_up_hinted = False
         final_response = ""
         # Issue #355: scope the live lane to this loop when a run id is given.
         previous_run_id = self.event_run_id
@@ -566,10 +593,52 @@ class AgentRunner:
             total_cost += float(usage.get("cost", 0.0) or 0.0)
             last_model = usage.get("model", last_model) or last_model
 
-            # A turn that dispatched nothing is the model's final answer: no
-            # tool result is pending, so another call would only burn tokens.
+            # Loop guard: the same command set producing the same result three
+            # turns in a row is a stall (observed: a model re-reading a file it
+            # already read, forever), never progress - stop instead of burning
+            # the whole turn budget.
+            signature = json.dumps(
+                turn.get("command_results"), sort_keys=True, default=str
+            )[:2000]
+            if signature and signature == last_signature:
+                repeat_count += 1
+            else:
+                repeat_count = 0
+                last_signature = signature
+            if repeat_count >= 2:
+                status = "stalled"
+                break
+            # Soft repeat guard: the same app touching the same target on
+            # consecutive turns, even with new output, is a refinement loop
+            # with no stop criterion (observed: 9 rewrites of one file).
+            target_key = self._turn_target_key(turn)
+            if target_key and target_key == last_target_key:
+                target_repeat += 1
+            else:
+                target_repeat = 0
+                last_target_key = target_key
+            if target_repeat == 3:
+                self._hint_repeat(agent_id)
+            elif target_repeat >= 5:
+                status = "stalled"
+                break
+            # The model never sees max_turns; when two turns remain and it is
+            # still acting, say so once so it can close out with an answer.
+            if not wrap_up_hinted and (max_turns - len(turns)) == 2:
+                wrap_up_hinted = True
+                self._hint_wrap_up(agent_id)
+
+            # A turn that dispatched nothing is normally the model's final
+            # answer. Two exceptions stay honest instead of reporting success:
+            # an unexecuted tool-call dialect gets a bounded corrective retry,
+            # and a completely empty reply is recorded as empty_response.
             if not turn.get("command_results"):
-                status = "completed"
+                if (repair_attempts < max_repairs
+                        and _looks_like_unexecuted_tool_call(final_response)):
+                    repair_attempts += 1
+                    self._hint_protocol_repair(agent_id)
+                    continue
+                status = "completed" if final_response.strip() else "empty_response"
                 break
             if max_total_tokens is not None and (total_input + total_output) >= int(max_total_tokens):
                 status = "budget"
@@ -604,6 +673,50 @@ class AgentRunner:
         if self.past_actions_svc is not None:
             self.past_actions_svc.record_action(
                 agent_id, "user", content, time_svc=self.time_svc)
+
+    def _hint(self, agent_id: str, text: str) -> None:
+        """Record one short corrective row the next rebuilt context shows.
+
+        Hints travel the same user past-action channel as every other
+        observation. Kept under ~100 chars where possible so they render fully.
+        """
+        if self.past_actions_svc is not None:
+            self.past_actions_svc.record_action(
+                agent_id, "user", text, time_svc=self.time_svc)
+
+    def _hint_protocol_repair(self, agent_id: str) -> None:
+        """Feed one bounded corrective row back after an unexecuted tool call."""
+        self._hint(agent_id, _PROTOCOL_REPAIR_HINT)
+
+    def _hint_wrap_up(self, agent_id: str) -> None:
+        """Tell the model two turns remain so it can close out with an answer."""
+        self._hint(agent_id,
+                   "2 turns left: if the goal is done, reply with the final answer now")
+
+    def _hint_repeat(self, agent_id: str) -> None:
+        """Nudge a model stuck re-running the same app on the same target."""
+        self._hint(agent_id,
+                   "Same app target repeated 4x: if it succeeded, report and stop")
+
+    @staticmethod
+    def _turn_target_key(turn: dict) -> Optional[str]:
+        """One stable key per turn: the command plus the app target it touched.
+
+        Deliberately ignores result payloads (content, byte counts, new note
+        ids), so `rewrite hello.txt with a different haiku` still counts as a
+        repeat of `write hello.txt` - the observed refinement loop.
+        """
+        parts = []
+        for entry in turn.get("command_results") or []:
+            if not isinstance(entry, dict):
+                continue
+            data = entry.get("data")
+            if not isinstance(data, dict):
+                continue
+            target = (data.get("path") or data.get("tab_id")
+                      or data.get("note_id") or data.get("alarm_id") or "")
+            parts.append(f"{entry.get('command')}:{target}")
+        return "|".join(parts) or None
 
     def _record_note_outcome(self, agent_id: str, action: str, note_id: str, **extra) -> None:
         """Persist a compact assistant past action for a note mutation.
@@ -1382,6 +1495,17 @@ class AgentRunner:
         "exit": _command_quit,
     }
 
+    def _latest_tab_label(self, agent_id: str, app_id: str) -> Optional[str]:
+        """Label of the newest open tab for app_id, used to refresh it.
+
+        Handlers persist their execute result into the tab only when the
+        action carries a label; the runner therefore reuses the label the tab
+        was opened with when the model omitted one.
+        """
+        tabs = [t for t in self.app_tab_mgr.list_open_apps(agent_id)
+                if t.app_id == app_id]
+        return tabs[-1].tab_label if tabs else None
+
     def _find_note_tab(self, agent_id: str, note_id: str):
         import json as _json
         for rec in self.app_tab_mgr.list_open_apps(agent_id):
@@ -1423,6 +1547,11 @@ class AgentRunner:
 
         action["agent_id"] = agent_id
         tab_label = cmd.get("tab_label")
+        if not tab_label:
+            # Reuse the open tab's label so the handler's normal _update_tabs
+            # path refreshes it with this result (unlabeled executes left tabs
+            # stale at "Not executed yet").
+            tab_label = self._latest_tab_label(agent_id, app_id)
         if tab_label:
             action["_tab_label"] = tab_label
 
@@ -1430,7 +1559,15 @@ class AgentRunner:
             record = self.agent_app_mgr.get_agent_app(agent_id, app_id)
             if record is None or not record.is_enabled:
                 logger.warning("Agent %s tried to execute uninstalled/disabled app '%s'", agent_id, app_id)
-                err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
+                # A tab id passed as app_id is a close_tab confusion, not a
+                # missing app: say so instead of "not installed".
+                if any(tab.id == app_id for tab in self.app_tab_mgr.list_open_apps(agent_id)):
+                    err = error_result(
+                        f"'{app_id}' is a tab id, not an app id. To close it use "
+                        f'{{"command": "close_tab", "tab_id": "{app_id}"}}; to run '
+                        "its app use the app id shown in the tab header.")
+                else:
+                    err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
                 if self.past_actions_svc is not None:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err),
@@ -1587,6 +1724,21 @@ class AgentRunner:
         # cannot reach the SQLite bind in open_app (both paths catch only
         # ValueError there). A coerced "" opens with an empty label.
         tab_label = coerce_tab_label(tab_label)
+        # Every tab gets a label: app handlers only persist their execute
+        # results into the tab when the execute carries a tab_label, so an
+        # unlabeled open left the tab at "Not executed yet" forever and the
+        # model had to guess from a one-line summary (observed: code_grep
+        # match files never reached the prompt). Unique per app so
+        # _update_tabs matching stays deterministic.
+        if not tab_label:
+            open_tabs = [t for t in self.app_tab_mgr.list_open_apps(agent_id)
+                         if t.app_id == app_id]
+            taken = {t.tab_label for t in open_tabs}
+            tab_label = app_id
+            n = 2
+            while tab_label in taken:
+                tab_label = f"{app_id}-{n}"
+                n += 1
         # Issue #146: model-supplied open params are untrusted exactly like the
         # execute action dict hardened in #107. Strip harness-owned keys, then
         # stamp the TRUSTED acting agent_id so a forged agent_id / _app_config

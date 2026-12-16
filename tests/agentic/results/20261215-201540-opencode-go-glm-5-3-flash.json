@@ -1,0 +1,38 @@
+{
+  "model_ref": "opencode-go::glm-5.3-flash",
+  "timestamp": "20261215-201540",
+  "passed": 0,
+  "total": 1,
+  "results": [
+    {
+      "id": "retrieval-constant",
+      "category": "retrieval",
+      "agent_id": "yYU3jJ",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant/src there are several small Python modules. Find the file that defines MAGIC_RETRY_LIMIT and its value. Write exactly '<filename>: <value>' (for example 'foo.py: 3') to found.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant.",
+          "status": "stalled",
+          "turn_count": 14,
+          "elapsed_seconds": 39.1,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "found.txt",
+                "pattern": "settings\\.py:\\s*7"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant\\found.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    }
+  ]
+}

@@ -5,11 +5,12 @@ from typing import TYPE_CHECKING, Optional
 from core.app.app_manager import AppHandler
 
 # Issue #048: [Diary] is a persistent system tab rebuilt on every turn, and
-# today's entry is append-only (it grows all day). Render only a bounded tail
-# here so the growing body is not repaid in prompt tokens each turn. Full text
-# stays in storage and remains available through `list_diary`.
-_DIARY_TAB_MAX_LINES = 12
-_DIARY_TAB_MAX_CHARS = 1200
+# today's entry is append-only (it grows all day). Render a bounded tail here
+# only as a hard safety net: the diary is the agent's own history and the
+# context renderer enforces the overall budget, so no aggressive trimming.
+# Full text stays in storage and remains available through `list_diary`.
+_DIARY_TAB_MAX_LINES = 40
+_DIARY_TAB_MAX_CHARS = 8000
 
 if TYPE_CHECKING:
     from core.diary.diary_service import DiaryService

@@ -31,6 +31,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 from typing import Any, Optional
 
 from core.app.app_manager import AppHandler
@@ -38,7 +39,14 @@ from apps._lib.output import truncate_text
 from apps._lib.path_guard import get_allowed_roots, resolve_fs_path
 
 # Default safe allowlist: read-only inspection binaries, no interpreters.
-DEFAULT_ALLOWED_BINARIES = frozenset({"echo", "ls", "pwd", "cat", "date", "whoami", "uname"})
+# Windows has no /bin: the POSIX names (ls, cat, pwd, echo, ...) are cmd
+# builtins there and cannot be spawned with shell=False (WinError 2), so the
+# Windows default names the portable read-only executables that actually exist.
+_UNIX_SAFE_BINARIES = frozenset({"echo", "ls", "pwd", "cat", "date", "whoami", "uname"})
+_WINDOWS_SAFE_BINARIES = frozenset({"where", "whoami", "hostname"})
+DEFAULT_ALLOWED_BINARIES = (
+    _WINDOWS_SAFE_BINARIES if sys.platform == "win32" else _UNIX_SAFE_BINARIES
+)
 # Steer the agent to the dedicated app for a job instead of a raw command.
 _PREFERRED_APPS = {
     "cat": ("read_from_file", "read_from_file reads files with offset/max_chars paging"),

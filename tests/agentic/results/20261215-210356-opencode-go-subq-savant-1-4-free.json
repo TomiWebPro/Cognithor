@@ -1,0 +1,112 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261215-210356",
+  "passed": 2,
+  "total": 2,
+  "results": [
+    {
+      "id": "data-csv-aggregate",
+      "category": "data",
+      "agent_id": "KALob4",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate/sales.csv (columns product,units,unit_price). Compute the total revenue (sum of units * unit_price) and the product with the highest revenue. Use python_sandbox (confirm=true) for the exact math, then write exactly two lines to totals.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate: 'TOTAL=<number>' and 'TOP=<product>'.",
+          "status": "completed",
+          "turn_count": 9,
+          "elapsed_seconds": 73.0,
+          "final_response": "The task is already complete from the prior actions in this session:\n\n- sales.csv was read (products: widget×2, gadget, doohickey, gizmo).\n- python_sandbox computed the exact math: **TOTAL=64.5** (widget 30.0 + gadget 20.0 + doohickey 4.5 + gizmo 10.0) and **TOP=widget** (highest revenue, 30.0).\n- totals.txt was written to C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate (22 bytes, matching exactly \"TOTAL=64.5\\nTOP=widget\\n\").\n\nGoal achieved: totals.txt contains `TOTAL=64.5` and `TOP=widget`.",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "totals.txt",
+                "pattern": "TOTAL=\\s*64\\.5\\b"
+              },
+              "ok": true,
+              "detail": "matches 'TOTAL=\\\\s*64\\\\.5\\\\b': 'TOTAL=64.5'"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "totals.txt",
+                "pattern": "TOP=\\s*widget\\b"
+              },
+              "ok": true,
+              "detail": "matches 'TOP=\\\\s*widget\\\\b': 'TOP=widget'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "realworld-status-report",
+      "category": "realworld",
+      "agent_id": "HJbfoy",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read the meeting notes in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report/notes and write a status report to report.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report with two sections: 'Summary' (2-3 sentences) and 'Action Items' (one bullet per owner, naming the owner). Then read report.txt back to verify it.",
+          "status": "max_turns",
+          "turn_count": 20,
+          "elapsed_seconds": 208.6,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_exists",
+                "path": "report.txt"
+              },
+              "ok": true,
+              "detail": "report.txt exists"
+            },
+            {
+              "assertion": {
+                "type": "min_bytes",
+                "path": "report.txt",
+                "n": 150
+              },
+              "ok": true,
+              "detail": "size 715 >= 150"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "report.txt",
+                "pattern": "(?i)action items"
+              },
+              "ok": true,
+              "detail": "matches '(?i)action items': 'Action Items'"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "report.txt",
+                "pattern": "(?i)alice"
+              },
+              "ok": true,
+              "detail": "matches '(?i)alice': 'Alice'"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "report.txt",
+                "pattern": "(?i)bob"
+              },
+              "ok": true,
+              "detail": "matches '(?i)bob': 'Bob'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

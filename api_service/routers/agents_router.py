@@ -15,6 +15,7 @@ from core.agent.command_input import is_paused, paused_error
 
 from ..agent_runs import (
     DEFAULT_MAX_TURNS,
+    DEFAULT_RUN_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_GOAL_CHARS,
     MAX_SYSTEM_PROMPT_CHARS,
@@ -251,9 +252,16 @@ def _run_goal_in_worker(
         if run_id is not None and event_log is not None:
             runner.event_sink = lambda rid, etype, data: event_log.append(
                 rid, agent_id, etype, data)
+        # The goal only reaches the model through the past-actions tab, whose
+        # lines are truncated to ~100 chars - so long goals arrived cut off and
+        # models replied "please resend". Deliver the full goal (plus the JSON
+        # protocol when the caller sent no system prompt) as the leading text.
+        prompt = options["system_prompt"] or DEFAULT_RUN_PROMPT
+        goal_block = f"Goal: {options['goal']}"
+        effective_prompt = f"{goal_block}\n\n{prompt}" if prompt else goal_block
         return runner.run_loop(
             agent_id,
-            system_prompt=options["system_prompt"],
+            system_prompt=effective_prompt,
             temperature=options["temperature"],
             max_tokens=options["max_tokens"],
             max_turns=options["max_turns"],

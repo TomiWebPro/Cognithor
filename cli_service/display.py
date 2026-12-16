@@ -24,6 +24,16 @@ from rich.progress import (
 from rich import box as rich_box
 from rich.style import Style as RichStyle
 
+# Windows consoles default to a legacy code page (cp1252/cp437); the banner
+# and box-drawing glyphs then raise UnicodeEncodeError and kill the CLI at
+# startup. Force UTF-8 on the standard streams before Rich wraps them.
+if sys.platform == "win32":
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
+
 console = Console(emoji_variant="emoji", legacy_windows=False)
 
 _COGNITHOR_LETTERS: dict[str, list[str]] = {

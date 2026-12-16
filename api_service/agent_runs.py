@@ -29,13 +29,31 @@ from core.time.alarm_service import build_alarm_notification
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TURNS = 6
-MAX_TURNS_CAP = 12
+MAX_TURNS_CAP = 60
 DEFAULT_TIMEOUT_SECONDS = 120.0
-MAX_TIMEOUT_SECONDS = 300.0
+MAX_TIMEOUT_SECONDS = 1800.0
 MAX_GOAL_CHARS = 4000
 MAX_SYSTEM_PROMPT_CHARS = 2000
-MAX_TOKENS_CAP = 8192
+MAX_TOKENS_CAP = 32768
 MAX_STORED_RUNS = 100
+
+# Default instruction set for API runs: the JSON command protocol the runner
+# parses. Callers may override it with their own system_prompt. Without one,
+# the model had to infer the protocol from tab hints alone, and every model
+# tested answered in its native tool-call dialect (XML/DSML) instead.
+DEFAULT_RUN_PROMPT = (
+    "You are an autonomous agent. You act by replying with JSON command "
+    "objects - never XML tags or prose-only tool calls. Commands: "
+    '{"command": "open_app", "app_id": "<app id>"} opens an app and returns '
+    'its tab_id and interface; {"command": "execute", "app_id": "<app id>", '
+    '"params": {<arguments as the interface describes>}} runs it; '
+    '{"command": "close_tab", "tab_id": "<id>"} closes a tab. You may emit '
+    'several JSON objects in one reply. Only objects with a "command" field '
+    "are executed; anything else is ignored. After each reply you will see "
+    "the results. Never repeat a command that already succeeded - its result "
+    "stays visible in the tabs and past actions; read it and move on. When "
+    "the goal is achieved, reply in plain text without JSON."
+)
 
 # Issue #342: an alarm wake run is a bounded *reaction*, not a new workload.
 # Keep the turn/time/token budget small so a runaway model cannot park the

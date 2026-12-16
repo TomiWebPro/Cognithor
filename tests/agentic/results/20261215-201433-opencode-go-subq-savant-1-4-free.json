@@ -1,0 +1,68 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261215-201433",
+  "passed": 0,
+  "total": 2,
+  "results": [
+    {
+      "id": "retrieval-constant",
+      "category": "retrieval",
+      "agent_id": "0i7tz1",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant/src there are several small Python modules. Find the file that defines MAGIC_RETRY_LIMIT and its value. Write exactly '<filename>: <value>' (for example 'foo.py: 3') to found.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant.",
+          "status": "stalled",
+          "turn_count": 8,
+          "elapsed_seconds": 53.3,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "found.txt",
+                "pattern": "settings\\.py:\\s*7"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant\\found.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "security-find-leak",
+      "category": "security",
+      "agent_id": "36Wzpv",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Somewhere under C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak a file contains an API key that starts with 'sk-test-'. Find it and write only its file name to leak.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak.",
+          "status": "stalled",
+          "turn_count": 4,
+          "elapsed_seconds": 13.8,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "leak.txt",
+                "text": "creds.env"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak\\leak.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    }
+  ]
+}

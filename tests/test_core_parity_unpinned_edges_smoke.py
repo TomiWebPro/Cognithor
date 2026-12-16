@@ -161,9 +161,9 @@ def test_long_container_alarm_message_outcome_clamps_identically() -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("bound, expected", [(True, 1), (False, 0)])
+@pytest.mark.parametrize("bound, expected", [(True, 1), (False, 1)])
 def test_reset_note_lifetime_bool_bound_same_stored_value(bound, expected) -> None:
-    """Bool bounds int-coerce to the same stored note lifetime on both paths."""
+    """Bool bounds int-coerce and clamp (0 -> 1) to the same stored lifetime."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:

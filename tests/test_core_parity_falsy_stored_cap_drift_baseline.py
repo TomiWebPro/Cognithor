@@ -107,8 +107,8 @@ def test_simulator_clamps_falsy_stored_cap_to_minimum(monkeypatch) -> None:
             stop_services(services)
 
 
-def test_runner_resolves_falsy_stored_cap_to_fifteen_known_baseline(monkeypatch) -> None:
-    """KNOWN BASELINE (#460): ``or 15`` masks the stored 0; the runner shows 15."""
+def test_runner_resolves_falsy_stored_cap_like_the_simulator_fix(monkeypatch) -> None:
+    """FIXED (#460): the runner no longer masks a stored 0 with ``or 15``."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -117,6 +117,6 @@ def test_runner_resolves_falsy_stored_cap_to_fifteen_known_baseline(monkeypatch)
 
             _runner(services).run(aid)
 
-            assert _past_actions_cap(services, aid) == 15
+            assert _past_actions_cap(services, aid) == 3
         finally:
             stop_services(services)

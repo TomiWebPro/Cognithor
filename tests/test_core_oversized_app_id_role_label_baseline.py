@@ -70,8 +70,10 @@ def _role_lines(rendered):
     return [ln for ln in rendered.splitlines() if "HARNESS [" in ln]
 
 
-def test_simulator_persists_oversized_app_id_verbatim_known_baseline():
-    """KNOWN BASELINE (#316): sim's not-installed branch stores all 5000 chars."""
+def test_simulator_caps_oversized_app_id_at_ingestion_fix():
+    """FIXED (#316): sim's not-installed branch stores a bounded app_id."""
+    from core.agent.command_input import APP_ID_MAX_CHARS
+
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -84,18 +86,20 @@ def test_simulator_persists_oversized_app_id_verbatim_known_baseline():
             assert errors and "not installed" in errors[0]["data"]["error"]
 
             rows = _assistant_rows(services, aid)
-            stored = [r for r in rows if r.app_id == BIG]
-            assert len(stored) == 1
-            assert len(stored[0].app_id) == 5000  # raw, uncapped
+            assert len(rows) == 1
+            assert len(rows[0].app_id) == APP_ID_MAX_CHARS  # capped
 
             rendered = services["past_actions_svc"].generate_tab_interface(aid, 50)
-            assert BIG in rendered
+            assert BIG not in rendered
+            assert len(_role_lines(rendered)[0]) < 500
         finally:
             stop_services(services)
 
 
-def test_runner_persists_oversized_app_id_verbatim_known_baseline():
-    """KNOWN BASELINE (#316): production _do_execute stores the same raw value."""
+def test_runner_caps_oversized_app_id_at_ingestion_fix():
+    """FIXED (#316): production _do_execute stores the same bounded value."""
+    from core.agent.command_input import APP_ID_MAX_CHARS
+
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -105,18 +109,17 @@ def test_runner_persists_oversized_app_id_verbatim_known_baseline():
             assert "not installed" in err["error"]
 
             rows = _assistant_rows(services, aid)
-            stored = [r for r in rows if r.app_id == BIG]
-            assert len(stored) == 1
-            assert len(stored[0].app_id) == 5000
+            assert len(rows) == 1
+            assert len(rows[0].app_id) == APP_ID_MAX_CHARS
 
             rendered = services["past_actions_svc"].generate_tab_interface(aid, 50)
-            assert BIG in rendered
+            assert BIG not in rendered
         finally:
             stop_services(services)
 
 
-def test_both_paths_render_identical_unbounded_role_label_known_baseline():
-    """KNOWN BASELINE (#316): the 50 KB suffix is byte-identical on both paths."""
+def test_both_paths_render_identical_bounded_role_label_fix():
+    """FIXED (#316): both paths cap identically and collapse into one (x2) line."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -133,24 +136,21 @@ def test_both_paths_render_identical_unbounded_role_label_known_baseline():
             # which itself proves the two paths rendered byte-identically.
             assert len(lines) == 1
             assert lines[0].endswith("(x2)")
-            assert BIG in lines[0]
-            assert len(lines[0]) > 5000          # the role label is the bloat
+            assert BIG not in lines[0]
+            assert len(lines[0]) < 500          # the role label is bounded
         finally:
             stop_services(services)
 
 
-def test_renderer_caps_display_before_appending_app_id_known_baseline():
-    """KNOWN BASELINE (#316): the 100-char cap precedes the app_id suffix."""
+def test_renderer_bounds_display_and_app_id_fix():
+    """FIXED (#316): the display cap uses the shared constant and app ids are capped."""
     src = RENDERER.read_text(encoding="utf-8")
-    assert "if len(display) > 100:" in src
-    assert "role_label = f\"{role_label} [{a.app_id}]\"" in src
-    assert src.index("if len(display) > 100:") < src.index("if a.app_id:")
-    # Neither ingestion path caps the value before record_action.
+    assert "if len(display) > MAX_DISPLAY_CHARS:" in src
+    assert src.index("if len(display) > MAX_DISPLAY_CHARS:") < src.index('if a["app_id"]:')
+    # Both ingestion paths route the model-controlled id through the shared cap.
     for path in (RUNNER, SIM):
         text = path.read_text(encoding="utf-8")
-        assert 'app_id = cmd.get("app_id", "")' in text or \
-            'app_id = item.get("app_id", "")' in text
-        assert "cap_app_id" not in text
+        assert "coerce_app_id" in text or "APP_ID_MAX_CHARS" in text
 
 
 def test_control_short_app_id_renders_a_bounded_label():

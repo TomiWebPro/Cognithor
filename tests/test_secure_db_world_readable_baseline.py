@@ -14,8 +14,11 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 from app_check import ROOT  # puts ROOT on sys.path
 
@@ -39,6 +42,8 @@ def _fresh_db(tmp: Path) -> Path:
 
 def test_fresh_service_db_is_owner_only_fix():
     """#318 fixed: fresh DB is 0600 even under a 022 umask."""
+    if sys.platform == "win32":
+        pytest.skip("POSIX permission bits are not enforced on Windows")
     with tempfile.TemporaryDirectory() as tmp:
         db = _fresh_db(Path(tmp))
         mode = stat.S_IMODE(db.stat().st_mode)
@@ -48,6 +53,8 @@ def test_fresh_service_db_is_owner_only_fix():
 
 def test_service_db_dir_is_owner_only_fix():
     """#318 fixed: the service data dir is 0700, not the umask default."""
+    if sys.platform == "win32":
+        pytest.skip("POSIX permission bits are not enforced on Windows")
     with tempfile.TemporaryDirectory() as tmp:
         sub = Path(tmp) / "data"
         from secure_db_service import SecureDbService

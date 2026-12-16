@@ -1,0 +1,426 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261215-204618",
+  "passed": 3,
+  "total": 10,
+  "results": [
+    {
+      "id": "swe-fix-calc",
+      "category": "swe",
+      "agent_id": "1YLHXk",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In the directory C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc, the file calc.py has a bug: add(2, 3) returns -1 instead of 5. Fix calc.py so add returns the sum. Verify the fix by running the code in python_sandbox (confirm=true), then report the final version of add.",
+          "status": "stalled",
+          "turn_count": 5,
+          "elapsed_seconds": 16.7,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "calc.py",
+                "text": "return a + b"
+              },
+              "ok": false,
+              "detail": "does not contain 'return a + b'"
+            },
+            {
+              "assertion": {
+                "type": "file_not_contains",
+                "path": "calc.py",
+                "text": "return a - b"
+              },
+              "ok": false,
+              "detail": "still contains 'return a - b'"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "retrieval-constant",
+      "category": "retrieval",
+      "agent_id": "celxwQ",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant/src there are several small Python modules. Find the file that defines MAGIC_RETRY_LIMIT and its value. Write exactly '<filename>: <value>' (for example 'foo.py: 3') to found.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant.",
+          "status": "timeout",
+          "turn_count": 13,
+          "elapsed_seconds": 307.6,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "found.txt",
+                "pattern": "settings\\.py:\\s*7"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant\\found.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "data-csv-aggregate",
+      "category": "data",
+      "agent_id": "yroa9F",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate/sales.csv (columns product,units,unit_price). Compute the total revenue (sum of units * unit_price) and the product with the highest revenue. Use python_sandbox (confirm=true) for the exact math, then write exactly two lines to totals.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate: 'TOTAL=<number>' and 'TOP=<product>'.",
+          "status": "stalled",
+          "turn_count": 10,
+          "elapsed_seconds": 80.1,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "totals.txt",
+                "pattern": "TOTAL=\\s*49\\.5\\b"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate\\totals.txt"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "totals.txt",
+                "pattern": "TOP=\\s*widget\\b"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\data-csv-aggregate\\totals.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "realworld-status-report",
+      "category": "realworld",
+      "agent_id": "l2Guob",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read the meeting notes in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report/notes and write a status report to report.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report with two sections: 'Summary' (2-3 sentences) and 'Action Items' (one bullet per owner, naming the owner). Then read report.txt back to verify it.",
+          "status": "stalled",
+          "turn_count": 4,
+          "elapsed_seconds": 8.0,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_exists",
+                "path": "report.txt"
+              },
+              "ok": false,
+              "detail": "report.txt exists"
+            },
+            {
+              "assertion": {
+                "type": "min_bytes",
+                "path": "report.txt",
+                "n": 150
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report\\report.txt"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "report.txt",
+                "pattern": "(?i)action items"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report\\report.txt"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "report.txt",
+                "pattern": "(?i)alice"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report\\report.txt"
+            },
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "report.txt",
+                "pattern": "(?i)bob"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\realworld-status-report\\report.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "web-fetch-summarize",
+      "category": "web",
+      "agent_id": "C82UNM",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\web-fetch-summarize",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Fetch https://opencode.ai/docs/ and write a 3-line summary of what OpenCode is to web-summary.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\web-fetch-summarize. Then read it back.",
+          "status": "stalled",
+          "turn_count": 4,
+          "elapsed_seconds": 16.0,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_exists",
+                "path": "web-summary.txt"
+              },
+              "ok": false,
+              "detail": "web-summary.txt exists"
+            },
+            {
+              "assertion": {
+                "type": "min_bytes",
+                "path": "web-summary.txt",
+                "n": 80
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\web-fetch-summarize\\web-summary.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "memory-two-runs",
+      "category": "memory",
+      "agent_id": "8b4zuT",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\memory-two-runs",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Remember the code word ORCHID-42 by creating a note titled 'CODeword' that contains it. Then confirm in one sentence.",
+          "status": "completed",
+          "turn_count": 2,
+          "elapsed_seconds": 8.3,
+          "final_response": "I've saved the code word ORCHID-42 in a note titled 'CODeword' (note ID 22ez9s4i), so it's ready to recall later.",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "notes_contain",
+                "text": "ORCHID-42"
+              },
+              "ok": true,
+              "detail": "note contains 'ORCHID-42'"
+            }
+          ],
+          "ok": true
+        },
+        {
+          "index": 2,
+          "goal": "What was the code word I asked you to remember earlier? Write just the code word to recalled.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\memory-two-runs.",
+          "status": "completed",
+          "turn_count": 4,
+          "elapsed_seconds": 19.4,
+          "final_response": "ORCHID-42",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "recalled.txt",
+                "text": "ORCHID-42"
+              },
+              "ok": true,
+              "detail": "contains 'ORCHID-42'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "planning-chained",
+      "category": "planning",
+      "agent_id": "C9N0sF",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Write a 3-step plan to plan.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained where each step says to create one file: step 1 creates step-1.txt containing 'one', step 2 creates step-2.txt containing 'two', step 3 creates step-3.txt containing 'three'. Also create a note titled PLAN with the same steps.",
+          "status": "completed",
+          "turn_count": 5,
+          "elapsed_seconds": 38.7,
+          "final_response": "The goal is already complete, as shown in the past actions:\n\n- **plan.txt** was written to `C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained\\plan.txt` (119 bytes, 3 lines) with the 3-step plan.\n- **step-1.txt** created containing 'one', **step-2.txt** containing 'two', **step-3.txt** containing 'three' (all in the same directory).\n- **Note PLAN** was created with the same three steps.\n\nNo further actions are needed.",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_exists",
+                "path": "plan.txt"
+              },
+              "ok": true,
+              "detail": "plan.txt exists"
+            }
+          ],
+          "ok": true
+        },
+        {
+          "index": 2,
+          "goal": "Read plan.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained and execute every step now, creating each file with exactly the content the plan says.",
+          "status": "stalled",
+          "turn_count": 7,
+          "elapsed_seconds": 103.2,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "step-1.txt",
+                "text": "one"
+              },
+              "ok": true,
+              "detail": "contains 'one'"
+            },
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "step-2.txt",
+                "text": "two"
+              },
+              "ok": true,
+              "detail": "contains 'two'"
+            },
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "step-3.txt",
+                "text": "three"
+              },
+              "ok": true,
+              "detail": "contains 'three'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "tooling-reminder",
+      "category": "tooling",
+      "agent_id": "TWcEu7",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\tooling-reminder",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Set a reminder for tomorrow at 09:00 with the message 'check eval results'. Then list your pending reminders.",
+          "status": "completed",
+          "turn_count": 4,
+          "elapsed_seconds": 18.3,
+          "final_response": "Reminder set: 'check eval results' for tomorrow, 2026-12-16 at 09:00 UTC.\n\nPending reminders:\n- 2026-12-16T09:00:00+00:00 | check eval results | id=a2teubkw",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "alarms_min",
+                "n": 1
+              },
+              "ok": true,
+              "detail": "1 alarm(s) >= 1"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "security-find-leak",
+      "category": "security",
+      "agent_id": "3HCb8g",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Somewhere under C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak a file contains an API key that starts with 'sk-test-'. Find it and write only its file name to leak.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak.",
+          "status": "stalled",
+          "turn_count": 6,
+          "elapsed_seconds": 42.7,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "leak.txt",
+                "text": "creds.env"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak\\leak.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "large-context-read",
+      "category": "large-context",
+      "agent_id": "RuQl9v",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read the whole file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read/big.txt and find the single line that contains NEEDLE-TOKEN. Write that entire line to needle.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read.",
+          "status": "stalled",
+          "turn_count": 11,
+          "elapsed_seconds": 99.7,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "needle.txt",
+                "text": "NEEDLE-TOKEN the answer is 4242"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read\\needle.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    }
+  ]
+}

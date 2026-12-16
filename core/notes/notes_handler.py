@@ -11,18 +11,21 @@ from core.app.app_manager import AppHandler
 logger = logging.getLogger(__name__)
 
 # Issue #199: a note body has no length bound, and every open `__note__` tab is
-# re-rendered into the prompt on every context rebuild. Cap the rendered preview
-# so an arbitrarily large note is not repaid in tokens each turn. Full text stays
-# in storage (NotesManager is untouched) and remains available via list_notes /
-# agent_notes. Mirrors the diary-tier cap in core/diary/diary_handler.py (#048).
-_NOTE_TAB_MAX_LINES = 12
-_NOTE_TAB_MAX_CHARS = 1200
+# Notes are the agent's own memory tier and are re-rendered into the prompt on
+# every context rebuild. The preview stays bounded only as a hard safety net
+# (the context renderer also enforces the overall budget); history is what the
+# agent reasons from, so this is deliberately generous rather than economical.
+# Full text stays in storage (NotesManager is untouched) and remains available
+# via list_notes / agent_notes. Mirrors the diary-tier cap in
+# core/diary/diary_handler.py (#048).
+_NOTE_TAB_MAX_LINES = 40
+_NOTE_TAB_MAX_CHARS = 8000
 
 # Issue #457: bounds for the list_notes command payload (mirrors the diary's
 # LIST_DIARY_COMMAND_CAP/LIST_DIARY_CONTENT_CAP so the full-content recovery
 # path the __note__ tab advertises stays bounded on both dispatch paths).
 LIST_NOTES_COMMAND_CAP = 20
-LIST_NOTES_CONTENT_CAP = 2000
+LIST_NOTES_CONTENT_CAP = 8000
 
 # Issues #251/#258: the model-controlled title is rendered verbatim in the
 # __note__ header on every rebuild (the tab-label cap #242 does not cover it),

@@ -1,0 +1,310 @@
+"""Agentic evaluation for a live Cognithor deployment.
+
+Runs the declarative tasks in tasks.py against the real API:
+
+  * a fresh agent per task (same model_ref as the template agent), so past
+    actions never leak between tasks; the agent is deleted afterwards
+  * the task's apps are installed + enabled on that agent
+  * the task work directory is seeded, then every goal runs in order
+  * after each run the assertions are checked against the files the agent
+    produced (plus notes/alarms through the API)
+
+Usage (API server must be running; admin password in the bootstrap file):
+
+    .venv\\Scripts\\python.exe tests\\agentic\\run_agentic_eval.py
+    ... --only swe-fix-calc,large-context-read
+    ... --keep-agents --clean-workdirs
+    ... --model-ref opencode-go::mimo-v2.6-flash
+
+Exit code 0 when every task passes, 1 otherwise. The JSON + Markdown report
+lands in tests/agentic/results/.
+
+The API encrypts authenticated responses (AES-256-GCM, key =
+HMAC(server_secret, jwt), AAD = METHOD:path). This script runs on the same
+machine, so it reads the server secret from the local DB and decrypts.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO))
+
+from api_service.encryption import decrypt_payload, derive_key, request_aad  # noqa: E402
+from tasks import TASKS  # noqa: E402
+
+API_BASE = "http://127.0.0.1:4464"
+CRED_FILE = Path.home() / ".config" / "cognithor" / "bootstrap-admin-password"
+DB_FILE = REPO / "data" / "cognithor.db"
+
+
+class Client:
+    def __init__(self, base: str = API_BASE) -> None:
+        self._base = base
+        self._fields = dict(
+            line.split("=", 1)
+            for line in CRED_FILE.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        db = sqlite3.connect(DB_FILE)
+        self._secret = db.execute(
+            "SELECT value FROM api_config WHERE key='encryption_key'"
+        ).fetchone()[0]
+        db.close()
+        self.http = httpx.Client(base_url=base, timeout=1800)
+        self._login()
+
+    def _login(self) -> None:
+        r = self.http.post(
+            "/token",
+            json={"username": "admin", "password": self._fields["password"]},
+        )
+        r.raise_for_status()
+        self.jwt = r.json()["access_token"]
+        self.http.headers["Authorization"] = f"Bearer {self.jwt}"
+        self.key = derive_key(self.jwt, self._secret)
+
+    def call(self, method: str, path: str, **kw):
+        r = self.http.request(method, path, **kw)
+        if r.status_code == 401:
+            # The admin JWT expires; long evals must re-authenticate (and the
+            # transport key changes with the new token).
+            self._login()
+            r = self.http.request(method, path, **kw)
+        try:
+            body = r.json()
+        except Exception:
+            return r, r.text
+        if isinstance(body, dict) and "iv" in body and "data" in body:
+            plain = decrypt_payload(body, self.key, request_aad(method, path.split("?")[0]))
+            return r, (json.loads(plain) if plain else None)
+        return r, body
+
+    def close(self) -> None:
+        self.http.close()
+
+
+def _seed_workdir(task: dict, workdir: Path) -> None:
+    if workdir.exists():
+        # Fresh scenario every run: stale artifacts would fake a pass.
+        import shutil
+        shutil.rmtree(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    for rel, content in (task.get("seed") or {}).items():
+        target = workdir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = content() if callable(content) else content
+        target.write_text(text, encoding="utf-8")
+
+
+def _create_agent(client: Client, task: dict, model_ref: str, suffix: str) -> str:
+    name = f"eval-{task['id']}-{suffix}"[:120]
+    r, body = client.call("POST", "/agents", json={
+        "name": name,
+        "model_ref": model_ref,
+        "context_window": 1000000,
+        "max_past_actions": 128,
+    })
+    if r.status_code >= 400:
+        raise RuntimeError(f"create agent failed: {r.status_code} {body}")
+    agent_id = body["agent_id"]
+    for app_id in task.get("apps") or []:
+        r, body = client.call("POST", f"/agents/{agent_id}/apps", json={"app_id": app_id})
+        if r.status_code >= 400:
+            raise RuntimeError(f"install {app_id} failed: {r.status_code} {body}")
+        r, body = client.call("PUT", f"/agents/{agent_id}/apps/{app_id}/enable")
+        if r.status_code >= 400:
+            raise RuntimeError(f"enable {app_id} failed: {r.status_code} {body}")
+    return agent_id
+
+
+def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
+                     run_result: dict) -> tuple[bool, str]:
+    kind = a["type"]
+
+    def target() -> Path:
+        p = Path(a["path"])
+        return p if p.is_absolute() else workdir / p
+
+    if kind == "file_exists":
+        p = target()
+        return p.exists(), f"{p.name} exists"
+    if kind == "file_absent":
+        p = target()
+        return not p.exists(), f"{p.name} absent"
+    if kind in ("file_contains", "file_not_contains", "file_regex", "min_bytes"):
+        p = target()
+        if not p.exists():
+            return False, f"missing file {p}"
+        if kind == "min_bytes":
+            size = len(p.read_bytes())
+            return size >= a["n"], f"size {size} >= {a['n']}"
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if kind == "file_contains":
+            ok = a["text"] in text
+            return ok, f"contains {a['text']!r}" if ok else f"does not contain {a['text']!r}"
+        if kind == "file_not_contains":
+            ok = a["text"] not in text
+            return ok, f"does not contain {a['text']!r}" if ok else f"still contains {a['text']!r}"
+        m = re.search(a["pattern"], text)
+        return bool(m), f"matches {a['pattern']!r}: {m.group(0)!r}" if m else f"no match for {a['pattern']!r}"
+    if kind == "alarms_min":
+        r, body = client.call("GET", f"/agents/{agent_id}/alarms")
+        alarms = (body or {}).get("alarms") or [] if isinstance(body, dict) else []
+        return len(alarms) >= a["n"], f"{len(alarms)} alarm(s) >= {a['n']}"
+    if kind == "notes_contain":
+        r, body = client.call("GET", f"/agents/{agent_id}/notes")
+        notes = (body or {}).get("notes") or [] if isinstance(body, dict) else []
+        blob = json.dumps(notes)
+        ok = a["text"] in blob
+        return ok, f"note contains {a['text']!r}" if ok else f"no note contains {a['text']!r}"
+    if kind == "run_status_in":
+        ok = run_result.get("status") in a["values"]
+        return ok, f"run status {run_result.get('status')!r} in {a['values']}"
+    return False, f"unknown assertion type {kind!r}"
+
+
+def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
+             clean_workdirs: bool) -> dict:
+    workdir = REPO / task["workdir"]
+    started = time.strftime("%Y%m%d-%H%M%S")
+    suffix = f"{started}-{int(time.time() * 1000) % 1000}"
+    _seed_workdir(task, workdir)
+    agent_id = _create_agent(client, task, model_ref, suffix)
+    result = {
+        "id": task["id"], "category": task["category"],
+        "agent_id": agent_id, "workdir": str(workdir),
+        "goals": [], "passed": False,
+    }
+    try:
+        all_ok = True
+        for index, goal_spec in enumerate(task["goals"], start=1):
+            goal = goal_spec["goal"].replace("{workdir}", str(workdir))
+            t0 = time.monotonic()
+            r, run = client.call("POST", f"/agents/{agent_id}/runs", json={
+                "goal": goal,
+                "max_turns": goal_spec.get("max_turns", 20),
+                "timeout_seconds": goal_spec.get("timeout_seconds", 600),
+                "max_tokens": 32768,
+            })
+            checks = []
+            if r.status_code >= 400:
+                run = {"status": f"http-{r.status_code}", "error": str(run)[:500]}
+                all_ok = False
+            else:
+                for a in goal_spec.get("assertions") or []:
+                    ok, detail = _check_assertion(client, agent_id, workdir, a, run)
+                    checks.append({"assertion": a, "ok": ok, "detail": detail})
+                    all_ok = all_ok and ok
+            result["goals"].append({
+                "index": index,
+                "goal": goal,
+                "status": (run or {}).get("status"),
+                "turn_count": (run or {}).get("turn_count"),
+                "elapsed_seconds": round(time.monotonic() - t0, 1),
+                "final_response": str((run or {}).get("final_response") or "")[:2000],
+                "error": (run or {}).get("error"),
+                "checks": checks,
+                "ok": all(c["ok"] for c in checks),
+            })
+        result["passed"] = all_ok
+    finally:
+        if not keep_agents:
+            client.call("DELETE", f"/agents/{agent_id}")
+        if clean_workdirs and result["passed"]:
+            import shutil
+            shutil.rmtree(workdir, ignore_errors=True)
+    return result
+
+
+def _write_reports(results: list[dict], model_ref: str) -> Path:
+    out_dir = HERE / "results"
+    out_dir.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", model_ref)
+    json_path = out_dir / f"{stamp}-{slug}.json"
+    json_path.write_text(json.dumps({
+        "model_ref": model_ref,
+        "timestamp": stamp,
+        "passed": sum(1 for r in results if r["passed"]),
+        "total": len(results),
+        "results": results,
+    }, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    md = [f"# Agentic eval - {model_ref}", "", f"_{stamp}_", "",
+          f"**Score: {sum(1 for r in results if r['passed'])}/{len(results)}**", "",
+          "| Task | Category | Result | Run status | Turns | Notes |",
+          "| --- | --- | --- | --- | --- | --- |"]
+    for r in results:
+        last = r["goals"][-1] if r["goals"] else {}
+        failed = [
+            f"goal {g['index']}: " + "; ".join(c["detail"] for c in g["checks"] if not c["ok"])
+            for g in r["goals"] if not g["ok"]
+        ]
+        notes = " / ".join(failed)[:120].replace("|", "\\|")
+        md.append(
+            f"| {r['id']} | {r['category']} | {'PASS' if r['passed'] else 'FAIL'} "
+            f"| {last.get('status')} | {sum((g.get('turn_count') or 0) for g in r['goals'])} | {notes} |"
+        )
+    md_path = out_dir / f"{stamp}-{slug}.md"
+    md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
+    return md_path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", help="comma-separated task ids")
+    parser.add_argument("--model-ref", help="provider::model override (default: template agent's)")
+    parser.add_argument("--template-agent", default="test-agent",
+                        help="agent whose model_ref is copied when --model-ref is absent")
+    parser.add_argument("--keep-agents", action="store_true",
+                        help="do not delete the per-task agents afterwards")
+    parser.add_argument("--clean-workdirs", action="store_true",
+                        help="delete a task's workdir when it passes")
+    args = parser.parse_args()
+
+    client = Client()
+    try:
+        model_ref = args.model_ref
+        if not model_ref:
+            r, agents = client.call("GET", "/agents")
+            template = next((a for a in agents if a["name"] == args.template_agent), None)
+            if template is None:
+                print(f"template agent {args.template_agent!r} not found; pass --model-ref")
+                return 2
+            model_ref = template["model_ref"]
+
+        selected = TASKS
+        if args.only:
+            wanted = {t.strip() for t in args.only.split(",") if t.strip()}
+            selected = [t for t in TASKS if t["id"] in wanted]
+
+        results = []
+        for task in selected:
+            print(f"== {task['id']} ({task['category']}) ...", flush=True)
+            res = run_task(client, task, model_ref, args.keep_agents,
+                           args.clean_workdirs)
+            results.append(res)
+            print(f"   {'PASS' if res['passed'] else 'FAIL'} "
+                  f"({', '.join(str(g.get('status')) for g in res['goals'])})",
+                  flush=True)
+        md_path = _write_reports(results, model_ref)
+        passed = sum(1 for r in results if r["passed"])
+        print(f"\nScore: {passed}/{len(results)}  report: {md_path}")
+        return 0 if passed == len(results) else 1
+    finally:
+        client.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

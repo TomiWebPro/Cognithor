@@ -60,8 +60,10 @@ def _runner(services: dict) -> AgentRunner:
 
 def _truncated_note(services: dict, aid: str) -> str:
     """Open a real ``__note__`` tab whose body exceeds the render cap."""
+    from core.notes.notes_handler import _NOTE_TAB_MAX_CHARS
+
     note_id = services["notes_manager"].create_note(
-        aid, "Big", "\n".join(["body"] * 40), 5)
+        aid, "Big", "\n".join(["body"] * (_NOTE_TAB_MAX_CHARS // 2)), 5)
     tab_id, _ = services["app_tab_mgr"].open_app(
         aid, "__note__", tab_label="Big",
         params={"note_id": note_id, "agent_id": aid}, is_persistent=False)
@@ -87,8 +89,8 @@ def test_truncated_tab_points_to_a_command_its_own_commands_line_omits() -> None
             stop_services(services)
 
 
-def test_simulator_rejects_the_pointer_but_accepts_the_diary_sibling() -> None:
-    """Control + baseline on the human's rehearsal path."""
+def test_simulator_accepts_the_pointer_and_the_diary_sibling() -> None:
+    """FIXED (#457): the advertised ``list_notes`` pointer dispatches."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -97,23 +99,21 @@ def test_simulator_rejects_the_pointer_but_accepts_the_diary_sibling() -> None:
             params = services["app_tab_mgr"].get_open_app(tab_id)
             note_id = json.loads(params.params)["note_id"]
 
-            rejected = dispatch(services, aid, {
+            accepted = dispatch(services, aid, {
                 "command": POINTER, "note_id": note_id})
-            assert any(r.get("type") == "error" for r in rejected)
+            assert any(r.get("command") == POINTER for r in accepted)
 
-            accepted = dispatch(services, aid, {"command": CONTROL})
-            assert any(r.get("command") == CONTROL for r in accepted)
+            accepted_diary = dispatch(services, aid, {"command": CONTROL})
+            assert any(r.get("command") == CONTROL for r in accepted_diary)
         finally:
             stop_services(services)
 
 
-def test_runner_surfaces_the_pointer_as_unknown_command() -> None:
-    """Parity (#580): production rejects the dead pointer observably.
+def test_runner_handles_the_pointer_like_the_diary_sibling() -> None:
+    """FIXED (#457): production dispatches the pointer and keeps parity.
 
-    The pointer names no recognized command, so the runner consumes the
-    block and emits the shared ``Unknown command`` error in-turn instead of
-    skipping it silently. ``result_only`` stays False and the diary sibling
-    is still consumed and surfaced on the same path.
+    ``result_only`` is True for both because each turn is nothing but the
+    injected command result.
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -127,9 +127,8 @@ def test_runner_surfaces_the_pointer_as_unknown_command() -> None:
 
             resp, _wait, visible, result_only = runner._handle_commands_in_order(
                 json.dumps({"command": POINTER, "note_id": note_id}), agent, aid)
-            assert any(v.get("command") == "error" and POINTER in str(v.get("data", {}).get("error", ""))
-                       for v in visible)
-            assert result_only is False
+            assert any(v.get("command") == POINTER for v in visible)
+            assert result_only is True
             assert POINTER not in resp
 
             _resp, _wait, visible, result_only = runner._handle_commands_in_order(

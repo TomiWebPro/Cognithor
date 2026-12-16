@@ -87,7 +87,11 @@ def test_get_memory_tiers_past_actions_and_guards() -> None:
             assert len(rows) == 2
             assert all(len(r) == 3 and r[2] for r in rows)
             assert {r[0] for r in rows} == {"USER [my_app]", "ASSISTANT"}
-            assert {r[1] for r in rows} == {"\nneedle-one", "\nneedle-two"}
+            # Tier text is searchable text, not a pinned rendering: both needles
+            # and the app attribution must be present somewhere in it.
+            joined = "\n".join(r[1] for r in rows)
+            assert "needle-one" in joined and "needle-two" in joined
+            assert "my_app" in joined
             assert len(ctx.get_memory_tiers(aid, "past_actions", limit=1)) == 1
 
             foreign = services["agent_mgr"].create_agent(name="foreign").agent_id

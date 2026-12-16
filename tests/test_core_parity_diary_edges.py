@@ -94,19 +94,22 @@ def test_list_diary_date_filter_same_entries_on_both_paths() -> None:
 
 
 def test_list_diary_long_content_bounded_same_on_both_paths() -> None:
-    """A >2000-char entry is capped identically in both result payloads."""
+    """An entry over the content cap is capped identically in both payloads."""
+    from core.diary.diary_service import LIST_DIARY_CONTENT_CAP
+
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             observed = {}
             for path in ("sim", "run"):
                 aid = _fresh_agent(services, f"diary-long-{path}")
-                services["diary_svc"].append_diary(aid, "L" * 2500)
+                services["diary_svc"].append_diary(aid, "L" * (LIST_DIARY_CONTENT_CAP + 500))
                 entries = _list_diary(services, aid, path, {"command": "list_diary"})
                 assert len(entries) == 1
                 content = entries[0]["content"]
                 observed[path] = (len(content), content.endswith("[truncated]"))
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == (2015, True)
+            assert observed["run"] == (
+                LIST_DIARY_CONTENT_CAP + len("\n...[truncated]"), True)
         finally:
             stop_services(services)

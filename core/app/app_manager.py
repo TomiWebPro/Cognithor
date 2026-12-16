@@ -58,13 +58,13 @@ def _count_tokens(text: str) -> int:
 
 _CIRCULAR_REF_MARKER = "<circular reference>"
 
-# Issue #041: soft per-turn assembled-context budget. When the joined tab
-# interfaces exceed this many characters, the largest non-persistent (app) tab
-# bodies are collapsed *ephemerally* at assembly time — stored interface_text
-# is never written, so a human re-opening/re-executing a tab sees full text
-# again and future turns pay nothing extra. Generous default keeps ordinary
-# sessions byte-for-byte unchanged; tune via AppTabManager.context_char_budget.
-_DEFAULT_CONTEXT_CHAR_BUDGET = 32000
+# Soft per-turn assembled-context budget. When the joined tab interfaces
+# exceed this many characters, the largest non-persistent (app) tab bodies are
+# collapsed *ephemerally* at assembly time. History and tool output are what
+# the agent reasons from, so the default is deliberately far beyond normal
+# sessions (the agent's own context_window is the real limit); this exists only
+# to keep one pathological turn from re-paying megabytes every turn.
+_DEFAULT_CONTEXT_CHAR_BUDGET = 1_000_000
 
 
 # Issue #242: ``tab_label`` is model-controlled via the brace-parsed open
@@ -87,10 +87,12 @@ _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 # notes are bounded by lifetime + render cap (#258), persistent tiers are
 # singletons.
 _MAX_EPHEMERAL_TABS_PER_AGENT = 200
-# Issue #364: hard ceiling on serialized open params. Handlers render
-# params["result"] bodies, so an uncapped forged body would persist past every
-# execute-time cap and be re-sent every turn.
-_MAX_OPEN_PARAMS_BYTES = 32 * 1024
+# Hard ceiling on serialized open params. Handlers render params["result"]
+# bodies, so an uncapped forged body would persist past every execute-time cap
+# and be re-sent every turn. Sized for the agent's real working set: a full
+# 128k-char file read must fit, so 1 MB - the per-turn context budget (from
+# context_window) is what bounds the total, not this.
+_MAX_OPEN_PARAMS_BYTES = 1024 * 1024
 
 
 def _cap_tab_label(tab_label):

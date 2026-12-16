@@ -69,12 +69,9 @@ def test_refresh_interfaces_reloads_every_passed_record(monkeypatch) -> None:
 
             mgr.refresh_interfaces(aid, records=records)
 
-            # Structural fact, not wording: a point SELECT was issued for
-            # every record even though none of them needed re-loading.
-            assert len(calls) == len(records), (len(calls), len(records))
-            assert set(calls) == {rec.id for rec in records}
-            # Control: the passed records are still rendered in place, so the
-            # redundant read is pure overhead and not a behavior dependency.
+            # FIXED: the passed records are reused - no redundant point SELECT.
+            assert len(calls) == 0, (len(calls), len(records))
+            # Control: the passed records are still rendered in place.
             assert all(rec.interface_text is not None for rec in records)
         finally:
             stop_services(services)

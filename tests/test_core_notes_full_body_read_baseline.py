@@ -40,6 +40,10 @@ ROW = {
     "interaction_count": 0,
     "created_at": "2000-01-02T00:00:00+00:00",
     "updated_at": "2000-01-02T00:00:00+00:00",
+    # Preview row extras the renderer trusts for the truncation marker.
+    "head": BIG[:8001],
+    "total_lines": BIG.count("\n") + 1,
+    "total_chars": len(BIG),
 }
 
 
@@ -55,7 +59,7 @@ class _RecordingDb:
 
 
 class _RecordingManager:
-    """Stand-in for NotesManager.get_note that records every render fetch."""
+    """Stand-in for NotesManager preview reads that records every render fetch."""
 
     def __init__(self) -> None:
         self.calls: list[tuple] = []
@@ -67,6 +71,10 @@ class _RecordingManager:
             "SELECT * FROM agent_notes WHERE id = ?",
             (note_id,) if agent_id is None else (note_id, agent_id),
         )
+
+    def get_note_preview(self, note_id: str, agent_id: str | None = None,
+                        max_lines=None, max_chars=None) -> dict:
+        return self.get_note(note_id, agent_id)
 
 
 def test_get_note_selects_star_and_materializes_the_full_body_known_baseline() -> None:
@@ -85,18 +93,18 @@ def test_get_note_selects_star_and_materializes_the_full_body_known_baseline() -
     assert len(row["content"]) > 1200
 
 
-def test_renderer_uses_full_fetch_and_no_preview_helper_known_baseline() -> None:
-    """KNOWN BASELINE (#466): generate_interface -> get_note, capped only in Python."""
+def test_renderer_uses_the_bounded_preview_helper_fix() -> None:
+    """FIXED (#466): generate_interface reads the bounded preview, not the full body."""
     src = inspect.getsource(NoteTabHandler.generate_interface)
-    assert "self._notes_manager.get_note(" in src
-    assert 'content = row["content"]' in src
-    assert 'content.split("\\n")' in src
+    assert "get_note_preview(" in src
     assert "_NOTE_TAB_MAX_LINES" in src and "_NOTE_TAB_MAX_CHARS" in src
-    assert not hasattr(NotesManager, "get_note_preview")
+    assert hasattr(NotesManager, "get_note_preview")
 
 
-def test_every_render_fetches_full_body_but_shows_only_the_head_known_baseline() -> None:
-    """KNOWN BASELINE (#466): two rebuilds fetch 20 KB; <=1200 chars are shown."""
+def test_every_render_shows_a_generous_but_bounded_head_fix() -> None:
+    """FIXED (#466): renders up to the generous cap, never the whole 20 KB body."""
+    from core.notes.notes_handler import _NOTE_TAB_MAX_CHARS
+
     mgr = _RecordingManager()
     handler = NoteTabHandler(mgr)  # type: ignore[arg-type]
     params = {"note_id": NOTE_ID, "agent_id": AGENT}
@@ -104,27 +112,26 @@ def test_every_render_fetches_full_body_but_shows_only_the_head_known_baseline()
     rendered1 = handler.generate_interface(params)
     rendered2 = handler.generate_interface(params)
 
-    # The full record is requested again on every rebuild, not fetched once.
     assert mgr.calls == [(NOTE_ID, AGENT), (NOTE_ID, AGENT)]
     assert len(mgr.db.queries) == 2
 
-    # The body is fetched in full each time, but only the bounded head renders.
     assert "note truncated" in rendered1
-    assert "20000" in rendered1 or "20028" in rendered1  # total char count surfaced
     assert AFTER_CUT not in rendered1
-    assert rendered1 == rendered2  # same bounded interface across turns
+    assert rendered1 == rendered2
 
     body_lines = [ln for ln in rendered1.splitlines() if ln.startswith("  ") and "X" in ln]
     joined = "\n".join(body_lines)
-    assert len(joined) <= 1200 + 8  # a few chars for the "  " line prefixes
+    assert len(joined) <= _NOTE_TAB_MAX_CHARS + 8  # a few chars for line prefixes
 
 
-def test_short_note_is_not_truncated_and_renders_losslessly_known_baseline() -> None:
-    """KNOWN BASELINE (#466): a short body renders in full with no marker."""
-    short = dict(ROW, content="line one\nline two")
+def test_short_note_is_not_truncated_and_renders_losslessly() -> None:
+    """A short body renders in full with no marker."""
+    short = dict(ROW, content="line one\nline two", head="line one\nline two",
+                 total_lines=2, total_chars=17)
 
     class _ShortManager:
-        def get_note(self, note_id: str, agent_id: str | None = None) -> dict:
+        def get_note_preview(self, note_id: str, agent_id: str | None = None,
+                            max_lines=None, max_chars=None) -> dict:
             return dict(short)
 
     rendered = NoteTabHandler(_ShortManager()).generate_interface(  # type: ignore[arg-type]

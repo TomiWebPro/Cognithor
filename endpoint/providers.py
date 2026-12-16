@@ -18,6 +18,14 @@ DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_TIMEOUT_SECONDS = 120
 MAX_CONTENT_CHARS = 200_000
 
+# Default request body for an OpenAI-compatible chat endpoint. Providers
+# created without an explicit template used to store "", which made every
+# chat fail with a bare "Expecting value: line 1 column 1" JSON error.
+DEFAULT_BODY_TEMPLATE = (
+    '{"model": "${model}", "messages": ${messages_json}, '
+    '"temperature": ${temperature}, "max_tokens": ${max_tokens}}'
+)
+
 # Issue #307: endpoint_path is free-form and commonly carries a credential in
 # the query string (e.g. ?api_key=...). httpx echoes the full URL in
 # HTTPStatusError, so every message/log line built from a URL must be

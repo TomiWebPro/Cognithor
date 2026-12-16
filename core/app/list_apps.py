@@ -6,15 +6,13 @@ from apps_service import AppRegistry, AgentAppManager
 
 from core.app.app_manager import AppHandler
 
-# The __list_apps__ tab is always present and its interface is rebuilt into
-# context every turn, so every token here is paid repeatedly (issue #045).
-# Keep it to one compact line per app with a short description budget.
-_DESC_MAX = 80
-# Issue #200: the count of app lines was unbounded and this tab is exempt from
-# the global context budget (persistent + `__`-prefixed), so with a large
-# install it was the single largest block in every rebuilt context. Render a
-# bounded head plus one "more" marker; execute() still exposes the full list.
-_CATALOG_MAX_APPS = 24
+# One compact line per app. The description budget is generous on purpose:
+# knowing what an app does is what lets the agent pick the right tool, and the
+# context renderer already bounds the tab overall (_CATALOG_MAX_APPS).
+_DESC_MAX = 400
+# Count bound only: a large install must not make one tab dominant, but the
+# default cap covers a normal working set with room to spare.
+_CATALOG_MAX_APPS = 48
 
 
 class ListAppsHandler(AppHandler):

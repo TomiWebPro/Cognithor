@@ -202,6 +202,7 @@ def test_bool_and_float_note_params_same_state() -> None:
                     note["title"], note["content"], note["max_interactions"],
                 )
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == ("True", "1.5", 0)
+            # False -> 0 -> clamped to 1 by parse_note_lifetime (never born dead).
+            assert observed["run"] == ("True", "1.5", 1)
         finally:
             stop_services(services)

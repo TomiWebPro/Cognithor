@@ -146,8 +146,8 @@ def test_write_diary_float_content_same_state(content) -> None:
             stop_services(services)
 
 
-def test_edit_note_container_title_crashes_both_paths() -> None:
-    """A list/dict edit title is rejected identically; the note stays unchanged."""
+def test_edit_note_container_title_is_coerced_on_both_paths() -> None:
+    """FIXED: a list/dict edit title is stringified identically; note updated."""
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -162,7 +162,7 @@ def test_edit_note_container_title_crashes_both_paths() -> None:
                 note = services["notes_manager"].get_note(note_id, aid)
                 observed[path] = (crashed, (note["title"], note["content"]))
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == (True, ("orig", "origbody"))
+            assert observed["run"] == (False, ("['x']", "newbody"))
         finally:
             stop_services(services)
 

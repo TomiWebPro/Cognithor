@@ -95,22 +95,21 @@ def _runner(services: dict, rec, *, past_actions_svc) -> AgentRunner:
     )
 
 
-def test_run_has_two_full_context_saves_and_simulator_has_one() -> None:
-    """KNOWN BASELINE (#329): two save sites in run, one in the simulator."""
+def test_run_saves_once_per_successful_turn_like_the_simulator() -> None:
+    """FIXED (#329): the redundant pre-LLM save is gone on the success path.
+
+    Three call sites remain in run(): the fallback save for runners without a
+    past-actions service, the post-command save, and the failure-path save.
+    """
     src = inspect.getsource(AgentRunner.run)
-    assert src.count("save_agent_context(agent_id") == 2
-    assert "if self.agent_mgr:\n                self.agent_mgr.save_agent_context(agent_id, ctx)" in src
+    assert src.count("save_agent_context(agent_id") == 3
     assert "self._last_commands_mutated or self.past_actions_svc is not None" in src
-    # Both feeds land in the same uncapped, unguarded whole-blob UPDATE.
-    db_src = inspect.getsource(AgentManager.save_agent_context)
-    assert "UPDATE agents SET last_context = ?" in db_src
-    assert "LIMIT" not in db_src
-    # The contract path persists once per turn — the reference shape.
+    # The contract path persists once per turn - the reference shape.
     assert inspect.getsource(simulator).count("save_agent_context(agent_id") == 1
 
 
-def test_production_turn_saves_twice_and_keeps_only_the_second() -> None:
-    """KNOWN BASELINE (#329): the pre-LLM blob is overwritten and wasted."""
+def test_production_turn_saves_only_the_post_command_context() -> None:
+    """FIXED (#329): one save per turn; the stored blob is the final world."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -119,13 +118,10 @@ def test_production_turn_saves_twice_and_keeps_only_the_second() -> None:
             _runner(services, rec,
                     past_actions_svc=services.get("past_actions_svc")).run(aid)
 
-            assert len(rec.saved) == 2  # two full-context UPDATEs per turn
+            assert len(rec.saved) == 1  # one full-context UPDATE per turn
             assert all(a == aid for a, _ in rec.saved)
-            # The stored blob is the post-command one; save #1 was discarded.
             stored = services["agent_mgr"].get_agent(aid).last_context or ""
             assert stored == rec.saved[-1][1]
-            # They are not the same text: save #1 was the stale pre-LLM world.
-            assert rec.saved[0][1] != rec.saved[1][1]
         finally:
             stop_services(services)
 

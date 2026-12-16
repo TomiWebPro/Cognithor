@@ -14,6 +14,13 @@ logger = logging.getLogger(__name__)
 # (e.g. for debugging exact repetition); storage and max_count are unaffected.
 COLLAPSE_REPEATED_ACTIONS = True
 
+# Hard per-line bound for the rendered __past_actions__ tab. History is what an
+# agent reasons from, so this is deliberately generous (4000 chars, the same
+# window read_from_file returns by default) rather than token-economical. It
+# exists only to stop one pathological row from re-paying megabytes every turn;
+# max_count rows still bound the tab overall.
+MAX_DISPLAY_CHARS = 4000
+
 
 def past_actions_help_lines(max_count: int, agent_can_change: bool = False) -> list[str]:
     """Static header lines shared by both past-actions renderers (issue #199).
@@ -124,16 +131,19 @@ class PastActionsService:
     ) -> list[dict]:
         """Lightweight renderer input for the per-turn tab rebuild (#453).
 
-        The ``__past_actions__`` interface shows at most a 100-char tail of
-        each action plus role/app/timestamp labels. Selecting the full
-        ``content`` column only to slice 100 chars re-transfers unbounded
-        history every turn; the 101-char SQL slice plus the length check
-        below reproduces the exact ``[:97] + "..."`` rendering.
-        ``get_recent_actions()`` stays lossless for API/other callers.
+        The ``__past_actions__`` interface shows at most a ``MAX_DISPLAY_CHARS``
+        tail of each action plus role/app/timestamp labels. Selecting the full
+        ``content`` column only to slice a short tail re-transfers unbounded
+        history every turn; the SQL slice plus the length check below reproduce
+        the exact ``[:MAX-3] + "..."`` rendering. Content wins over summary:
+        the summary of an app row is a one-line label ("2 matches in 6 files")
+        and the model needs the actual result body to act on it. 4000 chars is
+        a hard bound, not a token-economy choice - history is what the agent
+        reasons from. ``get_recent_actions()`` stays lossless for API callers.
         """
         rows = self._svc.query(
-            """SELECT id, role, app_id, bot_timestamp,
-             substr(COALESCE(NULLIF(summary, ''), content, ''), 1, 101) AS display
+            f"""SELECT id, role, app_id, bot_timestamp,
+             substr(COALESCE(NULLIF(content, ''), summary, ''), 1, {MAX_DISPLAY_CHARS + 1}) AS display
              FROM past_actions
              WHERE agent_id = ?
              ORDER BY created_at DESC, id DESC
@@ -238,8 +248,8 @@ class PastActionsService:
             else:
                 role_label = (a["role"] or "").upper() if raw_role in ("system", "agent") else a["role"]
             display = a["display"] or ""
-            if len(display) > 100:
-                display = display[:97] + "..."
+            if len(display) > MAX_DISPLAY_CHARS:
+                display = display[:MAX_DISPLAY_CHARS - 3] + "..."
             if a["app_id"]:
                 # Issue #316: rows stored before the ingestion cap must not
                 # re-inflate the role label on every rebuild.

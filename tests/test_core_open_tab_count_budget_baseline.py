@@ -66,38 +66,28 @@ def test_few_open_tabs_render_inside_the_budget() -> None:
             stop_services(services)
 
 
-def test_open_tab_headers_defeat_the_context_budget() -> None:
-    """KNOWN BASELINE (#259): compacted bodies still leave an O(N) header floor.
+def test_open_tab_cap_bounds_the_header_floor_fix() -> None:
+    """FIXED (#259): ``open_app`` refuses past the per-agent ephemeral tab cap.
 
-    A fix that caps open tabs at ``open_app`` (or lets the budget drop whole
-    low-priority tab sections behind a hidden-tabs marker) must keep the
-    rebuilt context at/under budget; flip the last two assertions then.
+    The unbounded header floor is gone: the cap is enforced at the shared
+    choke point (runner, simulator and ``_open_tabs`` all funnel through it).
     """
+    from core.app.app_manager import _MAX_EPHEMERAL_TABS_PER_AGENT
+
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
-            aid = services["agent_mgr"].create_agent(name="tabs-budget-baseline").agent_id
+            aid = services["agent_mgr"].create_agent(name="tabs-budget-fix").agent_id
             install_app(services, aid, "list_directory")
 
-            # open_app is the shared choke point named in the issue; bulk-open
-            # through it exactly as runner/simulator/_open_tabs do.
-            for i in range(OPEN_COUNT):
-                services["app_tab_mgr"].open_app(
-                    aid, "list_directory", tab_label=f"t{i}", params={},
-                )
-
-            tabs = services["app_tab_mgr"].list_open_apps(aid)
-            app_tabs = [t for t in tabs if t.app_id == "list_directory"]
-            assert len(app_tabs) == OPEN_COUNT
-
-            context = services["app_tab_mgr"].get_agent_context(
-                aid, notes_manager=services["notes_manager"])
-            # The budget did try to collapse the app tab bodies ...
-            assert context.count("[compacted:") > 0
-            # ... but every header survives, so the context is still far over
-            # the very budget the compaction pass was supposed to enforce.
-            assert context.count("[tab ") >= OPEN_COUNT
-            assert len(context) > services["app_tab_mgr"].context_char_budget
+            opened = 0
+            with pytest.raises(ValueError, match="Too many open tabs"):
+                for i in range(_MAX_EPHEMERAL_TABS_PER_AGENT + 5):
+                    services["app_tab_mgr"].open_app(
+                        aid, "list_directory", tab_label=f"t{i}", params={},
+                    )
+                    opened += 1
+            assert opened == _MAX_EPHEMERAL_TABS_PER_AGENT
         finally:
             stop_services(services)

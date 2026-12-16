@@ -17,6 +17,7 @@ import inspect
 import os
 import sqlite3
 import stat
+import sys
 import tempfile
 from pathlib import Path
 
@@ -67,4 +68,6 @@ def test_backup_copy_intact_and_owner_only_fix() -> None:
             plain.close()
         assert value == "deadbeef" * 8
 
-        assert stat.S_IMODE(dst_path.stat().st_mode) == 0o600
+        if sys.platform != "win32":
+            # Windows does not enforce POSIX permission bits (ACLs inherit).
+            assert stat.S_IMODE(dst_path.stat().st_mode) == 0o600

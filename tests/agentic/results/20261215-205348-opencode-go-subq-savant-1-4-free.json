@@ -1,0 +1,107 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261215-205348",
+  "passed": 2,
+  "total": 3,
+  "results": [
+    {
+      "id": "swe-fix-calc",
+      "category": "swe",
+      "agent_id": "UJPkPR",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In the directory C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc, the file calc.py has a bug: add(2, 3) returns -1 instead of 5. Fix calc.py so add returns the sum. Verify the fix by running the code in python_sandbox (confirm=true), then report the final version of add.",
+          "status": "completed",
+          "turn_count": 7,
+          "elapsed_seconds": 30.7,
+          "final_response": "The fix is complete and verified.\n\n**Final version of `add` in `calc.py`:**\n\n```python\ndef add(a, b):\n    return a + b\n```\n\n**Summary:**\n- The bug was `return a - b` in `add` (which made `add(2, 3)` return `-1`).\n- Edited `C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc\\calc.py` to replace the subtraction with addition (1 replacement).\n- Verified in `python_sandbox` with `print(add(2, 3))` plus `assert add(2, 3) == 5` — exit code 0, output `5`.",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "calc.py",
+                "text": "return a + b"
+              },
+              "ok": true,
+              "detail": "contains 'return a + b'"
+            },
+            {
+              "assertion": {
+                "type": "file_not_contains",
+                "path": "calc.py",
+                "text": "return a - b"
+              },
+              "ok": true,
+              "detail": "does not contain 'return a - b'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "retrieval-constant",
+      "category": "retrieval",
+      "agent_id": "nJgBnc",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant/src there are several small Python modules. Find the file that defines MAGIC_RETRY_LIMIT and its value. Write exactly '<filename>: <value>' (for example 'foo.py: 3') to found.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant.",
+          "status": "stalled",
+          "turn_count": 4,
+          "elapsed_seconds": 12.9,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_regex",
+                "path": "found.txt",
+                "pattern": "settings\\.py:\\s*7"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\retrieval-constant\\found.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "security-find-leak",
+      "category": "security",
+      "agent_id": "C6XDAy",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Somewhere under C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak a file contains an API key that starts with 'sk-test-'. Find it and write only its file name to leak.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak.",
+          "status": "stalled",
+          "turn_count": 7,
+          "elapsed_seconds": 36.3,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "leak.txt",
+                "text": "creds.env"
+              },
+              "ok": true,
+              "detail": "contains 'creds.env'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

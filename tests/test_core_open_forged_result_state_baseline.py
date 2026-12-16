@@ -132,6 +132,8 @@ def test_forged_open_is_rendered_and_persisted_without_cap_known_baseline() -> N
 def test_oversized_open_params_are_rejected() -> None:
     """FIXED (#364): serialized open params past the byte ceiling are refused
     with an observable error instead of persisting."""
+    from core.app.app_manager import _MAX_OPEN_PARAMS_BYTES
+
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -140,7 +142,7 @@ def test_oversized_open_params_are_rejected() -> None:
                 "command": "open",
                 "app_id": "http_api",
                 "tab_label": "big",
-                "params": {"blob": "Y" * 40000},
+                "params": {"blob": "Y" * (_MAX_OPEN_PARAMS_BYTES + 1000)},
             }), "open")
             assert opened.get("status") in ("error", "failed") or "error" in opened
         finally:

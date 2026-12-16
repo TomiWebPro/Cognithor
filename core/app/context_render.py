@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from .app_manager import AgentOpenAppRecord
 
 
-_MAX_NOTE_TABS_PER_CONTEXT = 25
+_MAX_NOTE_TABS_PER_CONTEXT = 50
 _NOTE_TABS_HIDDEN_MARKER = "[+{n} more notes — execute list_notes to view]"
 _HIDDEN_TABS_MARKER = "[+{n} tabs hidden by context budget — reopen to view]"
 _CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"

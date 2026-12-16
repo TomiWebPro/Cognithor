@@ -71,17 +71,17 @@ def _available_apps_section(content: str) -> str:
 
 def test_apps_observation_reads_the_global_registry_known_baseline() -> None:
     """FIXED (#490): the branch uses the per-agent enabled set like the tab."""
-    src = inspect.getsource(simulator._dispatch)
-    i = src.index('command in ("apps",)')
-    branch = src[i:i + 450]
-    assert "list_enabled_agent_apps(" in branch
+    from sim_agent_service.simulator import _SimulationCommands
+
+    src = inspect.getsource(_SimulationCommands._command_apps)
+    assert "list_enabled_agent_apps(" in src
 
     from core.agent.command_input import help_catalog
 
     assert help_catalog()["apps"]["description"] == "List available apps"  # same label as the tab
 
     apps_py = (Path(ROOT) / "core" / "app" / "list_apps.py").read_text(encoding="utf-8")
-    assert "list_enabled_agent_apps" in apps_py  # the tab's authoritative source
+    assert "list_enabled_agent_app_ids" in apps_py  # the tab's authoritative source
 
 
 def test_apps_observation_is_a_superset_of_the_enabled_tab_known_baseline() -> None:

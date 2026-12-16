@@ -1,0 +1,38 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261215-203310",
+  "passed": 0,
+  "total": 1,
+  "results": [
+    {
+      "id": "large-context-read",
+      "category": "large-context",
+      "agent_id": "TfOFWG",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read the whole file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read/big.txt and find the single line that contains NEEDLE-TOKEN. Write that entire line to needle.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read.",
+          "status": "max_turns",
+          "turn_count": 15,
+          "elapsed_seconds": 283.8,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "needle.txt",
+                "text": "NEEDLE-TOKEN the answer is 4242"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read\\needle.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    }
+  ]
+}

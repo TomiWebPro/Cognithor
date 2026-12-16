@@ -93,7 +93,11 @@ def bounded_search(pattern: str, text: str, *, deadline: float,
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise RegexTimeout()
-    if threading.current_thread() is not threading.main_thread():
+    if (threading.current_thread() is not threading.main_thread()
+            or not hasattr(signal, "SIGALRM") or not hasattr(signal, "setitimer")):
+        # No interruptible interval timer on this platform (Windows): the
+        # cooperative deadline and the caller's bounded input stay the
+        # mitigation, exactly as when running off the main thread.
         return re.search(pattern, text, flags)
     old_handler = signal.getsignal(signal.SIGALRM)
     old_timer = signal.getitimer(signal.ITIMER_REAL)

@@ -1,0 +1,47 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261216-023042",
+  "passed": 1,
+  "total": 1,
+  "results": [
+    {
+      "id": "swe-fix-calc",
+      "category": "swe",
+      "agent_id": "u0mnKE",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "In the directory C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc, the file calc.py has a bug: add(2, 3) returns -1 instead of 5. Fix calc.py so add returns the sum. Verify the fix by running the code in python_sandbox (confirm=true), then report the final version of add.",
+          "status": "completed",
+          "turn_count": 6,
+          "elapsed_seconds": 31.0,
+          "final_response": "The fix is complete and verified.\n\n- **Bug**: `add` was implemented as `return a - b`, so `add(2, 3)` returned `-1`.\n- **Fix applied**: replaced the operator with addition in `C:\\Users\\Tomi\\Cognithor\\agentic-eval\\swe-fix-calc\\calc.py` (1 replacement, edit succeeded).\n- **Verification**: ran in `python_sandbox` (confirm=true) with `print(add(2, 3))` → exit code 0, output `5`.\n\nFinal version of `add`:\n\n```python\ndef add(a, b):\n    return a + b\n```",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "calc.py",
+                "text": "return a + b"
+              },
+              "ok": true,
+              "detail": "contains 'return a + b'"
+            },
+            {
+              "assertion": {
+                "type": "file_not_contains",
+                "path": "calc.py",
+                "text": "return a - b"
+              },
+              "ok": true,
+              "detail": "does not contain 'return a - b'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

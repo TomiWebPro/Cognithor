@@ -162,6 +162,46 @@ def test_no_command_turn_completes_immediately() -> None:
             stop_services(services)
 
 
+def test_repeated_identical_command_stalls_instead_of_looping() -> None:
+    """The same command with the same result three turns in a row is a stall.
+
+    Observed live: a model re-read a file it had already read until max_turns.
+    The loop guard must stop it early and report the honest status.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            command = json.dumps({"command": "help"})
+            endpoint = _ScriptedEndpoint([command, command, command, command])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+
+            assert result["status"] == "stalled"
+            assert result["turn_count"] == 3
+            assert len(endpoint.prompts) == 3
+        finally:
+            stop_services(services)
+
+
+def test_turn_target_key_ignores_result_details() -> None:
+    """The soft repeat guard keys on app + target, not on evolving payloads.
+
+    Observed live: a model rewrote the same file nine times with a new haiku
+    each turn - byte counts and content differ every time, so an exact-result
+    signature never repeats, but the target does.
+    """
+    def turn(path: str, written: int) -> dict:
+        return {"command_results": [
+            {"command": "execute",
+             "data": {"success": True, "path": path, "bytes_written": written}},
+        ]}
+
+    assert (AgentRunner._turn_target_key(turn(r"C:\w\hello.txt", 81))
+            == AgentRunner._turn_target_key(turn(r"C:\w\hello.txt", 79)))
+    assert (AgentRunner._turn_target_key(turn(r"C:\w\hello.txt", 81))
+            != AgentRunner._turn_target_key(turn(r"C:\w\other.txt", 81)))
+    assert AgentRunner._turn_target_key({"command_results": []}) is None
+
+
 def test_cancellation_and_token_budget_are_bounded_stop_conditions() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))

@@ -150,6 +150,42 @@ def unescape_input_quotes(raw: str) -> str:
     return raw.replace('\\"', '"')
 
 
+_VALID_JSON_ESCAPES = frozenset('"\\/bfnrtu')
+
+
+def _repair_stray_backslashes(block: str) -> str:
+    r"""Double backslashes JSON rejects, e.g. Windows paths in model text.
+
+    A model writing ``{"path": "C:\\Users"}`` usually means the Windows path
+    but emits ``C:\Users`` - ``\U`` is not a JSON escape, so the whole block used
+    to be dropped. Every backslash followed by something JSON does not accept
+    (or by ``u`` without four hex digits) is treated as a literal separator and
+    doubled. Valid escapes stay untouched so ``\n`` content and ``\"`` quotes
+    keep their meaning.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(block):
+        ch = block[i]
+        if ch != "\\" or i + 1 >= len(block):
+            out.append(ch)
+            i += 1
+            continue
+        nxt = block[i + 1]
+        valid = nxt in _VALID_JSON_ESCAPES
+        if valid and nxt == "u":
+            valid = (i + 5 < len(block) and all(
+                c in "0123456789abcdefABCDEF" for c in block[i + 2:i + 6]))
+        if valid:
+            out.append(ch)
+            out.append(nxt)
+            i += 2
+        else:
+            out.append("\\\\")
+            i += 1
+    return "".join(out)
+
+
 def parse_json_block(text: str, start: int, *, fix_keys: bool = False) -> tuple[dict, int]:
     """Scan a brace-delimited JSON object from ``start``; return ``(obj, end)``.
 
@@ -188,7 +224,12 @@ def parse_json_block(text: str, start: int, *, fix_keys: bool = False) -> tuple[
                     block = text[start:i + 1]
                     if fix_keys:
                         block = fix_json_keys(block)
-                    return json.loads(block), i + 1
+                    try:
+                        return json.loads(block), i + 1
+                    except json.JSONDecodeError:
+                        # Windows paths in model text (`C:\Users`) carry
+                        # backslashes JSON rejects; repair before giving up.
+                        return json.loads(_repair_stray_backslashes(block)), i + 1
             elif ch == '"':
                 in_string = True
         i += 1

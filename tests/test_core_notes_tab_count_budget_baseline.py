@@ -115,6 +115,7 @@ def test_unbounded_note_tabs_defeat_the_context_budget() -> None:
             context = _context(services, aid)
             budget = services["app_tab_mgr"].context_char_budget
             assert len(context) <= budget + 500
-            assert "+95 more notes" in context
+            from core.app.context_render import _MAX_NOTE_TABS_PER_CONTEXT
+            assert f"+{NOTE_COUNT - _MAX_NOTE_TABS_PER_CONTEXT} more notes" in context
         finally:
             stop_services(services)

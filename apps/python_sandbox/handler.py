@@ -124,24 +124,29 @@ def _check_code_policy(code: str) -> Optional[str]:
 #      (e.g. via "...".format attribute traversal, which can only yield strings)
 #      expose no host secrets.
 _RUNNER = r'''
-import sys, builtins, resource, io, contextlib, importlib
+import sys, builtins, io, contextlib, importlib
+try:
+    import resource
+except ImportError:  # Windows: no POSIX rlimits; the parent timeout still bounds wall-clock
+    resource = None
 
 cpu = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 mem = int(sys.argv[2]) if len(sys.argv) > 2 else (256 * 1024 * 1024)
 
 def _limit(res_id, soft, hard=None):
-    if res_id is None:
+    if res_id is None or resource is None:
         return
     try:
         resource.setrlimit(res_id, (soft, hard if hard is not None else soft))
     except Exception:
         pass
 
-_limit(resource.RLIMIT_CPU, cpu, cpu + 1)
-_limit(resource.RLIMIT_AS, mem)
-_limit(resource.RLIMIT_FSIZE, 0)
-_limit(resource.RLIMIT_CORE, 0)
-_limit(getattr(resource, "RLIMIT_NPROC", None), 0, 0)
+if resource is not None:
+    _limit(resource.RLIMIT_CPU, cpu, cpu + 1)
+    _limit(resource.RLIMIT_AS, mem)
+    _limit(resource.RLIMIT_FSIZE, 0)
+    _limit(resource.RLIMIT_CORE, 0)
+    _limit(getattr(resource, "RLIMIT_NPROC", None), 0, 0)
 
 _ALLOWED = {
     "math", "json", "re", "itertools", "functools", "collections",
@@ -496,6 +501,11 @@ def execute_python(
         "max_lines": max_lines,
         "max_chars": max_chars,
         "isolation": isolation,
+        # Honest platform note: the child applies POSIX rlimits only where the
+        # `resource` module exists; on Windows the parent timeout is the only
+        # hard bound, so never claim memory/CPU limits there.
+        "limits": ("timeout-only (no POSIX rlimits on this platform)"
+                   if os.name == "nt" else "rlimits+timeout"),
     }
     if timed_out:
         result["error"] = f"Sandbox timed out after {timeout_ms}ms"

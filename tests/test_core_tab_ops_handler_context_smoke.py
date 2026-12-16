@@ -66,7 +66,7 @@ def test_handler_context_reports_own_tabs_and_app_config() -> None:
             assert all(t["agent_id"] == aid for t in tabs)
             assert set(tabs[0]) == {
                 "id", "agent_id", "app_id", "tab_label", "params",
-                "interface_text", "is_persistent", "opened_at", "updated_at",
+                "interface_chars", "is_persistent", "opened_at", "updated_at",
             }
             assert [t["tab_label"] for t in ctx.list_open_tabs(aid, max_tabs=1)] == ["A"]
 

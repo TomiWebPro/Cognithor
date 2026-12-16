@@ -89,10 +89,11 @@ def test_retention_primitive_has_zero_call_sites() -> None:
 
 def test_both_dispatch_paths_attach_the_db_handler_to_root() -> None:
     """KNOWN BASELINE (#325): every root record reaches the log sink."""
-    for rel in ("api_service/main.py", "sim_agent_service/simulator.py"):
-        src = (ROOT / rel).read_text(encoding="utf-8")
-        assert "DbLogHandler" in src
-        assert "logging.getLogger().addHandler(DbLogHandler" in src
+    api_src = (ROOT / "api_service" / "bootstrap.py").read_text(encoding="utf-8")
+    assert "DbLogHandler" in api_src
+    assert "root_logger.addHandler(log_handler)" in api_src
+    sim_src = (ROOT / "sim_agent_service" / "simulator.py").read_text(encoding="utf-8")
+    assert "logging.getLogger().addHandler(DbLogHandler" in sim_src
 
 
 def test_repeated_appends_are_never_pruned() -> None:

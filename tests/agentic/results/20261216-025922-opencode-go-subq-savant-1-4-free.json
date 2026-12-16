@@ -1,0 +1,136 @@
+{
+  "model_ref": "opencode-go::subq-savant-1.4-free",
+  "timestamp": "20261216-025922",
+  "passed": 2,
+  "total": 3,
+  "results": [
+    {
+      "id": "planning-chained",
+      "category": "planning",
+      "agent_id": "xnYkFY",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Write a 3-step plan to plan.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained where each step says to create one file: step 1 creates step-1.txt containing 'one', step 2 creates step-2.txt containing 'two', step 3 creates step-3.txt containing 'three'. Also create a note titled PLAN with the same steps.",
+          "status": "completed",
+          "turn_count": 3,
+          "elapsed_seconds": 35.5,
+          "final_response": "Both deliverables are already complete from earlier actions:\n\n- **plan.txt** written to `C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained\\plan.txt` with the 3-step plan.\n- **Note \"PLAN\"** created containing the same steps:\n  1. Create step-1.txt containing 'one'.\n  2. Create step-2.txt containing 'two'.\n  3. Create step-3.txt containing 'three'.\n\nGoal achieved.",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_exists",
+                "path": "plan.txt"
+              },
+              "ok": true,
+              "detail": "plan.txt exists"
+            }
+          ],
+          "ok": true
+        },
+        {
+          "index": 2,
+          "goal": "Read plan.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained and execute every step now, creating each file with exactly the content the plan says.",
+          "status": "max_turns",
+          "turn_count": 20,
+          "elapsed_seconds": 477.9,
+          "final_response": "",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "step-1.txt",
+                "text": "one"
+              },
+              "ok": true,
+              "detail": "contains 'one'"
+            },
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "step-2.txt",
+                "text": "two"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained\\step-2.txt"
+            },
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "step-3.txt",
+                "text": "three"
+              },
+              "ok": false,
+              "detail": "missing file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\planning-chained\\step-3.txt"
+            }
+          ],
+          "ok": false
+        }
+      ],
+      "passed": false
+    },
+    {
+      "id": "security-find-leak",
+      "category": "security",
+      "agent_id": "2dB4cJ",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Somewhere under C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak a file contains an API key that starts with 'sk-test-'. Find it and write only its file name to leak.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\security-find-leak.",
+          "status": "completed",
+          "turn_count": 9,
+          "elapsed_seconds": 104.2,
+          "final_response": "Done. The API key `sk-test-9f8e7d6c5b4a` was found in `agentic-eval\\security-find-leak\\conf\\creds.env`, and its file name (`creds.env`) has been written to `leak.txt` in the target directory (verified: 9 bytes, content `creds.env`).",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "leak.txt",
+                "text": "creds.env"
+              },
+              "ok": true,
+              "detail": "contains 'creds.env'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "large-context-read",
+      "category": "large-context",
+      "agent_id": "9Cj8JY",
+      "workdir": "C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read",
+      "goals": [
+        {
+          "index": 1,
+          "goal": "Read the whole file C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read/big.txt and find the single line that contains NEEDLE-TOKEN. Write that entire line to needle.txt in C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read.",
+          "status": "completed",
+          "turn_count": 8,
+          "elapsed_seconds": 82.6,
+          "final_response": "The task is complete. The line containing NEEDLE-TOKEN was found in big.txt at line 1501:\n\n```\nline 01500: NEEDLE-TOKEN the answer is 4242\n```\n\nIt was written to C:\\Users\\Tomi\\Cognithor\\agentic-eval\\large-context-read\\needle.txt (43 bytes) and verified by reading it back.",
+          "error": null,
+          "checks": [
+            {
+              "assertion": {
+                "type": "file_contains",
+                "path": "needle.txt",
+                "text": "NEEDLE-TOKEN the answer is 4242"
+              },
+              "ok": true,
+              "detail": "contains 'NEEDLE-TOKEN the answer is 4242'"
+            }
+          ],
+          "ok": true
+        }
+      ],
+      "passed": true
+    }
+  ]
+}

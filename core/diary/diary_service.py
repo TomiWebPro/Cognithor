@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 # The per-entry cap preserves the existing #073 behaviour; the count cap bounds
 # the number of entries the command can inject in a single call.
 LIST_DIARY_COMMAND_CAP = 20
-LIST_DIARY_CONTENT_CAP = 2000
+LIST_DIARY_CONTENT_CAP = 8000
 
 if TYPE_CHECKING:
     from core.time import TimeService

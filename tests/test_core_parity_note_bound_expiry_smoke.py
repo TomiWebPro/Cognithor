@@ -122,26 +122,29 @@ def _both_paths(bound, run_second_turn: bool):
 def test_reset_bound_coerced_stored_value_same_on_both_paths(bound, expected) -> None:
     """The reset command persists the int-coerced bound identically on both paths."""
     observed = _both_paths(bound, run_second_turn=False)
-    # The reset turn's own advance_turn opens the __note__ tab; extend_note then
-    # stores the bound and clears the count.
-    assert observed["run"] == (((expected, 0), 1), None)
+    # parse_note_lifetime clamps into [1, cap]: a note is never born dead.
+    stored = max(1, expected)
+    assert observed["run"] == (((stored, 0), 1), None)
 
 
 def test_negative_bound_expires_note_and_closes_tab_on_both_paths() -> None:
-    """A bound of -1 is already exhausted: the next tick deletes note and tab."""
+    """A negative bound clamps to 1 and the next tick deletes note and tab."""
     observed = _both_paths(-1, run_second_turn=True)
-    assert observed["run"] == (((-1, 0), 1), (None, 0))
+    assert observed["run"] == (((1, 0), 1), (None, 0))
 
 
 @pytest.mark.parametrize("bound, expected", [b for b in BOUNDS if b[1] >= 0])
-def test_nonnegative_bound_survives_one_tick_on_both_paths(bound, expected) -> None:
-    """A non-negative bound keeps the note/tab alive with one counted tick.
+def test_nonnegative_bound_counted_down_one_tick_on_both_paths(bound, expected) -> None:
+    """A non-negative bound is clamped to >= 1 and counted down by one tick.
 
-    NOTE: bound 0 does *not* expire here. ``_check_and_delete_expired`` uses
-    ``int(row['max_interactions'] or 10)`` (core/notes/notes_handler.py:181), so
-    a stored 0 falls back to the default 10. This test records the observable
-    state on both paths; if that fallback is ever changed to mean "expire
-    immediately", this expectation must be updated deliberately.
+    ``parse_note_lifetime`` clamps to [1, cap], so a stored 0 means one
+    remaining interaction: one tick consumes it and the note/tab expire. The
+    old ``or 10`` fallback in ``_check_and_delete_expired`` treated 0 as ten;
+    this expectation was updated deliberately when that fallback was removed.
     """
     observed = _both_paths(bound, run_second_turn=True)
-    assert observed["run"] == (((expected, 0), 1), ((expected, 1), 1))
+    stored = max(1, expected)
+    if stored <= 1:
+        assert observed["run"] == (((stored, 0), 1), (None, 0))
+    else:
+        assert observed["run"] == (((stored, 0), 1), ((stored, 1), 1))
