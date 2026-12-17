@@ -85,6 +85,41 @@ def _looks_like_unexecuted_tool_call(text: str) -> bool:
     return bool(text and _UNEXECUTED_TOOL_CALL_RE.search(text))
 
 
+_EVENT_PARAM_MAX_STR = 300
+_EVENT_PARAM_MAX_ITEMS = 50
+_EVENT_PARAM_MAX_DEPTH = 8
+
+
+def _bounded_params_for_event(value, depth: int = 0):
+    """Small JSON-safe copy of a failed command's model-supplied params.
+
+    The live run-event lane must stay bounded, but the *shape* of a failed
+    execute is exactly what a later diagnosis needs: which key the model put
+    the path under (``action`` / ``params`` / flat beside ``app_id``) and its
+    value (E4c: several shapes silently dispatch as an empty path). Long
+    payloads (file contents) are elided; the event log's own redaction still
+    masks secrets and non-JSON values afterwards.
+    """
+    if depth > _EVENT_PARAM_MAX_DEPTH:
+        return "[depth limit]"
+    if isinstance(value, dict):
+        items = list(value.items())[:_EVENT_PARAM_MAX_ITEMS]
+        out = {str(key): _bounded_params_for_event(item, depth + 1)
+               for key, item in items}
+        if len(value) > _EVENT_PARAM_MAX_ITEMS:
+            out["_truncated_keys"] = len(value) - _EVENT_PARAM_MAX_ITEMS
+        return out
+    if isinstance(value, (list, tuple)):
+        out = [_bounded_params_for_event(item, depth + 1)
+               for item in list(value)[:_EVENT_PARAM_MAX_ITEMS]]
+        if len(value) > _EVENT_PARAM_MAX_ITEMS:
+            out.append(f"... ({len(value) - _EVENT_PARAM_MAX_ITEMS} more)")
+        return out
+    if isinstance(value, str) and len(value) > _EVENT_PARAM_MAX_STR:
+        return value[:_EVENT_PARAM_MAX_STR] + f"... ({len(value)} chars)"
+    return value
+
+
 def _stored_max_pa(agent) -> int:
     """Resolve a stored max_past_actions exactly like the simulator (issue #460).
 
@@ -354,11 +389,18 @@ class AgentRunner:
             # Issue #355: one tool event per consumed command result.
             for entry in command_results or []:
                 data = entry.get("data") if isinstance(entry, dict) else None
-                self.emit_event("tool_finished", {
+                event_data = {
                     "command": entry.get("command") if isinstance(entry, dict) else None,
                     "app_id": entry.get("app_id") if isinstance(entry, dict) else None,
                     "ok": not (isinstance(data, dict) and "error" in data),
-                })
+                }
+                # E4c: a failed execute's params are the only record of the
+                # shape that was silently accepted; successful ones are
+                # frequent and carry no diagnostic need, so stay quiet.
+                params = entry.get("params") if isinstance(entry, dict) else None
+                if params is not None:
+                    event_data["params"] = params
+                self.emit_event("tool_finished", event_data)
 
             # Issue #170: `config max_past_actions` updates the agent mid-turn,
             # but `max_pa` was captured before the LLM call. The simulator
@@ -1409,8 +1451,18 @@ class AgentRunner:
             # on execute results; share that wrapper so production
             # observers can attribute a command_result to its app.
             label, result_data = outcome
-            visible_results.append(command_result(
-                label, result_data, app_id=cmd_obj.get("app_id", "")))
+            entry = command_result(
+                label, result_data, app_id=cmd_obj.get("app_id", ""))
+            if isinstance(result_data, dict) and "error" in result_data:
+                # E4c prerequisite: keep the model-supplied params of a failed
+                # execute so the run-event lane can persist the exact shape
+                # that produced the error (empty path, wrong key) instead of
+                # counting it through the saved-context proxy. ``cmd_obj`` is
+                # the normalized command the model sent; ``_do_execute`` does
+                # not mutate it (it copies via strip_reserved_action_keys).
+                entry["params"] = _bounded_params_for_event(
+                    {k: v for k, v in cmd_obj.items() if k != "command"})
+            visible_results.append(entry)
             # Issue #313: the shared funnel normalized the app-emitted
             # _wait_seconds into result_data; schedule the same pause
             # the wait command would, with an identical outcome row so
