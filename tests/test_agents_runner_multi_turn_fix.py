@@ -167,26 +167,29 @@ def test_no_command_turn_completes_immediately() -> None:
 
 
 def test_repeated_identical_command_stalls_instead_of_looping() -> None:
-    """The same command with the same result three turns in a row is a stall.
+    """The same command with the same result five turns in a row is a stall.
 
     Observed live: a model re-read a file it had already read until max_turns.
-    The loop guard must stop it early and report the honest status.
+    The loop guard must stop it early and report the honest status. (E11c
+    raised the threshold 3 -> 5: at 3 a goal that repeats on purpose loses its
+    write; 5 still stops a no-progress loop and matches the target guard.)
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             command = json.dumps({"command": "help"})
-            endpoint = _ScriptedEndpoint([command, command, command, command])
-            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+            endpoint = _ScriptedEndpoint([command] * 8)
+            result = _runner(services, endpoint).run_loop(aid, max_turns=10)
 
             assert result["status"] == "stalled"
-            assert result["turn_count"] == 3
-            assert len(endpoint.prompts) == 3
+            assert result["turn_count"] == 5
+            assert len(endpoint.prompts) == 5
             # Research E3: the stall cause and streak are in the summary.
             assert result["stall_reason"] == "exact_repeat"
-            assert result["repeat_streak"] == 3
-            assert result["hints"] == {
-                "protocol_repair": 0, "wrap_up": 0, "repeat": 0}
+            assert result["repeat_streak"] == 5
+            # The soft target guard's one-shot hint fires on the way in.
+            assert result["hints"]["protocol_repair"] == 0
+            assert result["hints"]["wrap_up"] == 0
         finally:
             stop_services(services)
 

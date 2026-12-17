@@ -84,14 +84,13 @@ def _help(n: int) -> list[str]:
     return [command] * n
 
 
-def test_default_still_stalls_after_three_identical_turns(monkeypatch) -> None:
-    result, endpoint = _loop(monkeypatch, {}, _help(4))
+def test_default_still_stalls_after_five_identical_turns(monkeypatch) -> None:
+    result, endpoint = _loop(monkeypatch, {}, _help(6))
     assert result["status"] == "stalled"
     assert result["stall_reason"] == "exact_repeat"
-    assert result["turn_count"] == 3
-    assert result["repeat_streak"] == 3
-    assert result["hints"] == {"protocol_repair": 0, "wrap_up": 0, "repeat": 0}
-    assert len(endpoint.prompts) == 3
+    assert result["turn_count"] == 5
+    assert result["repeat_streak"] == 5
+    assert len(endpoint.prompts) == 5
 
 
 def test_threshold_four_lets_the_fourth_identical_turn_run(monkeypatch) -> None:
@@ -122,30 +121,27 @@ def test_threshold_five_needs_five_identical_turns(monkeypatch) -> None:
 
 def test_pre_stall_hint_fires_one_turn_before_the_stall(monkeypatch) -> None:
     result, endpoint = _loop(
-        monkeypatch, {"COGNITHOR_EXACT_REPEAT_HINT": "1"}, _help(4))
-    assert result["status"] == "stalled"
-    assert result["turn_count"] == 3
-    assert result["hints"]["repeat"] == 1
-    # The hint row is recorded after turn 2, so turn 3's prompt carries it.
-    assert "Same commands repeated" not in endpoint.prompts[1]
-    assert "Same commands repeated" in endpoint.prompts[2]
-
-
-def test_pre_stall_hint_respects_a_raised_threshold(monkeypatch) -> None:
-    result, endpoint = _loop(
-        monkeypatch,
-        {"COGNITHOR_EXACT_REPEAT_HINT": "1", "COGNITHOR_EXACT_REPEAT_STALL": "5"},
-        _help(6),
-    )
+        monkeypatch, {"COGNITHOR_EXACT_REPEAT_HINT": "1"}, _help(6))
     assert result["status"] == "stalled"
     assert result["turn_count"] == 5
-    # The static `help` target also trips the soft target hint at turn 4, so
-    # count occurrences of THIS hint text instead of the shared counter.
+    # The hint row is recorded after turn 4, so turn 5's prompt carries it.
+    # (The soft target hint fires on the same turn for a static `help`.)
     assert "Same commands repeated" not in endpoint.prompts[3]
     assert endpoint.prompts[4].count("Same commands repeated") == 1
 
 
+def test_pre_stall_hint_respects_an_overridden_threshold(monkeypatch) -> None:
+    result, endpoint = _loop(
+        monkeypatch,
+        {"COGNITHOR_EXACT_REPEAT_HINT": "1", "COGNITHOR_EXACT_REPEAT_STALL": "4"},
+        _help(5),
+    )
+    assert result["status"] == "stalled"
+    assert result["turn_count"] == 4
+    assert "Same commands repeated" not in endpoint.prompts[2]
+    assert endpoint.prompts[3].count("Same commands repeated") == 1
+
+
 def test_hint_off_by_default(monkeypatch) -> None:
-    result, endpoint = _loop(monkeypatch, {}, _help(4))
-    assert result["hints"]["repeat"] == 0
+    result, endpoint = _loop(monkeypatch, {}, _help(6))
     assert all("Same commands repeated" not in p for p in endpoint.prompts)

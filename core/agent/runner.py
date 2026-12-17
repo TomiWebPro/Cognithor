@@ -90,11 +90,17 @@ _EXACT_REPEAT_HINT_TEXT = (
 
 
 def _exact_repeat_stall_turns() -> int:
-    """Identical turns needed to stall (default 3, env overridable for E11c)."""
+    """Identical turns needed to stall (default 5, env overridable for E11c).
+
+    E11c sweep: at 3 the guard stalled 0/5 runs of a goal that repeats an
+    identical read pair on purpose and writes on turn 5/6 (5/5 pass at 5);
+    at 5 a true no-progress loop costs at most two more turns. Kept equal to
+    the soft target guard's stall threshold.
+    """
     try:
-        return max(2, int(os.environ.get("COGNITHOR_EXACT_REPEAT_STALL", "3")))
+        return max(2, int(os.environ.get("COGNITHOR_EXACT_REPEAT_STALL", "5")))
     except ValueError:
-        return 3
+        return 5
 
 
 def _exact_repeat_hint_enabled() -> bool:
