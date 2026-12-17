@@ -97,7 +97,7 @@ def test_renderer_uses_the_bounded_preview_helper_fix() -> None:
     """FIXED (#466): generate_interface reads the bounded preview, not the full body."""
     src = inspect.getsource(NoteTabHandler.generate_interface)
     assert "get_note_preview(" in src
-    assert "_NOTE_TAB_MAX_LINES" in src and "_NOTE_TAB_MAX_CHARS" in src
+    assert "_note_tab_max_lines()" in src and "_note_tab_max_chars()" in src
     assert hasattr(NotesManager, "get_note_preview")
 
 

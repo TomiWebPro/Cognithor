@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -20,6 +21,21 @@ COLLAPSE_REPEATED_ACTIONS = True
 # exists only to stop one pathological row from re-paying megabytes every turn;
 # max_count rows still bound the tab overall.
 MAX_DISPLAY_CHARS = 4000
+
+
+def max_display_chars() -> int:
+    """Per-row display cap for the rendered past-actions tab.
+
+    Research E11b: env-overridable per server process
+    (``COGNITHOR_PA_DISPLAY_CHARS``) so the defaults sweep can compare the
+    production value against raised ceilings without patching code. Unset env
+    reproduces the production default exactly.
+    """
+    try:
+        return max(500, int(os.environ.get("COGNITHOR_PA_DISPLAY_CHARS",
+                                          MAX_DISPLAY_CHARS)))
+    except ValueError:
+        return MAX_DISPLAY_CHARS
 
 
 def past_actions_help_lines(max_count: int, agent_can_change: bool = False) -> list[str]:
@@ -141,9 +157,10 @@ class PastActionsService:
         a hard bound, not a token-economy choice - history is what the agent
         reasons from. ``get_recent_actions()`` stays lossless for API callers.
         """
+        limit = max_display_chars()
         rows = self._svc.query(
             f"""SELECT id, role, app_id, bot_timestamp,
-             substr(COALESCE(NULLIF(content, ''), summary, ''), 1, {MAX_DISPLAY_CHARS + 1}) AS display
+             substr(COALESCE(NULLIF(content, ''), summary, ''), 1, {limit + 1}) AS display
              FROM past_actions
              WHERE agent_id = ?
              ORDER BY created_at DESC, id DESC
@@ -248,8 +265,9 @@ class PastActionsService:
             else:
                 role_label = (a["role"] or "").upper() if raw_role in ("system", "agent") else a["role"]
             display = a["display"] or ""
-            if len(display) > MAX_DISPLAY_CHARS:
-                display = display[:MAX_DISPLAY_CHARS - 3] + "..."
+            limit = max_display_chars()
+            if len(display) > limit:
+                display = display[:limit - 3] + "..."
             if a["app_id"]:
                 # Issue #316: rows stored before the ingestion cap must not
                 # re-inflate the role label on every rebuild.

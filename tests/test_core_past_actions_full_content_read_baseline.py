@@ -58,7 +58,7 @@ def test_renderer_uses_the_meta_projection_fix() -> None:
     """FIXED (#453): generate_tab_interface renders from the SQL projection."""
     src = inspect.getsource(PastActionsService.generate_tab_interface)
     assert "self.get_recent_action_meta(agent_id, max_count)" in src
-    assert "MAX_DISPLAY_CHARS" in src
+    assert "max_display_chars()" in src
     assert "display = a.summary if a.summary else a.content" not in src
 
 

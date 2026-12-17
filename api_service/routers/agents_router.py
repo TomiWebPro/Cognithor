@@ -17,7 +17,6 @@ from ..agent_runs import (
     DEFAULT_MAX_TURNS,
     DEFAULT_RUN_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
-    MAX_GOAL_CHARS,
     MAX_SYSTEM_PROMPT_CHARS,
     MAX_TIMEOUT_SECONDS,
     MAX_TOKENS_CAP,
@@ -25,6 +24,7 @@ from ..agent_runs import (
     AgentRunRegistry,
     RunCapacityError,
     build_agent_runner,
+    max_goal_chars,
 )
 from ..world_audit import (
     past_actions_svc_dep,
@@ -205,7 +205,7 @@ def _run_options(payload: dict) -> dict:
     goal = payload.get("goal")
     if not isinstance(goal, str) or not goal.strip():
         raise HTTPException(status_code=422, detail="Field 'goal' is required")
-    goal = goal.strip()[:MAX_GOAL_CHARS]
+    goal = goal.strip()[:max_goal_chars()]
 
     system_prompt = payload.get("system_prompt", "")
     if system_prompt is None:

@@ -15,6 +15,7 @@ gateway.
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 import threading
 from collections import OrderedDict
@@ -34,6 +35,20 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 1800.0
 MAX_GOAL_CHARS = 4000
 MAX_SYSTEM_PROMPT_CHARS = 2000
+
+
+def max_goal_chars() -> int:
+    """Goal clamp for API runs (E11b sweep: env-overridable per server process).
+
+    ``COGNITHOR_MAX_GOAL_CHARS`` lets the defaults sweep compare the
+    production 4,000-char clamp against a raised ceiling. Unset env reproduces
+    the production default exactly.
+    """
+    try:
+        return max(500, int(os.environ.get("COGNITHOR_MAX_GOAL_CHARS",
+                                          MAX_GOAL_CHARS)))
+    except ValueError:
+        return MAX_GOAL_CHARS
 MAX_TOKENS_CAP = 32768
 MAX_STORED_RUNS = 100
 

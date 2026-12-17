@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import os
 from typing import Optional
 
 from secure_db_service import SecureDbService
@@ -20,6 +21,24 @@ logger = logging.getLogger(__name__)
 # core/diary/diary_handler.py (#048).
 _NOTE_TAB_MAX_LINES = 40
 _NOTE_TAB_MAX_CHARS = 8000
+
+
+def _note_tab_max_lines() -> int:
+    """Note-tab preview line cap (E11b sweep: env-overridable per process)."""
+    try:
+        return max(1, int(os.environ.get("COGNITHOR_NOTE_TAB_MAX_LINES",
+                                         _NOTE_TAB_MAX_LINES)))
+    except ValueError:
+        return _NOTE_TAB_MAX_LINES
+
+
+def _note_tab_max_chars() -> int:
+    """Note-tab preview char cap (E11b sweep: env-overridable per process)."""
+    try:
+        return max(200, int(os.environ.get("COGNITHOR_NOTE_TAB_MAX_CHARS",
+                                           _NOTE_TAB_MAX_CHARS)))
+    except ValueError:
+        return _NOTE_TAB_MAX_CHARS
 
 # Issue #457: bounds for the list_notes command payload (mirrors the diary's
 # LIST_DIARY_COMMAND_CAP/LIST_DIARY_CONTENT_CAP so the full-content recovery
@@ -453,12 +472,15 @@ class NoteTabHandler(AppHandler):
         owner = params.get("agent_id")
         # Issue #466: the tab renders only a bounded head — read it (plus
         # SQL-computed totals) instead of the whole note body.
+        # E11b sweep: the two caps are env-overridable per server process.
+        max_lines = _note_tab_max_lines()
+        max_chars = _note_tab_max_chars()
         row = (self._notes_manager.get_note_preview(
             note_id, owner,
-            _NOTE_TAB_MAX_LINES, _NOTE_TAB_MAX_CHARS,
+            max_lines, max_chars,
         ) if owner else self._notes_manager.get_note_preview(
             note_id, None,
-            _NOTE_TAB_MAX_LINES, _NOTE_TAB_MAX_CHARS,
+            max_lines, max_chars,
         ))
         if row is None:
             return "[Note]\n\n  (this note has been removed)"
@@ -491,16 +513,16 @@ class NoteTabHandler(AppHandler):
             # the window it was cut from).
             total_lines = row["total_lines"]
             total_chars = row["total_chars"]
-        preview = "\n".join(all_lines[:_NOTE_TAB_MAX_LINES])
-        if len(preview) > _NOTE_TAB_MAX_CHARS:
-            preview = preview[:_NOTE_TAB_MAX_CHARS]
+        preview = "\n".join(all_lines[:max_lines])
+        if len(preview) > max_chars:
+            preview = preview[:max_chars]
 
         lines = [
             f"[Note: {title}]",
             f"  ID: {note_id}",
             "",
         ]
-        if total_lines > _NOTE_TAB_MAX_LINES or total_chars > _NOTE_TAB_MAX_CHARS:
+        if total_lines > max_lines or total_chars > max_chars:
             lines.append(
                 f"  ... (note truncated: {total_lines} lines, {total_chars} chars "
                 f"total; full content via list_notes)"
