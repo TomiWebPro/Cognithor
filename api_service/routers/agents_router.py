@@ -545,7 +545,7 @@ async def create_agent(
         raise HTTPException(
             status_code=422,
             detail=f"'name' must be at most {MAX_AGENT_NAME_CHARS} characters")
-    context_window = payload.get("context_window", 4096)
+    context_window = payload.get("context_window", 1_000_000)
     try:
         context_window = int(context_window)
     except (TypeError, ValueError):

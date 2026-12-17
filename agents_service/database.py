@@ -129,7 +129,7 @@ class AgentManager:
     def create_agent(
         self,
         name: str,
-        context_window: int = 4096,
+        context_window: int = 1_000_000,
         model_ref: Optional[str] = None,
         backup_model_ref: Optional[str] = None,
         max_past_actions: int = 15,
