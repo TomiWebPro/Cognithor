@@ -16,11 +16,14 @@ logger = logging.getLogger(__name__)
 COLLAPSE_REPEATED_ACTIONS = True
 
 # Hard per-line bound for the rendered __past_actions__ tab. History is what an
-# agent reasons from, so this is deliberately generous (4000 chars, the same
-# window read_from_file returns by default) rather than token-economical. It
-# exists only to stop one pathological row from re-paying megabytes every turn;
-# max_count rows still bound the tab overall.
-MAX_DISPLAY_CHARS = 4000
+# agent reasons from, so this is deliberately generous rather than
+# token-economical. E11b sweep (2026-12-17): a legitimate 4,760-char model reply
+# was cut at 4000 to a 4,021-char row and its tail was unrecoverable the next
+# turn (recall failed), while 64000 kept the whole reply (recall 2/2); a
+# 500,000-char legacy row still renders bounded at 64011. The context budget +
+# compaction govern the tab overall; this only stops one pathological row from
+# re-paying megabytes every turn.
+MAX_DISPLAY_CHARS = 64000
 
 
 def max_display_chars() -> int:

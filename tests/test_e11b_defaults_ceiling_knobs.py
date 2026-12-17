@@ -19,14 +19,14 @@ import core.past_action.past_actions as past_actions  # noqa: E402
 
 def test_pa_display_default_and_raised(monkeypatch):
     monkeypatch.delenv("COGNITHOR_PA_DISPLAY_CHARS", raising=False)
-    assert past_actions.max_display_chars() == 4000
-    monkeypatch.setenv("COGNITHOR_PA_DISPLAY_CHARS", "64000")
     assert past_actions.max_display_chars() == 64000
+    monkeypatch.setenv("COGNITHOR_PA_DISPLAY_CHARS", "128000")
+    assert past_actions.max_display_chars() == 128000
 
 
 def test_pa_display_invalid_falls_back(monkeypatch):
     monkeypatch.setenv("COGNITHOR_PA_DISPLAY_CHARS", "not-a-number")
-    assert past_actions.max_display_chars() == 4000
+    assert past_actions.max_display_chars() == 64000
     monkeypatch.setenv("COGNITHOR_PA_DISPLAY_CHARS", "1")
     assert past_actions.max_display_chars() == 500  # floor keeps a usable row
 
