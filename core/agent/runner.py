@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -79,6 +80,26 @@ _PROTOCOL_REPAIR_HINT = (
     'Invalid tool-call format. Use JSON instead: '
     '{"command":"open_app","app_id":"<id>"}'
 )
+
+# Research E11c: pre-stall nudge for the exact-repeat guard (opt-in per server
+# process via COGNITHOR_EXACT_REPEAT_HINT=1) and the env knobs themselves.
+_EXACT_REPEAT_HINT_TEXT = (
+    "Same commands repeated with no progress: change your approach, or if "
+    "the goal is done, report and stop"
+)
+
+
+def _exact_repeat_stall_turns() -> int:
+    """Identical turns needed to stall (default 3, env overridable for E11c)."""
+    try:
+        return max(2, int(os.environ.get("COGNITHOR_EXACT_REPEAT_STALL", "3")))
+    except ValueError:
+        return 3
+
+
+def _exact_repeat_hint_enabled() -> bool:
+    """Whether the exact-repeat guard emits one hint before it stalls."""
+    return os.environ.get("COGNITHOR_EXACT_REPEAT_HINT", "0") == "1"
 
 
 def _looks_like_unexecuted_tool_call(text: str) -> bool:
@@ -583,6 +604,12 @@ class AgentRunner:
         consecutive_failures = 0
         repair_attempts = 0
         max_repairs = 2
+        # Research E11c: the exact-repeat guard is the highest-bind knob, so the
+        # threshold and an optional pre-stall hint are env-configurable per
+        # server process for the sweep. Unset env = today's behaviour exactly.
+        exact_stall_turns = _exact_repeat_stall_turns()
+        exact_hint_enabled = _exact_repeat_hint_enabled()
+        exact_repeat_hinted = False
         last_signature = None
         repeat_count = 0
         last_target_key = None
@@ -661,7 +688,12 @@ class AgentRunner:
             else:
                 repeat_count = 0
                 last_signature = signature
-            if repeat_count >= 2:
+            if (exact_hint_enabled and not exact_repeat_hinted
+                    and repeat_count >= exact_stall_turns - 2):
+                exact_repeat_hinted = True
+                hint_counts["repeat"] += 1
+                self._hint(agent_id, _EXACT_REPEAT_HINT_TEXT)
+            if repeat_count >= exact_stall_turns - 1:
                 repeat_streak = max(repeat_streak, repeat_count + 1)
                 status = "stalled"
                 stall_reason = "exact_repeat"
