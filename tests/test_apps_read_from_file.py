@@ -68,3 +68,38 @@ def test_missing_file_fails_cleanly() -> None:
             assert "error" in executed
         finally:
             stop_services(services)
+
+
+def test_path_alias_and_missing_path_fail_fast() -> None:
+    """E4d: `path` (the sibling apps' key) is accepted; no path is an error.
+
+    Before this, a model that generalized list_directory's schema sent
+    {"path": ...}, the handler read filePath as "", and the read resolved to
+    the process cwd ("Is a directory: <cwd>") - a misleading error it looped
+    on for 10+ turns.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        target = tmp / "alias.txt"
+        target.write_text("alias content\n", encoding="utf-8")
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "read_from_file")
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "read_from_file",
+                "action": {"path": str(target)},
+            }), "execute")
+            assert executed["success"] is True
+            assert "alias content" in executed["content"]
+
+            missing = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "read_from_file",
+                "action": {},
+            }), "execute")
+            assert missing["success"] is False
+            assert "filePath" in missing["error"]
+            assert missing["path"] == ""
+        finally:
+            stop_services(services)

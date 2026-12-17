@@ -64,6 +64,23 @@ def _coerce_non_negative_int(value, default: int = 0) -> int:
     return iv if iv >= 0 else default
 
 
+def _requested_file_path(params: dict) -> str:
+    """The file the model asked for, under either accepted key.
+
+    The file apps historically required ``filePath`` while sibling apps
+    (``list_directory``, ``code_grep``, ...) take ``path``.  A model that
+    generalizes the sibling schema had its correct path silently dropped and
+    the handler fell back to the process cwd (E4d: 102/102 failed executes
+    carried the right absolute path under ``path``).  Accept both; callers
+    must still reject a missing path instead of running on "".
+    """
+    for key in ("filePath", "path"):
+        value = params.get(key)
+        if value not in (None, ""):
+            return value
+    return ""
+
+
 def _tab_params_for_result(params: dict, stored: dict) -> dict:
     """Keep the request context alongside the compact result (issue #072).
 
@@ -73,7 +90,7 @@ def _tab_params_for_result(params: dict, stored: dict) -> dict:
     builders may not edit ``_lib``.
     """
     tab_params = {"result": stored}
-    file_path = params.get("filePath")
+    file_path = _requested_file_path(params)
     if file_path not in (None, ""):
         tab_params["filePath"] = file_path
     for key in ("offset", "max_chars"):
@@ -88,6 +105,16 @@ def execute_read_file(
     offset: int = 0,
     max_chars: Optional[int] = None,
 ) -> dict:
+    if file_path in (None, ""):
+        # E4d: an absent path used to resolve to the process cwd and surface
+        # "Is a directory: <cwd>", a misleading error the model then looped
+        # on.  Say what is actually missing instead.
+        return {
+            "success": False,
+            "error": "missing required parameter: filePath (path is accepted as an alias)",
+            "path": "",
+            "past_action_summary": "read_from_file denied: filePath is required",
+        }
     try:
         resolved = resolve_fs_path(
             file_path,
@@ -190,7 +217,7 @@ def generate_read_file_interface(
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
-    file_path = params.get("filePath") or (result or {}).get("path", "")
+    file_path = _requested_file_path(params) or (result or {}).get("path", "")
     # Issue #473: cap the display; execute keeps the full value.
     from apps._lib.output import truncate_text as _truncate_text
     req = f"  Requested file: {_truncate_text(str(file_path), max_chars=200, marker='...')[0]}" if file_path else ""
@@ -248,7 +275,7 @@ def generate_read_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath": "...", "offset": 0, "max_chars": 16000} to read.',
+        'Not executed yet. Run execute with {"filePath" (or "path"): "...", "offset": 0, "max_chars": 16000} to read.',
     )
 
 
@@ -261,7 +288,7 @@ class ReadFileHandler(AppHandler):
         return generate_read_file_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        file_path = params.get("filePath", "")
+        file_path = _requested_file_path(params)
         result = execute_read_file(
             file_path,
             app_config=params.get("_app_config"),
