@@ -407,7 +407,7 @@ def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
         "probes": probes, "restart": restart,
         "plan_execute": {"status": ex["run"].get("status"),
                          "turns": ex["run"].get("turn_count"),
-                         "ok": exec_ok},
+                         "ok": exec_ok, "record": ex["record"]},
         "alarms_count": len(alarms), "notes_at_end": notes,
         "passes": {f"P{i}": sum(p["correct"].values())
                    for i, p in probes.items()},
