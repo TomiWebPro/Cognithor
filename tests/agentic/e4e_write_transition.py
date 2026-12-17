@@ -173,9 +173,17 @@ def main() -> int:
     parser.add_argument("--repeats", type=int, default=REPEATS)
     parser.add_argument("--tag", default="",
                         help="suffix for raw filenames (verification runs)")
+    parser.add_argument("--read-max-turns", type=int, default=READ_MAX_TURNS,
+                        help="turn cap for the read goal (E4e2: 20)")
+    parser.add_argument("--write-max-turns", type=int, default=WRITE_MAX_TURNS,
+                        help="turn cap for the write goal (E4e2: 20)")
+    parser.add_argument("--timeout", type=int, default=TIMEOUT_S,
+                        help="per-goal timeout seconds")
+    parser.add_argument("--arm", default="cognithor-e4e",
+                        help="results.csv arm label")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
-    E.ARM = "cognithor-e4e"
+    E.ARM = args.arm
     client = E.Client()
     summary = []
     agents = []
@@ -198,8 +206,8 @@ def main() -> int:
             goal1 = READ_GOAL.replace("{workdir}", str(workdir))
             t0 = time.monotonic()
             r1, run1 = client.call("POST", f"/agents/{agent_id}/runs", json={
-                "goal": goal1, "max_turns": READ_MAX_TURNS,
-                "timeout_seconds": TIMEOUT_S, "max_tokens": 32768,
+                "goal": goal1, "max_turns": args.read_max_turns,
+                "timeout_seconds": args.timeout, "max_tokens": 32768,
                 "temperature": 0.0,
             })
             elapsed1 = round(time.monotonic() - t0, 1)
@@ -223,8 +231,8 @@ def main() -> int:
             goal2 = WRITE_GOAL.replace("{workdir}", str(workdir))
             t0 = time.monotonic()
             r2, run2 = client.call("POST", f"/agents/{agent_id}/runs", json={
-                "goal": goal2, "max_turns": WRITE_MAX_TURNS,
-                "timeout_seconds": TIMEOUT_S, "max_tokens": 32768,
+                "goal": goal2, "max_turns": args.write_max_turns,
+                "timeout_seconds": args.timeout, "max_tokens": 32768,
                 "temperature": 0.0,
             })
             elapsed2 = round(time.monotonic() - t0, 1)
@@ -277,6 +285,9 @@ def main() -> int:
             report_doc = {
                 "model_ref": MODEL_REF, "timestamp": ts,
                 "experiment": "E4e-write-transition", "run_index": run_index,
+                "read_max_turns": args.read_max_turns,
+                "write_max_turns": args.write_max_turns,
+                "timeout_s": args.timeout,
                 "read_goal": goal1, "write_goal": goal2,
                 "passed": bool(goal2_res["ok"]), "total": 1, "results": [res],
             }
@@ -332,8 +343,12 @@ def main() -> int:
             client.call("DELETE", f"/agents/{agent_id}")
         client.close()
     ts = time.strftime("%Y%m%d-%H%M%S")
-    out = RAW / f"{ts}-E4e-write-transition-summary.json"
-    out.write_text(json.dumps({"model_ref": MODEL_REF, "runs": summary},
+    out = RAW / (f"{ts}-E4e-write-transition-summary"
+                 + (f"-{args.tag}" if args.tag else "") + ".json")
+    out.write_text(json.dumps({"model_ref": MODEL_REF, "runs": summary,
+                               "read_max_turns": args.read_max_turns,
+                               "write_max_turns": args.write_max_turns,
+                               "timeout_s": args.timeout},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"summary: {out}", flush=True)
     return 0
