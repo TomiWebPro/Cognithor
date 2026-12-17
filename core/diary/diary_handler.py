@@ -10,8 +10,11 @@ from core.app.app_manager import AppHandler
 # only as a hard safety net: the diary is the agent's own history and the
 # context renderer enforces the overall budget, so no aggressive trimming.
 # Full text stays in storage and remains available through `list_diary`.
-_DIARY_TAB_MAX_LINES = 40
-_DIARY_TAB_MAX_CHARS = 8000
+# E11b sweep (2026-12-17): a legitimate 12.1k-char day rendered truncated at
+# 40 lines / 8000 chars and renders in full at 400/64000 (125 lines); a
+# 500,000-char day still renders bounded (64,264 chars).
+_DIARY_TAB_MAX_LINES = 400
+_DIARY_TAB_MAX_CHARS = 64000
 
 
 def _diary_tab_max_lines() -> int:

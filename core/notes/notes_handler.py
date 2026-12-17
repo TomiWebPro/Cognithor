@@ -18,9 +18,12 @@ logger = logging.getLogger(__name__)
 # agent reasons from, so this is deliberately generous rather than economical.
 # Full text stays in storage (NotesManager is untouched) and remains available
 # via list_notes / agent_notes. Mirrors the diary-tier cap in
-# core/diary/diary_handler.py (#048).
-_NOTE_TAB_MAX_LINES = 40
-_NOTE_TAB_MAX_CHARS = 8000
+# core/diary/diary_handler.py (#048). E11b sweep (2026-12-17): a legitimate
+# 12.1k-char note rendered truncated at 40 lines / 8000 chars (47 lines shown,
+# tail line absent) and renders in full at 400/64000 (127 lines); a
+# 500,000-char stored note still renders bounded (64,404 chars).
+_NOTE_TAB_MAX_LINES = 400
+_NOTE_TAB_MAX_CHARS = 64000
 
 
 def _note_tab_max_lines() -> int:

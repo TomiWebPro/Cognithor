@@ -30,7 +30,7 @@ NOTE_ID = "n466"
 AFTER_CUT = "ANCHOR-ONLY-IN-THE-FULL-BODY"
 # One very long first line: the 1200-char preview cut lands before the anchor,
 # so the marker is fetched from the DB but never reaches the rendered head.
-BIG = "X" * 20000 + AFTER_CUT
+BIG = "X" * 200000 + AFTER_CUT
 ROW = {
     "id": NOTE_ID,
     "agent_id": AGENT,
@@ -41,7 +41,7 @@ ROW = {
     "created_at": "2000-01-02T00:00:00+00:00",
     "updated_at": "2000-01-02T00:00:00+00:00",
     # Preview row extras the renderer trusts for the truncation marker.
-    "head": BIG[:8001],
+    "head": BIG[:64001],
     "total_lines": BIG.count("\n") + 1,
     "total_chars": len(BIG),
 }
@@ -102,7 +102,7 @@ def test_renderer_uses_the_bounded_preview_helper_fix() -> None:
 
 
 def test_every_render_shows_a_generous_but_bounded_head_fix() -> None:
-    """FIXED (#466): renders up to the generous cap, never the whole 20 KB body."""
+    """FIXED (#466): renders up to the generous cap, never the whole 200 KB body."""
     from core.notes.notes_handler import _NOTE_TAB_MAX_CHARS
 
     mgr = _RecordingManager()
