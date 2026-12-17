@@ -1,0 +1,282 @@
+"""Probe E7: planning-chained deep dive (subq first).
+
+Runs the real ``planning-chained`` task from tasks.py N repeats, subq only for
+this arm, one kept agent per repeat:
+
+* goal 1: write a 3-step plan to plan.txt + a PLAN note;
+* goal 2: read plan.txt and execute every step (create step-1/2/3.txt).
+
+Per goal the probe saves the eval-style report, the run record, decrypted run
+events and the rendered context under ~/cognithor-research/raw/, and derives:
+
+* every write_to_file execute with its turn and outcome;
+* the turn each step file was written, plan re-reads, executes after the last
+  step write;
+* a goal-2 classification: ``done-signal`` (all step files written but the run
+  kept going to timeout/max_turns) vs ``state-loss`` (work incomplete when the
+  run ended) vs ``guard`` (the repeat guard ended it) vs ``pass``.
+
+Agents are kept during the batch (contexts saved) and deleted at the end.
+
+Usage (API server must be running):
+    python3 tests/agentic/e7_planning_chained.py [--repeats N] [--start K]
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(REPO))
+
+import run_agentic_eval as E  # noqa: E402
+from api_service.encryption import decrypt_payload, request_aad  # noqa: E402
+from tasks import TASKS  # noqa: E402
+
+RAW = Path.home() / "cognithor-research/raw"
+CSV = Path.home() / "cognithor-research/results.csv"
+MODEL_REF = "opencode-go::subq-savant-1.4-free"
+REPEATS = 5
+TASK = next(t for t in TASKS if t["id"] == "planning-chained")
+STEP_FILES = ["step-1.txt", "step-2.txt", "step-3.txt"]
+
+
+def fetch_events(client, agent_id: str, run_id: str) -> list:
+    path = f"/agents/{agent_id}/runs/{run_id}/events"
+    aad = request_aad("GET", path)
+    events = []
+    with client.http.stream("GET", path, params={"limit": 1000}) as resp:
+        resp.raise_for_status()
+        for line in resp.iter_lines():
+            if not line.startswith("data: "):
+                continue
+            payload = json.loads(line[len("data: "):])
+            if isinstance(payload, dict) and "iv" in payload and "data" in payload:
+                plain = decrypt_payload(payload, client.key, aad)
+            else:
+                plain = json.dumps(payload)
+            events.append(json.loads(plain))
+    return events
+
+
+def _turn_rows(record: dict) -> list[dict]:
+    """Per turn: commands with app, path, outcome and error."""
+    rows = []
+    for i, turn in enumerate((record or {}).get("turns") or [], 1):
+        entries = []
+        for entry in turn.get("command_results") or []:
+            data = entry.get("data") or {}
+            entries.append({
+                "app_id": entry.get("app_id"),
+                "command": entry.get("command"),
+                "path": data.get("path"),
+                "bytes_written": data.get("bytes_written"),
+                "error": data.get("error"),
+            })
+        rows.append({"turn": i,
+                     "response": (turn.get("response") or "")[:800],
+                     "entries": entries})
+    return rows
+
+
+def _file_snapshot(workdir: Path) -> dict:
+    snap = {}
+    for name in STEP_FILES + ["plan.txt"]:
+        p = workdir / name
+        snap[name] = (p.read_text(encoding="utf-8", errors="replace")
+                      if p.exists() else None)
+    return snap
+
+
+def _goal_metrics(rows: list[dict], snapshot: dict) -> dict:
+    """Derive write order, plan re-reads and the post-last-write tail."""
+    writes = []
+    step_written_at: dict[str, int] = {}
+    plan_reads = []
+    for row in rows:
+        for e in row["entries"]:
+            if e["app_id"] == "write_to_file" and e.get("path"):
+                name = Path(str(e["path"])).name
+                ok = not e.get("error")
+                writes.append({"turn": row["turn"], "file": name, "ok": ok,
+                               "error": e.get("error")})
+                if ok and name in STEP_FILES and name not in step_written_at:
+                    step_written_at[name] = row["turn"]
+            if e["app_id"] == "read_from_file" and e.get("path") and \
+                    Path(str(e["path"])).name == "plan.txt":
+                plan_reads.append(row["turn"])
+    last_step_turn = max(step_written_at.values()) if step_written_at else None
+    tail_rows = (rows[last_step_turn:] if last_step_turn else rows)
+    tail_executes = [e for r in tail_rows for e in r["entries"]]
+    tail_reads = [e for e in tail_executes if e["app_id"] == "read_from_file"]
+    return {
+        "writes": writes,
+        "step_written_at": step_written_at,
+        "steps_written": len(step_written_at),
+        "plan_reads": plan_reads,
+        "plan_rereads": max(0, len(plan_reads) - 1),
+        "last_step_write_turn": last_step_turn,
+        "turns_after_last_step_write": (len(rows) - last_step_turn)
+        if last_step_turn else None,
+        "executes_after_last_step_write": len(tail_executes),
+        "reads_after_last_step_write": len(tail_reads),
+        "all_steps_present": all(snapshot.get(n) for n in STEP_FILES),
+    }
+
+
+def _classify(status: str, metrics: dict, ok: bool) -> str:
+    if ok:
+        return "pass"
+    if metrics["all_steps_present"]:
+        # The work was done; the run kept going / never signalled done.
+        return "done-signal"
+    if status in ("stalled", "target_repeat_stalled"):
+        return "guard"
+    # Work incomplete when the run ended: the plan was not executed.
+    if metrics["steps_written"] or metrics["plan_reads"]:
+        return "state-loss"
+    return "no-attempt"
+
+
+def main() -> int:
+    repeats = REPEATS
+    start = 1
+    args = sys.argv[1:]
+    if "--repeats" in args:
+        repeats = int(args[args.index("--repeats") + 1])
+    if "--start" in args:
+        start = int(args[args.index("--start") + 1])
+    E.TEMPERATURE = 0.0
+    E.ARM = "cognithor-e7"
+    client = E.Client()
+    summary = []
+    agents = []
+    workdir = REPO / TASK["workdir"]
+    try:
+        for run_index in range(start, start + repeats):
+            E._seed_workdir(TASK, workdir)
+            agent_id = E._create_agent(
+                client, TASK, MODEL_REF, f"{int(time.time())}-e7")
+            agents.append(agent_id)
+            print(f"== repeat {run_index}: agent {agent_id}", flush=True)
+            repeat = {"repeat": run_index, "agent_id": agent_id, "goals": []}
+            for index, goal_spec in enumerate(TASK["goals"], start=1):
+                goal = goal_spec["goal"].replace("{workdir}", str(workdir))
+                t0 = time.monotonic()
+                payload = E._run_payload(goal_spec, goal)
+                payload["temperature"] = 0.0
+                r, run = client.call(
+                    "POST", f"/agents/{agent_id}/runs", json=payload)
+                elapsed = round(time.monotonic() - t0, 1)
+                run = run or {}
+                run_id = run.get("run_id")
+                checks = []
+                if r.status_code < 400:
+                    for a in goal_spec.get("assertions") or []:
+                        ok, detail = E._check_assertion(
+                            client, agent_id, workdir, a, run)
+                        checks.append({"assertion": a, "ok": ok, "detail": detail})
+                goal_res = {
+                    "index": index, "goal": goal, "status": run.get("status"),
+                    "turn_count": run.get("turn_count"),
+                    "elapsed_seconds": elapsed,
+                    "final_response": str(run.get("final_response") or "")[:2000],
+                    "usage": run.get("usage"), "hints": run.get("hints"),
+                    "stall_reason": run.get("stall_reason"),
+                    "repeat_streak": run.get("repeat_streak"),
+                    "target_repeat_streak": run.get("target_repeat_streak"),
+                    "turns_without_commands": run.get("turns_without_commands"),
+                    "temperature": 0.0, "error": run.get("error"),
+                    "checks": checks,
+                    "ok": (r.status_code < 400) and all(c["ok"] for c in checks),
+                }
+                res = {
+                    "id": TASK["id"], "category": TASK["category"],
+                    "agent_id": agent_id, "workdir": str(workdir),
+                    "goals": [goal_res], "passed": goal_res["ok"],
+                }
+
+                ts = time.strftime("%Y%m%d-%H%M%S")
+                name = (f"{ts}-opencode-go-subq-savant-1.4-free-"
+                        f"E7-r{run_index}-g{index}")
+                report = {
+                    "model_ref": MODEL_REF, "timestamp": ts,
+                    "experiment": "e7-planning-chained",
+                    "run_index": run_index, "goal_index": index,
+                    "passed": goal_res["ok"], "total": 1, "results": [res],
+                }
+                (RAW / f"{name}.json").write_text(
+                    json.dumps(report, indent=2, ensure_ascii=False),
+                    encoding="utf-8")
+                E._append_csv(CSV, [res], MODEL_REF)
+
+                record, events, context = {}, [], ""
+                if run_id:
+                    _, record = client.call(
+                        "GET", f"/agents/{agent_id}/runs/{run_id}")
+                    try:
+                        events = fetch_events(client, agent_id, run_id)
+                    except Exception as exc:
+                        print(f"   events fetch failed: {exc}", flush=True)
+                _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+                if isinstance(ctx_body, dict):
+                    context = ctx_body.get("context") or ""
+                rows = _turn_rows(record)
+                snapshot = _file_snapshot(workdir)
+                metrics = _goal_metrics(rows, snapshot)
+                classification = _classify(
+                    str(goal_res["status"] or ""), metrics, goal_res["ok"])
+                (RAW / f"{name}-run.json").write_text(json.dumps(
+                    {"agent_id": agent_id, "run_id": run_id,
+                     "run": record, "events": events, "turn_rows": rows,
+                     "file_snapshot": snapshot, "metrics": metrics,
+                     "classification": classification},
+                    indent=2, ensure_ascii=False), encoding="utf-8")
+                (RAW / f"{name}-context.txt").write_text(
+                    context, encoding="utf-8")
+
+                entry = {
+                    "goal_index": index, "passed": goal_res["ok"],
+                    "status": goal_res["status"],
+                    "turns": goal_res["turn_count"], "elapsed_s": elapsed,
+                    "hints": goal_res["hints"],
+                    "stall_reason": goal_res["stall_reason"],
+                    "repeat_streak": goal_res["repeat_streak"],
+                    "target_repeat_streak": goal_res["target_repeat_streak"],
+                    "usage": goal_res["usage"],
+                    "final_response": goal_res["final_response"],
+                    "checks": checks,
+                    "metrics": metrics,
+                    "classification": classification,
+                    "workdir_files": {k: (len(v) if v else 0)
+                                      for k, v in snapshot.items()},
+                    "raw": name,
+                }
+                repeat["goals"].append(entry)
+                print(f"   goal {index}: {'PASS' if goal_res['ok'] else 'FAIL'} "
+                      f"status={goal_res['status']} turns={goal_res['turn_count']} "
+                      f"steps={metrics['steps_written']}/3 "
+                      f"plan_reads={len(metrics['plan_reads'])} "
+                      f"tail_exec={metrics['executes_after_last_step_write']} "
+                      f"class={classification} elapsed={elapsed}s run={run_id}",
+                      flush=True)
+            summary.append(repeat)
+    finally:
+        for agent_id in agents:
+            client.call("DELETE", f"/agents/{agent_id}")
+        client.close()
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    out = RAW / f"{ts}-E7-planning-chained-summary.json"
+    out.write_text(json.dumps({"model_ref": MODEL_REF, "task": TASK["id"],
+                               "repeats": summary},
+                              indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"summary: {out}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
