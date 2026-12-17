@@ -806,7 +806,7 @@ class _SimulationCommands:
             # clamp the lifetime ceiling so notes cannot be made immortal.
             title = _truncate_note_title(item.get("title", ""))
             content = str(item.get("content", "") or "")
-            max_int = _clamp_note_lifetime(item.get("max_interactions", 10))
+            max_int = _clamp_note_lifetime(item.get("max_interactions", 1000))
             note_id = self.notes_manager.create_note(self.agent_id, title=title, content=content, max_interactions=max_int)
             self.services["app_tab_mgr"].open_app(
                 self.agent_id, "__note__",

@@ -1172,7 +1172,7 @@ class AgentRunner:
         # (#258). Titles are bounded like tab labels (#251).
         title = truncate_note_title(cmd_obj.get("title", ""))
         content = str(cmd_obj.get("content", "") or "")
-        max_int = clamp_note_lifetime(cmd_obj.get("max_interactions", 10))
+        max_int = clamp_note_lifetime(cmd_obj.get("max_interactions", 1000))
         note_id = self.notes_manager.create_note(
             agent_id, title=title, content=content, max_interactions=max_int
         )

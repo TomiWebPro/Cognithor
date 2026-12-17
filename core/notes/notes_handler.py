@@ -83,7 +83,7 @@ class NotesManager:
         agent_id: str,
         title: str = "",
         content: str = "",
-        max_interactions: int = 10,
+        max_interactions: int = 1000,
     ) -> str:
         # Issues #251/#258: clamp at the storage choke point too, so rows
         # written via the API router or older sessions cannot bypass the

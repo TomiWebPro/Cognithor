@@ -811,7 +811,7 @@ def parse_note_lifetime(value) -> int | None:
     return max(1, min(number, NOTE_MAX_INTERACTIONS_CAP))
 
 
-def clamp_note_lifetime(value, default: int = 10) -> int:
+def clamp_note_lifetime(value, default: int = 1000) -> int:
     lifetime = parse_note_lifetime(value)
     return default if lifetime is None else lifetime
 

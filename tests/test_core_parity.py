@@ -314,7 +314,7 @@ def test_create_note_nonstr_values_survive_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("raw, expected", [(None, 10), (7.9, 7)])
+@pytest.mark.parametrize("raw, expected", [(None, 1000), (7.9, 7)])
 def test_create_note_max_interactions_coerced_same_state(raw, expected) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))

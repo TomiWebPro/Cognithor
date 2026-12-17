@@ -80,7 +80,7 @@ async def create_note(
     content = _bounded_content(payload.get("content", ""))
     # Issues #251/#258: same bounds as the dispatch paths (the manager
     # clamps defensively too, but the echo below must match stored state).
-    max_interactions = clamp_note_lifetime(payload.get("max_interactions", 10))
+    max_interactions = clamp_note_lifetime(payload.get("max_interactions", 1000))
     note_id = notes_manager.create_note(agent_id, title=title, content=content, max_interactions=max_interactions)
     record_world_mutation(past_actions_svc, agent_id, app_id="__notes__",
                           action="created", summary=f"Note created via API ({note_id})",
@@ -178,7 +178,7 @@ async def extend_note(
     # non-integers with 422 instead of persisting them (SQLite keeps TEXT and
     # the readers' int() then wedges every turn). clamp floors/ceils range.
     try:
-        max_interactions = clamp_note_lifetime(int(payload.get("max_interactions", 10)))
+        max_interactions = clamp_note_lifetime(int(payload.get("max_interactions", 1000)))
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="max_interactions must be an integer")
     notes_manager.extend_note(note_id, max_interactions=max_interactions, agent_id=agent_id)
