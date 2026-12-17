@@ -82,7 +82,12 @@ _PROTOCOL_REPAIR_HINT = (
 
 
 def _looks_like_unexecuted_tool_call(text: str) -> bool:
-    return bool(text and _UNEXECUTED_TOOL_CALL_RE.search(text))
+    # DSML markers arrive with ASCII bars or the fullwidth bar (U+FF5C) the
+    # model actually emits; normalize the fullwidth form onto the canonical
+    # dialect before matching so the repair hint fires for both.
+    if not text:
+        return False
+    return bool(_UNEXECUTED_TOOL_CALL_RE.search(text.replace("\uff5c", "|")))
 
 
 _EVENT_PARAM_MAX_STR = 300

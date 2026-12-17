@@ -25,6 +25,10 @@ from core.agent.runner import (
     "<function=open_app>",
     '<|DSML|tool_calls><|DSML|invoke name="tabs">',
     '<|DSML|parameter name="x">1</|DSML|parameter>',
+    # The model emits DSML with fullwidth vertical bars (U+FF5C); observed in
+    # E4d2 r1 where the run was declared completed instead of repaired.
+    '<\uff5cDSML\uff5c calls><\uff5cDSML\uff5c invoke name="open_app" app_id="read_from_file" />',
+    '<\uff5cDSML\uff5c invoke name="execute" app_id="read_from_file" params="{\'path\': \'/tmp/x\'}" />',
 ])
 def test_tool_call_dialects_are_detected(text):
     assert _looks_like_unexecuted_tool_call(text)
@@ -35,6 +39,7 @@ def test_tool_call_dialects_are_detected(text):
     "plain prose answer",
     '{"command": "tabs"}',
     "I will now open the notes tab.",
+    "Summary ｜ Action Items ｜ owners",  # fullwidth bars in prose
 ])
 def test_ordinary_replies_are_not_detected(text):
     assert not _looks_like_unexecuted_tool_call(text)
