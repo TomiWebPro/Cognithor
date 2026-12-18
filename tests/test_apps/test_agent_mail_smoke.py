@@ -148,3 +148,44 @@ def test_tabbed_read_keeps_the_message_body() -> None:
             assert read["message"]["body"] == "DELEGATE-do-it"
         finally:
             stop_services(services)
+
+
+def test_tabbed_inbox_summary_lists_every_listed_id() -> None:
+    """E12b: a fixed 5-id cut stranded messages 6+ - every listed id survives.
+
+    #408 drops the inbox rows from tabbed results, so the summary line is the
+    only carrier. With 7 unread messages the two oldest ids were unreachable
+    and the agent could only re-list until the guard stalled it.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            ids = []
+            for n in range(7):
+                sent = result_of(dispatch(services, agent_id, {
+                    "command": "execute", "app_id": APP, "tab_label": APP,
+                    "action": {"op": "send", "to": agent_id,
+                               "subject": f"notice-{n}", "body": "body"},
+                }), "execute")
+                assert sent["success"]
+                ids.append(sent["id"])
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            assert inbox["success"]
+            assert "messages" not in inbox  # #408 row echo stays gone
+            for mid in ids:
+                assert mid in inbox["past_action_summary"]
+            # The line stays bounded by the listing itself (max_rows).
+            small = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox", "max_rows": 2},
+            }), "execute")
+            assert small["past_action_summary"].count(",") == 1
+        finally:
+            stop_services(services)

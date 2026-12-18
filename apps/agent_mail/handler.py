@@ -208,7 +208,12 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                            _desc(str(_field(r, "id", "")))),
         )[:max_rows]
         listed = [_summary(r) for r in inbox]
-        ids = ",".join(m["id"] for m in listed[:5])
+        # Every listed id must survive: #408 drops the rows from tabbed
+        # results, so this line is the only place the ids reach the next turn.
+        # A fixed 5-id cut stranded messages 6+ (E12b: 7 unread, ids 6/7
+        # unreachable, the agent re-listed until the guard stalled it). The
+        # count is already bounded by max_rows (default 20, hard 50).
+        ids = ",".join(m["id"] for m in listed)
         return done(True, _rows=rows, messages=listed,
                     past_action_summary=(
                         f"agent_mail: inbox -> unread={_unread_count(rows, agent_id)} "
@@ -217,7 +222,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     if op == "sent":
         sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
         listed = [_summary(r) for r in sent]
-        ids = ",".join(m["id"] for m in listed[:5])
+        ids = ",".join(m["id"] for m in listed)
         return done(True, _rows=rows, messages=listed,
                     past_action_summary=(
                         f"agent_mail: sent -> unread={_unread_count(rows, agent_id)} "
