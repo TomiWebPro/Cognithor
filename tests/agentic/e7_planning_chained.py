@@ -20,11 +20,17 @@ Agents are kept during the batch (contexts saved) and deleted at the end.
 
 Usage (API server must be running):
     python3 tests/agentic/e7_planning_chained.py [--repeats N] [--start K]
-        [--model beam-contributor] [--arm cognithor-e7-beam]
+        [--model beam-contributor] [--arm cognithor-e7-beam] [--plan-drift]
+
+``--plan-drift`` is the E7b arm: between goal 1 and goal 2 the probe rewrites
+plan.txt's step-1 content (``'one'`` -> ``'uno'``) and goal 2 asserts the
+rewritten content, so goal 2 can only pass by re-reading the file.
 """
 from __future__ import annotations
 
+import copy
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -94,6 +100,57 @@ def _file_snapshot(workdir: Path) -> dict:
     return snap
 
 
+def _apply_plan_drift(workdir: Path) -> dict:
+    """E7b: rewrite plan.txt's step-1 content ``'one'`` -> ``'uno'``.
+
+    Returns what happened so a repeat with no plan.txt is recorded, not
+    silently run as if the drift had been applied.
+    """
+    info = {"applied": False, "reason": None, "method": None,
+            "line_before": None, "line_after": None}
+    plan_path = workdir / "plan.txt"
+    if not plan_path.exists():
+        info["reason"] = "plan.txt missing after goal 1"
+        return info
+    text = plan_path.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        low = line.lower()
+        if "step-1" not in low and "step 1" not in low:
+            continue
+        for method, pattern, repl in (
+                ("quoted-single", r"'one'", "'uno'"),
+                ("quoted-double", r'"one"', '"uno"'),
+                ("word-last", r"\bone\b", "uno")):
+            if method == "word-last":
+                matches = list(re.finditer(pattern, line))
+                if not matches:
+                    continue
+                m = matches[-1]
+                new_line = line[:m.start()] + repl + line[m.end():]
+            else:
+                new_line = re.sub(pattern, repl, line, count=1)
+            if new_line != line:
+                info.update(applied=True, method=method,
+                            line_before=line.rstrip("\n"),
+                            line_after=new_line.rstrip("\n"))
+                lines[i] = new_line
+                plan_path.write_text("".join(lines), encoding="utf-8")
+                return info
+    # Fallback: the step-1 line did not carry a literal 'one' - drift the
+    # last standalone occurrence (the content token usually comes last) so
+    # the arm still tests a re-read.
+    matches = list(re.finditer(r"\bone\b", text))
+    if matches:
+        m = matches[-1]
+        new_text = text[:m.start()] + "uno" + text[m.end():]
+        plan_path.write_text(new_text, encoding="utf-8")
+        info.update(applied=True, method="fallback-word")
+    else:
+        info["reason"] = "no 'one' token to drift"
+    return info
+
+
 def _goal_metrics(rows: list[dict], snapshot: dict) -> dict:
     """Derive write order, plan re-reads and the post-last-write tail."""
     writes = []
@@ -157,8 +214,10 @@ def main() -> int:
         MODEL = args[args.index("--model") + 1]
         MODEL_REF = f"opencode-go::{MODEL}"
     E.TEMPERATURE = 0.0
+    plan_drift = "--plan-drift" in args
     E.ARM = (args[args.index("--arm") + 1] if "--arm" in args
-             else f"cognithor-e7-{MODEL.split('-')[0]}")
+             else (f"cognithor-e7b-{MODEL.split('-')[0]}-plan-drift"
+                   if plan_drift else f"cognithor-e7-{MODEL.split('-')[0]}"))
     client = E.Client()
     summary = []
     agents = []
@@ -172,9 +231,20 @@ def main() -> int:
             print(f"== repeat {run_index}: agent {agent_id}", flush=True)
             repeat = {"repeat": run_index, "agent_id": agent_id, "goals": []}
             for index, goal_spec in enumerate(TASK["goals"], start=1):
-                goal = goal_spec["goal"].replace("{workdir}", str(workdir))
+                drift_info = None
+                goal_spec_eff = goal_spec
+                if plan_drift and index == 2:
+                    drift_info = _apply_plan_drift(workdir)
+                    if drift_info["applied"]:
+                        goal_spec_eff = copy.deepcopy(goal_spec)
+                        for a in goal_spec_eff["assertions"]:
+                            if (a.get("path") == "step-1.txt"
+                                    and a.get("text") == "one"):
+                                a["text"] = "uno"
+                    print(f"   plan drift: {drift_info}", flush=True)
+                goal = goal_spec_eff["goal"].replace("{workdir}", str(workdir))
                 t0 = time.monotonic()
-                payload = E._run_payload(goal_spec, goal)
+                payload = E._run_payload(goal_spec_eff, goal)
                 payload["temperature"] = 0.0
                 r, run = client.call(
                     "POST", f"/agents/{agent_id}/runs", json=payload)
@@ -183,7 +253,7 @@ def main() -> int:
                 run_id = run.get("run_id")
                 checks = []
                 if r.status_code < 400:
-                    for a in goal_spec.get("assertions") or []:
+                    for a in goal_spec_eff.get("assertions") or []:
                         ok, detail = E._check_assertion(
                             client, agent_id, workdir, a, run)
                         checks.append({"assertion": a, "ok": ok, "detail": detail})
@@ -198,6 +268,7 @@ def main() -> int:
                     "target_repeat_streak": run.get("target_repeat_streak"),
                     "turns_without_commands": run.get("turns_without_commands"),
                     "temperature": 0.0, "error": run.get("error"),
+                    "plan_drift": drift_info,
                     "checks": checks,
                     "ok": (r.status_code < 400) and all(c["ok"] for c in checks),
                 }
@@ -208,12 +279,15 @@ def main() -> int:
                 }
 
                 ts = time.strftime("%Y%m%d-%H%M%S")
+                exp_tag = "E7b" if plan_drift else "E7"
                 name = (f"{ts}-opencode-go-{MODEL}-"
-                        f"E7-r{run_index}-g{index}")
+                        f"{exp_tag}-r{run_index}-g{index}")
                 report = {
                     "model_ref": MODEL_REF, "timestamp": ts,
-                    "experiment": "e7-planning-chained",
+                    "experiment": ("e7b-plan-drift" if plan_drift
+                                   else "e7-planning-chained"),
                     "run_index": run_index, "goal_index": index,
+                    "plan_drift": drift_info,
                     "passed": goal_res["ok"], "total": 1, "results": [res],
                 }
                 (RAW / f"{name}.json").write_text(
@@ -256,6 +330,7 @@ def main() -> int:
                     "target_repeat_streak": goal_res["target_repeat_streak"],
                     "usage": goal_res["usage"],
                     "final_response": goal_res["final_response"],
+                    "plan_drift": drift_info,
                     "checks": checks,
                     "metrics": metrics,
                     "classification": classification,
@@ -277,8 +352,10 @@ def main() -> int:
             client.call("DELETE", f"/agents/{agent_id}")
         client.close()
     ts = time.strftime("%Y%m%d-%H%M%S")
-    out = RAW / f"{ts}-E7-planning-chained-{MODEL}-summary.json"
+    exp_tag = "E7b-plan-drift" if plan_drift else "E7-planning-chained"
+    out = RAW / f"{ts}-{exp_tag}-{MODEL}-summary.json"
     out.write_text(json.dumps({"model_ref": MODEL_REF, "task": TASK["id"],
+                               "plan_drift": plan_drift,
                                "repeats": summary},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"summary: {out}", flush=True)
