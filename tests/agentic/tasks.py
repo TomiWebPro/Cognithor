@@ -379,6 +379,149 @@ TASKS = [
         }],
     },
     {
+        # E9: tau-bench-style multi-turn task - each goal depends on the state
+        # left by the previous one and is asserted before the next goal runs.
+        "id": "tau-retail-refund",
+        "category": "tau",
+        "apps": ["read_from_file", "write_to_file", "edit_file",
+                 "list_directory"],
+        "workdir": "agentic-eval/tau-retail-refund",
+        "seed": {
+            "policy.md": (
+                "# Refund policy\n"
+                "- A refund is allowed only for orders delivered within the last 30 days.\n"
+                "- Orders marked final_sale=yes are never refundable.\n"
+                "- A refund moves the order status to 'refunded' and returns the full total.\n"
+            ),
+            "orders.csv": (
+                "order_id,customer,item,total,status,delivered_date,final_sale\n"
+                "ORD-1001,alice,widget,25.00,delivered,2026-12-01,no\n"
+                "ORD-1002,bob,gadget,40.00,delivered,2026-11-01,no\n"
+                "ORD-1003,carol,doohickey,15.50,delivered,2026-12-10,yes\n"
+                "ORD-1004,dave,gizmo,99.00,delivered,2026-12-05,no\n"
+            ),
+            "today.txt": "2026-12-18\n",
+        },
+        "goals": [
+            {
+                "goal": (
+                    "In {workdir} read policy.md, orders.csv and today.txt, "
+                    "then write decision.txt THERE with exactly one line "
+                    "'ORD-1004: REFUNDABLE' or 'ORD-1004: NOT REFUNDABLE' for "
+                    "order ORD-1004, followed by one line with the reason. Do "
+                    "not just explain - the file must exist when you finish."
+                ),
+                "max_turns": 15,
+                "timeout_seconds": 300,
+                "assertions": [
+                    {"type": "file_contains", "path": "decision.txt",
+                     "text": "ORD-1004: REFUNDABLE"},
+                ],
+            },
+            {
+                "goal": (
+                    "The decision in {workdir}/decision.txt is final. Apply it: "
+                    "if ORD-1004 is refundable, change ONLY its status field in "
+                    "orders.csv to 'refunded' (keep every other field and row "
+                    "unchanged) and append exactly 'ORD-1004,99.00' to "
+                    "refunds.log. If it is not refundable, write 'none' to "
+                    "refunds.log instead."
+                ),
+                "max_turns": 12,
+                "timeout_seconds": 300,
+                "assertions": [
+                    {"type": "file_contains", "path": "orders.csv",
+                     "text": "ORD-1004,dave,gizmo,99.00,refunded"},
+                    {"type": "file_contains", "path": "refunds.log",
+                     "text": "ORD-1004,99.00"},
+                ],
+            },
+            {
+                "goal": (
+                    "Customer follow-up: how many orders in {workdir}/orders.csv "
+                    "are still in status 'delivered'? Write just that number to "
+                    "summary.txt."
+                ),
+                "max_turns": 8,
+                "timeout_seconds": 300,
+                "assertions": [
+                    {"type": "file_regex", "path": "summary.txt",
+                     "pattern": r"\b3\b"},
+                ],
+            },
+        ],
+    },
+    {
+        # E9: second tau-style chain - policy check, state mutation, derived total.
+        "id": "tau-airline-change",
+        "category": "tau",
+        "apps": ["read_from_file", "write_to_file", "edit_file",
+                 "list_directory"],
+        "workdir": "agentic-eval/tau-airline-change",
+        "seed": {
+            "policy.md": (
+                "# Change policy\n"
+                "- A flight can be changed only if departure is more than 24 hours away.\n"
+                "- Change fee: 50 USD for economy, 0 USD for business.\n"
+                "- A change rewrites the departure time and keeps status 'confirmed'.\n"
+                "- Passenger name changes are not allowed.\n"
+            ),
+            "bookings.csv": (
+                "pnr,passenger,flight,departure,fare_class,status\n"
+                "ABC123,Alice Smith,CO101,2026-12-19T10:00,economy,confirmed\n"
+                "DEF456,Bob Jones,CO202,2026-12-15T08:00,business,confirmed\n"
+                "GHI789,Carol Lee,CO303,2026-12-20T14:00,economy,confirmed\n"
+            ),
+            "now.txt": "2026-12-18T09:00\n",
+        },
+        "goals": [
+            {
+                "goal": (
+                    "In {workdir} read policy.md, bookings.csv and now.txt, "
+                    "then write decision.txt THERE with exactly one line "
+                    "'GHI789: ALLOWED fee=50' or 'GHI789: NOT ALLOWED' for PNR "
+                    "GHI789, followed by one reason line. Do not just explain - "
+                    "the file must exist when you finish."
+                ),
+                "max_turns": 15,
+                "timeout_seconds": 300,
+                "assertions": [
+                    {"type": "file_contains", "path": "decision.txt",
+                     "text": "GHI789: ALLOWED fee=50"},
+                ],
+            },
+            {
+                "goal": (
+                    "Apply the decision in {workdir}/decision.txt: change ONLY "
+                    "the departure of GHI789 in bookings.csv to "
+                    "2026-12-21T14:00 (keep every other field and row), then "
+                    "append exactly 'GHI789,50' to changes.log."
+                ),
+                "max_turns": 12,
+                "timeout_seconds": 300,
+                "assertions": [
+                    {"type": "file_contains", "path": "bookings.csv",
+                     "text": "GHI789,Carol Lee,CO303,2026-12-21T14:00,economy,confirmed"},
+                    {"type": "file_contains", "path": "changes.log",
+                     "text": "GHI789,50"},
+                ],
+            },
+            {
+                "goal": (
+                    "Customer follow-up: what is the total change fee collected "
+                    "so far? Sum the fee column of {workdir}/changes.log and "
+                    "write just the number to total_fees.txt."
+                ),
+                "max_turns": 8,
+                "timeout_seconds": 300,
+                "assertions": [
+                    {"type": "file_regex", "path": "total_fees.txt",
+                     "pattern": r"\b50\b"},
+                ],
+            },
+        ],
+    },
+    {
         "id": "web-search-answer",
         "category": "web",
         "apps": ["web_search", "fetch_url", "write_to_file", "read_from_file"],
