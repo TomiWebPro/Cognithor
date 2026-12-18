@@ -108,13 +108,14 @@ def _seed_workdir(task: dict, workdir: Path) -> None:
         target.write_text(text, encoding="utf-8")
 
 
-def _create_agent(client: Client, task: dict, model_ref: str, suffix: str) -> str:
+def _create_agent(client: Client, task: dict, model_ref: str, suffix: str,
+                  max_past_actions: int = 128) -> str:
     name = f"eval-{task['id']}-{suffix}"[:120]
     r, body = client.call("POST", "/agents", json={
         "name": name,
         "model_ref": model_ref,
         "context_window": 1000000,
-        "max_past_actions": 128,
+        "max_past_actions": max_past_actions,
     })
     if r.status_code >= 400:
         raise RuntimeError(f"create agent failed: {r.status_code} {body}")

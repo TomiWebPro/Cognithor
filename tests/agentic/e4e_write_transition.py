@@ -181,6 +181,9 @@ def main() -> int:
                         help="per-goal timeout seconds")
     parser.add_argument("--arm", default="cognithor-e4e",
                         help="results.csv arm label")
+    parser.add_argument("--max-past-actions", type=int, default=128,
+                        help="agent max_past_actions (E4e4: 200; evaluator "
+                             "default is 128)")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     E.ARM = args.arm
@@ -199,7 +202,8 @@ def main() -> int:
             workdir = REPO / task["workdir"]
             E._seed_workdir(task, workdir)
             agent_id = E._create_agent(
-                client, task, MODEL_REF, f"{int(time.time())}-e4e")
+                client, task, MODEL_REF, f"{int(time.time())}-e4e",
+                max_past_actions=args.max_past_actions)
             agents.append(agent_id)
             print(f"== r{run_index}: agent {agent_id}", flush=True)
 
@@ -288,6 +292,7 @@ def main() -> int:
                 "read_max_turns": args.read_max_turns,
                 "write_max_turns": args.write_max_turns,
                 "timeout_s": args.timeout,
+                "max_past_actions": args.max_past_actions,
                 "read_goal": goal1, "write_goal": goal2,
                 "passed": bool(goal2_res["ok"]), "total": 1, "results": [res],
             }
@@ -348,7 +353,8 @@ def main() -> int:
     out.write_text(json.dumps({"model_ref": MODEL_REF, "runs": summary,
                                "read_max_turns": args.read_max_turns,
                                "write_max_turns": args.write_max_turns,
-                               "timeout_s": args.timeout},
+                               "timeout_s": args.timeout,
+                               "max_past_actions": args.max_past_actions},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"summary: {out}", flush=True)
     return 0
