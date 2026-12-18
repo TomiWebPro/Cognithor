@@ -372,6 +372,8 @@ def main() -> int:
     ap.add_argument("--arms", default="ABC")
     ap.add_argument("--iceman", action="store_true",
                     help="add arm D on iceman-contributor-free")
+    ap.add_argument("--floor-model", default=None,
+                    help="arm D model ref (implies arm D; default iceman)")
     args = ap.parse_args()
 
     client = E.Client()
@@ -387,9 +389,11 @@ def main() -> int:
                     client, MODEL_REF, args.fillers, args.min_ctx_chars)
             elif arm == "C":
                 summary["arms"]["C"] = _arm_C(client, MODEL_REF)
-            elif arm == "D" and args.iceman:
+            elif arm == "D" and (args.iceman or args.floor_model):
+                ref = args.floor_model or ICEMAN_REF
                 summary["arms"]["D"] = _arm_A(
-                    client, ICEMAN_REF, fillers=2, min_chars=10**9, label="D")
+                    client, f"opencode-go::{ref}" if "::" not in ref else ref,
+                    fillers=2, min_chars=10**9, label="D")
             print(f"   arm {arm} done", flush=True)
     finally:
         try:
