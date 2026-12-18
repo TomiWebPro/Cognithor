@@ -34,3 +34,24 @@ def test_bc_arms_filters_to_the_mpa_pair():
 
 def test_bc_arms_unknown_name_yields_empty():
     assert E11a._bc_arms({"nope"}) == []
+
+
+def test_csv_rows_keep_each_arms_own_label(tmp_path, monkeypatch):
+    """Two arms in one batch must not all get the last arm's label."""
+    import csv as _csv
+    import e11a_defaults_ceiling as E11a
+
+    out = tmp_path / "results.csv"
+    monkeypatch.setattr(E11a, "CSV", out)
+    fake = [
+        {"id": "e11a-bc-base-r1", "arm": "base",
+         "goals": [{"index": 1, "ok": True, "status": "completed",
+                    "turn_count": 1, "elapsed_seconds": 1.0, "usage": {}}]},
+        {"id": "e11a-bc-mpa200-r1", "arm": "mpa200",
+         "goals": [{"index": 1, "ok": True, "status": "completed",
+                    "turn_count": 1, "elapsed_seconds": 1.0, "usage": {}}]},
+    ]
+    E11a._csv_rows(fake)
+    rows = list(_csv.DictReader(out.open()))
+    assert [r["arm"] for r in rows] == ["cognithor-e11a-base",
+                                       "cognithor-e11a-mpa200"]

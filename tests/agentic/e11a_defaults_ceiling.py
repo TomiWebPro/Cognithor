@@ -197,7 +197,11 @@ def _save(name: str, payload: dict) -> Path:
 
 def _csv_rows(results: list[dict]) -> None:
     E.TEMPERATURE = 0.0
-    E._append_csv(CSV, results, MODEL_REF)
+    for res in results:
+        # Each arm runs its own agent set; the global E.ARM would otherwise
+        # stamp every row with the LAST arm's label.
+        E.ARM = f"cognithor-e11a-{res['arm']}"
+        E._append_csv(CSV, [res], MODEL_REF)
 
 
 # --------------------------------------------------------------------------
