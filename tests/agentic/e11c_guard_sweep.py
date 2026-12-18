@@ -109,8 +109,10 @@ def _guard_rows(record: dict) -> list[dict]:
 
 
 def _env_knobs() -> dict:
+    # The "unset" label is the current production default (5 since 1c1cd73);
+    # it is only a label - the server process's env decides the behaviour.
     return {
-        "exact_repeat_stall": os.environ.get("COGNITHOR_EXACT_REPEAT_STALL", "3"),
+        "exact_repeat_stall": os.environ.get("COGNITHOR_EXACT_REPEAT_STALL", "5"),
         "exact_repeat_hint": os.environ.get("COGNITHOR_EXACT_REPEAT_HINT", "0"),
     }
 
