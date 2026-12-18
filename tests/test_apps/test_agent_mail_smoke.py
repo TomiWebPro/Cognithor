@@ -92,3 +92,35 @@ def test_open_execute_observe_close() -> None:
             assert closed["status"] == "closed"
         finally:
             stop_services(services)
+
+
+def test_tabbed_inbox_summary_carries_message_ids() -> None:
+    """#408 drops the inbox rows, so the summary must carry the ids to read.
+
+    Live E12 smoke: a worker saw ``unread=1`` but no message id anywhere in
+    its next-turn context, so it could only re-execute inbox until the guard
+    stalled it.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            opened = result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            assert opened["status"] == "opened"
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "delegation", "body": "do it"},
+            }), "execute")
+            assert sent["success"]
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            assert inbox["success"]
+            assert "messages" not in inbox  # #408 row echo stays gone
+            assert sent["id"] in inbox["past_action_summary"]
+        finally:
+            stop_services(services)

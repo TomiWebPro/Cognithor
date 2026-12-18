@@ -177,10 +177,16 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             "messages": [], "message": None, "task_params": "", "reply_params": "",
         }
         result.update(kw)
-        result["past_action_summary"] = (
-            f"agent_mail: {op} -> unread={result['unread_count']} "
-            f"id={result.get('id', '')} thread={str(result.get('thread', ''))[:8]}"
-        ) if ok else f"agent_mail failed: {err}"
+        if ok:
+            # A caller-provided summary wins (send/read name the id and peer);
+            # listing ops carry their bounded id list so a tabbed inbox stays
+            # actionable - #408 drops the rows, so this line is the ONLY place
+            # the message ids reach the next turn.
+            result["past_action_summary"] = result.get("past_action_summary") or (
+                f"agent_mail: {op} -> unread={result['unread_count']} "
+                f"id={result.get('id', '')} thread={str(result.get('thread', ''))[:8]}")
+        else:
+            result["past_action_summary"] = f"agent_mail failed: {err}"
         return result
 
     if not agent_id:
@@ -201,11 +207,21 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                            _desc(str(_field(r, "created_at", ""))),
                            _desc(str(_field(r, "id", "")))),
         )[:max_rows]
-        return done(True, _rows=rows, messages=[_summary(r) for r in inbox])
+        listed = [_summary(r) for r in inbox]
+        ids = ",".join(m["id"] for m in listed[:5])
+        return done(True, _rows=rows, messages=listed,
+                    past_action_summary=(
+                        f"agent_mail: inbox -> unread={_unread_count(rows, agent_id)} "
+                        f"ids={ids}"))
 
     if op == "sent":
         sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
-        return done(True, _rows=rows, messages=[_summary(r) for r in sent])
+        listed = [_summary(r) for r in sent]
+        ids = ",".join(m["id"] for m in listed[:5])
+        return done(True, _rows=rows, messages=listed,
+                    past_action_summary=(
+                        f"agent_mail: sent -> unread={_unread_count(rows, agent_id)} "
+                        f"ids={ids}"))
 
     if op == "send" or op == "reply":
         recipient = _clean_str(params.get("to"), 64)
