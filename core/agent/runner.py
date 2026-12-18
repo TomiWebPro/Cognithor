@@ -88,6 +88,25 @@ _EXACT_REPEAT_HINT_TEXT = (
     "the goal is done, report and stop"
 )
 
+# Research E17: the T-2 wrap-up hint is the only close-out nudge the loop gives.
+# A/B its wording per server process via COGNITHOR_WRAP_UP_HINT: "generic"
+# (default, the old constant byte for byte) vs "explicit" - same length class,
+# but it tells the model to stop reading and write the deliverable.
+_WRAP_UP_HINT_GENERIC = (
+    "2 turns left: if the goal is done, reply with the final answer now"
+)
+_WRAP_UP_HINT_EXPLICIT = (
+    "2 turns left: stop reading; write the deliverable and finish now"
+)
+
+
+def _wrap_up_hint_text() -> str:
+    """T-2 close-out hint wording (E17 A/B; unset = the old text exactly)."""
+    choice = os.environ.get("COGNITHOR_WRAP_UP_HINT", "generic")
+    if str(choice).strip().lower() == "explicit":
+        return _WRAP_UP_HINT_EXPLICIT
+    return _WRAP_UP_HINT_GENERIC
+
 
 def _exact_repeat_stall_turns() -> int:
     """Identical turns needed to stall (default 5, env overridable for E11c).
@@ -854,8 +873,7 @@ class AgentRunner:
 
     def _hint_wrap_up(self, agent_id: str) -> None:
         """Tell the model two turns remain so it can close out with an answer."""
-        self._hint(agent_id,
-                   "2 turns left: if the goal is done, reply with the final answer now")
+        self._hint(agent_id, _wrap_up_hint_text())
 
     def _hint_repeat(self, agent_id: str, count: int = 4) -> None:
         """Nudge a model stuck re-running the same app on the same target."""
