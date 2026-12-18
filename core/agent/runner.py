@@ -108,6 +108,20 @@ def _exact_repeat_hint_enabled() -> bool:
     return os.environ.get("COGNITHOR_EXACT_REPEAT_HINT", "0") == "1"
 
 
+def _target_repeat_hint_at() -> int:
+    """Same-target repeats that trigger the soft hint (default 3 -> 4 turns).
+
+    E4g2 sweep: by default the hint fires two turns before the target stall
+    (at streak 4 of 6); an earlier hint tests whether a sooner nudge stops a
+    refinement loop without losing its writes. Clamped to 1..4 so the stall
+    at target_repeat 5 stays the terminal bound. Unset env = old behaviour.
+    """
+    try:
+        return min(4, max(1, int(os.environ.get("COGNITHOR_TARGET_REPEAT_HINT", "3"))))
+    except ValueError:
+        return 3
+
+
 def _max_protocol_repairs() -> int:
     """Corrective retries after an unexecuted tool-call dialect (default 2).
 
@@ -641,6 +655,7 @@ class AgentRunner:
         # server process for the sweep. Unset env = today's behaviour exactly.
         exact_stall_turns = _exact_repeat_stall_turns()
         exact_hint_enabled = _exact_repeat_hint_enabled()
+        target_hint_at = _target_repeat_hint_at()
         exact_repeat_hinted = False
         last_signature = None
         repeat_count = 0
@@ -741,9 +756,9 @@ class AgentRunner:
                 target_repeat = 0
                 last_target_key = target_key
             target_repeat_streak = max(target_repeat_streak, target_repeat + 1)
-            if target_repeat == 3:
+            if target_repeat == target_hint_at:
                 hint_counts["repeat"] += 1
-                self._hint_repeat(agent_id)
+                self._hint_repeat(agent_id, target_repeat + 1)
             elif target_repeat >= 5:
                 status = "stalled"
                 stall_reason = "target_repeat"
@@ -827,10 +842,10 @@ class AgentRunner:
         self._hint(agent_id,
                    "2 turns left: if the goal is done, reply with the final answer now")
 
-    def _hint_repeat(self, agent_id: str) -> None:
+    def _hint_repeat(self, agent_id: str, count: int = 4) -> None:
         """Nudge a model stuck re-running the same app on the same target."""
         self._hint(agent_id,
-                   "Same app target repeated 4x: if it succeeded, report and stop")
+                   f"Same app target repeated {count}x: if it succeeded, report and stop")
 
     @staticmethod
     def _turn_target_key(turn: dict) -> Optional[str]:
