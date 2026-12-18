@@ -139,15 +139,15 @@ def test_wake_caps_are_env_overridable(monkeypatch) -> None:
     from api_service import agent_runs
 
     assert agent_runs.alarm_wake_max_tokens() == 131072
-    assert agent_runs.alarm_wake_max_seconds() == 60.0
-    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "65536")
-    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "180")
-    assert agent_runs.alarm_wake_max_tokens() == 65536
     assert agent_runs.alarm_wake_max_seconds() == 180.0
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "65536")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "60")
+    assert agent_runs.alarm_wake_max_tokens() == 65536
+    assert agent_runs.alarm_wake_max_seconds() == 60.0
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "junk")
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "junk")
     assert agent_runs.alarm_wake_max_tokens() == 131072
-    assert agent_runs.alarm_wake_max_seconds() == 60.0
+    assert agent_runs.alarm_wake_max_seconds() == 180.0
 
 
 def test_duplicate_ticks_and_repeated_enqueue_do_not_duplicate() -> None:

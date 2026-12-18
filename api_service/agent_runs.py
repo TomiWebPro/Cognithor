@@ -74,7 +74,11 @@ DEFAULT_RUN_PROMPT = (
 # Keep the turn/time/token budget small so a runaway model cannot park the
 # single wake worker (or spend unbounded money) on one reminder.
 ALARM_WAKE_MAX_TURNS = 3
-ALARM_WAKE_MAX_SECONDS = 60.0
+# E6 wake arm (2026-12-18): a single slow provider call can exceed 60 s (beam
+# 6h wake: `timeout`, 0 turns, 62 s), and the provider timeout alone is 120 s.
+# 180 s = one full provider timeout + room for the remaining turns; the
+# 3-turn cap stays the real bound. Env-overridable per server process.
+ALARM_WAKE_MAX_SECONDS = 180.0
 # E6 wake arm (2026-12-18): the old 4096 counted input+output, so on a
 # long-lived agent the first command turn alone exceeded it and every wake
 # ended `budget` after one turn although the policy allows three. Measured:
