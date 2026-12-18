@@ -46,3 +46,17 @@ def test_arm_label_reaches_the_csv(tmp_path, monkeypatch):
     rows = csv_path.read_text(encoding="utf-8").splitlines()
     assert rows[0].startswith("model,task,arm,")
     assert rows[1].split(",")[2] == "cognithor-mt12"
+
+
+def test_reply_contains_assertion():
+    from pathlib import Path
+
+    spec = {"type": "reply_contains", "text": "30"}
+    ok, _ = run_agentic_eval._check_assertion(
+        None, "agent", Path("."), spec,
+        {"final_response": "policy refund-window-days 30"})
+    assert ok
+    ok, detail = run_agentic_eval._check_assertion(
+        None, "agent", Path("."), spec,
+        {"final_response": "I could not read the policy"})
+    assert not ok and "30" in detail

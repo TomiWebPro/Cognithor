@@ -172,6 +172,14 @@ def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
     if kind == "run_status_in":
         ok = run_result.get("status") in a["values"]
         return ok, f"run status {run_result.get('status')!r} in {a['values']}"
+    if kind == "reply_contains":
+        # The final answer must name a value (e.g. a tau split-read goal:
+        # "reply must name one value") - a read that never reached the reply
+        # cannot pass by accident.
+        text = str((run_result or {}).get("final_response") or "")
+        ok = a["text"] in text
+        return ok, (f"reply contains {a['text']!r}" if ok
+                    else f"reply does not contain {a['text']!r}")
     return False, f"unknown assertion type {kind!r}"
 
 
