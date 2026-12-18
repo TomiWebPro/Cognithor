@@ -16,25 +16,25 @@ from core.agent import command_input as ci  # noqa: E402
 
 def test_cap_default_and_raised(monkeypatch):
     monkeypatch.delenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", raising=False)
-    assert ci.max_past_actions_cap() == 200
-    assert ci.clamp_max_past_actions(500) == 200
-    assert ci.past_actions_error(201) is not None
-    monkeypatch.setenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", "1000")
     assert ci.max_past_actions_cap() == 1000
-    assert ci.clamp_max_past_actions(500) == 500
-    assert ci.past_actions_error(500) is None
+    assert ci.clamp_max_past_actions(1500) == 1000
     assert ci.past_actions_error(1001) is not None
+    monkeypatch.setenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", "2000")
+    assert ci.max_past_actions_cap() == 2000
+    assert ci.clamp_max_past_actions(1500) == 1500
+    assert ci.past_actions_error(1500) is None
+    assert ci.past_actions_error(2001) is not None
 
 
 def test_cap_invalid_falls_back(monkeypatch):
     monkeypatch.setenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", "not-a-number")
-    assert ci.max_past_actions_cap() == 200
+    assert ci.max_past_actions_cap() == 1000
     monkeypatch.setenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", "1")
     assert ci.max_past_actions_cap() == ci.MIN_PAST_ACTIONS
 
 
 def test_help_catalog_reports_effective_cap(monkeypatch):
     monkeypatch.delenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", raising=False)
-    assert "max 200" in ci.help_catalog()["config"]["description"]
-    monkeypatch.setenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", "1000")
     assert "max 1000" in ci.help_catalog()["config"]["description"]
+    monkeypatch.setenv("COGNITHOR_MAX_PAST_ACTIONS_CAP", "2000")
+    assert "max 2000" in ci.help_catalog()["config"]["description"]

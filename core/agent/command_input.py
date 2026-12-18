@@ -448,7 +448,7 @@ def strip_open_forged_params(params) -> dict:
 # (the contract) and the production runner enforce these from this single
 # definition so the accepted range cannot drift (issue #058).
 MIN_PAST_ACTIONS = 3
-MAX_PAST_ACTIONS_CAP = 200
+MAX_PAST_ACTIONS_CAP = 1000
 
 
 def max_past_actions_cap() -> int:

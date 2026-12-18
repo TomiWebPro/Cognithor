@@ -54,7 +54,8 @@ def _past_actions_cap(services: dict, aid: str):
 
 
 @pytest.mark.parametrize("raw, expected", [
-    (999, 200),   # above MAX_PAST_ACTIONS_CAP
+    (1500, 1000),  # above MAX_PAST_ACTIONS_CAP (1000)
+    (999, 999),    # inside the raised cap stays as stored
     (1, 3),       # below MIN_PAST_ACTIONS
     ("bogus", 15),  # non-numeric stored value falls back to the default
 ])
