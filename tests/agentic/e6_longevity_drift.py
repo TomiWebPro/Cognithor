@@ -387,11 +387,14 @@ def _csv_probe_row(index: int, probe: dict) -> dict:
 def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
              lifetimes=DEFAULT_LIFETIMES,
              alarm_minutes: int | None = None,
-             wake_idle_minutes: int | None = None) -> tuple[dict, "E.Client"]:
+             wake_idle_minutes: int | None = None,
+             arm_mpa: dict | None = None) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
     E.ARM = f"cognithor-e6-{arm}"
     mpa = None if arm == "prod" else 15
+    if arm_mpa and arm in arm_mpa:
+        mpa = arm_mpa[arm]
     agent_id = _create_agent(client, f"eval-e6-{arm}", mpa)
     print(f"== {arm}: agent {agent_id} mpa={mpa or 'default'} "
           f"lifetimes={list(lifetimes)} probe_every={probe_every} "
@@ -457,7 +460,7 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
             csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
         if label.startswith("filler-"):
             filler_index += 1
-            if arm == "prod" and filler_index == RESTART_AFTER_FILLER:
+            if filler_index == RESTART_AFTER_FILLER and restart is None:
                 before = _ctx_metrics(run["context"], agent_id, lifetimes)
                 print("   restarting server ...", flush=True)
                 restart = _restart_server()
@@ -548,9 +551,18 @@ def main() -> int:
     parser.add_argument("--wake-idle-minutes", type=int, default=None,
                         help="after the batch, set an alarm N agent-minutes "
                              "ahead and idle-watch for a wake run")
+    parser.add_argument("--arm-mpa", default="",
+                        help="per-arm max_past_actions overrides, e.g. "
+                             "prod=200,wide=500 (default: prod=API default, "
+                             "others 15)")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    arm_mpa = {}
+    for part in args.arm_mpa.split(","):
+        if "=" in part:
+            key, value = part.split("=", 1)
+            arm_mpa[key.strip()] = int(value)
     lifetimes = tuple(int(x) for x in args.note_lifetimes.split(",") if x.strip())
     unknown = [lt for lt in lifetimes if lt not in NOTE_LIFETIMES]
     if unknown:
@@ -562,7 +574,8 @@ def main() -> int:
                "note_lifetimes": list(lifetimes),
                "probe_every": args.probe_every,
                "alarm_minutes": args.alarm_minutes,
-               "wake_idle_minutes": args.wake_idle_minutes, "arms": {}}
+               "wake_idle_minutes": args.wake_idle_minutes,
+               "arm_mpa": arm_mpa, "arms": {}}
     agents = []
     try:
         for arm in arms:
@@ -570,7 +583,8 @@ def main() -> int:
                                    probe_every=args.probe_every,
                                    lifetimes=lifetimes,
                                    alarm_minutes=args.alarm_minutes,
-                                   wake_idle_minutes=args.wake_idle_minutes)
+                                   wake_idle_minutes=args.wake_idle_minutes,
+                                   arm_mpa=arm_mpa)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
             # one CSV row per goal of the arm
