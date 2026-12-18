@@ -189,3 +189,65 @@ def test_tabbed_inbox_summary_lists_every_listed_id() -> None:
             assert small["past_action_summary"].count(",") == 1
         finally:
             stop_services(services)
+
+
+def test_inbox_order_label_is_off_by_default(monkeypatch) -> None:
+    """E12b3: stock summary stays byte-identical (no order statement)."""
+    monkeypatch.delenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", raising=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "hi", "body": "body"},
+            }), "execute")
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            summary = inbox["past_action_summary"]
+            assert sent["id"] in summary
+            assert "order:" not in summary
+        finally:
+            stop_services(services)
+
+
+def test_inbox_order_label_appends_explicit_order(monkeypatch) -> None:
+    """E12b3 arm: the label names the order and keeps every id."""
+    monkeypatch.setenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", "1")
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            ids = []
+            for n in range(3):
+                sent = result_of(dispatch(services, agent_id, {
+                    "command": "execute", "app_id": APP, "tab_label": APP,
+                    "action": {"op": "send", "to": agent_id,
+                               "subject": f"note-{n}", "body": "body"},
+                }), "execute")
+                ids.append(sent["id"])
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            summary = inbox["past_action_summary"]
+            assert "order: ids are newest-first; the OLDEST message is the LAST id" in summary
+            for mid in ids:
+                assert mid in summary
+            # Only the inbox listing carries the label.
+            sent_list = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "sent"},
+            }), "execute")
+            assert "order:" not in sent_list["past_action_summary"]
+        finally:
+            stop_services(services)
