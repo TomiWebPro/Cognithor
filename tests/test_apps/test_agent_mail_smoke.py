@@ -191,35 +191,9 @@ def test_tabbed_inbox_summary_lists_every_listed_id() -> None:
             stop_services(services)
 
 
-def test_inbox_order_label_is_off_by_default(monkeypatch) -> None:
-    """E12b3: stock summary stays byte-identical (no order statement)."""
+def test_inbox_order_label_on_by_default(monkeypatch) -> None:
+    """E12b3: an all-unread inbox summary states the order and keeps ids."""
     monkeypatch.delenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", raising=False)
-    with tempfile.TemporaryDirectory() as tmp:
-        services, agent_id = make_services(Path(tmp))
-        try:
-            install_app(services, agent_id, APP)
-            result_of(dispatch(services, agent_id, {
-                "command": "open", "app_id": APP, "params": {},
-            }), "open")
-            sent = result_of(dispatch(services, agent_id, {
-                "command": "execute", "app_id": APP, "tab_label": APP,
-                "action": {"op": "send", "to": agent_id,
-                           "subject": "hi", "body": "body"},
-            }), "execute")
-            inbox = result_of(dispatch(services, agent_id, {
-                "command": "execute", "app_id": APP, "tab_label": APP,
-                "action": {"op": "inbox"},
-            }), "execute")
-            summary = inbox["past_action_summary"]
-            assert sent["id"] in summary
-            assert "order:" not in summary
-        finally:
-            stop_services(services)
-
-
-def test_inbox_order_label_appends_explicit_order(monkeypatch) -> None:
-    """E12b3 arm: the label names the order and keeps every id."""
-    monkeypatch.setenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", "1")
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -249,5 +223,65 @@ def test_inbox_order_label_appends_explicit_order(monkeypatch) -> None:
                 "action": {"op": "sent"},
             }), "execute")
             assert "order:" not in sent_list["past_action_summary"]
+        finally:
+            stop_services(services)
+
+
+def test_inbox_order_label_knob_off(monkeypatch) -> None:
+    """The A/B knob restores the old summary byte for byte."""
+    monkeypatch.setenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", "0")
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "hi", "body": "body"},
+            }), "execute")
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            summary = inbox["past_action_summary"]
+            assert sent["id"] in summary
+            assert "order:" not in summary
+        finally:
+            stop_services(services)
+
+
+def test_inbox_order_label_withheld_when_mixed(monkeypatch) -> None:
+    """A read message breaks "oldest = last id", so the label is withheld."""
+    monkeypatch.delenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", raising=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            first = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "one", "body": "body"},
+            }), "execute")
+            result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "two", "body": "body"},
+            }), "execute")
+            read = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "read", "id": first["id"]},
+            }), "execute")
+            assert read["success"]
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            assert "order:" not in inbox["past_action_summary"]
         finally:
             stop_services(services)

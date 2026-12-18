@@ -133,16 +133,20 @@ def _inbox_size(rows, recipient: str) -> int:
 
 
 # E12b3: the inbox listing is unread-first, then created_at DESC, id DESC.
-# Whether an explicit order statement in the summary helps the model pick the
-# oldest id without a goal hint is A/B'd per server process; default off keeps
-# the old summary byte for byte.
+# The explicit order statement is only true when every listed message is
+# unread (then the oldest is the last id); for a mixed inbox it would be a
+# false instruction, so it is withheld there. COGNITHOR_MAIL_INBOX_ORDER_LABEL
+# =0 restores the old summary byte for byte (the A/B knob).
 _INBOX_ORDER_LABEL = (
     " order: ids are newest-first; the OLDEST message is the LAST id")
 
 
-def _inbox_order_label() -> str:
-    return _INBOX_ORDER_LABEL if os.environ.get(
-        "COGNITHOR_MAIL_INBOX_ORDER_LABEL", "0") == "1" else ""
+def _inbox_order_label(listed) -> str:
+    if os.environ.get("COGNITHOR_MAIL_INBOX_ORDER_LABEL", "1") != "1":
+        return ""
+    if not listed or any(m["status"] != "unread" for m in listed):
+        return ""
+    return _INBOX_ORDER_LABEL
 
 
 
@@ -232,7 +236,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         return done(True, _rows=rows, messages=listed,
                     past_action_summary=(
                         f"agent_mail: inbox -> unread={_unread_count(rows, agent_id)} "
-                        f"ids={ids}{_inbox_order_label()}"))
+                        f"ids={ids}{_inbox_order_label(listed)}"))
 
     if op == "sent":
         sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
