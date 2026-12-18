@@ -75,7 +75,14 @@ DEFAULT_RUN_PROMPT = (
 # single wake worker (or spend unbounded money) on one reminder.
 ALARM_WAKE_MAX_TURNS = 3
 ALARM_WAKE_MAX_SECONDS = 60.0
-ALARM_WAKE_MAX_TOTAL_TOKENS = 4096
+# E6 wake arm (2026-12-18): the old 4096 counted input+output, so on a
+# long-lived agent the first command turn alone exceeded it and every wake
+# ended `budget` after one turn although the policy allows three. Measured:
+# 4096 -> budget, 1 turn, ~10.3k tokens used; 65536 -> completed, 2-3 turns,
+# max 30.1k. Raised to a high ceiling (2x the measured need, room for
+# 1M-context agents); the 3-turn and 60 s caps remain the real governing
+# bounds, and both are env-overridable for future sweeps.
+ALARM_WAKE_MAX_TOTAL_TOKENS = 131072
 
 
 def alarm_wake_max_seconds() -> float:

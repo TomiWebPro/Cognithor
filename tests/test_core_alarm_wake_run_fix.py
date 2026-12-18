@@ -138,7 +138,7 @@ def test_due_alarm_queues_one_run_and_runner_sees_ringing_context() -> None:
 def test_wake_caps_are_env_overridable(monkeypatch) -> None:
     from api_service import agent_runs
 
-    assert agent_runs.alarm_wake_max_tokens() == 4096
+    assert agent_runs.alarm_wake_max_tokens() == 131072
     assert agent_runs.alarm_wake_max_seconds() == 60.0
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "65536")
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "180")
@@ -146,7 +146,7 @@ def test_wake_caps_are_env_overridable(monkeypatch) -> None:
     assert agent_runs.alarm_wake_max_seconds() == 180.0
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "junk")
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "junk")
-    assert agent_runs.alarm_wake_max_tokens() == 4096
+    assert agent_runs.alarm_wake_max_tokens() == 131072
     assert agent_runs.alarm_wake_max_seconds() == 60.0
 
 
