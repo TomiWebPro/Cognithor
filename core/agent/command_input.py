@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime
 import json
 import math
+import os
 import re
 from typing import Optional, TYPE_CHECKING
 
@@ -450,6 +451,20 @@ MIN_PAST_ACTIONS = 3
 MAX_PAST_ACTIONS_CAP = 200
 
 
+def max_past_actions_cap() -> int:
+    """Upper bound for the `max_past_actions` knob (E6c sweep: env-overridable).
+
+    ``COGNITHOR_MAX_PAST_ACTIONS_CAP`` lets the defaults sweep run one arm per
+    server process above the production 200 clamp. Unset env reproduces the
+    production default exactly; invalid values fall back to it.
+    """
+    try:
+        return max(MIN_PAST_ACTIONS, int(os.environ.get(
+            "COGNITHOR_MAX_PAST_ACTIONS_CAP", MAX_PAST_ACTIONS_CAP)))
+    except ValueError:
+        return MAX_PAST_ACTIONS_CAP
+
+
 def past_actions_error(value: int) -> Optional[str]:
     """Shared out-of-range error for a `config max_past_actions` value.
 
@@ -457,10 +472,11 @@ def past_actions_error(value: int) -> Optional[str]:
     message for the same input (including the legacy ``-1`` used for a
     non-numeric value). Returns ``None`` when the value is in range.
     """
+    cap = max_past_actions_cap()
     if value < MIN_PAST_ACTIONS:
         return f"max_past_actions must be at least {MIN_PAST_ACTIONS}, got {value}"
-    if value > MAX_PAST_ACTIONS_CAP:
-        return f"max_past_actions must be at most {MAX_PAST_ACTIONS_CAP}, got {value}"
+    if value > cap:
+        return f"max_past_actions must be at most {cap}, got {value}"
     return None
 
 
@@ -475,7 +491,7 @@ def clamp_max_past_actions(value, default: int = 15) -> int:
         number = int(value)
     except (TypeError, ValueError):
         return default
-    return max(MIN_PAST_ACTIONS, min(number, MAX_PAST_ACTIONS_CAP))
+    return max(MIN_PAST_ACTIONS, min(number, max_past_actions_cap()))
 
 
 def is_paused(agent) -> bool:
@@ -667,7 +683,7 @@ def help_catalog() -> dict:
         "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
         "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
         "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
-        "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
+        "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {max_past_actions_cap()})"},
         "set_time": {"usage": '{"command": "set_time", "real_epoch": "<ISO datetime>", "agent_epoch": "<ISO datetime>", "ratio": <number>}', "description": "Set the simulated clock (at least one field required)"},
         "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
         "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
