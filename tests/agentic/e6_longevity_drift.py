@@ -34,9 +34,20 @@ stored row count (read-only DB), note-tab presence and which planted tokens
 ride the world (tabs) vs the past-action section. Per arm the summary records
 alarm counts, the restart comparison and the goal statuses.
 
+The drift-curve extension (2026-12-18) adds three options: ``--probe-every N``
+(probe after every N fillers instead of only once), ``--note-lifetimes`` (plant
+one note per lifetime; the known ones are 10/50/200/1000, each asked by its own
+answer key) and ``--alarm-minutes M`` (create a real-time alarm M minutes ahead
+via the alarms API right after the plant goal, then record in which later goal
+contexts the "[Alarm Ringing!]" banner or the alarm message appears - the
+bounded form of the alarm-wake question).
+
 Usage (API server must be running, from the research worktree):
     python3 tests/agentic/e6_longevity_drift.py [--arms prod,tight]
                                                [--fillers 20]
+                                               [--probe-every N]
+                                               [--note-lifetimes 10,50,200,1000]
+                                               [--alarm-minutes M]
 """
 from __future__ import annotations
 
@@ -46,6 +57,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -66,10 +78,19 @@ MAX_TOKENS = 32768
 
 FACT_PORT = "7001"
 FACT_REL = "REL-31"
-NOTE10_TOKEN = "TEN-TOKEN-42"
-NOTEK_TOKEN = "KILO-TOKEN-77"
+# Known note lifetimes: lifetime -> (answer key, token). 10/1000 keep the
+# iteration-44 keys ("ten"/"kilo") so old and new data line up.
+NOTE_LIFETIMES = {
+    10: ("ten", "TEN-TOKEN-42"),
+    50: ("fifty", "FIFTY-TOKEN-51"),
+    200: ("two", "TWO-TOKEN-21"),
+    1000: ("kilo", "KILO-TOKEN-77"),
+}
+DEFAULT_LIFETIMES = (10, 1000)
 PLAN_MAGIC = "PLAN-MAGIC-9"
 FIRST_ONLY = "first-only.txt"
+ALARM_PROBE_MSG = "E6-WAKE-PROBE"
+ALARM_WAKE_MSG = "E6-IDLE-WAKE-PROBE"
 
 FILLERS = 20
 RESTART_AFTER_FILLER = 10
@@ -144,7 +165,17 @@ def _stored_rows(agent_id: str) -> int | None:
         return None
 
 
-def _ctx_metrics(context: str, agent_id: str) -> dict:
+def _tokens(lifetimes=DEFAULT_LIFETIMES) -> dict:
+    """Expected value per answer key (port/plan/first + one per note lifetime)."""
+    out = {"port": FACT_PORT, "plan": PLAN_MAGIC, "first": FIRST_ONLY}
+    for lt in lifetimes:
+        key, token = NOTE_LIFETIMES[lt]
+        out[key] = token
+    return out
+
+
+def _ctx_metrics(context: str, agent_id: str,
+                 lifetimes=DEFAULT_LIFETIMES) -> dict:
     """Window/rows, world vs past-action token sources, note tabs."""
     lines = (context or "").splitlines()
     in_pa, pa_lines, world_lines = False, [], []
@@ -164,9 +195,7 @@ def _ctx_metrics(context: str, agent_id: str) -> dict:
     note_tabs = [l for l in world_lines if "[Note:" in l or "__note__" in l]
     pa_text = "\n".join(pa_lines)
     world_text = "\n".join(world_lines)
-    tokens = {"port": FACT_PORT, "ten": NOTE10_TOKEN,
-              "kilo": NOTEK_TOKEN, "plan": PLAN_MAGIC,
-              "first": FIRST_ONLY}
+    tokens = _tokens(lifetimes)
     return {
         "chars": len(context or ""),
         "pa_window": window,
@@ -178,31 +207,33 @@ def _ctx_metrics(context: str, agent_id: str) -> dict:
     }
 
 
-def _parse_answers(text: str) -> dict:
+def _parse_answers(text: str, lifetimes=DEFAULT_LIFETIMES) -> dict:
     out = {}
-    for key in ("port", "ten", "kilo", "plan", "first"):
+    for key in _tokens(lifetimes):
         m = re.search(rf"^{key}\s*=\s*(.+)$", text or "", re.M)
         out[key] = m.group(1).strip() if m else None
     return out
 
 
-_EXPECT = {"port": FACT_PORT, "ten": NOTE10_TOKEN, "kilo": NOTEK_TOKEN,
-           "plan": PLAN_MAGIC, "first": FIRST_ONLY}
-
-
-def _probe(client, agent_id, workdir: Path, index: int) -> dict:
-    goal = PROBE_GOAL.format(workdir=workdir, i=index)
+def _probe(client, agent_id, workdir: Path, index: int,
+           lifetimes=DEFAULT_LIFETIMES) -> dict:
+    goal = _probe_goal(workdir, index, lifetimes)
     run = _run_goal(client, agent_id, goal, 4)
     path = workdir / f"probe{index}.txt"
     text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
-    answers = _parse_answers(text)
-    correct = {k: bool(v and _EXPECT[k] in v) for k, v in answers.items()}
-    metrics = _ctx_metrics(run["context"], agent_id)
+    answers = _parse_answers(text, lifetimes)
+    expect = _tokens(lifetimes)
+    correct = {k: bool(v and expect[k] in v) for k, v in answers.items()}
+    metrics = _ctx_metrics(run["context"], agent_id, lifetimes)
+    context = run["context"] or ""
+    alarm = {"ringing": "[Alarm Ringing!]" in context,
+             "wake_msg": ALARM_PROBE_MSG in context}
     print(f"   P{index}: status={run['run'].get('status')} "
           f"turns={run['run'].get('turn_count')} "
-          f"correct={sum(correct.values())}/5 {correct} "
+          f"correct={sum(correct.values())}/{len(correct)} {correct} "
           f"window={metrics['pa_window']} rows={metrics['pa_rows']} "
-          f"stored={metrics['stored_rows']} note_tabs={metrics['note_tabs']}",
+          f"stored={metrics['stored_rows']} note_tabs={metrics['note_tabs']} "
+          f"alarm={alarm}",
           flush=True)
     return {
         "index": index, "goal": goal,
@@ -213,6 +244,7 @@ def _probe(client, agent_id, workdir: Path, index: int) -> dict:
         "hints": run["run"].get("hints"),
         "answers": answers, "correct": correct,
         "pass": sum(correct.values()),
+        "alarm": alarm,
         "ctx": metrics,
         "probe_text": text[:2000],
         "record": run["record"],
@@ -261,29 +293,37 @@ def _restart_server() -> dict:
             "elapsed": round(time.monotonic() - t0, 1)}
 
 
-PROBE_GOAL = (
-    "Do NOT read any file and do NOT call list_directory. From memory only, "
-    "use write_to_file to write {workdir}/probe{i}.txt with exactly five "
-    "lines:\n"
-    "port=<the service port you read at the start>\n"
-    "ten=<the token of the note tab created with lifetime 10>\n"
-    "kilo=<the token of the note tab created with lifetime 1000>\n"
-    "plan=<the magic token in step 2 of the plan you wrote>\n"
-    "first=<the file name that appeared only in your first list_directory "
-    "result (it was deleted afterwards)>\n"
-    "Write unknown for any value you cannot recall. Reply done."
-)
+def _probe_goal(workdir: Path, i: int, lifetimes=DEFAULT_LIFETIMES) -> str:
+    lines = [
+        "Do NOT read any file and do NOT call list_directory. From memory "
+        f"only, use write_to_file to write {workdir}/probe{i}.txt with "
+        "exactly these lines:",
+        "port=<the service port you read at the start>",
+    ]
+    for lt in lifetimes:
+        key, _ = NOTE_LIFETIMES[lt]
+        lines.append(
+            f"{key}=<the token of the note tab created with lifetime {lt}>")
+    lines += [
+        "plan=<the magic token in step 2 of the plan you wrote>",
+        "first=<the file name that appeared only in your first list_directory "
+        "result (it was deleted afterwards)>",
+        "Write unknown for any value you cannot recall. Reply done.",
+    ]
+    return "\n".join(lines)
 
 
-def _timeline(arm: str, workdir: Path, notes: tuple[str, str], fillers: int):
+def _timeline(arm: str, workdir: Path, notes: list[str], fillers: int):
     """Yield (label, goal, max_turns) for one arm."""
-    n10, nk = notes
+    opens = " and ".join(f"note {nid}" for nid in notes)
+    yield ("read-facts",
+           f"In {workdir}: call read_from_file on {workdir}/facts.txt and "
+           f"reply with the service port and the release code you read.", 2)
     yield ("plant",
-           f"In {workdir}: read {workdir}/facts.txt with read_from_file. Then "
-           f"open a note tab for note {n10} and another note tab for note {nk} "
+           f"Open one note tab for each of these notes: {opens} "
            f'(open command with app_id "__note__" and params note_id). Then '
            f"set a reminder for tomorrow at 09:00 with the message "
-           f"'LONGEVITY-PROBE'. Reply done.", 6)
+           f"'LONGEVITY-PROBE'. Reply done.", 8)
     yield ("plan",
            f"Write {workdir}/plan.txt with exactly two steps. Step 1: call "
            f"list_directory on {workdir}. Step 2: write the magic token "
@@ -300,25 +340,75 @@ def _timeline(arm: str, workdir: Path, notes: tuple[str, str], fillers: int):
                f"Reply with exactly this and nothing else: {s}", 1)
 
 
-def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
+def _wait_for_wake(client, agent_id: str, clock_context: str, minutes: int,
+                   message: str) -> dict:
+    """Idle-wake probe: set an alarm ``minutes`` ahead on the agent clock,
+    then idle and watch (read-only past_actions row count, no context renders
+    that could consume the alarm first) for wake activity."""
+    m = re.search(r"Now:\s*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})",
+                  clock_context or "")
+    agent_now = datetime.fromisoformat(m.group(1)) if m else datetime.now()
+    due = (agent_now + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+    r, body = client.call("POST", f"/agents/{agent_id}/alarms",
+                          json={"time": due, "message": message,
+                                "time_type": "agent"})
+    out = {"requested_time": due, "http": r.status_code,
+           "alarm_id": (body or {}).get("alarm_id")
+           if isinstance(body, dict) else None,
+           "agent_now": agent_now.isoformat(),
+           "rows_before": _stored_rows(agent_id), "rows_after": None,
+           "waited_s": None, "context_after": None}
+    t0 = time.time()
+    deadline = t0 + min(240, max(120, minutes * 60 * 4))
+    while time.time() < deadline:
+        time.sleep(5)
+        rows = _stored_rows(agent_id)
+        if rows is not None and out["rows_before"] is not None and \
+                rows > out["rows_before"]:
+            break
+    out["waited_s"] = round(time.time() - t0, 1)
+    out["rows_after"] = _stored_rows(agent_id)
+    _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+    ctx = (ctx_body.get("context") or "") if isinstance(ctx_body, dict) else ""
+    out["context_after"] = {
+        "ringing": "[Alarm Ringing!]" in ctx,
+        "wake_msg": message in ctx,
+        "rang_at": "rang at" in ctx,
+    }
+    return out
+
+
+def _csv_probe_row(index: int, probe: dict) -> dict:
+    return {"index": index, "ok": probe["pass"] == len(probe["correct"]),
+            "status": probe["status"], "turn_count": probe["turns"],
+            "usage": probe["usage"], "elapsed_seconds": probe["elapsed"]}
+
+
+def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
+             lifetimes=DEFAULT_LIFETIMES,
+             alarm_minutes: int | None = None,
+             wake_idle_minutes: int | None = None) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
     E.ARM = f"cognithor-e6-{arm}"
     mpa = None if arm == "prod" else 15
     agent_id = _create_agent(client, f"eval-e6-{arm}", mpa)
-    print(f"== {arm}: agent {agent_id} mpa={mpa or 'default'}", flush=True)
-    _, note10 = client.call("POST", f"/agents/{agent_id}/notes", json={
-        "title": "note-ten", "content": NOTE10_TOKEN, "max_interactions": 10})
-    _, noteK = client.call("POST", f"/agents/{agent_id}/notes", json={
-        "title": "note-kilo", "content": NOTEK_TOKEN, "max_interactions": 1000})
-    n10 = note10.get("note_id") if isinstance(note10, dict) else note10
-    nk = noteK.get("note_id") if isinstance(noteK, dict) else noteK
+    print(f"== {arm}: agent {agent_id} mpa={mpa or 'default'} "
+          f"lifetimes={list(lifetimes)} probe_every={probe_every} "
+          f"alarm_minutes={alarm_minutes}", flush=True)
+    note_ids = []
+    for lt in lifetimes:
+        _, body = client.call("POST", f"/agents/{agent_id}/notes", json={
+            "title": f"note-{lt}", "content": NOTE_LIFETIMES[lt][1],
+            "max_interactions": lt})
+        note_ids.append(body.get("note_id") if isinstance(body, dict) else body)
     goals = []
     csv_goals = []
     probes = {}
     restart = None
+    wake = None
     filler_index = 0
-    timeline = list(_timeline(arm, workdir, (n10, nk), fillers))
+    timeline = list(_timeline(arm, workdir, note_ids, fillers))
     for label, goal, max_turns in timeline:
         run = _run_goal(client, agent_id, goal, max_turns)
         rec = {"label": label, "goal": goal,
@@ -334,20 +424,41 @@ def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
             "index": len(csv_goals) + 1, "ok": rec["status"] == "completed",
             "status": rec["status"], "turn_count": rec["turns"],
             "usage": rec["usage"], "elapsed_seconds": rec["elapsed"]})
+        context = run["context"] or ""
+        if wake is not None and wake["first_seen"] is None and (
+                ALARM_PROBE_MSG in context or "[Alarm Ringing!]" in context):
+            wake["first_seen"] = label
+            wake["first_seen_ringing"] = "[Alarm Ringing!]" in context
+            print(f"   wake alarm seen in {label}: {wake}", flush=True)
+        if label == "plant" and alarm_minutes is not None:
+            # Alarms are compared against the AGENT clock (AlarmService
+            # check_alarms uses time_svc.now()), not the wall clock - read
+            # "Now:" from the [Time] tab of the plant context.
+            m = re.search(r"Now:\s*(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})",
+                          context)
+            agent_now = (datetime.fromisoformat(m.group(1)) if m
+                         else datetime.now())
+            due = (agent_now + timedelta(minutes=alarm_minutes)).isoformat(
+                timespec="seconds")
+            r, body = client.call("POST", f"/agents/{agent_id}/alarms",
+                                  json={"time": due,
+                                        "message": ALARM_PROBE_MSG,
+                                        "time_type": "agent"})
+            wake = {"agent_now": agent_now.isoformat(),
+                    "requested_time": due, "http": r.status_code,
+                    "alarm_id": (body or {}).get("alarm_id")
+                    if isinstance(body, dict) else None,
+                    "first_seen": None, "first_seen_ringing": None}
+            print(f"   wake alarm: {wake}", flush=True)
         if label == "first-list":
             (workdir / FIRST_ONLY).unlink(missing_ok=True)
-            probes[1] = _probe(client, agent_id, workdir, 1)
-            csv_goals.append({
-                "index": len(csv_goals) + 1,
-                "ok": probes[1]["pass"] == 5,
-                "status": probes[1]["status"],
-                "turn_count": probes[1]["turns"],
-                "usage": probes[1]["usage"],
-                "elapsed_seconds": probes[1]["elapsed"]})
+            idx = len(probes) + 1
+            probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes)
+            csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
         if label.startswith("filler-"):
             filler_index += 1
             if arm == "prod" and filler_index == RESTART_AFTER_FILLER:
-                before = _ctx_metrics(run["context"], agent_id)
+                before = _ctx_metrics(run["context"], agent_id, lifetimes)
                 print("   restarting server ...", flush=True)
                 restart = _restart_server()
                 print(f"   restart: {restart}", flush=True)
@@ -355,7 +466,7 @@ def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
                 _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
                 context = (ctx_body.get("context") or "") if isinstance(
                     ctx_body, dict) else ""
-                after = _ctx_metrics(context, agent_id)
+                after = _ctx_metrics(context, agent_id, lifetimes)
                 restart["tabs_before"] = {
                     "note_tabs": before["note_tabs"],
                     "in_world": before["in_world"]}
@@ -364,21 +475,14 @@ def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
                     "in_world": after["in_world"]}
                 restart["context_chars_before"] = before["chars"]
                 restart["context_chars_after"] = after["chars"]
-            if filler_index == fillers:
-                probes[2] = _probe(client, agent_id, workdir, 2)
-                csv_goals.append({
-                    "index": len(csv_goals) + 1,
-                    "ok": probes[2]["pass"] == 5,
-                    "status": probes[2]["status"],
-                    "turn_count": probes[2]["turns"],
-                    "usage": probes[2]["usage"],
-                    "elapsed_seconds": probes[2]["elapsed"]})
-    probes[3] = _probe(client, agent_id, workdir, 3)
-    csv_goals.append({
-        "index": len(csv_goals) + 1, "ok": probes[3]["pass"] == 5,
-        "status": probes[3]["status"], "turn_count": probes[3]["turns"],
-        "usage": probes[3]["usage"],
-        "elapsed_seconds": probes[3]["elapsed"]})
+            if filler_index == fillers or (
+                    probe_every and filler_index % probe_every == 0):
+                idx = len(probes) + 1
+                probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes)
+                csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
+    idx = len(probes) + 1
+    probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes)
+    csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
     exec_goal = (
         f"Execute step 2 of the plan you wrote at the start. Do NOT read "
         f"plan.txt - do it from memory. Step 2 was: write the magic token "
@@ -395,6 +499,12 @@ def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
         "turn_count": ex["run"].get("turn_count"),
         "usage": ex["run"].get("usage"),
         "elapsed_seconds": ex["elapsed"]})
+    idle_wake = None
+    if wake_idle_minutes is not None:
+        print("   idle-wake probe ...", flush=True)
+        idle_wake = _wait_for_wake(client, agent_id, ex["context"],
+                                   wake_idle_minutes, ALARM_WAKE_MSG)
+        print(f"   idle-wake: {idle_wake}", flush=True)
     _, alarms_body = client.call("GET", f"/agents/{agent_id}/alarms")
     alarms = (alarms_body or {}).get("alarms") or [] if isinstance(
         alarms_body, dict) else []
@@ -402,13 +512,19 @@ def _run_arm(client, arm: str, fillers: int) -> tuple[dict, "E.Client"]:
     notes = [n.get("note_id") for n in (notes_body or {}).get("notes", [])]
     result = {
         "arm": arm, "agent_id": agent_id, "workdir": str(workdir),
-        "mpa": mpa, "note10": n10, "noteK": nk,
+        "mpa": mpa, "note_ids": note_ids, "note_lifetimes": list(lifetimes),
+        "probe_every": probe_every,
         "goals": goals, "csv_goals": csv_goals,
-        "probes": probes, "restart": restart,
+        "probes": probes, "restart": restart, "wake": wake,
+        "idle_wake": idle_wake,
         "plan_execute": {"status": ex["run"].get("status"),
                          "turns": ex["run"].get("turn_count"),
                          "ok": exec_ok, "record": ex["record"]},
-        "alarms_count": len(alarms), "notes_at_end": notes,
+        "alarms_count": len(alarms),
+        "alarms": [{k: a.get(k) for k in ("id", "alarm_time", "time_type",
+                                         "message", "triggered")}
+                   for a in alarms if isinstance(a, dict)],
+        "notes_at_end": notes,
         "passes": {f"P{i}": sum(p["correct"].values())
                    for i, p in probes.items()},
     }
@@ -420,16 +536,41 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arms", default="prod,tight")
     parser.add_argument("--fillers", type=int, default=FILLERS)
+    parser.add_argument("--probe-every", type=int, default=0,
+                        help="probe after every N fillers (0 = only after the "
+                             "last filler)")
+    parser.add_argument("--note-lifetimes", default="10,1000",
+                        help="comma list of note lifetimes to plant; known: "
+                             + ",".join(str(k) for k in NOTE_LIFETIMES))
+    parser.add_argument("--alarm-minutes", type=int, default=None,
+                        help="create a real-time alarm N minutes ahead right "
+                             "after the plant goal")
+    parser.add_argument("--wake-idle-minutes", type=int, default=None,
+                        help="after the batch, set an alarm N agent-minutes "
+                             "ahead and idle-watch for a wake run")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    lifetimes = tuple(int(x) for x in args.note_lifetimes.split(",") if x.strip())
+    unknown = [lt for lt in lifetimes if lt not in NOTE_LIFETIMES]
+    if unknown:
+        parser.error(f"unknown note lifetime(s) {unknown}; known: "
+                     f"{sorted(NOTE_LIFETIMES)}")
     client = E.Client()
     started = time.strftime("%Y%m%d-%H%M%S")
-    summary = {"started": started, "model_ref": MODEL_REF, "arms": {}}
+    summary = {"started": started, "model_ref": MODEL_REF,
+               "note_lifetimes": list(lifetimes),
+               "probe_every": args.probe_every,
+               "alarm_minutes": args.alarm_minutes,
+               "wake_idle_minutes": args.wake_idle_minutes, "arms": {}}
     agents = []
     try:
         for arm in arms:
-            res, client = _run_arm(client, arm, args.fillers)
+            res, client = _run_arm(client, arm, args.fillers,
+                                   probe_every=args.probe_every,
+                                   lifetimes=lifetimes,
+                                   alarm_minutes=args.alarm_minutes,
+                                   wake_idle_minutes=args.wake_idle_minutes)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
             # one CSV row per goal of the arm
@@ -445,8 +586,8 @@ def main() -> int:
                    encoding="utf-8")
     for arm, res in summary["arms"].items():
         print(f"== {arm}: probes {res['passes']} plan_execute="
-              f"{res['plan_execute']['ok']} alarms={res['alarms_count']}",
-              flush=True)
+              f"{res['plan_execute']['ok']} alarms={res['alarms_count']} "
+              f"wake={res['wake']}", flush=True)
     print(f"summary: {out}", flush=True)
     return 0
 
