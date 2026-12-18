@@ -20,6 +20,7 @@ Agents are kept during the batch (contexts saved) and deleted at the end.
 
 Usage (API server must be running):
     python3 tests/agentic/e7_planning_chained.py [--repeats N] [--start K]
+        [--model beam-contributor] [--arm cognithor-e7-beam]
 """
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ from tasks import TASKS  # noqa: E402
 
 RAW = Path.home() / "cognithor-research/raw"
 CSV = Path.home() / "cognithor-research/results.csv"
-MODEL_REF = "opencode-go::subq-savant-1.4-free"
+MODEL = "subq-savant-1.4-free"
+MODEL_REF = f"opencode-go::{MODEL}"
 REPEATS = 5
 TASK = next(t for t in TASKS if t["id"] == "planning-chained")
 STEP_FILES = ["step-1.txt", "step-2.txt", "step-3.txt"]
@@ -143,6 +145,7 @@ def _classify(status: str, metrics: dict, ok: bool) -> str:
 
 
 def main() -> int:
+    global MODEL, MODEL_REF
     repeats = REPEATS
     start = 1
     args = sys.argv[1:]
@@ -150,8 +153,12 @@ def main() -> int:
         repeats = int(args[args.index("--repeats") + 1])
     if "--start" in args:
         start = int(args[args.index("--start") + 1])
+    if "--model" in args:
+        MODEL = args[args.index("--model") + 1]
+        MODEL_REF = f"opencode-go::{MODEL}"
     E.TEMPERATURE = 0.0
-    E.ARM = "cognithor-e7"
+    E.ARM = (args[args.index("--arm") + 1] if "--arm" in args
+             else f"cognithor-e7-{MODEL.split('-')[0]}")
     client = E.Client()
     summary = []
     agents = []
@@ -201,7 +208,7 @@ def main() -> int:
                 }
 
                 ts = time.strftime("%Y%m%d-%H%M%S")
-                name = (f"{ts}-opencode-go-subq-savant-1.4-free-"
+                name = (f"{ts}-opencode-go-{MODEL}-"
                         f"E7-r{run_index}-g{index}")
                 report = {
                     "model_ref": MODEL_REF, "timestamp": ts,
@@ -270,7 +277,7 @@ def main() -> int:
             client.call("DELETE", f"/agents/{agent_id}")
         client.close()
     ts = time.strftime("%Y%m%d-%H%M%S")
-    out = RAW / f"{ts}-E7-planning-chained-summary.json"
+    out = RAW / f"{ts}-E7-planning-chained-{MODEL}-summary.json"
     out.write_text(json.dumps({"model_ref": MODEL_REF, "task": TASK["id"],
                                "repeats": summary},
                               indent=2, ensure_ascii=False), encoding="utf-8")
