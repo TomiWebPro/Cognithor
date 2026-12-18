@@ -146,7 +146,8 @@ def test_turn_cap_stops_a_model_that_keeps_calling_tools() -> None:
             assert len(services["notes_manager"].list_notes(aid)) == 3
             # Research E3: the wrap-up hint fires once, two turns before the cap.
             assert result["hints"] == {
-                "protocol_repair": 0, "wrap_up": 1, "repeat": 0}
+                "protocol_repair": 0, "wrap_up": 1, "repeat": 0,
+                "empty_reply": 0}
             assert result["stall_reason"] is None
         finally:
             stop_services(services)
@@ -242,6 +243,67 @@ def test_protocol_repair_hint_is_counted() -> None:
             assert result["turn_count"] == 3
             assert result["hints"]["protocol_repair"] == 1
             assert len(services["notes_manager"].list_notes(aid)) == 1
+        finally:
+            stop_services(services)
+
+
+def test_empty_reply_is_reprompted_once_then_recovers() -> None:
+    """Research E5: an empty reply gets one bounded re-prompt instead of ending.
+
+    Cognithor SWE runs ended on a turn with reasoning tokens spent but empty
+    content. A continuation prompt recovered a command in 5/5 runs, so the
+    loop now re-prompts once before accepting ``empty_response``.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint([
+                "",
+                json.dumps({"command": "create_note",
+                            "title": "t", "content": "c"}),
+                "Done.",
+            ])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+
+            assert result["status"] == "completed"
+            assert result["turn_count"] == 3
+            assert result["hints"]["empty_reply"] == 1
+            assert len(services["notes_manager"].list_notes(aid)) == 1
+            # The retry hint is a past-action row the next prompt shows.
+            assert "Empty reply" in endpoint.prompts[1]
+        finally:
+            stop_services(services)
+
+
+def test_empty_reply_retry_is_bounded(monkeypatch) -> None:
+    """One retry by default: a second empty reply ends honestly."""
+    monkeypatch.setenv("COGNITHOR_EMPTY_REPLY_RETRIES", "1")
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint(["", "", "unused"])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+
+            assert result["status"] == "empty_response"
+            assert result["turn_count"] == 2
+            assert result["hints"]["empty_reply"] == 1
+            assert len(endpoint.prompts) == 2
+        finally:
+            stop_services(services)
+
+
+def test_empty_reply_retry_can_be_disabled(monkeypatch) -> None:
+    monkeypatch.setenv("COGNITHOR_EMPTY_REPLY_RETRIES", "0")
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint(["", "unused"])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+
+            assert result["status"] == "empty_response"
+            assert result["turn_count"] == 1
+            assert result["hints"]["empty_reply"] == 0
+            assert len(endpoint.prompts) == 1
         finally:
             stop_services(services)
 

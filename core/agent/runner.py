@@ -108,6 +108,24 @@ def _exact_repeat_hint_enabled() -> bool:
     return os.environ.get("COGNITHOR_EXACT_REPEAT_HINT", "0") == "1"
 
 
+# Research E5: Cognithor SWE runs end on a turn with reasoning tokens spent but
+# empty content - no JSON command and no answer (subq 0 patches in 30 goal runs
+# vs OpenCode solving the same instance 3/3). A continuation prompt recovered a
+# command in 5/5 runs, so an empty reply gets one bounded re-prompt instead of
+# silently ending the run. Retries are capped and env-overridable.
+_EMPTY_REPLY_HINT_TEXT = (
+    "Empty reply. Emit your next JSON command to continue the task."
+)
+
+
+def _empty_reply_retries() -> int:
+    """Bounded re-prompts after an empty reply (default 1, env overridable)."""
+    try:
+        return max(0, int(os.environ.get("COGNITHOR_EMPTY_REPLY_RETRIES", "1")))
+    except ValueError:
+        return 1
+
+
 def _looks_like_unexecuted_tool_call(text: str) -> bool:
     # DSML markers arrive with ASCII bars or the fullwidth bar (U+FF5C) the
     # model actually emits; normalize the fullwidth form onto the canonical
@@ -610,6 +628,8 @@ class AgentRunner:
         consecutive_failures = 0
         repair_attempts = 0
         max_repairs = 2
+        empty_reply_attempts = 0
+        max_empty_replies = _empty_reply_retries()
         # Research E11c: the exact-repeat guard is the highest-bind knob, so the
         # threshold and an optional pre-stall hint are env-configurable per
         # server process for the sweep. Unset env = today's behaviour exactly.
@@ -626,7 +646,8 @@ class AgentRunner:
         # emits and remember which guard ended a stalled run, so evaluators can
         # measure hint rate and stall cause per model without parsing hints out
         # of the past-actions projection.
-        hint_counts = {"protocol_repair": 0, "wrap_up": 0, "repeat": 0}
+        hint_counts = {"protocol_repair": 0, "wrap_up": 0, "repeat": 0,
+                       "empty_reply": 0}
         stall_reason = None
         repeat_streak = 0
         target_repeat_streak = 0
@@ -741,6 +762,12 @@ class AgentRunner:
                     hint_counts["protocol_repair"] += 1
                     self._hint_protocol_repair(agent_id)
                     continue
+                if (not final_response.strip()
+                        and empty_reply_attempts < max_empty_replies):
+                    empty_reply_attempts += 1
+                    hint_counts["empty_reply"] += 1
+                    self._hint_empty_reply(agent_id)
+                    continue
                 status = "completed" if final_response.strip() else "empty_response"
                 break
             if max_total_tokens is not None and (total_input + total_output) >= int(max_total_tokens):
@@ -795,6 +822,10 @@ class AgentRunner:
     def _hint_protocol_repair(self, agent_id: str) -> None:
         """Feed one bounded corrective row back after an unexecuted tool call."""
         self._hint(agent_id, _PROTOCOL_REPAIR_HINT)
+
+    def _hint_empty_reply(self, agent_id: str) -> None:
+        """Re-prompt once after a reply with no command and no answer."""
+        self._hint(agent_id, _EMPTY_REPLY_HINT_TEXT)
 
     def _hint_wrap_up(self, agent_id: str) -> None:
         """Tell the model two turns remain so it can close out with an answer."""
