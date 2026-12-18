@@ -118,6 +118,11 @@ class UsageInfo:
         response_bytes: int = 0,
         content_truncated: bool = False,
         original_content_chars: int = 0,
+        # Research 2026-12-18 (E10 gap): prompt-cache accounting. Providers
+        # report cache hits/creations in different dialects; keep both split
+        # fields so prompt cost can be compared cache-inclusively.
+        cache_read_tokens: int = 0,
+        cache_write_tokens: int = 0,
     ):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
@@ -127,6 +132,8 @@ class UsageInfo:
         self.response_bytes = response_bytes
         self.content_truncated = content_truncated
         self.original_content_chars = original_content_chars
+        self.cache_read_tokens = cache_read_tokens
+        self.cache_write_tokens = cache_write_tokens
 
 
 def _navigate(obj, path: str):
@@ -187,6 +194,47 @@ def _as_cost(value) -> float:
     if not math.isfinite(number) or number < 0:
         return 0.0
     return number
+
+
+# Research 2026-12-18 (E10 measurement gap): input/output/cost paths are
+# configurable per provider, but prompt-cache fields have no provider columns,
+# so the common dialects are read by convention under the same usage object as
+# the configured input path. A provider speaks one dialect; the first
+# *present* leaf wins (a present 0 is a real 0, not a miss).
+CACHE_READ_PATHS = (
+    "prompt_tokens_details.cached_tokens",  # OpenAI-compatible gateways
+    "cache_read_input_tokens",             # Anthropic
+    "prompt_cache_hit_tokens",              # DeepSeek
+    "cached_tokens",                       # flat variants
+)
+CACHE_WRITE_PATHS = (
+    "cache_creation_input_tokens",          # Anthropic
+    "prompt_tokens_details.cache_creation_tokens",
+)
+
+
+def _cache_paths(record) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Root the well-known cache leaves where the provider's usage lives.
+
+    The usage object is the parent of the configured input/output path
+    (``usage.prompt_tokens`` -> ``usage``); an un-dotted path means the
+    provider puts usage at the top level.
+    """
+    path = record.response_usage_input_path or record.response_usage_output_path or ""
+    prefix = path.rsplit(".", 1)[0] + "." if "." in path else ""
+    return (
+        tuple(prefix + p for p in CACHE_READ_PATHS),
+        tuple(prefix + p for p in CACHE_WRITE_PATHS),
+    )
+
+
+def _first_count(obj, paths) -> int:
+    """Coerce the first present usage leaf among ``paths`` (0 when absent)."""
+    for path in paths:
+        value = _navigate(obj, path)
+        if value is not None:
+            return _as_count(value)
+    return 0
 
 
 def _set_nested(obj: dict, path: str, value) -> None:
@@ -318,6 +366,7 @@ class HttpProvider:
             content = content[:MAX_CONTENT_CHARS] + "\n...[truncated]"
             content_truncated = True
 
+        cache_read_paths, cache_write_paths = _cache_paths(self.record)
         info = UsageInfo(
             # Issue #581: usage leaves are provider-controlled; never let a
             # non-numeric value raise out of accounting and kill the turn.
@@ -328,6 +377,10 @@ class HttpProvider:
             response_bytes=response_bytes,
             content_truncated=content_truncated,
             original_content_chars=original_len,
+            # Research 2026-12-18: keep the prompt-cache split when the
+            # provider reports it (missing fields stay 0, never an error).
+            cache_read_tokens=_first_count(usage_data, cache_read_paths),
+            cache_write_tokens=_first_count(usage_data, cache_write_paths),
         )
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
@@ -442,13 +495,14 @@ class HttpProvider:
         # All configured usage paths are harvested from every chunk (including a
         # dedicated final usage-only chunk) and stored at their nested path so
         # the caller's _navigate(usage_data, path) lookups resolve (issue #038).
+        cache_read_paths, cache_write_paths = _cache_paths(self.record)
         usage_paths = [
             p for p in (
                 self.record.response_usage_input_path,
                 self.record.response_usage_output_path,
                 self.record.response_usage_cost_path,
             ) if p
-        ]
+        ] + list(cache_read_paths) + list(cache_write_paths)
 
         def _process(raw_line: bytes | str | None) -> None:
             if raw_line is None:

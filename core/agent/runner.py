@@ -452,6 +452,9 @@ class AgentRunner:
                 "model": getattr(usage, "model", model) or "",
                 "input_tokens": getattr(usage, "input_tokens", 0) or 0,
                 "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+                # Research 2026-12-18: the prompt-cache split, when reported.
+                "cache_read_tokens": getattr(usage, "cache_read_tokens", 0) or 0,
+                "cache_write_tokens": getattr(usage, "cache_write_tokens", 0) or 0,
                 "fallback_used": fallback_used,
             })
 
@@ -601,6 +604,10 @@ class AgentRunner:
                 # Issue #343: which reference actually served the turn.
                 "provider": provider,
                 "fallback_used": fallback_used,
+                # Research 2026-12-18 (E10 gap): prompt-cache split so
+                # cache-inclusive cost is measurable from run reports.
+                "cache_read_tokens": getattr(usage, "cache_read_tokens", 0) or 0,
+                "cache_write_tokens": getattr(usage, "cache_write_tokens", 0) or 0,
             }
         return result
 
@@ -646,6 +653,9 @@ class AgentRunner:
         total_input = 0
         total_output = 0
         total_cost = 0.0
+        # Research 2026-12-18 (E10 gap): prompt-cache split across turns.
+        total_cache_read = 0
+        total_cache_write = 0
         last_model = ""
         consecutive_failures = 0
         repair_attempts = 0
@@ -721,6 +731,8 @@ class AgentRunner:
             total_input += int(usage.get("input_tokens", 0) or 0)
             total_output += int(usage.get("output_tokens", 0) or 0)
             total_cost += float(usage.get("cost", 0.0) or 0.0)
+            total_cache_read += int(usage.get("cache_read_tokens", 0) or 0)
+            total_cache_write += int(usage.get("cache_write_tokens", 0) or 0)
             last_model = usage.get("model", last_model) or last_model
 
             # Loop guard: the same command set producing the same result three
@@ -798,6 +810,9 @@ class AgentRunner:
                 "output_tokens": total_output,
                 "cost": total_cost,
                 "model": last_model,
+                # Research 2026-12-18 (E10 gap): cache-inclusive prompt cost.
+                "cache_read_tokens": total_cache_read,
+                "cache_write_tokens": total_cache_write,
             },
             "elapsed_seconds": time.monotonic() - started,
             "hints": hint_counts,
