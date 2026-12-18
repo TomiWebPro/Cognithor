@@ -126,9 +126,28 @@ def test_due_alarm_queues_one_run_and_runner_sees_ringing_context() -> None:
             assert "[Alarm Ringing!]" in prompt
             assert message in prompt
             assert alarm_id in prompt
+            # The wake prompt replaces the run system prompt: it must keep
+            # the JSON command protocol block or the model answers in XML.
+            assert "JSON command" in prompt
+            assert "never XML" in prompt
             assert queue.status_of(aid, alarm_id) == COMPLETED
         finally:
             stop_services(services)
+
+
+def test_wake_caps_are_env_overridable(monkeypatch) -> None:
+    from api_service import agent_runs
+
+    assert agent_runs.alarm_wake_max_tokens() == 4096
+    assert agent_runs.alarm_wake_max_seconds() == 60.0
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "65536")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "180")
+    assert agent_runs.alarm_wake_max_tokens() == 65536
+    assert agent_runs.alarm_wake_max_seconds() == 180.0
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "junk")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "junk")
+    assert agent_runs.alarm_wake_max_tokens() == 4096
+    assert agent_runs.alarm_wake_max_seconds() == 60.0
 
 
 def test_duplicate_ticks_and_repeated_enqueue_do_not_duplicate() -> None:

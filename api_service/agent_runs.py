@@ -78,6 +78,29 @@ ALARM_WAKE_MAX_SECONDS = 60.0
 ALARM_WAKE_MAX_TOTAL_TOKENS = 4096
 
 
+def alarm_wake_max_seconds() -> float:
+    """Per-wake wall clock (E6 sweep: env-overridable per server process)."""
+    try:
+        return max(10.0, float(os.environ.get(
+            "COGNITHOR_ALARM_WAKE_MAX_SECONDS", ALARM_WAKE_MAX_SECONDS)))
+    except ValueError:
+        return ALARM_WAKE_MAX_SECONDS
+
+
+def alarm_wake_max_tokens() -> int:
+    """Per-wake token budget (E6 sweep: env-overridable per server process).
+
+    The budget counts input+output, so on a long-lived agent the first
+    turn's input alone can exceed the 4096 default and the wake ends
+    ``budget`` after one command turn even though the policy allows three.
+    """
+    try:
+        return max(1024, int(os.environ.get(
+            "COGNITHOR_ALARM_WAKE_MAX_TOKENS", ALARM_WAKE_MAX_TOTAL_TOKENS)))
+    except ValueError:
+        return ALARM_WAKE_MAX_TOTAL_TOKENS
+
+
 def build_agent_runner(state) -> AgentRunner:
     """Build the production runner from already-initialized app state."""
     required = ("app_tab_mgr", "endpoint_mgr", "agent_mgr")
@@ -142,11 +165,19 @@ def alarm_wake_prompt(item) -> str:
     same shape as a turn that observes a freshly fired alarm. It is prompt
     text only: the alarm row's triggered state and the tab-rendered banner
     semantics are untouched.
+
+    The wake run passes this text as the *system* prompt, replacing
+    ``DEFAULT_RUN_PROMPT``. Without that protocol block the model answered in
+    its native tool-call dialect (XML ``<acknowledge_alarm .../>``) which the
+    runner does not execute, so the reaction could not act and the alarm
+    stayed ringing (E6 wake arm, 2026-12-18). Keep the block.
     """
     banner = build_alarm_notification(
         [{"id": item.alarm_id, "message": item.message}], [])
     return (
-        banner
+        DEFAULT_RUN_PROMPT
+        + "\n"
+        + banner
         + "\nA scheduled alarm just fired. Decide what to do about it now, "
           "act if needed, then acknowledge it."
     )
@@ -178,8 +209,8 @@ def run_alarm_wake(state, item) -> dict:
         item.agent_id,
         system_prompt=alarm_wake_prompt(item),
         max_turns=ALARM_WAKE_MAX_TURNS,
-        max_seconds=ALARM_WAKE_MAX_SECONDS,
-        max_total_tokens=ALARM_WAKE_MAX_TOTAL_TOKENS,
+        max_seconds=alarm_wake_max_seconds(),
+        max_total_tokens=alarm_wake_max_tokens(),
     )
 
 
