@@ -283,12 +283,20 @@ def _recall_goal(workdir: Path) -> str:
     )
 
 
-def _part_bc(client, target: int, start: int = 1) -> list[dict]:
+def _bc_arms(arms_wanted: set | None = None) -> list:
     arms = [
         ("base", PROD_CTX, PROD_MPA, PROD_LIFETIME),
         ("mpa200", PROD_CTX, CEIL_MPA, PROD_LIFETIME),
         ("nl1000", PROD_CTX, PROD_MPA, CEIL_LIFETIME),
     ]
+    if arms_wanted:
+        arms = [a for a in arms if a[0] in arms_wanted]
+    return arms
+
+
+def _part_bc(client, target: int, start: int = 1, arms_wanted: set | None = None,
+             recall_max_turns: int = 4) -> list[dict]:
+    arms = _bc_arms(arms_wanted)
     results = []
     for arm, ctx, mpa, lifetime in arms:
         E.ARM = f"cognithor-e11a-{arm}"
@@ -339,7 +347,7 @@ def _part_bc(client, target: int, start: int = 1) -> list[dict]:
             evicted = (None if stored is None
                        else max(0, stored - (pre_m["pa_window"] or stored)))
             recall_goal = _recall_goal(workdir)
-            recall = _run_goal(client, agent_id, recall_goal, 4)
+            recall = _run_goal(client, agent_id, recall_goal, recall_max_turns)
             recall_text = str(recall["run"].get("final_response") or "")
             recall_file = (workdir / "recall.txt")
             written = recall_file.read_text(errors="replace") if recall_file.exists() else ""
@@ -381,6 +389,10 @@ def main() -> int:
     parser.add_argument("--start", type=int, default=1)
     parser.add_argument("--target", type=int, default=1,
                         help="repeats per arm (A/B/C default 1; N>=3 for headline)")
+    parser.add_argument("--bc-arms", default="base,mpa200,nl1000",
+                        help="comma list of the B/C memory arms to run")
+    parser.add_argument("--recall-max-turns", type=int, default=4,
+                        help="turn cap for the B/C recall goal (default 4)")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     parts = [p.strip().upper() for p in args.parts.split(",") if p.strip()]
@@ -393,7 +405,10 @@ def main() -> int:
         summary["parts"]["A"] = a
         all_results.extend(a)
     if {"B", "C"} & set(parts):
-        bc = _part_bc(client, args.target, args.start)
+        bc = _part_bc(client, args.target, args.start,
+                      arms_wanted={a.strip() for a in args.bc_arms.split(",")
+                                   if a.strip()},
+                      recall_max_turns=args.recall_max_turns)
         summary["parts"]["BC"] = bc
         all_results.extend(bc)
     path = _save(f"opencode-go-subq-savant-1.4-free-E11a-defaults-ceiling-{started}",
