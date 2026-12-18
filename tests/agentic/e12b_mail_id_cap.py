@@ -226,7 +226,8 @@ def _goal_row(r: dict, checks: list, index: int, tag: str) -> dict:
 
 # ---------------------------------------------------------------- arm
 def repeat_once(client, n: int, send_gap: float, max_turns: int,
-                timeout: int, kept: list, hint: bool) -> dict:
+                timeout: int, kept: list, hint: bool,
+                arm_label: str = "") -> dict:
     suffix = uuid.uuid4().hex[:8]
     workdir = REPO / f"agentic-eval/probe-e12b-mail-{n}-{suffix}"
     E._seed_workdir({"workdir": str(workdir.name),
@@ -267,7 +268,7 @@ def repeat_once(client, n: int, send_gap: float, max_turns: int,
             " Note the listing order: the inbox is newest-first, so the OLDEST "
             "message's id is the LAST id in the listing."
         )
-    arm = "e12b2-hint" if hint else "e12b2-nohint"
+    arm = arm_label or ("e12b2-hint" if hint else "e12b2-nohint")
     run = run_goal(client, target, goal, max_turns, timeout)
 
     spec = {"type": "file_contains", "path": "oldest.txt",
@@ -340,10 +341,12 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--hint", action="store_true",
                         help="add the explicit newest-first ordering hint")
+    parser.add_argument("--arm", default="",
+                        help="override the arm label (e.g. e12b3-label)")
     args = parser.parse_args()
 
     E.TEMPERATURE = 0.0
-    arm = "e12b2-hint" if args.hint else "e12b2-nohint"
+    arm = args.arm or ("e12b2-hint" if args.hint else "e12b2-nohint")
     E.ARM = f"cognithor-{arm}"
     client = E.Client()
     kept: list = []
@@ -355,7 +358,7 @@ def main() -> int:
         for n in range(1, args.repeats + 1):
             summary["repeats"].append(repeat_once(
                 client, n, args.send_gap, args.max_turns, args.timeout, kept,
-                args.hint))
+                args.hint, args.arm))
     finally:
         for agent_id in kept:
             client.call("DELETE", f"/agents/{agent_id}")
