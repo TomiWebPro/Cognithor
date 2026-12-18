@@ -108,6 +108,20 @@ def _exact_repeat_hint_enabled() -> bool:
     return os.environ.get("COGNITHOR_EXACT_REPEAT_HINT", "0") == "1"
 
 
+def _max_protocol_repairs() -> int:
+    """Corrective retries after an unexecuted tool-call dialect (default 2).
+
+    Research E16d: the DSML-ending runs in E5 exhaust this cap and are then
+    declared ``completed``; the knob is env overridable per server process so
+    the sweep can test whether more repairs convert the blob into an executed
+    call. Unset env reproduces the old constant exactly.
+    """
+    try:
+        return max(0, int(os.environ.get("COGNITHOR_MAX_PROTOCOL_REPAIRS", "2")))
+    except ValueError:
+        return 2
+
+
 def _looks_like_unexecuted_tool_call(text: str) -> bool:
     # DSML markers arrive with ASCII bars or the fullwidth bar (U+FF5C) the
     # model actually emits; normalize the fullwidth form onto the canonical
@@ -621,7 +635,7 @@ class AgentRunner:
         last_model = ""
         consecutive_failures = 0
         repair_attempts = 0
-        max_repairs = 2
+        max_repairs = _max_protocol_repairs()
         # Research E11c: the exact-repeat guard is the highest-bind knob, so the
         # threshold and an optional pre-stall hint are env-configurable per
         # server process for the sweep. Unset env = today's behaviour exactly.
