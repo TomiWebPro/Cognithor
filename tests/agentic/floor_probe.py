@@ -58,6 +58,20 @@ def _goal(workdir: str) -> str:
     )
 
 
+def fresh_workdir(task: dict, tag: str) -> Path:
+    """A unique, freshly seeded workdir for ONE probe run.
+
+    Probes that reuse a single workdir across runs let a stale artifact from an
+    earlier run (e.g. ``out.txt``) fake a later run's assertion pass - E3b2's
+    subq control "passed" exactly that way. Every run gets its own directory
+    (wiped and re-seeded if the tag is reused), so an assertion can only pass on
+    what that run itself wrote.
+    """
+    workdir = REPO / task["workdir"] / tag
+    E._seed_workdir(task, workdir)
+    return workdir
+
+
 def fetch_events(client, agent_id: str, run_id: str) -> list:
     path = f"/agents/{agent_id}/runs/{run_id}/events"
     aad = request_aad("GET", path)
@@ -105,14 +119,13 @@ def main() -> int:
     E.ARM = "floor-probe"
     client = E.Client()
     task = _task()
-    workdir = REPO / task["workdir"]
     summary = []
     agents = []
     try:
-        E._seed_workdir(task, workdir)
         for model, repeats in RUNS:
             model_ref = f"opencode-go::{model}"
             for rep in range(1, repeats + 1):
+                workdir = fresh_workdir(task, f"{model}-r{rep}")
                 agent_id = E._create_agent(
                     client, task, model_ref,
                     f"{int(time.time())}-floor-{model}-r{rep}")

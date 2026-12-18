@@ -118,8 +118,6 @@ def _per_turn(events: list) -> list:
 
 def run_harness_ladder(client) -> list:
     task = F._task()
-    workdir = REPO / task["workdir"]
-    E._seed_workdir(task, workdir)
     summary, agents = [], []
     try:
         for arm, goal_pad, system_pad in ARMS:
@@ -129,6 +127,7 @@ def run_harness_ladder(client) -> list:
             for model, repeats in runs:
                 model_ref = f"opencode-go::{model}"
                 for rep in range(1, repeats + 1):
+                    workdir = F.fresh_workdir(task, f"{arm}-{model}-r{rep}")
                     agent_id = E._create_agent(
                         client, task, model_ref,
                         f"{int(time.time())}-e3b2-{arm}-{model}-r{rep}")
