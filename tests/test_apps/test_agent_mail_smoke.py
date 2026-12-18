@@ -124,3 +124,27 @@ def test_tabbed_inbox_summary_carries_message_ids() -> None:
             assert sent["id"] in inbox["past_action_summary"]
         finally:
             stop_services(services)
+
+
+def test_tabbed_read_keeps_the_message_body() -> None:
+    """The read body is the payload; the tab must keep it for later turns."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "delegation", "body": "DELEGATE-do-it"},
+            }), "execute")
+            read = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "read", "id": sent["id"]},
+            }), "execute")
+            assert read["success"]
+            assert read["message"]["body"] == "DELEGATE-do-it"
+        finally:
+            stop_services(services)

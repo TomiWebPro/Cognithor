@@ -403,7 +403,15 @@ class AgentMailHandler(AppHandler):
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
             # Tab is authoritative; tab-less/offline callers keep the full rows.
+            # #408 drops listing rows (the past action keeps the ids), but a
+            # read/ack message is the payload itself: dropping it left the body
+            # unreachable in every later turn (the tab is the only survivor),
+            # so the agent re-read the same message until the guard stalled it.
+            keep_message = (str(result.get("op")) in ("read", "ack")
+                            and isinstance(result.get("message"), dict))
             for _k in ("messages", "message", "task_params", "reply_params"):
+                if _k == "message" and keep_message:
+                    continue
                 result.pop(_k, None)
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
             result["_update_tabs"] = [{
