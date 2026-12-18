@@ -18,6 +18,11 @@ Design (subq, temp 0.0, fresh agent per attempt, kept agents during the batch):
      rendered snapshot must show window 3 with the read summaries evicted
      (trim deletes rows, so this is verified before the memory goal).
    * ``closed``:  close both read tabs; the snapshot must show none left.
+   * ``destroyed`` (E4h3 negative control): close both read tabs AND trim the
+     window to 3 rows (one filler), so BOTH memory sources are gone; the
+     snapshot must show no read tab left and no port in past actions.  If the
+     memory goal still passes with no re-reads, the ports come from somewhere
+     untracked; the expected fail confirms "a pass needs a source".
 3. Memory goal (E4h's wording, no reading allowed): write alpha=<port> and
    beta=<port> into ports.txt.  Pass = both values present.  Re-reads during
    the memory goal are counted (a pass with re-reads is not pure memory).
@@ -232,7 +237,7 @@ def main() -> int:
 
                 close_info = filler_info = None
                 arm_ok = common_ok
-                if arm == "closed" and common_ok:
+                if arm in ("closed", "destroyed") and common_ok:
                     for try_i in range(1, 3):
                         ids = _read_tab_ids(_get_context(client, agent_id))
                         if not ids:
@@ -251,11 +256,11 @@ def main() -> int:
                     close_view = _view(close_ctx)
                     close_info["remaining_read_tabs"] = _read_tab_ids(close_ctx)
                     close_info["end_view"] = close_view
-                    arm_ok = not close_info["remaining_read_tabs"]
+                    arm_ok = arm_ok and not close_info["remaining_read_tabs"]
                     print(f"   close: tries={close_info.get('try')} "
                           f"remaining={close_info['remaining_read_tabs']}",
                           flush=True)
-                if arm == "trim3" and common_ok:
+                if arm in ("trim3", "destroyed") and common_ok:
                     r, _ = client.call("PUT", f"/agents/{agent_id}",
                                        json={"max_past_actions": 3})
                     filler = H._run_goal(
@@ -270,7 +275,7 @@ def main() -> int:
                         "turns": filler["run"].get("turn_count"),
                         "view": filler_view,
                     }
-                    arm_ok = bool(
+                    arm_ok = arm_ok and bool(
                         filler_view["past_actions"]["window"] == 3
                         and not filler_view["past_actions"]["has_port_a"]
                         and not filler_view["past_actions"]["has_port_b"])
