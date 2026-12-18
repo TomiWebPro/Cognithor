@@ -158,3 +158,49 @@ def test_long_payload_is_elided_but_shape_kept() -> None:
     assert len(out["action"]["content"]) < 400
     assert "5000 chars" in out["action"]["content"]
     json.dumps(redact_event_data(out))
+
+
+def test_result_failure_predicate_ignores_empty_error() -> None:
+    """An empty ``error`` field is success; a real error or success:false is not."""
+    from core.agent.runner import _result_is_failure
+
+    assert not _result_is_failure({"success": True, "error": ""})
+    assert not _result_is_failure({"value": 1})
+    assert _result_is_failure({"success": False, "error": "boom"})
+    assert _result_is_failure({"success": False})
+    assert _result_is_failure({"error": "missing required parameter"})
+
+
+def test_successful_execute_with_empty_error_is_ok_in_event() -> None:
+    """agent_mail keeps ``error: ""`` on success - the event must say ok.
+
+    Live E12 smoke: every successful agent_mail execute was logged as
+    ``ok: false`` (and carried params) because the lane tested for the
+    presence of the error key instead of its value.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            services["alarm_scheduler"].stop()
+            install_app(services, aid, "agent_mail")
+            reply = json.dumps({
+                "command": "execute",
+                "app_id": "agent_mail",
+                "params": {"op": "inbox"},
+            })
+            seen: list[dict] = []
+            log = RunEventLog()
+
+            def sink(run_id, event_type, data):
+                seen.append(log.append(run_id, aid, event_type, data))
+
+            runner = _runner(services, _ScriptedEndpoint([reply]), sink)
+            runner.run_loop(aid, max_turns=3, run_id="run-mail-ok-1")
+
+            mail_events = [e for e in seen if e["type"] == "tool_finished"
+                           and e["data"].get("app_id") == "agent_mail"]
+            assert mail_events, seen
+            assert mail_events[0]["data"]["ok"] is True
+            assert "params" not in mail_events[0]["data"]
+        finally:
+            stop_services(services)

@@ -152,6 +152,18 @@ def _bounded_params_for_event(value, depth: int = 0):
     return value
 
 
+def _result_is_failure(data) -> bool:
+    """Whether a command result is a failure, for the run-event lane.
+
+    Presence of an ``error`` key is not failure: several handlers keep the
+    key on success with an empty string (agent_mail, plan_rehearsal,
+    plan_validate, edit_plan, launch_decision). A real error value, or an
+    explicit ``success: false``, is.
+    """
+    return isinstance(data, dict) and bool(
+        data.get("error") or data.get("success") is False)
+
+
 def _stored_max_pa(agent) -> int:
     """Resolve a stored max_past_actions exactly like the simulator (issue #460).
 
@@ -424,7 +436,7 @@ class AgentRunner:
                 event_data = {
                     "command": entry.get("command") if isinstance(entry, dict) else None,
                     "app_id": entry.get("app_id") if isinstance(entry, dict) else None,
-                    "ok": not (isinstance(data, dict) and "error" in data),
+                    "ok": not _result_is_failure(data),
                 }
                 # E4c: a failed execute's params are the only record of the
                 # shape that was silently accepted; successful ones are
@@ -1496,7 +1508,7 @@ class AgentRunner:
             label, result_data = outcome
             entry = command_result(
                 label, result_data, app_id=cmd_obj.get("app_id", ""))
-            if isinstance(result_data, dict) and "error" in result_data:
+            if _result_is_failure(result_data):
                 # E4c prerequisite: keep the model-supplied params of a failed
                 # execute so the run-event lane can persist the exact shape
                 # that produced the error (empty path, wrong key) instead of
