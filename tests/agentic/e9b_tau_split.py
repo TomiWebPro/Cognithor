@@ -25,6 +25,10 @@ split reads).
 
 Usage (API server must be running):
     python3 tests/agentic/e9b_tau_split.py [--repeats 3] [--only tau-retail-refund]
+
+E9c reuses this probe across the ladder:
+    python3 tests/agentic/e9b_tau_split.py --label E9c --model beam-contributor \\
+        --start-repeat 1 --repeats 1
 """
 from __future__ import annotations
 
@@ -46,6 +50,7 @@ from tasks import TASKS  # noqa: E402
 RAW = Path.home() / "cognithor-research/raw"
 CSV = Path.home() / "cognithor-research/results.csv"
 MODEL_REF = "opencode-go::subq-savant-1.4-free"
+LABEL = "E9b"
 
 READ_MAX_TURNS = 4
 TASK_IDS = ["tau-retail-refund", "tau-airline-change"]
@@ -165,7 +170,9 @@ def _goal_row(index: int, goal: str, run: dict, elapsed: float,
 
 def run_repeat(client, base: dict, repeat: int) -> dict:
     specs = SPLIT[base["id"]]
-    task_id = f"e9b-{base['id']}-r{repeat}"
+    model = MODEL_REF.split("::")[-1]
+    rung = model.split("-")[0]
+    task_id = f"{LABEL.lower()}-{rung}-{base['id']}-r{repeat}"
     task = {
         "id": task_id,
         "category": "tau",
@@ -225,10 +232,10 @@ def run_repeat(client, base: dict, repeat: int) -> dict:
     res = {"id": task_id, "category": "tau", "agent_id": agent_id,
            "workdir": str(workdir), "goals": goals, "passed": all_pass}
     ts = time.strftime("%Y%m%d-%H%M%S")
-    name = (f"{ts}-opencode-go-subq-savant-1.4-free-E9b-"
+    name = (f"{ts}-opencode-go-{model}-{LABEL}-"
             f"{base['id']}-r{repeat}")
     report = {
-        "model_ref": MODEL_REF, "timestamp": ts, "experiment": "E9b-tau-split",
+        "model_ref": MODEL_REF, "timestamp": ts, "experiment": f"{LABEL}-tau-split",
         "task": base["id"], "repeat": repeat, "agent_id": agent_id,
         "read_phase": read_view,
         "read_pass": read_pass, "chain_pass": chain_pass,
@@ -241,7 +248,7 @@ def run_repeat(client, base: dict, repeat: int) -> dict:
     (RAW / f"{name}-context-read.txt").write_text(read_ctx or "",
                                                  encoding="utf-8")
     (RAW / f"{name}-context-end.txt").write_text(end_ctx, encoding="utf-8")
-    E.ARM = f"cognithor-e9b-{base['id']}"
+    E.ARM = f"cognithor-{LABEL.lower()}-{base['id']}"
     E._append_csv(CSV, [res], MODEL_REF)
     print(f"== {task_id}: read_pass={int(read_pass)} "
           f"chain_pass={int(chain_pass)} all_pass={int(all_pass)} "
@@ -257,10 +264,19 @@ def run_repeat(client, base: dict, repeat: int) -> dict:
 
 
 def main() -> int:
+    global MODEL_REF, LABEL
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--repeats", type=int, default=3,
+                        help="last repeat number to run")
+    parser.add_argument("--start-repeat", type=int, default=1)
+    parser.add_argument("--model", default="subq-savant-1.4-free",
+                        help="opencode-go model id (default: subq)")
+    parser.add_argument("--label", default="E9b",
+                        help="experiment label for raw names and CSV arm")
     parser.add_argument("--only", default=",".join(TASK_IDS))
     args = parser.parse_args()
+    MODEL_REF = f"opencode-go::{args.model}"
+    LABEL = args.label
     E.TEMPERATURE = 0.0
     wanted = [t.strip() for t in args.only.split(",") if t.strip()]
     by_id = {t["id"]: t for t in TASKS}
@@ -269,7 +285,7 @@ def main() -> int:
     try:
         for task_id in wanted:
             base = by_id[task_id]
-            for repeat in range(1, args.repeats + 1):
+            for repeat in range(args.start_repeat, args.repeats + 1):
                 entry = run_repeat(client, base, repeat)
                 agents.append(entry["agent_id"])
                 summary.append(entry)
@@ -278,14 +294,14 @@ def main() -> int:
             client.call("DELETE", f"/agents/{agent_id}")
         client.close()
     ts = time.strftime("%Y%m%d-%H%M%S")
-    out = RAW / f"{ts}-E9b-tau-split-summary.json"
+    out = RAW / f"{ts}-{LABEL}-tau-split-{MODEL_REF.split('::')[-1]}-summary.json"
     out.write_text(json.dumps({"model_ref": MODEL_REF, "runs": summary},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     chain = sum(1 for s in summary if s["chain_pass"])
     allp = sum(1 for s in summary if s["all_pass"])
     reads = sum(1 for s in summary if s["read_pass"])
     n = len(summary)
-    print(f"\nE9b: chain {chain}/{n}  all-6-goals {allp}/{n}  "
+    print(f"\n{LABEL}: chain {chain}/{n}  all-6-goals {allp}/{n}  "
           f"read-phase {reads}/{n}  summary: {out}", flush=True)
     return 0
 
