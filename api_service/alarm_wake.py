@@ -17,6 +17,7 @@ alarm row or a provider itself.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from dataclasses import dataclass
@@ -39,6 +40,24 @@ DEFAULT_POLL_SECONDS = 0.2
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def wake_detail(outcome: dict) -> Optional[str]:
+    """The outbox ``detail`` for one wake outcome.
+
+    Keeps the historical ``turns=N`` prefix and appends the runner's
+    corrective-hint counters when the summary carries them: the hint counts
+    exist only in the run summary the worker receives, so dropping them here
+    loses them forever (no run row or event stream is kept for a wake).
+    """
+    detail = outcome.get("reason") or outcome.get("error")
+    if detail is None and "turn_count" in outcome:
+        detail = f"turns={outcome.get('turn_count', 0)}"
+        hints = outcome.get("hints")
+        if isinstance(hints, dict):
+            detail += " hints=" + json.dumps(
+                hints, sort_keys=True, separators=(",", ":"))
+    return detail
 
 
 @dataclass(frozen=True)
@@ -244,9 +263,7 @@ class AlarmWakeWorker:
         try:
             outcome = self._execute(item) or {}
             status = str(outcome.get("status") or COMPLETED)
-            detail = outcome.get("reason") or outcome.get("error")
-            if detail is None and "turn_count" in outcome:
-                detail = f"turns={outcome.get('turn_count', 0)}"
+            detail = wake_detail(outcome)
         except Exception as exc:
             status = FAILED
             detail = f"{type(exc).__name__}: {exc}"
