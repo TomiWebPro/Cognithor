@@ -153,6 +153,16 @@ def _target_repeat_hint_at() -> int:
         return 3
 
 
+def _target_repeat_hint_once() -> bool:
+    """E4g2b: fire the same-target hint at most once per goal (default off).
+
+    The hint currently re-arms whenever the target streak breaks and rebuilds,
+    so an early threshold can nudge a run several times. The one-shot arm keeps
+    the first nudge only; unset reproduces today's behaviour exactly.
+    """
+    return os.environ.get("COGNITHOR_TARGET_REPEAT_HINT_ONCE", "0") == "1"
+
+
 def _max_protocol_repairs() -> int:
     """Corrective retries after an unexecuted tool-call dialect (default 2).
 
@@ -711,6 +721,8 @@ class AgentRunner:
         exact_stall_turns = _exact_repeat_stall_turns()
         exact_hint_enabled = _exact_repeat_hint_enabled()
         target_hint_at = _target_repeat_hint_at()
+        target_hint_once = _target_repeat_hint_once()
+        target_hinted = False
         exact_repeat_hinted = False
         last_signature = None
         repeat_count = 0
@@ -813,7 +825,9 @@ class AgentRunner:
                 target_repeat = 0
                 last_target_key = target_key
             target_repeat_streak = max(target_repeat_streak, target_repeat + 1)
-            if target_repeat == target_hint_at:
+            if (target_repeat == target_hint_at
+                    and not (target_hint_once and target_hinted)):
+                target_hinted = True
                 hint_counts["repeat"] += 1
                 self._hint_repeat(agent_id, target_repeat + 1)
             elif target_repeat >= 5:

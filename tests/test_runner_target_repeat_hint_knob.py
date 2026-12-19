@@ -134,6 +134,36 @@ def test_hint_at_four_still_stalls_at_five(monkeypatch) -> None:
     assert "Same app target repeated 5x" in endpoint.prompts[6]
 
 
+def test_once_knob_limits_the_hint_to_the_first_streak(monkeypatch) -> None:
+    # Re-open the same file mid-loop: the command changes, so the target
+    # streak breaks and rebuilds. Without the once knob the rebuilt streak
+    # hints again; with it the goal gets exactly one nudge.
+    script = [
+        json.dumps({"command": "open", "app_id": "write_to_file",
+                    "params": {"filePath": "__TARGET__"}}),
+        json.dumps({"command": "execute", "app_id": "write_to_file",
+                    "action": {"filePath": "__TARGET__", "content": "a"}}),
+        json.dumps({"command": "execute", "app_id": "write_to_file",
+                    "action": {"filePath": "__TARGET__", "content": "b"}}),
+        json.dumps({"command": "open", "app_id": "write_to_file",
+                    "params": {"filePath": "__TARGET__"}}),
+        json.dumps({"command": "execute", "app_id": "write_to_file",
+                    "action": {"filePath": "__TARGET__", "content": "c"}}),
+        json.dumps({"command": "execute", "app_id": "write_to_file",
+                    "action": {"filePath": "__TARGET__", "content": "d"}}),
+    ]
+    result, _ = _loop(monkeypatch, {"COGNITHOR_TARGET_REPEAT_HINT": "1"},
+                      script, max_turns=6)
+    assert result["hints"]["repeat"] == 2
+
+    result, _ = _loop(
+        monkeypatch,
+        {"COGNITHOR_TARGET_REPEAT_HINT": "1",
+         "COGNITHOR_TARGET_REPEAT_HINT_ONCE": "1"},
+        script, max_turns=6)
+    assert result["hints"]["repeat"] == 1
+
+
 def test_knob_is_clamped_and_invalid_falls_back(monkeypatch) -> None:
     result, endpoint = _loop(
         monkeypatch, {"COGNITHOR_TARGET_REPEAT_HINT": "0"},
