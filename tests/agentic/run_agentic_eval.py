@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -378,12 +379,27 @@ CSV_FIELDS = [
 ]
 
 
+def _csv_arm_label() -> str:
+    """The arm label for new CSV rows, with an optional batch tag.
+
+    Repeat ids are reused across batches of the same probe, so two batches
+    under one arm label are indistinguishable in results.csv. Setting
+    ``COGNITHOR_CSV_ATTEMPT`` (e.g. ``e11a4``) tags every row written by this
+    process as ``<arm>@<tag>`` while keeping the 11-column schema. Rows a
+    rerun superseded keep their own label (``...@superseded``) so an exact
+    arm filter reproduces the pooled N.
+    """
+    attempt = os.environ.get("COGNITHOR_CSV_ATTEMPT", "").strip()
+    return f"{ARM}@{attempt}" if attempt else ARM
+
+
 def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
     """One row per agent run (a goal), so multi-goal tasks contribute one row
     per goal with ``#<index>`` appended to the task id."""
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     new_file = not csv_path.exists()
     temperature = TEMPERATURE if TEMPERATURE is not None else 0.7
+    arm_label = _csv_arm_label()
     with csv_path.open("a", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS, lineterminator="\n")
         if new_file:
@@ -395,7 +411,7 @@ def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
                     "model": model_ref,
                     "task": (task["id"] if len(task["goals"]) == 1
                              else f"{task['id']}#{goal['index']}"),
-                    "arm": ARM,
+                    "arm": arm_label,
                     "temperature": temperature,
                     "pass": str(bool(goal.get("ok"))).lower(),
                     "status": goal.get("status"),
