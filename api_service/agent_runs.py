@@ -112,6 +112,23 @@ def alarm_wake_max_tokens() -> int:
         return ALARM_WAKE_MAX_TOTAL_TOKENS
 
 
+def alarm_wake_max_turns() -> int:
+    """Per-wake turn cap (E6g sweep: env-overridable per server process).
+
+    The 3-turn default is the governing bound now that the token and wall
+    caps are high ceilings: a wake that must read a file and then write a
+    derived value can run out of turns before it finishes. The cap stays a
+    high ceiling against runaways - the clamp keeps an outrageous env value
+    bounded.
+    """
+    try:
+        requested = int(os.environ.get(
+            "COGNITHOR_ALARM_WAKE_MAX_TURNS", ALARM_WAKE_MAX_TURNS))
+    except ValueError:
+        return ALARM_WAKE_MAX_TURNS
+    return min(20, max(1, requested))
+
+
 def build_agent_runner(state) -> AgentRunner:
     """Build the production runner from already-initialized app state."""
     required = ("app_tab_mgr", "endpoint_mgr", "agent_mgr")
@@ -219,7 +236,7 @@ def run_alarm_wake(state, item) -> dict:
     return runner.run_loop(
         item.agent_id,
         system_prompt=alarm_wake_prompt(item),
-        max_turns=ALARM_WAKE_MAX_TURNS,
+        max_turns=alarm_wake_max_turns(),
         max_seconds=alarm_wake_max_seconds(),
         max_total_tokens=alarm_wake_max_tokens(),
     )
