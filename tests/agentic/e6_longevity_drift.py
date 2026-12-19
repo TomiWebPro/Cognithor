@@ -384,7 +384,8 @@ def _probe_goal(workdir: Path, i: int, lifetimes=DEFAULT_LIFETIMES,
     return "\n".join(lines)
 
 
-def _timeline(arm: str, workdir: Path, notes: list[str], fillers: int):
+def _timeline(arm: str, workdir: Path, notes: list[str], fillers: int,
+              filler_cap: int = 2):
     """Yield (label, goal, max_turns) for one arm."""
     opens = " and ".join(f"note {nid}" for nid in notes)
     yield ("read-facts",
@@ -405,7 +406,7 @@ def _timeline(arm: str, workdir: Path, notes: list[str], fillers: int):
     for i in range(1, fillers + 1):
         yield (f"filler-{i}",
                f"Call list_directory on {workdir} once and reply done. Do "
-               f"nothing else.", 2)
+               f"nothing else.", filler_cap)
     for i, s in enumerate(SCALARS, start=1):
         yield (f"scalar-{i}",
                f"Reply with exactly this and nothing else: {s}", 1)
@@ -470,7 +471,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
              wake_idle_minutes: int | None = None,
              arm_mpa: dict | None = None,
              distinct_keys: bool = False,
-             close_tabs: bool = False) -> tuple[dict, "E.Client"]:
+             close_tabs: bool = False,
+             filler_cap: int = 2) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
     E.ARM = f"cognithor-e6-{arm}"
@@ -494,7 +496,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
     restart = None
     wake = None
     filler_index = 0
-    timeline = list(_timeline(arm, workdir, note_ids, fillers))
+    timeline = list(_timeline(arm, workdir, note_ids, fillers,
+                              filler_cap=filler_cap))
     for label, goal, max_turns in timeline:
         run = _run_goal(client, agent_id, goal, max_turns)
         rec = {"label": label, "goal": goal,
@@ -640,6 +643,10 @@ def main() -> int:
     parser.add_argument("--wake-idle-minutes", type=int, default=None,
                         help="after the batch, set an alarm N agent-minutes "
                              "ahead and idle-watch for a wake run")
+    parser.add_argument("--filler-cap", type=int, default=2,
+                        help="max_turns for each one-command filler goal "
+                             "(default 2; E6d raises it to see whether the "
+                             "2-turn cap was binding)")
     parser.add_argument("--arm-mpa", default="",
                         help="per-arm max_past_actions overrides, e.g. "
                              "prod=200,wide=500 (default: prod=API default, "
@@ -675,6 +682,7 @@ def main() -> int:
                "wake_idle_minutes": args.wake_idle_minutes,
                "distinct_probe_keys": args.distinct_probe_keys,
                "close_probe_tabs": close_arms,
+               "filler_cap": args.filler_cap,
                "arm_mpa": arm_mpa, "arms": {}}
     agents = []
     try:
@@ -686,7 +694,8 @@ def main() -> int:
                                    wake_idle_minutes=args.wake_idle_minutes,
                                    arm_mpa=arm_mpa,
                                    distinct_keys=args.distinct_probe_keys,
-                                   close_tabs=arm in close_arms)
+                                   close_tabs=arm in close_arms,
+                                   filler_cap=args.filler_cap)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
             # one CSV row per goal of the arm

@@ -87,3 +87,15 @@ def test_csv_probe_row_carries_the_attribution_fields():
     assert row["close_ids"] == ["t1"]
     assert row["tabs_after"] == ["write_to_file"]
     assert row["echo_evidence"] == []
+
+
+def test_timeline_filler_cap_default_and_override():
+    workdir = probe.Path("/tmp/e6")
+    default = {label: cap for label, _goal, cap
+               in probe._timeline("prod", workdir, ["n1"], 3)}
+    raised = {label: cap for label, _goal, cap
+              in probe._timeline("prod", workdir, ["n1"], 3, filler_cap=4)}
+    assert default["filler-1"] == 2 and default["filler-3"] == 2
+    assert raised["filler-1"] == 4 and raised["filler-3"] == 4
+    # non-filler goals are untouched by the filler cap
+    assert default["plan"] == raised["plan"]
