@@ -81,6 +81,18 @@ _PROTOCOL_REPAIR_HINT = (
     '{"command":"open_app","app_id":"<id>"}'
 )
 
+# Research E16e: repair-hint content A/B. "generic" (default) is the constant
+# above byte for byte; "concrete" quotes the model's own unexecuted blob back
+# (bounded) with a one-line corrected JSON example, to separate "the cap is not
+# the mechanism" from "the hint text is not either".
+_PROTOCOL_REPAIR_HINT_CONCRETE = (
+    "Invalid tool-call format - that reply was not an executable JSON command. "
+    "You wrote: {blob}\n"
+    "Reply with plain JSON commands only, one per line, e.g. "
+    '{"command":"execute","app_id":"edit_file","params":'
+    '{"filePath":"<path>","oldString":"...","newString":"..."}}'
+)
+
 # Research E11c: pre-stall nudge for the exact-repeat guard (opt-in per server
 # process via COGNITHOR_EXACT_REPEAT_HINT=1) and the env knobs themselves.
 _EXACT_REPEAT_HINT_TEXT = (
@@ -153,6 +165,20 @@ def _max_protocol_repairs() -> int:
         return max(0, int(os.environ.get("COGNITHOR_MAX_PROTOCOL_REPAIRS", "2")))
     except ValueError:
         return 2
+
+
+def _protocol_repair_hint(blob: str = "") -> str:
+    """Repair-hint text (E16e A/B; unset = the old constant exactly).
+
+    ``COGNITHOR_REPAIR_HINT=concrete`` quotes the model's own unexecuted blob
+    back, bounded (400 chars, whitespace collapsed), plus a one-line corrected
+    JSON example. Any other value keeps the generic hint.
+    """
+    choice = os.environ.get("COGNITHOR_REPAIR_HINT", "generic")
+    if str(choice).strip().lower() != "concrete":
+        return _PROTOCOL_REPAIR_HINT
+    text = " ".join((blob or "").split())[:400]
+    return _PROTOCOL_REPAIR_HINT_CONCRETE.replace("{blob}", text or "<empty reply>")
 
 
 def _looks_like_unexecuted_tool_call(text: str) -> bool:
@@ -811,7 +837,7 @@ class AgentRunner:
                         and _looks_like_unexecuted_tool_call(final_response)):
                     repair_attempts += 1
                     hint_counts["protocol_repair"] += 1
-                    self._hint_protocol_repair(agent_id)
+                    self._hint_protocol_repair(agent_id, final_response)
                     continue
                 status = "completed" if final_response.strip() else "empty_response"
                 break
@@ -867,9 +893,9 @@ class AgentRunner:
             self.past_actions_svc.record_action(
                 agent_id, "user", text, time_svc=self.time_svc)
 
-    def _hint_protocol_repair(self, agent_id: str) -> None:
+    def _hint_protocol_repair(self, agent_id: str, blob: str = "") -> None:
         """Feed one bounded corrective row back after an unexecuted tool call."""
-        self._hint(agent_id, _PROTOCOL_REPAIR_HINT)
+        self._hint(agent_id, _protocol_repair_hint(blob))
 
     def _hint_wrap_up(self, agent_id: str) -> None:
         """Tell the model two turns remain so it can close out with an answer."""
