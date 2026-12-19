@@ -62,14 +62,16 @@ def test_probe_goal_without_close_ids_has_no_close_command():
 def test_echo_evidence_flags_an_earlier_probe_file():
     record = {"turns": [
         {"command_results": [{"app_id": "read_from_file",
-                              "data": {"content": "from probe1.txt"}}]},
+                              "data": {"path": "/w/probe1.txt",
+                                       "content": "P1_port=7001"}}]},
         {"command_results": [{"app_id": "write_to_file",
                               "data": {"path": "probe2.txt", "ok": True}}]},
     ]}
-    hits = probe._probe_echo_evidence(record)
-    assert {"app_id": "read_from_file", "files": ["probe1.txt"]} in hits
-    assert {"app_id": "write_to_file", "files": ["probe2.txt"]} in hits
-    assert probe._probe_echo_evidence({}) == []
+    hits = probe._probe_echo_evidence(record, 2)
+    assert hits == [{"app_id": "read_from_file", "files": ["probe1.txt"]}]
+    # the probe's own file is never echo evidence
+    assert probe._probe_echo_evidence(record, 1) == []
+    assert probe._probe_echo_evidence({}, 3) == []
 
 
 def test_csv_probe_row_carries_the_attribution_fields():

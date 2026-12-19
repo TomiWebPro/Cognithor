@@ -241,13 +241,19 @@ def _agent_tabs(client, agent_id: str) -> list:
     return body if isinstance(body, list) else []
 
 
-def _probe_echo_evidence(record: dict) -> list:
-    """Commands in the probe's own run that touched an earlier probe file."""
+def _probe_echo_evidence(record: dict, index: int) -> list:
+    """Commands in the probe's own run that touched an EARLIER probe file.
+
+    The probe's own ``probe<index>.txt`` write is not echo evidence; only
+    files from previous probes (``probe1.txt`` during P2) are.
+    """
     hits = []
     for turn in (record or {}).get("turns") or []:
         for cr in turn.get("command_results") or []:
             blob = json.dumps(cr)
-            found = sorted(set(re.findall(r"probe\d+\.txt", blob)))
+            found = sorted({f"probe{n}.txt"
+                            for n in re.findall(r"probe(\d+)\.txt", blob)
+                            if int(n) < index})
             if found:
                 hits.append({"app_id": cr.get("app_id"), "files": found})
     return hits
@@ -275,7 +281,7 @@ def _probe(client, agent_id, workdir: Path, index: int,
     context = run["context"] or ""
     alarm = {"ringing": "[Alarm Ringing!]" in context,
              "wake_msg": ALARM_PROBE_MSG in context}
-    echo = _probe_echo_evidence(run["record"])
+    echo = _probe_echo_evidence(run["record"], index)
     print(f"   P{index}: status={run['run'].get('status')} "
           f"turns={run['run'].get('turn_count')} "
           f"correct={sum(correct.values())}/{len(correct)} {correct} "
