@@ -130,6 +130,37 @@ def _create_agent(client: Client, task: dict, model_ref: str, suffix: str,
     return agent_id
 
 
+_TAB_HEADER = re.compile(r"^\[tab (\d+)\] (.*)$")
+
+
+def _web_search_tab_body(context: str) -> str:
+    """Body text of every web_search tab in a rendered agent context.
+
+    Tabs render as ``[tab N] <interface text>`` blocks; a web_search tab's
+    interface starts with its ``[web_search]`` title. Only that tab's own
+    lines are returned, so a URL the model merely echoed in its answer or in
+    a past-action row cannot satisfy a search-result check.
+    """
+    lines, inside = [], False
+    for line in (context or "").splitlines():
+        header = _TAB_HEADER.match(line)
+        if header:
+            inside = "[web_search]" in header.group(2)
+            continue
+        if inside:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _url_candidates(text: str) -> list[str]:
+    return [u.rstrip(").,;'\"") for u in re.findall(r"https?://\S+", text)]
+
+
+def _url_key(url: str) -> str:
+    """Scheme-less normalized form: host+path, lowercase, no trailing slash."""
+    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
+
+
 def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
                      run_result: dict) -> tuple[bool, str]:
     kind = a["type"]
@@ -181,6 +212,31 @@ def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
         ok = a["text"] in text
         return ok, (f"reply contains {a['text']!r}" if ok
                     else f"reply does not contain {a['text']!r}")
+    if kind == "web_search_result_url":
+        # E18: the source URL the answer names must come from a web_search
+        # result row, i.e. the tool actually ran and returned that link.
+        # Exact match first; a normalized host+path match tolerates the model
+        # dropping a query string or trailing slash.
+        p = target()
+        if not p.exists():
+            return False, f"missing file {p}"
+        urls = _url_candidates(p.read_text(encoding="utf-8", errors="replace"))
+        if not urls:
+            return False, "no URL in the answer file"
+        _, body = client.call("GET", f"/agents/{agent_id}/context")
+        context = (body or {}).get("context") or "" if isinstance(body, dict) else ""
+        tab = _web_search_tab_body(context)
+        if not tab.strip():
+            return False, "no web_search tab in the agent context"
+        for url in urls:
+            if url in tab:
+                return True, f"answer URL {url!r} found verbatim in web_search results"
+        keys = {_url_key(u) for u in _url_candidates(tab)}
+        for url in urls:
+            if _url_key(url) in keys:
+                return True, f"answer URL {url!r} matches a web_search result (normalized)"
+        return False, (f"answer URL(s) {urls!r} not among the web_search result "
+                       f"URL(s) {sorted(keys)!r}")
     return False, f"unknown assertion type {kind!r}"
 
 

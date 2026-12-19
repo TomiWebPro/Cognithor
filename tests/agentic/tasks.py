@@ -540,6 +540,9 @@ TASKS = [
                 {"type": "file_exists", "path": "answer.txt"},
                 {"type": "file_regex", "path": "answer.txt", "pattern": r"500"},
                 {"type": "file_regex", "path": "answer.txt", "pattern": r"https?://"},
+                # E18: the source URL must be a real web_search result row -
+                # a pass on model knowledge + fetch_url is not a pass.
+                {"type": "web_search_result_url", "path": "answer.txt"},
             ],
         }],
     },
