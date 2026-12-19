@@ -140,7 +140,7 @@ def test_wake_caps_are_env_overridable(monkeypatch) -> None:
 
     assert agent_runs.alarm_wake_max_tokens() == 131072
     assert agent_runs.alarm_wake_max_seconds() == 180.0
-    assert agent_runs.alarm_wake_max_turns() == 3
+    assert agent_runs.alarm_wake_max_turns() == 5
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "65536")
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "60")
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "5")
@@ -152,7 +152,7 @@ def test_wake_caps_are_env_overridable(monkeypatch) -> None:
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "junk")
     assert agent_runs.alarm_wake_max_tokens() == 131072
     assert agent_runs.alarm_wake_max_seconds() == 180.0
-    assert agent_runs.alarm_wake_max_turns() == 3
+    assert agent_runs.alarm_wake_max_turns() == 5
     # An outrageous value stays bounded (a wake is a reaction, not a workload).
     monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "1000")
     assert agent_runs.alarm_wake_max_turns() == 20

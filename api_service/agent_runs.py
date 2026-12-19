@@ -73,7 +73,11 @@ DEFAULT_RUN_PROMPT = (
 # Issue #342: an alarm wake run is a bounded *reaction*, not a new workload.
 # Keep the turn/time/token budget small so a runaway model cannot park the
 # single wake worker (or spend unbounded money) on one reminder.
-ALARM_WAKE_MAX_TURNS = 3
+# E6g sweep (2026-12-19): 3 turns bound every wake (5/5 used all 3, one never
+# finished its read->write task); at 5 the model finished and stopped by
+# itself in 3-5 turns (5/5 completed, output -53%). Raised to 5; the wall and
+# token caps stay the runaway bounds.
+ALARM_WAKE_MAX_TURNS = 5
 # E6 wake arm (2026-12-18): a single slow provider call can exceed 60 s (beam
 # 6h wake: `timeout`, 0 turns, 62 s), and the provider timeout alone is 120 s.
 # 180 s = one full provider timeout + room for the remaining turns; the
