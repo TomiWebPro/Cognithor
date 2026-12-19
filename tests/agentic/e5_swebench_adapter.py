@@ -151,6 +151,25 @@ def extract_patch(workdir: Path) -> str:
     return _git("diff", "--binary", "--no-color", cwd=workdir).stdout
 
 
+def save_patch(patch: str, stamp: str, instance_id: str, label: str = "",
+               raw_dir: Path | None = None) -> Path | None:
+    """Persist a model patch under ``raw/`` the moment it is extracted.
+
+    A worktree is recycled by the next run of the same instance, so a patch
+    that only lives there (or only as a length in a summary) is lost. Every
+    arm should call this before the next repeat. Returns the saved path, or
+    ``None`` for an empty patch (nothing to preserve).
+    """
+    if not patch.strip():
+        return None
+    raw_dir = raw_dir or RAW
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    suffix = f"-{label}" if label else ""
+    path = raw_dir / f"{stamp}-E5-{_short(instance_id)}{suffix}-patch.diff"
+    path.write_text(patch, encoding="utf-8")
+    return path
+
+
 def _install_apps(client: E.Client, agent_id: str, apps: list[str] | None = None) -> None:
     for app_id in (apps or APPS):
         r, body = client.call("POST", f"/agents/{agent_id}/apps", json={"app_id": app_id})
@@ -242,6 +261,11 @@ def run_instance(client: E.Client, instance: dict, keep_agents: bool,
         if r.status_code >= 400:
             run = {"status": f"http-{r.status_code}", "error": str(run)[:500]}
         patch = extract_patch(workdir)
+        # Save the patch as its own file before anything can recycle the
+        # worktree (the raw JSON below is written after this, but a lost
+        # worktree has lost patches before - a standalone diff is the durable
+        # artifact the official eval consumes).
+        patch_path = save_patch(patch, stamp, instance_id)
         result.update({
             "goal": goal,
             "run": {
@@ -252,6 +276,7 @@ def run_instance(client: E.Client, instance: dict, keep_agents: bool,
             },
             "final_response": str((run or {}).get("final_response") or "")[:2000],
             "patch": patch,
+            "patch_path": str(patch_path) if patch_path else "",
             "patch_chars": len(patch),
             "patch_files": patch.count("\ndiff --git ") + (1 if patch.startswith("diff --git ") else 0),
             "elapsed_s": round(elapsed, 1),
