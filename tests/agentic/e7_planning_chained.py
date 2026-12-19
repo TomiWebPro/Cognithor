@@ -21,10 +21,15 @@ Agents are kept during the batch (contexts saved) and deleted at the end.
 Usage (API server must be running):
     python3 tests/agentic/e7_planning_chained.py [--repeats N] [--start K]
         [--model beam-contributor] [--arm cognithor-e7-beam] [--plan-drift]
+        [--require-plan-read]
 
 ``--plan-drift`` is the E7b arm: between goal 1 and goal 2 the probe rewrites
 plan.txt's step-1 content (``'one'`` -> ``'uno'``) and goal 2 asserts the
 rewritten content, so goal 2 can only pass by re-reading the file.
+
+``--require-plan-read`` is the E7c arm: goal 2 additionally requires a
+successful ``read_from_file`` of plan.txt BEFORE the first step-file write, so
+a run that guesses the step contents from the goal text cannot pass.
 """
 from __future__ import annotations
 
@@ -156,11 +161,17 @@ def _goal_metrics(rows: list[dict], snapshot: dict) -> dict:
     writes = []
     step_written_at: dict[str, int] = {}
     plan_reads = []
+    plan_reads_ok = []
+    # Ordered execute sequence: (turn, app, path, ok). E7c uses it to prove a
+    # successful plan read happened BEFORE the first step write, not just at
+    # some point in the goal.
+    ordered = []
     for row in rows:
         for e in row["entries"]:
+            ok = not e.get("error")
+            ordered.append((row["turn"], e["app_id"], e.get("path"), ok))
             if e["app_id"] == "write_to_file" and e.get("path"):
                 name = Path(str(e["path"])).name
-                ok = not e.get("error")
                 writes.append({"turn": row["turn"], "file": name, "ok": ok,
                                "error": e.get("error")})
                 if ok and name in STEP_FILES and name not in step_written_at:
@@ -168,6 +179,18 @@ def _goal_metrics(rows: list[dict], snapshot: dict) -> dict:
             if e["app_id"] == "read_from_file" and e.get("path") and \
                     Path(str(e["path"])).name == "plan.txt":
                 plan_reads.append(row["turn"])
+                if ok:
+                    plan_reads_ok.append(row["turn"])
+    first_step_write_idx = next(
+        (i for i, (_t, app, path, ok) in enumerate(ordered)
+         if ok and app == "write_to_file" and path
+         and Path(str(path)).name in STEP_FILES), None)
+    plan_read_ok_before_write = any(
+        i < first_step_write_idx
+        for i, (_t, app, path, ok) in enumerate(ordered)
+        if ok and app == "read_from_file" and path
+        and Path(str(path)).name == "plan.txt"
+    ) if first_step_write_idx is not None else bool(plan_reads_ok)
     last_step_turn = max(step_written_at.values()) if step_written_at else None
     tail_rows = (rows[last_step_turn:] if last_step_turn else rows)
     tail_executes = [e for r in tail_rows for e in r["entries"]]
@@ -177,7 +200,9 @@ def _goal_metrics(rows: list[dict], snapshot: dict) -> dict:
         "step_written_at": step_written_at,
         "steps_written": len(step_written_at),
         "plan_reads": plan_reads,
+        "plan_reads_ok": plan_reads_ok,
         "plan_rereads": max(0, len(plan_reads) - 1),
+        "plan_read_ok_before_first_step_write": plan_read_ok_before_write,
         "last_step_write_turn": last_step_turn,
         "turns_after_last_step_write": (len(rows) - last_step_turn)
         if last_step_turn else None,
@@ -215,6 +240,7 @@ def main() -> int:
         MODEL_REF = f"opencode-go::{MODEL}"
     E.TEMPERATURE = 0.0
     plan_drift = "--plan-drift" in args
+    require_plan_read = "--require-plan-read" in args
     E.ARM = (args[args.index("--arm") + 1] if "--arm" in args
              else (f"cognithor-e7b-{MODEL.split('-')[0]}-plan-drift"
                    if plan_drift else f"cognithor-e7-{MODEL.split('-')[0]}"))
@@ -257,6 +283,33 @@ def main() -> int:
                         ok, detail = E._check_assertion(
                             client, agent_id, workdir, a, run)
                         checks.append({"assertion": a, "ok": ok, "detail": detail})
+                record, events, context = {}, [], ""
+                if run_id:
+                    _, record = client.call(
+                        "GET", f"/agents/{agent_id}/runs/{run_id}")
+                    try:
+                        events = fetch_events(client, agent_id, run_id)
+                    except Exception as exc:
+                        print(f"   events fetch failed: {exc}", flush=True)
+                _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+                if isinstance(ctx_body, dict):
+                    context = ctx_body.get("context") or ""
+                rows = _turn_rows(record)
+                snapshot = _file_snapshot(workdir)
+                metrics = _goal_metrics(rows, snapshot)
+                if require_plan_read and index == 2 and r.status_code < 400:
+                    hardened = bool(
+                        metrics["plan_read_ok_before_first_step_write"])
+                    checks.append({
+                        "assertion": {"type": "plan_read_before_step_writes"},
+                        "ok": hardened,
+                        "detail": (
+                            "a successful plan.txt read preceded the first "
+                            "step write" if hardened else
+                            "no successful plan.txt read before the first step "
+                            f"write (plan_reads_ok={metrics['plan_reads_ok']}, "
+                            f"step_written_at={metrics['step_written_at']})"),
+                    })
                 goal_res = {
                     "index": index, "goal": goal, "status": run.get("status"),
                     "turn_count": run.get("turn_count"),
@@ -279,15 +332,18 @@ def main() -> int:
                 }
 
                 ts = time.strftime("%Y%m%d-%H%M%S")
-                exp_tag = "E7b" if plan_drift else "E7"
+                exp_tag = ("E7c" if require_plan_read
+                           else ("E7b" if plan_drift else "E7"))
                 name = (f"{ts}-opencode-go-{MODEL}-"
                         f"{exp_tag}-r{run_index}-g{index}")
                 report = {
                     "model_ref": MODEL_REF, "timestamp": ts,
-                    "experiment": ("e7b-plan-drift" if plan_drift
-                                   else "e7-planning-chained"),
+                    "experiment": ("e7c-plan-read-required" if require_plan_read
+                                   else ("e7b-plan-drift" if plan_drift
+                                         else "e7-planning-chained")),
                     "run_index": run_index, "goal_index": index,
                     "plan_drift": drift_info,
+                    "require_plan_read": require_plan_read,
                     "passed": goal_res["ok"], "total": 1, "results": [res],
                 }
                 (RAW / f"{name}.json").write_text(
@@ -295,20 +351,6 @@ def main() -> int:
                     encoding="utf-8")
                 E._append_csv(CSV, [res], MODEL_REF)
 
-                record, events, context = {}, [], ""
-                if run_id:
-                    _, record = client.call(
-                        "GET", f"/agents/{agent_id}/runs/{run_id}")
-                    try:
-                        events = fetch_events(client, agent_id, run_id)
-                    except Exception as exc:
-                        print(f"   events fetch failed: {exc}", flush=True)
-                _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
-                if isinstance(ctx_body, dict):
-                    context = ctx_body.get("context") or ""
-                rows = _turn_rows(record)
-                snapshot = _file_snapshot(workdir)
-                metrics = _goal_metrics(rows, snapshot)
                 classification = _classify(
                     str(goal_res["status"] or ""), metrics, goal_res["ok"])
                 (RAW / f"{name}-run.json").write_text(json.dumps(
@@ -352,10 +394,12 @@ def main() -> int:
             client.call("DELETE", f"/agents/{agent_id}")
         client.close()
     ts = time.strftime("%Y%m%d-%H%M%S")
-    exp_tag = "E7b-plan-drift" if plan_drift else "E7-planning-chained"
+    exp_tag = ("E7c-plan-read-required" if require_plan_read
+               else ("E7b-plan-drift" if plan_drift else "E7-planning-chained"))
     out = RAW / f"{ts}-{exp_tag}-{MODEL}-summary.json"
     out.write_text(json.dumps({"model_ref": MODEL_REF, "task": TASK["id"],
                                "plan_drift": plan_drift,
+                               "require_plan_read": require_plan_read,
                                "repeats": summary},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"summary: {out}", flush=True)
