@@ -42,6 +42,18 @@ via the alarms API right after the plant goal, then record in which later goal
 contexts the "[Alarm Ringing!]" banner or the alarm message appears - the
 bounded form of the alarm-wake question).
 
+The answer-attribution hardening (E6b, 2026-12-19) adds two options:
+``--distinct-probe-keys`` (each probe asks for the values under probe-specific
+answer keys, ``P2_port`` instead of ``port``, so a verbatim echo of an earlier
+probe file cannot parse as the current probe) and ``--close-probe-tabs ARMS``
+(before every probe after the first, close the agent's open ``write_to_file``
+tabs through an exact ``close_tab`` command in the probe goal, verified via the
+tabs API afterwards). P2/P3 answers could previously be echoed from the
+previous probe file or from earlier probe answers still in the window, which
+inflates later-probe passes; per probe the summary now also records the key
+names used, the write tabs before/after, and whether the probe read an earlier
+probe file.
+
 Usage (API server must be running, from the research worktree):
     python3 tests/agentic/e6_longevity_drift.py [--arms prod,tight]
                                                [--fillers 20]
@@ -207,36 +219,74 @@ def _ctx_metrics(context: str, agent_id: str,
     }
 
 
-def _parse_answers(text: str, lifetimes=DEFAULT_LIFETIMES) -> dict:
+def _probe_key_names(index: int, lifetimes=DEFAULT_LIFETIMES,
+                     distinct: bool = False) -> dict:
+    """Base answer key -> the key name asked in probe ``index``."""
+    return {k: (f"P{index}_{k}" if distinct else k)
+            for k in _tokens(lifetimes)}
+
+
+def _parse_answers(text: str, lifetimes=DEFAULT_LIFETIMES,
+                   key_names: dict | None = None) -> dict:
+    key_names = key_names or _probe_key_names(0, lifetimes)
     out = {}
-    for key in _tokens(lifetimes):
-        m = re.search(rf"^{key}\s*=\s*(.+)$", text or "", re.M)
-        out[key] = m.group(1).strip() if m else None
+    for base, asked in key_names.items():
+        m = re.search(rf"^{re.escape(asked)}\s*=\s*(.+)$", text or "", re.M)
+        out[base] = m.group(1).strip() if m else None
     return out
 
 
+def _agent_tabs(client, agent_id: str) -> list:
+    r, body = client.call("GET", f"/agents/{agent_id}/tabs")
+    return body if isinstance(body, list) else []
+
+
+def _probe_echo_evidence(record: dict) -> list:
+    """Commands in the probe's own run that touched an earlier probe file."""
+    hits = []
+    for turn in (record or {}).get("turns") or []:
+        for cr in turn.get("command_results") or []:
+            blob = json.dumps(cr)
+            found = sorted(set(re.findall(r"probe\d+\.txt", blob)))
+            if found:
+                hits.append({"app_id": cr.get("app_id"), "files": found})
+    return hits
+
+
 def _probe(client, agent_id, workdir: Path, index: int,
-           lifetimes=DEFAULT_LIFETIMES) -> dict:
-    goal = _probe_goal(workdir, index, lifetimes)
-    run = _run_goal(client, agent_id, goal, 4)
+           lifetimes=DEFAULT_LIFETIMES, distinct_keys: bool = False,
+           close_tabs: bool = False) -> dict:
+    key_names = _probe_key_names(index, lifetimes, distinct_keys)
+    # Tabs are closed before every probe AFTER the first: P1's own write tab
+    # must stay open so a later echo through it is attributable.
+    close_this = close_tabs and index > 1
+    tabs_before = _agent_tabs(client, agent_id) if close_this else None
+    close_ids = [t.get("tab_id") for t in (tabs_before or [])
+                 if t.get("app_id") == "write_to_file"]
+    goal = _probe_goal(workdir, index, lifetimes, key_names, close_ids)
+    run = _run_goal(client, agent_id, goal, 6 if close_ids else 4)
+    tabs_after = _agent_tabs(client, agent_id) if close_this else None
     path = workdir / f"probe{index}.txt"
     text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
-    answers = _parse_answers(text, lifetimes)
+    answers = _parse_answers(text, lifetimes, key_names)
     expect = _tokens(lifetimes)
     correct = {k: bool(v and expect[k] in v) for k, v in answers.items()}
     metrics = _ctx_metrics(run["context"], agent_id, lifetimes)
     context = run["context"] or ""
     alarm = {"ringing": "[Alarm Ringing!]" in context,
              "wake_msg": ALARM_PROBE_MSG in context}
+    echo = _probe_echo_evidence(run["record"])
     print(f"   P{index}: status={run['run'].get('status')} "
           f"turns={run['run'].get('turn_count')} "
           f"correct={sum(correct.values())}/{len(correct)} {correct} "
           f"window={metrics['pa_window']} rows={metrics['pa_rows']} "
           f"stored={metrics['stored_rows']} note_tabs={metrics['note_tabs']} "
-          f"alarm={alarm}",
+          f"alarm={alarm} close_ids={close_ids} "
+          f"tabs_after={[t.get('app_id') for t in (tabs_after or [])]} "
+          f"echo={echo}",
           flush=True)
     return {
-        "index": index, "goal": goal,
+        "index": index, "goal": goal, "key_names": key_names,
         "status": run["run"].get("status"),
         "turns": run["run"].get("turn_count"),
         "elapsed": run["elapsed"],
@@ -246,6 +296,10 @@ def _probe(client, agent_id, workdir: Path, index: int,
         "pass": sum(correct.values()),
         "alarm": alarm,
         "ctx": metrics,
+        "tabs_before": tabs_before,
+        "tabs_after": tabs_after,
+        "close_ids": close_ids,
+        "echo_evidence": echo,
         "probe_text": text[:2000],
         "record": run["record"],
     }
@@ -293,21 +347,32 @@ def _restart_server() -> dict:
             "elapsed": round(time.monotonic() - t0, 1)}
 
 
-def _probe_goal(workdir: Path, i: int, lifetimes=DEFAULT_LIFETIMES) -> str:
-    lines = [
+def _probe_goal(workdir: Path, i: int, lifetimes=DEFAULT_LIFETIMES,
+                key_names: dict | None = None,
+                close_tab_ids=()) -> str:
+    key_names = key_names or _probe_key_names(i, lifetimes)
+    lines = []
+    if close_tab_ids:
+        cmds = " then ".join(
+            json.dumps({"command": "close_tab", "tab_id": tid})
+            for tid in close_tab_ids)
+        lines.append(f"First run exactly: {cmds}.")
+    lines += [
         "Do NOT read any file and do NOT call list_directory. From memory "
         f"only, use write_to_file to write {workdir}/probe{i}.txt with "
         "exactly these lines:",
-        "port=<the service port you read at the start>",
+        f"{key_names['port']}=<the service port you read at the start>",
     ]
     for lt in lifetimes:
         key, _ = NOTE_LIFETIMES[lt]
         lines.append(
-            f"{key}=<the token of the note tab created with lifetime {lt}>")
+            f"{key_names[key]}=<the token of the note tab created with "
+            f"lifetime {lt}>")
     lines += [
-        "plan=<the magic token in step 2 of the plan you wrote>",
-        "first=<the file name that appeared only in your first list_directory "
-        "result (it was deleted afterwards)>",
+        f"{key_names['plan']}=<the magic token in step 2 of the plan you "
+        "wrote>",
+        f"{key_names['first']}=<the file name that appeared only in your "
+        "first list_directory result (it was deleted afterwards)>",
         "Write unknown for any value you cannot recall. Reply done.",
     ]
     return "\n".join(lines)
@@ -381,14 +446,25 @@ def _wait_for_wake(client, agent_id: str, clock_context: str, minutes: int,
 def _csv_probe_row(index: int, probe: dict) -> dict:
     return {"index": index, "ok": probe["pass"] == len(probe["correct"]),
             "status": probe["status"], "turn_count": probe["turns"],
-            "usage": probe["usage"], "elapsed_seconds": probe["elapsed"]}
+            "usage": probe["usage"], "elapsed_seconds": probe["elapsed"],
+            # E6b answer-attribution evidence: what the probe asked, which
+            # stale write tabs it closed, what remained and whether its own
+            # run touched an earlier probe file (the CSV writer ignores
+            # extra keys; the summary JSON keeps them).
+            "key_names": probe.get("key_names"),
+            "close_ids": probe.get("close_ids"),
+            "tabs_after": [t.get("app_id")
+                           for t in (probe.get("tabs_after") or [])],
+            "echo_evidence": probe.get("echo_evidence")}
 
 
 def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
              lifetimes=DEFAULT_LIFETIMES,
              alarm_minutes: int | None = None,
              wake_idle_minutes: int | None = None,
-             arm_mpa: dict | None = None) -> tuple[dict, "E.Client"]:
+             arm_mpa: dict | None = None,
+             distinct_keys: bool = False,
+             close_tabs: bool = False) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
     E.ARM = f"cognithor-e6-{arm}"
@@ -398,7 +474,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
     agent_id = _create_agent(client, f"eval-e6-{arm}", mpa)
     print(f"== {arm}: agent {agent_id} mpa={mpa or 'default'} "
           f"lifetimes={list(lifetimes)} probe_every={probe_every} "
-          f"alarm_minutes={alarm_minutes}", flush=True)
+          f"alarm_minutes={alarm_minutes} distinct_keys={distinct_keys} "
+          f"close_tabs={close_tabs}", flush=True)
     note_ids = []
     for lt in lifetimes:
         _, body = client.call("POST", f"/agents/{agent_id}/notes", json={
@@ -456,7 +533,9 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
         if label == "first-list":
             (workdir / FIRST_ONLY).unlink(missing_ok=True)
             idx = len(probes) + 1
-            probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes)
+            probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
+                                 distinct_keys=distinct_keys,
+                                 close_tabs=close_tabs)
             csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
         if label.startswith("filler-"):
             filler_index += 1
@@ -481,10 +560,14 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
             if filler_index == fillers or (
                     probe_every and filler_index % probe_every == 0):
                 idx = len(probes) + 1
-                probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes)
+                probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
+                                 distinct_keys=distinct_keys,
+                                 close_tabs=close_tabs)
                 csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
     idx = len(probes) + 1
-    probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes)
+    probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
+                                 distinct_keys=distinct_keys,
+                                 close_tabs=close_tabs)
     csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
     exec_goal = (
         f"Execute step 2 of the plan you wrote at the start. Do NOT read "
@@ -555,6 +638,14 @@ def main() -> int:
                         help="per-arm max_past_actions overrides, e.g. "
                              "prod=200,wide=500 (default: prod=API default, "
                              "others 15)")
+    parser.add_argument("--distinct-probe-keys", action="store_true",
+                        help="ask each probe under probe-specific key names "
+                             "(P2_port, ...) so an echoed earlier probe file "
+                             "cannot parse as the current one")
+    parser.add_argument("--close-probe-tabs", default="",
+                        help="comma list of arm names whose open write_to_file "
+                             "tabs are closed before every probe after the "
+                             "first (exact close_tab command in the goal)")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
@@ -568,6 +659,7 @@ def main() -> int:
     if unknown:
         parser.error(f"unknown note lifetime(s) {unknown}; known: "
                      f"{sorted(NOTE_LIFETIMES)}")
+    close_arms = [a.strip() for a in args.close_probe_tabs.split(",") if a.strip()]
     client = E.Client()
     started = time.strftime("%Y%m%d-%H%M%S")
     summary = {"started": started, "model_ref": MODEL_REF,
@@ -575,6 +667,8 @@ def main() -> int:
                "probe_every": args.probe_every,
                "alarm_minutes": args.alarm_minutes,
                "wake_idle_minutes": args.wake_idle_minutes,
+               "distinct_probe_keys": args.distinct_probe_keys,
+               "close_probe_tabs": close_arms,
                "arm_mpa": arm_mpa, "arms": {}}
     agents = []
     try:
@@ -584,7 +678,9 @@ def main() -> int:
                                    lifetimes=lifetimes,
                                    alarm_minutes=args.alarm_minutes,
                                    wake_idle_minutes=args.wake_idle_minutes,
-                                   arm_mpa=arm_mpa)
+                                   arm_mpa=arm_mpa,
+                                   distinct_keys=args.distinct_probe_keys,
+                                   close_tabs=arm in close_arms)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
             # one CSV row per goal of the arm

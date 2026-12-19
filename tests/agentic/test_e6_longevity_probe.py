@@ -1,0 +1,87 @@
+"""Unit tests for the E6b answer-attribution hardening.
+
+E6b made two failure modes attributable: a probe could pass by echoing the
+previous probe file (fixed by probe-specific answer keys, so an earlier file
+cannot parse as the current probe) or by echoing an earlier probe answer
+still in the window (made visible by per-probe key names, tab snapshots and
+the echo evidence). These tests pin the pure helpers; no server is needed.
+"""
+
+from __future__ import annotations
+
+import e6_longevity_drift as probe
+
+
+def test_key_names_are_probe_specific_only_when_distinct():
+    plain = probe._probe_key_names(3)
+    distinct = probe._probe_key_names(3, distinct=True)
+    assert plain["port"] == "port"
+    assert distinct["port"] == "P3_port"
+    assert distinct["ten"] == "P3_ten"
+    # every asked key is renamed, so no earlier probe's line parses as this one
+    assert set(plain) == set(distinct)
+    assert all(distinct[k] != plain[k] for k in plain)
+
+
+def test_parse_answers_ignores_an_earlier_probe_file():
+    earlier = "port=7001\nten=TEN-TOKEN-42\nplan=PLAN-MAGIC-9\nfirst=first-only.txt"
+    names = probe._probe_key_names(2, distinct=True)
+    parsed = probe._parse_answers(earlier, key_names=names)
+    assert parsed == {k: None for k in names}, (
+        "an echoed P1 file must not satisfy the P2 probe")
+    current = "P2_port=7001\nP2_ten=TEN-TOKEN-42"
+    parsed = probe._parse_answers(current, key_names=names)
+    assert parsed["port"] == "7001"
+    assert parsed["ten"] == "TEN-TOKEN-42"
+    assert parsed["plan"] is None
+
+
+def test_parse_answers_default_keys_stay_backwards_compatible():
+    parsed = probe._parse_answers("port=7001\nkilo=KILO-TOKEN-77")
+    assert parsed["port"] == "7001"
+    assert parsed["kilo"] == "KILO-TOKEN-77"
+    assert parsed["ten"] is None
+
+
+def test_probe_goal_asks_distinct_keys_and_close_commands():
+    names = probe._probe_key_names(2, distinct=True)
+    goal = probe._probe_goal(probe.Path("/tmp/x"), 2, key_names=names,
+                             close_tab_ids=["t1", "t2"])
+    assert "P2_port=<the service port" in goal
+    assert "\nport=" not in goal
+    assert '{"command": "close_tab", "tab_id": "t1"}' in goal
+    assert '{"command": "close_tab", "tab_id": "t2"}' in goal
+    assert goal.index("close_tab") < goal.index("write_to_file")
+
+
+def test_probe_goal_without_close_ids_has_no_close_command():
+    goal = probe._probe_goal(probe.Path("/tmp/x"), 1)
+    assert "close_tab" not in goal
+
+
+def test_echo_evidence_flags_an_earlier_probe_file():
+    record = {"turns": [
+        {"command_results": [{"app_id": "read_from_file",
+                              "data": {"content": "from probe1.txt"}}]},
+        {"command_results": [{"app_id": "write_to_file",
+                              "data": {"path": "probe2.txt", "ok": True}}]},
+    ]}
+    hits = probe._probe_echo_evidence(record)
+    assert {"app_id": "read_from_file", "files": ["probe1.txt"]} in hits
+    assert {"app_id": "write_to_file", "files": ["probe2.txt"]} in hits
+    assert probe._probe_echo_evidence({}) == []
+
+
+def test_csv_probe_row_carries_the_attribution_fields():
+    p = {"pass": 1, "correct": {"port": True, "plan": False},
+         "status": "completed", "turns": 3, "usage": {"input_tokens": 10},
+         "elapsed": 1.5, "key_names": {"port": "P2_port"},
+         "close_ids": ["t1"],
+         "tabs_after": [{"app_id": "write_to_file", "tab_id": "t9"}],
+         "echo_evidence": []}
+    row = probe._csv_probe_row(2, p)
+    assert row["ok"] is False
+    assert row["key_names"] == {"port": "P2_port"}
+    assert row["close_ids"] == ["t1"]
+    assert row["tabs_after"] == ["write_to_file"]
+    assert row["echo_evidence"] == []
