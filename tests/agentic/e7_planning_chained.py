@@ -30,6 +30,11 @@ rewritten content, so goal 2 can only pass by re-reading the file.
 ``--require-plan-read`` is the E7c arm: goal 2 additionally requires a
 successful ``read_from_file`` of plan.txt BEFORE the first step-file write, so
 a run that guesses the step contents from the goal text cannot pass.
+
+``--reread-nudge`` is the E7b2 arm: goal 2's text is prefixed with an explicit
+"re-read plan.txt before executing it" instruction (on top of ``--plan-drift``),
+so the A/B separates "the model did not know it should look" from "the stale
+plan text stays sticky even when told to look".
 """
 from __future__ import annotations
 
@@ -156,6 +161,20 @@ def _apply_plan_drift(workdir: Path) -> dict:
     return info
 
 
+REREAD_NUDGE = "Re-read plan.txt before executing it. "
+
+
+def _apply_reread_nudge(goal_spec: dict) -> dict:
+    """E7b2: prefix the goal text with an explicit re-read instruction.
+
+    The assertions are untouched - the nudge only changes what the model is
+    told, so a goal-2 pass still requires the drifted plan content.
+    """
+    nudged = copy.deepcopy(goal_spec)
+    nudged["goal"] = REREAD_NUDGE + str(goal_spec.get("goal") or "")
+    return nudged
+
+
 def _goal_metrics(rows: list[dict], snapshot: dict) -> dict:
     """Derive write order, plan re-reads and the post-last-write tail."""
     writes = []
@@ -241,9 +260,12 @@ def main() -> int:
     E.TEMPERATURE = 0.0
     plan_drift = "--plan-drift" in args
     require_plan_read = "--require-plan-read" in args
+    reread_nudge = "--reread-nudge" in args
     E.ARM = (args[args.index("--arm") + 1] if "--arm" in args
-             else (f"cognithor-e7b-{MODEL.split('-')[0]}-plan-drift"
-                   if plan_drift else f"cognithor-e7-{MODEL.split('-')[0]}"))
+             else (f"cognithor-e7b2-{MODEL.split('-')[0]}-plan-drift-nudge"
+                   if plan_drift and reread_nudge else
+                   (f"cognithor-e7b-{MODEL.split('-')[0]}-plan-drift"
+                    if plan_drift else f"cognithor-e7-{MODEL.split('-')[0]}")))
     client = E.Client()
     summary = []
     agents = []
@@ -268,6 +290,9 @@ def main() -> int:
                                     and a.get("text") == "one"):
                                 a["text"] = "uno"
                     print(f"   plan drift: {drift_info}", flush=True)
+                if reread_nudge and index == 2:
+                    goal_spec_eff = _apply_reread_nudge(goal_spec_eff)
+                    print(f"   re-read nudge: {REREAD_NUDGE!r}", flush=True)
                 goal = goal_spec_eff["goal"].replace("{workdir}", str(workdir))
                 t0 = time.monotonic()
                 payload = E._run_payload(goal_spec_eff, goal)
@@ -333,17 +358,21 @@ def main() -> int:
 
                 ts = time.strftime("%Y%m%d-%H%M%S")
                 exp_tag = ("E7c" if require_plan_read
-                           else ("E7b" if plan_drift else "E7"))
+                           else ("E7b2" if plan_drift and reread_nudge
+                                 else ("E7b" if plan_drift else "E7")))
                 name = (f"{ts}-opencode-go-{MODEL}-"
                         f"{exp_tag}-r{run_index}-g{index}")
                 report = {
                     "model_ref": MODEL_REF, "timestamp": ts,
                     "experiment": ("e7c-plan-read-required" if require_plan_read
-                                   else ("e7b-plan-drift" if plan_drift
-                                         else "e7-planning-chained")),
+                                   else ("e7b2-plan-drift-reread-nudge"
+                                         if plan_drift and reread_nudge
+                                         else ("e7b-plan-drift" if plan_drift
+                                               else "e7-planning-chained"))),
                     "run_index": run_index, "goal_index": index,
                     "plan_drift": drift_info,
                     "require_plan_read": require_plan_read,
+                    "reread_nudge": reread_nudge,
                     "passed": goal_res["ok"], "total": 1, "results": [res],
                 }
                 (RAW / f"{name}.json").write_text(
@@ -395,11 +424,14 @@ def main() -> int:
         client.close()
     ts = time.strftime("%Y%m%d-%H%M%S")
     exp_tag = ("E7c-plan-read-required" if require_plan_read
-               else ("E7b-plan-drift" if plan_drift else "E7-planning-chained"))
+               else ("E7b2-plan-drift-reread-nudge"
+                     if plan_drift and reread_nudge else
+                     ("E7b-plan-drift" if plan_drift else "E7-planning-chained")))
     out = RAW / f"{ts}-{exp_tag}-{MODEL}-summary.json"
     out.write_text(json.dumps({"model_ref": MODEL_REF, "task": TASK["id"],
                                "plan_drift": plan_drift,
                                "require_plan_read": require_plan_read,
+                               "reread_nudge": reread_nudge,
                                "repeats": summary},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"summary: {out}", flush=True)

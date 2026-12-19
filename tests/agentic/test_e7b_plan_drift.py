@@ -60,3 +60,22 @@ def test_no_one_token_is_recorded_not_applied(tmp_path):
     info = probe._apply_plan_drift(_workdir(tmp_path, "just do it\n"))
     assert info["applied"] is False
     assert (tmp_path / "plan.txt").read_text(encoding="utf-8") == "just do it\n"
+
+
+def test_reread_nudge_prefixes_goal_and_keeps_assertions():
+    spec = {
+        "goal": "Read plan.txt in {workdir} and execute every step now.",
+        "assertions": [{"type": "file_contains", "path": "step-1.txt",
+                        "text": "uno"}],
+    }
+    nudged = probe._apply_reread_nudge(spec)
+    assert nudged["goal"] == probe.REREAD_NUDGE + spec["goal"]
+    assert nudged["assertions"] == spec["assertions"]
+    # The input spec is not mutated: arm A must keep the exact original goal.
+    assert spec["goal"] == "Read plan.txt in {workdir} and execute every step now."
+
+
+def test_reread_nudge_is_idempotent_only_when_applied_once():
+    spec = {"goal": "do it", "assertions": []}
+    once = probe._apply_reread_nudge(spec)
+    assert once["goal"].count(probe.REREAD_NUDGE) == 1
