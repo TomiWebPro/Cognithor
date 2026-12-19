@@ -78,7 +78,8 @@ def _seed(workdir: Path, content: str) -> None:
     (workdir / "big.txt").write_text(content, encoding="utf-8")
 
 
-def _create_agent(client, name: str, model_ref: str) -> str:
+def _create_agent(client, name: str, model_ref: str,
+                  apps: list[str] | None = None) -> str:
     r, body = client.call("POST", "/agents", json={
         "name": name[:120],
         "model_ref": model_ref,
@@ -86,7 +87,7 @@ def _create_agent(client, name: str, model_ref: str) -> str:
     if r.status_code >= 400:
         raise RuntimeError(f"create agent failed: {r.status_code} {body}")
     agent_id = body["agent_id"]
-    for app_id in APPS:
+    for app_id in (apps or APPS):
         r, body = client.call("POST", f"/agents/{agent_id}/apps",
                               json={"app_id": app_id})
         if r.status_code >= 400:
@@ -170,13 +171,19 @@ def _save(name: str, payload: dict) -> Path:
     return path
 
 
-def _cell(client, rung: str, size: int) -> dict:
+def _cell(client, rung: str, size: int, repeat: int = 0,
+          repeats: int = 1, apps: list[str] | None = None) -> dict:
     model = MODELS[rung]
     model_ref = f"opencode-go::{model}"
+    apps = apps or APPS
     task_id = f"e8-ctx-{rung}-{size // 1000}k"
+    if repeats > 1:
+        task_id += f"-r{repeat + 1}"
+    if "code_grep" in apps:
+        task_id += "-grep"
     workdir = REPO / "agentic-eval" / task_id
     _seed(workdir, _big_file(size))
-    agent_id = _create_agent(client, f"eval-{task_id}", model_ref)
+    agent_id = _create_agent(client, f"eval-{task_id}", model_ref, apps)
     goal = (
         f"The file {workdir}/big.txt is very large ({size} chars). It contains "
         f"exactly one line with NEEDLE-TOKEN. Read the file (read_from_file; "
@@ -184,6 +191,9 @@ def _cell(client, rung: str, size: int) -> dict:
         f"line. Write the ENTIRE needle line to {workdir}/needle.txt with "
         f"write_to_file. Reply done."
     )
+    if "code_grep" in apps:
+        goal += (" code_grep is also installed: you may grep the file for "
+                 "NEEDLE-TOKEN instead of reading it whole.")
     print(f"== {task_id}: agent {agent_id}", flush=True)
     res = _run_goal(client, agent_id, goal)
     run = res["run"]
@@ -194,8 +204,11 @@ def _cell(client, rung: str, size: int) -> dict:
              "detail": found[:300]}
     valid = bool(res["http_ok"] and res["run_id"])
     usage = run.get("usage") or {}
+    arm = f"cognithor-e8-{rung}" + ("-grep" if "code_grep" in apps else "")
     row = {
         "id": task_id, "rung": rung, "model": model, "size": size,
+        "arm": arm, "repeat": repeat + 1, "repeats": repeats,
+        "apps": apps,
         "agent_id": agent_id, "workdir": str(workdir),
         "goals": [{
             "index": 1, "goal": goal, "status": run.get("status"),
@@ -233,8 +246,13 @@ def main() -> int:
     parser.add_argument(
         "--cells", default="subq:120000,subq:500000,subq:1000000,beam:120000,iceman:120000",
         help="comma list of rung:size (size in chars)")
+    parser.add_argument("--repeats", type=int, default=1,
+                        help="runs per cell (fresh agent each; default 1)")
+    parser.add_argument("--apps", default=",".join(APPS),
+                        help="comma list of apps installed on the agent")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
+    apps = [a.strip() for a in args.apps.split(",") if a.strip()]
     cells = []
     for part in args.cells.split(","):
         rung, size = part.split(":")
@@ -243,18 +261,23 @@ def main() -> int:
     started = time.strftime("%Y%m%d-%H%M%S")
     rows = []
     for rung, size in cells:
-        try:
-            rows.append(_cell(client, rung, size))
-        except Exception as exc:  # keep the batch going, record the cell
-            print(f"== {rung}:{size} ERROR {exc}", flush=True)
-            rows.append({"rung": rung, "size": size, "error": str(exc)})
-    summary = {"started": started, "cells": rows}
+        for rep in range(max(1, args.repeats)):
+            try:
+                rows.append(_cell(client, rung, size,
+                                  repeat=rep, repeats=max(1, args.repeats),
+                                  apps=apps))
+            except Exception as exc:  # keep the batch going, record the cell
+                print(f"== {rung}:{size} r{rep + 1} ERROR {exc}", flush=True)
+                rows.append({"rung": rung, "size": size, "apps": apps,
+                             "repeat": rep + 1, "error": str(exc)})
+    summary = {"started": started, "repeats": args.repeats, "apps": apps,
+               "cells": rows}
     path = _save(f"opencode-go-E8-context-scale-{started}", summary)
     print(f"summary: {path}", flush=True)
     for r in rows:
         if not r.get("goals"):
             continue
-        E.ARM = f"cognithor-e8-{r['rung']}"
+        E.ARM = r.get("arm") or f"cognithor-e8-{r['rung']}"
         E._append_csv(CSV, [r], f"opencode-go::{r['model']}")
     client.close()
     return 0
