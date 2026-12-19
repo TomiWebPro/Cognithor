@@ -181,7 +181,8 @@ def _ensure_read(client, agent_id, goal, index, workdir, want):
         attempts.append({"try": try_i, "status": run["run"].get("status"),
                          "turns": run["run"].get("turn_count"),
                          "alpha_visible": view["world"]["alpha_visible"],
-                         "beta_visible": view["world"]["beta_visible"]})
+                         "beta_visible": view["world"]["beta_visible"],
+                         "res": res})
         if view["world"]["both_visible"] or view["world"][want]:
             break
     return run, res, ctx, view, attempts
@@ -332,7 +333,12 @@ def main() -> int:
                 (RAW / f"{name}.json").write_text(
                     json.dumps(report, indent=2, ensure_ascii=False),
                     encoding="utf-8")
-                E._append_csv(CSV, [res], MODEL_REF)
+                retry_rows = H._retry_rows(ra_tries) + H._retry_rows(rb_tries)
+                E._append_csv(
+                    CSV,
+                    ([{"id": task["id"], "goals": retry_rows}]
+                     if retry_rows else []) + [res],
+                    MODEL_REF)
                 (RAW / f"{name}-run.json").write_text(json.dumps({
                     "agent_id": agent_id, "valid": bool(arm_ok),
                     "read": {"context_view": read_view,

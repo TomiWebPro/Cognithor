@@ -219,6 +219,24 @@ def _goal_result(run: dict, elapsed: float, checks: list, index: int,
     }
 
 
+def _retry_rows(tries: list[dict]) -> list[dict]:
+    """CSV rows for the read tries a retry superseded.
+
+    The report keeps only the last try of a retried read goal, so the earlier
+    tries' turns and tokens used to vanish from results.csv (E4h4: 68 CSV
+    turns vs 110 raw turns across 15 tries).  Each superseded try becomes its
+    own row tagged ``try<n>`` (rendered ``<task>#<index>@try<n>``); the final
+    try stays the untagged outcome row, so filtering the tag reproduces the
+    old numbers.  ``tries`` entries carry ``try`` and their goal ``res``.
+    """
+    rows = []
+    for entry in tries[:-1]:
+        res = dict(entry["res"])
+        res["csv_tag"] = f"try{entry['try']}"
+        rows.append(res)
+    return rows
+
+
 def _run_goal(client, agent_id: str, goal: str, max_turns: int,
               checks_spec: list | None = None) -> dict:
     t0 = time.monotonic()

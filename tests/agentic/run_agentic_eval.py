@@ -393,6 +393,23 @@ def _csv_arm_label() -> str:
     return f"{ARM}@{attempt}" if attempt else ARM
 
 
+def _csv_task_cell(task: dict, goal: dict) -> str:
+    """The task cell for one CSV row.
+
+    Multi-goal tasks carry ``#<index>`` so the goal is identifiable. A goal
+    with ``csv_tag`` (a superseded retry, see ``_retry_rows`` in the E4h
+    probes) always carries both the index and the tag:
+    ``<task>#<index>@<tag>`` - retries of the same goal must stay tellable
+    apart from each other and from the final try.
+    """
+    tag = str(goal.get("csv_tag") or "").strip()
+    if tag:
+        return f"{task['id']}#{goal['index']}@{tag}"
+    if len(task["goals"]) == 1:
+        return task["id"]
+    return f"{task['id']}#{goal['index']}"
+
+
 def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
     """One row per agent run (a goal), so multi-goal tasks contribute one row
     per goal with ``#<index>`` appended to the task id."""
@@ -409,8 +426,7 @@ def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
                 usage = goal.get("usage") or {}
                 writer.writerow({
                     "model": model_ref,
-                    "task": (task["id"] if len(task["goals"]) == 1
-                             else f"{task['id']}#{goal['index']}"),
+                    "task": _csv_task_cell(task, goal),
                     "arm": arm_label,
                     "temperature": temperature,
                     "pass": str(bool(goal.get("ok"))).lower(),

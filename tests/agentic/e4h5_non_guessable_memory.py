@@ -176,7 +176,7 @@ def _ensure_read(client, agent_id, goal, index, workdir, port, owner):
                    for t in tabs)
         attempts.append({"try": try_i, "status": run["run"].get("status"),
                          "turns": run["run"].get("turn_count"),
-                         "visible": seen})
+                         "visible": seen, "res": res})
         if seen:
             break
     return run, res, ctx, attempts
@@ -268,7 +268,12 @@ def main() -> int:
             }
             (RAW / f"{name}.json").write_text(
                 json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-            E._append_csv(CSV, [res], MODEL_REF)
+            retry_rows = H._retry_rows(ra_tries) + H._retry_rows(rb_tries)
+            E._append_csv(
+                CSV,
+                ([{"id": task["id"], "goals": retry_rows}]
+                 if retry_rows else []) + [res],
+                MODEL_REF)
             (RAW / f"{name}-run.json").write_text(json.dumps({
                 "agent_id": agent_id, "valid": bool(arm_ok),
                 "ports": {"a": port_a, "b": port_b},

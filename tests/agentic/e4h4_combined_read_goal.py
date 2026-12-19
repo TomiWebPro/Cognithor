@@ -117,12 +117,17 @@ def main() -> int:
 
             read_goal = COMBINED_READ_GOAL.replace("{workdir}", str(workdir))
             tries = []
+            try_rows = []
             read = view = ctx = None
             for try_i in range(1, 3):
                 read = H._run_goal(client, agent_id, read_goal, READ_MAX_TURNS)
                 ctx = M2._get_context(client, agent_id)
                 view = M2._view(ctx)
                 tries.append({"try": try_i, **_read_summary(read)})
+                try_res = H._goal_result(read["run"], read["elapsed"], [], 1,
+                                         read_goal)
+                try_res["ok"] = bool(view["world"]["both_visible"])
+                try_rows.append({"try": try_i, "res": try_res})
                 print(f"   read try {try_i}: "
                       f"status={read['run'].get('status')} "
                       f"turns={read['run'].get('turn_count')} "
@@ -182,7 +187,12 @@ def main() -> int:
             (RAW / f"{name}.json").write_text(
                 json.dumps(report, indent=2, ensure_ascii=False),
                 encoding="utf-8")
-            E._append_csv(CSV, [res], MODEL_REF)
+            retry_rows = H._retry_rows(try_rows)
+            E._append_csv(
+                CSV,
+                ([{"id": task["id"], "goals": retry_rows}] if retry_rows else [])
+                + [res],
+                MODEL_REF)
             (RAW / f"{name}-run.json").write_text(json.dumps({
                 "agent_id": agent_id, "valid": bool(common_ok),
                 "read_tries": tries,
