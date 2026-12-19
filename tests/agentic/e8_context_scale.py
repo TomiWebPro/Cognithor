@@ -172,7 +172,8 @@ def _save(name: str, payload: dict) -> Path:
 
 
 def _cell(client, rung: str, size: int, repeat: int = 0,
-          repeats: int = 1, apps: list[str] | None = None) -> dict:
+          repeats: int = 1, apps: list[str] | None = None,
+          goal_extra: str = "") -> dict:
     model = MODELS[rung]
     model_ref = f"opencode-go::{model}"
     apps = apps or APPS
@@ -194,6 +195,8 @@ def _cell(client, rung: str, size: int, repeat: int = 0,
     if "code_grep" in apps:
         goal += (" code_grep is also installed: you may grep the file for "
                  "NEEDLE-TOKEN instead of reading it whole.")
+    if goal_extra:
+        goal += " " + goal_extra.strip()
     print(f"== {task_id}: agent {agent_id}", flush=True)
     res = _run_goal(client, agent_id, goal)
     run = res["run"]
@@ -250,6 +253,9 @@ def main() -> int:
                         help="runs per cell (fresh agent each; default 1)")
     parser.add_argument("--apps", default=",".join(APPS),
                         help="comma list of apps installed on the agent")
+    parser.add_argument("--goal-extra", default="",
+                        help="extra sentence appended to every goal "
+                             "(e.g. an explicit read-window instruction)")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     apps = [a.strip() for a in args.apps.split(",") if a.strip()]
@@ -265,7 +271,7 @@ def main() -> int:
             try:
                 rows.append(_cell(client, rung, size,
                                   repeat=rep, repeats=max(1, args.repeats),
-                                  apps=apps))
+                                  apps=apps, goal_extra=args.goal_extra))
             except Exception as exc:  # keep the batch going, record the cell
                 print(f"== {rung}:{size} r{rep + 1} ERROR {exc}", flush=True)
                 rows.append({"rung": rung, "size": size, "apps": apps,
