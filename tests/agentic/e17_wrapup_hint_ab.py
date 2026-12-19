@@ -1,15 +1,16 @@
-"""Probe E17: wrap-up (T-2) hint content A/B on the realworld task.
+"""Probe E17: wrap-up hint content/timing A/B on the realworld task.
 
-The loop emits exactly one close-out hint when two turns remain. This probe
+The loop emits exactly one close-out hint before the turn cap. This probe
 runs `realworld-status-report` x repeats per arm and records, per run, whether
 the hint fired, what the model did in the turns after it (writes, final
 answer), and the usual pass/turns/tokens - so the wording arm (generic vs
-explicit, `COGNITHOR_WRAP_UP_HINT`) can be compared on close-out rate rather
-than pass rate alone.
+explicit, `COGNITHOR_WRAP_UP_HINT`) and the timing arm (T-2 vs T-4,
+`COGNITHOR_WRAP_UP_TURNS_LEFT`) can be compared on close-out rate rather than
+pass rate alone.
 
-The knob is read by the *server* process at run time; this probe only records
-which env value the caller exported (restart the server per arm). Unset env is
-the production default (generic).
+The knobs are read by the *server* process at run time; this probe only records
+which env values the caller exported (restart the server per arm). Unset env is
+the production default (generic, T-2).
 
 Per run it saves the eval-style report, the run record with per-turn command
 results, decrypted run events and the rendered context under
@@ -19,6 +20,9 @@ are kept during the batch, then deleted.
 Usage (API server must be running, restarted per arm with the env set):
     COGNITHOR_WRAP_UP_HINT=explicit python3 tests/agentic/e17_wrapup_hint_ab.py \
         --arm explicit --repeats 5
+    COGNITHOR_WRAP_UP_HINT=explicit COGNITHOR_WRAP_UP_TURNS_LEFT=4 \
+        python3 tests/agentic/e17_wrapup_hint_ab.py \
+        --arm explicit-t4 --hint-turns-left 4 --repeats 5
 """
 from __future__ import annotations
 
@@ -61,7 +65,10 @@ def fetch_events(client, agent_id: str, run_id: str) -> list:
 
 
 def _env_knobs() -> dict:
-    return {"wrap_up_hint": os.environ.get("COGNITHOR_WRAP_UP_HINT", "generic")}
+    return {
+        "wrap_up_hint": os.environ.get("COGNITHOR_WRAP_UP_HINT", "generic"),
+        "wrap_up_turns_left": os.environ.get("COGNITHOR_WRAP_UP_TURNS_LEFT", "2"),
+    }
 
 
 def _turn_rows(record: dict) -> list[dict]:
@@ -82,10 +89,11 @@ def _turn_rows(record: dict) -> list[dict]:
     return rows
 
 
-def _closeout_metrics(record: dict, max_turns: int, hint_fired: bool) -> dict:
-    """What happened after the T-2 hint (fired after turn max_turns-2)."""
+def _closeout_metrics(record: dict, max_turns: int, hint_fired: bool,
+                      turns_left: int = 2) -> dict:
+    """What happened after the hint (fired after turn max_turns-turns_left)."""
     rows = _turn_rows(record)
-    hint_after_turn = max_turns - 2
+    hint_after_turn = max_turns - turns_left
     after = rows[hint_after_turn:]
     wrote_after = any(e["app_id"] == "write_to_file" and not e["error"]
                       for row in after for e in row["entries"])
@@ -113,6 +121,7 @@ def main() -> int:
     task_id = opt("--task", "realworld-status-report")
     repeats = int(opt("--repeats", "5"))
     start = int(opt("--start", "1"))
+    hint_turns_left = int(opt("--hint-turns-left", "2"))
     task = next(t for t in TASKS if t["id"] == task_id)
     max_turns = task["goals"][0].get("max_turns", 20)
 
@@ -193,7 +202,8 @@ def main() -> int:
                 if isinstance(ctx_body, dict):
                     context = ctx_body.get("context") or ""
                 hint_fired = bool((goal_res["hints"] or {}).get("wrap_up"))
-                metrics = _closeout_metrics(record, max_turns, hint_fired)
+                metrics = _closeout_metrics(
+                    record, max_turns, hint_fired, hint_turns_left)
                 (RAW / f"{name}-run.json").write_text(json.dumps(
                     {"agent_id": agent_id, "run_id": run_id,
                      "env_knobs": _env_knobs(), "run": record,
@@ -205,6 +215,7 @@ def main() -> int:
                     "arm": arm, "run_index": run_index,
                     "task": task["id"], "agent_id": agent_id, "run_id": run_id,
                     "env_knobs": _env_knobs(),
+                    "hint_turns_left": hint_turns_left,
                     "passed": goal_res["ok"], "status": goal_res["status"],
                     "turns": goal_res["turn_count"], "elapsed_s": elapsed,
                     "stall_reason": goal_res["stall_reason"],
@@ -228,6 +239,7 @@ def main() -> int:
     ts = time.strftime("%Y%m%d-%H%M%S")
     out = RAW / f"{ts}-E17-{arm}-summary.json"
     out.write_text(json.dumps({"model_ref": MODEL_REF, "arm": arm,
+                               "hint_turns_left": hint_turns_left,
                                "env_knobs": _env_knobs(), "runs": summary},
                               indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"summary: {out}", flush=True)
