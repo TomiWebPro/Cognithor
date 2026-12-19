@@ -112,12 +112,29 @@ _WRAP_UP_HINT_EXPLICIT = (
 )
 
 
-def _wrap_up_hint_text() -> str:
-    """T-2 close-out hint wording (E17 A/B; unset = the old text exactly)."""
+def _wrap_up_hint_text(turns_left: int = 2) -> str:
+    """Close-out hint wording (E17 A/B; unset = the old T-2 text exactly).
+
+    E17b moves the hint earlier; the leading count is swapped for the real
+    number of turns left so the hint never lies about the remaining budget
+    (at 2 turns the default text is byte-identical to the old constant).
+    """
     choice = os.environ.get("COGNITHOR_WRAP_UP_HINT", "generic")
     if str(choice).strip().lower() == "explicit":
-        return _WRAP_UP_HINT_EXPLICIT
-    return _WRAP_UP_HINT_GENERIC
+        text = _WRAP_UP_HINT_EXPLICIT
+    else:
+        text = _WRAP_UP_HINT_GENERIC
+    if turns_left != 2:
+        text = text.replace("2 turns left", f"{turns_left} turns left", 1)
+    return text
+
+
+def _wrap_up_turns_left() -> int:
+    """Turns left when the wrap-up hint fires (default 2, env for E17b)."""
+    try:
+        return max(1, int(os.environ.get("COGNITHOR_WRAP_UP_TURNS_LEFT", "2")))
+    except ValueError:
+        return 2
 
 
 def _exact_repeat_stall_turns() -> int:
@@ -728,6 +745,7 @@ class AgentRunner:
         repeat_count = 0
         last_target_key = None
         target_repeat = 0
+        wrap_up_turns_left = _wrap_up_turns_left()
         wrap_up_hinted = False
         final_response = ""
         # Observability (research E3): count every corrective hint the loop
@@ -834,12 +852,13 @@ class AgentRunner:
                 status = "stalled"
                 stall_reason = "target_repeat"
                 break
-            # The model never sees max_turns; when two turns remain and it is
-            # still acting, say so once so it can close out with an answer.
-            if not wrap_up_hinted and (max_turns - len(turns)) == 2:
+            # The model never sees max_turns; when the configured number of
+            # turns remains and it is still acting, say so once so it can close
+            # out with an answer (default 2; E17b sweeps the timing).
+            if not wrap_up_hinted and (max_turns - len(turns)) == wrap_up_turns_left:
                 wrap_up_hinted = True
                 hint_counts["wrap_up"] += 1
-                self._hint_wrap_up(agent_id)
+                self._hint_wrap_up(agent_id, wrap_up_turns_left)
 
             # A turn that dispatched nothing is normally the model's final
             # answer. Two exceptions stay honest instead of reporting success:
@@ -911,9 +930,9 @@ class AgentRunner:
         """Feed one bounded corrective row back after an unexecuted tool call."""
         self._hint(agent_id, _protocol_repair_hint(blob))
 
-    def _hint_wrap_up(self, agent_id: str) -> None:
-        """Tell the model two turns remain so it can close out with an answer."""
-        self._hint(agent_id, _wrap_up_hint_text())
+    def _hint_wrap_up(self, agent_id: str, turns_left: int = 2) -> None:
+        """Tell the model how many turns remain so it can close out with an answer."""
+        self._hint(agent_id, _wrap_up_hint_text(turns_left))
 
     def _hint_repeat(self, agent_id: str, count: int = 4) -> None:
         """Nudge a model stuck re-running the same app on the same target."""

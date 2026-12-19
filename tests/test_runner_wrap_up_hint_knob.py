@@ -136,3 +136,23 @@ def test_hint_fires_once_even_when_it_stays_short(monkeypatch) -> None:
     result, endpoint = _loop(monkeypatch, {}, max_turns=4)
     assert result["hints"]["wrap_up"] == 1
     assert _WRAP_UP_HINT_GENERIC in endpoint.prompts[2]
+
+
+def test_turns_left_knob_moves_the_hint(monkeypatch) -> None:
+    # E17b: offset 4 at max_turns 6 -> hint after turn 2, visible in prompt 3.
+    result, endpoint = _loop(
+        monkeypatch, {"COGNITHOR_WRAP_UP_TURNS_LEFT": "4"}, max_turns=6)
+    assert result["hints"]["wrap_up"] == 1
+    assert all("turns left" not in p for p in endpoint.prompts[:2])
+    assert "4 turns left" in endpoint.prompts[2]
+    assert "if the goal is done" in endpoint.prompts[2]
+
+
+def test_turns_left_default_and_fallback_are_two(monkeypatch) -> None:
+    from core.agent.runner import _wrap_up_turns_left
+    monkeypatch.delenv("COGNITHOR_WRAP_UP_TURNS_LEFT", raising=False)
+    assert _wrap_up_turns_left() == 2
+    monkeypatch.setenv("COGNITHOR_WRAP_UP_TURNS_LEFT", "soon")
+    assert _wrap_up_turns_left() == 2
+    monkeypatch.setenv("COGNITHOR_WRAP_UP_TURNS_LEFT", "0")
+    assert _wrap_up_turns_left() == 1
