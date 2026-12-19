@@ -14,10 +14,12 @@ bounded wake run are all exercised without burning real hours:
      no jump -> the wake must still run on real time alone.
   D  optional iceman arm: one +2h jump wake on the floor rung.
 
-Every wake records: the outbox row (status, attempts, detail,
-enqueue->finish seconds), the alarm row state, agent status before/after,
-the assistant reply after the wake marker, context banner/message flags and
-the rendered context size. The original clock config is restored in a
+Every wake records: the outbox row (status, attempts, detail, parsed turns and
+hint counters, enqueue->finish seconds), the alarm row state, agent status
+before/after, the assistant reply after the wake marker, context banner/message
+flags and the rendered context size. CSV rows are written per wake with the
+model of the arm they belong to (never a global fallback, so a floor-rung wake
+can not be filed under subq). The original clock config is restored in a
 ``finally`` block. Summary JSON -> ~/cognithor-research/raw/.
 
 Usage (API server must be running, from the research worktree):
@@ -190,6 +192,32 @@ def _set_alarm(client, agent_id: str, minutes_ahead: float, message: str,
             if isinstance(body, dict) else None}
 
 
+def _parse_wake_detail(detail) -> tuple:
+    """``turns=2 hints={...}`` -> ``(2, {...})``; reason text -> ``(None, {})``.
+
+    The outbox detail is the only durable home of a wake's turn count and
+    corrective-hint counters, so the probe parses it instead of re-reading
+    them from the run summary (which is gone by the time the row is read).
+    """
+    text = str(detail or "")
+    turns, hints = None, {}
+    if not text.startswith("turns="):
+        return turns, hints
+    head, _, tail = text[len("turns="):].partition(" ")
+    try:
+        turns = int(head)
+    except ValueError:
+        turns = None
+    if tail.startswith("hints="):
+        try:
+            parsed = json.loads(tail[len("hints="):])
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            hints = parsed
+    return turns, hints
+
+
 def _wait_wake(agent_id: str, alarm_id: str, timeout: float = WAKE_TIMEOUT_S) -> dict:
     t0 = time.monotonic()
     row = None
@@ -204,6 +232,7 @@ def _wait_wake(agent_id: str, alarm_id: str, timeout: float = WAKE_TIMEOUT_S) ->
         return {"found": False, "waited_s": waited}
     out = {"found": True, "waited_s": waited}
     out.update(row)
+    out["turns"], out["hints"] = _parse_wake_detail(row.get("detail"))
     if row.get("enqueued_at") and row.get("finished_at"):
         try:
             out["wake_s"] = round((datetime.fromisoformat(row["finished_at"])
@@ -365,6 +394,41 @@ def _arm_C(client, model_ref: str) -> dict:
     return out
 
 
+def _wake_records(arm: dict) -> dict:
+    """CSV rows and hint totals for one arm's wakes.
+
+    ``model`` is the arm's own model ref. The writer must never fall back to
+    the subq default: that fallback is how the iceman D-arm wake rows ended up
+    labelled ``opencode-go::subq-savant-1.4-free`` in results.csv.
+    """
+    rows = []
+    hint_totals = {"protocol_repair": 0, "wrap_up": 0, "repeat": 0}
+    for wake in arm.get("wakes") or []:
+        w = wake.get("wake") or {}
+        usage = wake.get("wake_usage") or {}
+        turns = w.get("turns")
+        if turns is None:
+            turns, _ = _parse_wake_detail(w.get("detail"))
+        hints = w.get("hints") or {}
+        for key in hint_totals:
+            hint_totals[key] += int(hints.get(key) or 0)
+        acked = not wake.get("alarm_row_left")
+        rows.append({"id": f"e6-wake-{wake['label']}", "goals": [{
+            "index": 1,
+            "ok": w.get("status") == "completed" and acked,
+            "status": w.get("status"),
+            "turn_count": turns,
+            "elapsed_seconds": w.get("wake_s"),
+            "usage": {
+                "input_tokens": usage.get("input_tokens", 0),
+                "output_tokens": usage.get("output_tokens", 0),
+                "cost": 0.0,
+            },
+        }]})
+    return {"model": arm.get("model"), "rows": rows,
+            "hint_totals": hint_totals}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--fillers", type=int, default=40)
@@ -400,33 +464,21 @@ def main() -> int:
             # One CSV row per wake run (the measured unit); filler goals are
             # plain 1-turn list_directory successes and stay in the summary.
             for arm in summary["arms"].values():
-                rows = []
-                for wake in arm.get("wakes") or []:
-                    w = wake.get("wake") or {}
-                    usage = wake.get("wake_usage") or {}
-                    turns = None
-                    if str(w.get("detail") or "").startswith("turns="):
-                        turns = int(w["detail"].split("=", 1)[1])
-                    acked = not wake.get("alarm_row_left")
-                    rows.append({"id": f"e6-wake-{wake['label']}", "goals": [{
-                        "index": 1,
-                        "ok": w.get("status") == "completed" and acked,
-                        "status": w.get("status"),
-                        "turn_count": turns,
-                        "elapsed_seconds": w.get("wake_s"),
-                        "usage": {
-                            "input_tokens": usage.get("input_tokens", 0),
-                            "output_tokens": usage.get("output_tokens", 0),
-                            "cost": 0.0,
-                        },
-                    }]})
-                if rows:
-                    E.ARM = "cognithor-e6-wake"
-                    E.TEMPERATURE = 0.0
-                    E._append_csv(CSV, rows,
-                                  arm.get("model") or MODEL_REF)
-                    summary.setdefault("csv_rows", 0)
-                    summary["csv_rows"] += len(rows)
+                records = _wake_records(arm)
+                rows, model = records["rows"], records["model"]
+                if not rows:
+                    continue
+                arm["wake_hint_totals"] = records["hint_totals"]
+                if not model:
+                    summary.setdefault("csv_skipped", []).append({
+                        "arm": arm.get("arm"), "wakes": len(rows),
+                        "reason": "arm has no model - no fallback label"})
+                    continue
+                E.ARM = "cognithor-e6-wake"
+                E.TEMPERATURE = 0.0
+                E._append_csv(CSV, rows, model)
+                summary.setdefault("csv_rows", 0)
+                summary["csv_rows"] += len(rows)
         except Exception as exc:  # CSV trouble must not skip the restore
             summary["csv_error"] = repr(exc)
         try:
