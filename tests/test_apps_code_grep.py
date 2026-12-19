@@ -70,3 +70,54 @@ def test_missing_query_fails_cleanly(tmp_path: Path) -> None:
         assert "query" in executed["error"]
     finally:
         stop_services(services)
+
+
+def test_one_megabyte_file_is_scanned(tmp_path: Path) -> None:
+    """E8b: a 1 MB legitimate text file must not be skipped by the per-file cap.
+
+    The file cap used to be 512 KB while the whole-scan budget was 8 MB, so a
+    1 MB file yielded 0 matches with truncated=True.  Needle sits past the old
+    cap so only the raised default can find it.
+    """
+    work = tmp_path / "work"
+    work.mkdir()
+    line = "line {i:05d}: " + ("x" * 60) + "\n"
+    body = "".join(line.format(i=i) for i in range(14_000))  # ~1 MB
+    needle = "NEEDLE-TOKEN the answer is 4242\n"
+    (work / "big.txt").write_text(body[:900_000] + needle + body[900_000:])
+
+    services, agent_id = make_services(tmp_path)
+    try:
+        install_app(services, agent_id, "code_grep")
+        executed = result_of(dispatch(services, agent_id, {
+            "command": "execute",
+            "app_id": "code_grep",
+            "action": {"query": "NEEDLE-TOKEN", "path": str(work)},
+        }), "execute")
+        assert executed["success"] is True
+        assert executed["match_count"] == 1
+        assert executed["matches"][0]["path"] == "big.txt"
+    finally:
+        stop_services(services)
+
+
+def test_over_cap_file_is_skipped_and_flagged(tmp_path: Path) -> None:
+    """The raised cap is still a ceiling: an over-cap file is skipped, not read."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "small.txt").write_text("needle here\n")
+    (work / "huge.txt").write_text("needle\n" + "x" * (8 * 1024 * 1024))
+
+    services, agent_id = make_services(tmp_path)
+    try:
+        install_app(services, agent_id, "code_grep")
+        executed = result_of(dispatch(services, agent_id, {
+            "command": "execute",
+            "app_id": "code_grep",
+            "action": {"query": "needle", "path": str(work)},
+        }), "execute")
+        assert executed["success"] is True
+        assert executed["match_count"] == 1
+        assert executed["truncated"] is True
+    finally:
+        stop_services(services)

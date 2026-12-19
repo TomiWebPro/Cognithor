@@ -15,8 +15,10 @@ from apps._lib.results import failure_result
 
 _APP_ID = "code_grep"
 _MAX_QUERY_CHARS = 500
-_MAX_FILE_BYTES = 512 * 1024
-_MAX_TOTAL_BYTES = 8 * 1024 * 1024
+# E8b (2026-12-19): was 512 KB - a 1 MB needle file was skipped entirely
+# (0 matches, truncated=True) even though the scan budget is 8 MB.  The
+# per-file cap must not be tighter than the whole-scan ceiling (PLAN P1b).
+_MAX_FILE_BYTES = _MAX_TOTAL_BYTES = 8 * 1024 * 1024
 _MAX_LINE_CHARS = 200
 _MAX_FILES = 300
 _MAX_MATCHES = 200
