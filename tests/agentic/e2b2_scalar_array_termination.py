@@ -104,6 +104,19 @@ def _rendered(section: list[str], row: dict) -> list[str]:
     return [ln.strip() for ln in section if needle in ln]
 
 
+def _forced_error_rows(new_rows: list[dict]) -> list[dict]:
+    """Error rows from the forced-array goal that the hint arm can see.
+
+    Only assistant rows count. The turn-1 user goal row is stored in past
+    actions but never rendered in the [Past Actions] projection, so counting
+    it made ``hint_prev_error_rendered`` false even when the ``[7]`` error row
+    rendered (the 2026-12-18 runs: 2 "error rows" counted, 1 rendered).
+    """
+    return [row for row in new_rows
+            if row.get("role") == "assistant"
+            and row.get("summary") != "response"]
+
+
 def _context(client, agent_id: str) -> str:
     _, body = client.call("GET", f"/agents/{agent_id}/context")
     return (body or {}).get("context") or "" if isinstance(body, dict) else ""
@@ -261,8 +274,7 @@ def main() -> int:
                     client, hint_agent,
                     GOAL_FORCED_ARRAY.replace("{workdir}", str(hint_dir)),
                     "forced-array", hint_dir, token, summary, [])
-                forced_errors = [row for row in forced["new_rows"]
-                                 if row.get("summary") != "response"]
+                forced_errors = _forced_error_rows(forced["new_rows"])
                 hint = _run_goal(
                     client, hint_agent,
                     GOAL_HINT_SIM.replace("{workdir}", str(hint_dir)),
