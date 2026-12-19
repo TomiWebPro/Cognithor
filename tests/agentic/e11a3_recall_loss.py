@@ -12,8 +12,14 @@ Arms: max_past_actions 15 (the old production default) vs 200, agents created
 through the API with the production context_window (1,000,000).  subq, temp
 0.0, N=5 repeats per arm.  Pass = the recall answer names the file.
 
+E11a3b (``--listing-files 10``) pads the first listing with keepers so the
+target is the 10th name - beyond the 8-name preview the list_directory
+past-action summary renders since 9fe4b23.  The row is still kept at window
+200; separating "row kept" from "name kept in the summary" is the point.
+
 Usage (API server must be running, from the research worktree):
     python3 tests/agentic/e11a3_recall_loss.py [--n 5] [--arms mpa15,mpa200]
+        [--listing-files 10] [--tag e11a3b] [--experiment E11a3b]
 """
 from __future__ import annotations
 
@@ -41,6 +47,62 @@ EPHEMERAL = "zubrowka-7741.tmp"
 TOKEN = "zubrowka-7741"
 APPS = ["list_directory", "read_from_file", "write_to_file"]
 ARMS = [("mpa15", 15), ("mpa200", 200)]
+
+# E11a3b: how many files the first listing shows. At 2 this is exactly the
+# historical E11a3 seed; larger values pad with keepers that sort before the
+# target, so the target is the last name (10 files -> 10th, beyond the
+# 8-name preview the past-action summary renders).
+LISTING_FILES = 2
+TAG = "e11a3"
+EXPERIMENT = "E11a3"
+
+
+def _seed_for(n_files: int) -> dict:
+    if n_files <= 2:
+        return {EPHEMERAL: "oldest file\n", "keep.txt": "keep\n"}
+    return {EPHEMERAL: "oldest file\n",
+            **{f"keep-{i:02d}.txt": f"keep {i}\n" for i in range(1, n_files)}}
+
+
+def _target_rank(n_files: int) -> int:
+    """1-based position of the target in the handler's listing order.
+
+    apps/list_directory sorts by ``(not is_dir, name.lower())``.
+    """
+    names = sorted((n.lower() for n in _seed_for(n_files)),
+                   key=lambda name: name)
+    return names.index(EPHEMERAL.lower()) + 1
+
+
+_FIRST_LISTING = re.compile(
+    r"Listed [^:]+: (\d+) entries \([^)]*\), returned (\d+)(?:: (.*?))?\"")
+
+
+def _first_listing_summary(context: str) -> dict:
+    """Parse the first listing's rendered past-action summary.
+
+    The 9fe4b23 preview renders at most 8 names plus ", +N more"; this reads
+    back what the model actually saw (names list + omitted count).
+    """
+    for line in (context or "").splitlines():
+        m = _FIRST_LISTING.search(line)
+        if not m:
+            continue
+        preview = m.group(3) or ""
+        names, omitted = [], 0
+        for part in (p.strip() for p in preview.split(",")):
+            if not part:
+                continue
+            more = re.match(r"\+(\d+) more$", part)
+            if more:
+                omitted = int(more.group(1))
+            else:
+                names.append(part)
+        return {"entries": int(m.group(1)), "returned": int(m.group(2)),
+                "names": names, "omitted": omitted,
+                "raw": line.strip()[:400]}
+    return {}
+
 
 
 def _recall_goal(workdir: Path) -> str:
@@ -100,12 +162,12 @@ def _close_listing_tabs(client, agent_id: str, context: str) -> dict:
 
 def _run_arm(client, arm: str, mpa: int, n: int, start: int = 1,
              dump_context: bool = False) -> list:
-    E.ARM = f"cognithor-e11a3-{arm}"
+    E.ARM = f"cognithor-{TAG}-{arm}"
     results = []
     for rep in range(start, start + n):
-        task_id = f"e11a3-{arm}-r{rep}"
+        task_id = f"{TAG}-{arm}-r{rep}"
         workdir = REPO / "agentic-eval" / task_id
-        E11a._seed(workdir, {EPHEMERAL: "oldest file\n", "keep.txt": "keep\n"})
+        E11a._seed(workdir, _seed_for(LISTING_FILES))
         agent_id = E11a._create_agent(
             client, f"eval-{task_id}", APPS, PROD_CTX, mpa)
         print(f"== {arm} r{rep}: agent {agent_id} mpa={mpa}", flush=True)
@@ -140,9 +202,10 @@ def _run_arm(client, arm: str, mpa: int, n: int, start: int = 1,
         context = (ctx_body.get("context") or "") if isinstance(ctx_body, dict) else ""
         if dump_context:
             (RAW / (f"{time.strftime('%Y%m%d-%H%M%S')}-opencode-go-subq-savant-"
-                    f"1.4-free-E11a3-pre-recall-context-{arm}-r{rep}.txt")
+                    f"1.4-free-{EXPERIMENT}-pre-recall-context-{arm}-r{rep}.txt")
              ).write_text(context, encoding="utf-8")
         pre_m = E11a._ctx_metrics(context)
+        first_summary = _first_listing_summary(context)
         split = _token_split(context)
         hits = split["past_actions"] + split["world"]
         stored = E11a._stored_rows(agent_id)
@@ -173,10 +236,15 @@ def _run_arm(client, arm: str, mpa: int, n: int, start: int = 1,
         res = {
             "id": task_id, "arm": arm, "mpa": mpa, "ctx": PROD_CTX,
             "agent_id": agent_id, "workdir": str(workdir),
+            "listing_files": LISTING_FILES,
+            "target_rank": _target_rank(LISTING_FILES),
             "plant_attempts": plant_attempts,
             "plant_valid": planted["past_actions"] + planted["world"] > 0,
             "stored_rows": stored, "evicted_rows": evicted,
             "pre_recall": pre_m,
+            "first_listing_summary": first_summary,
+            "target_in_first_listing_summary": (
+                TOKEN in " ".join(first_summary.get("names", [])).lower()),
             "token_lines_in_context": hits,
             "token_past_actions": split["past_actions"],
             "token_world": split["world"],
@@ -194,12 +262,18 @@ def _run_arm(client, arm: str, mpa: int, n: int, start: int = 1,
         results.append(res)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         path = RAW / (f"{stamp}-opencode-go-subq-savant-1.4-free-"
-                      f"E11a3-recall-loss-{arm}-r{rep}.json")
+                      f"{EXPERIMENT}-recall-loss-{arm}-r{rep}.json")
         path.write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
         print(f"   pre-recall: window={pre_m['pa_window']} rows={pre_m['pa_rows']} "
               f"stored={stored} evicted={evicted} "
               f"token_past={split['past_actions']} token_world={split['world']} "
               f"-> after close world={split2['world']}", flush=True)
+        print(f"   first listing summary: entries={first_summary.get('entries')} "
+              f"names={len(first_summary.get('names', []))} "
+              f"omitted={first_summary.get('omitted')} "
+              f"target_in_summary="
+              f"{TOKEN in ' '.join(first_summary.get('names', [])).lower()}",
+              flush=True)
         print(f"   recall: {'PASS' if checks[0]['ok'] else 'FAIL'} "
               f"{res['recall_status']} "
               f"{recall['run'].get('turn_count')}t "
@@ -210,18 +284,31 @@ def _run_arm(client, arm: str, mpa: int, n: int, start: int = 1,
 
 def main() -> int:
     import argparse
+    global LISTING_FILES, TAG, EXPERIMENT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--n", type=int, default=5)
     parser.add_argument("--start", type=int, default=1)
     parser.add_argument("--arms", default="mpa15,mpa200")
+    parser.add_argument("--listing-files", type=int, default=2,
+                        help="files in the first listing (2 = E11a3 shape; "
+                             "10 = E11a3b preview boundary)")
+    parser.add_argument("--tag", default="e11a3",
+                        help="batch tag for task ids and the CSV arm label")
+    parser.add_argument("--experiment", default="E11a3",
+                        help="experiment label in raw file names")
     parser.add_argument("--dump-context", action="store_true")
     args = parser.parse_args()
+    LISTING_FILES = args.listing_files
+    TAG = args.tag
+    EXPERIMENT = args.experiment
     E.TEMPERATURE = 0.0
     wanted = {a.strip() for a in args.arms.split(",") if a.strip()}
     client = E.Client()
     started = time.strftime("%Y%m%d-%H%M%S")
     summary = {"started": started, "n": args.n, "fillers": FILLERS,
-               "ephemeral": EPHEMERAL, "arms": {}}
+               "listing_files": LISTING_FILES, "tag": TAG,
+               "experiment": EXPERIMENT, "ephemeral": EPHEMERAL,
+               "target_rank": _target_rank(LISTING_FILES), "arms": {}}
     try:
         for arm, mpa in ARMS:
             if arm not in wanted:
@@ -229,12 +316,12 @@ def main() -> int:
             res = _run_arm(client, arm, mpa, args.n, args.start,
                            dump_context=args.dump_context)
             summary["arms"][arm] = res
-            E.ARM = f"cognithor-e11a3-{arm}"
+            E.ARM = f"cognithor-{TAG}-{arm}"
             E._append_csv(CSV, res, MODEL_REF)
     finally:
         client.close()
         path = RAW / (f"{started}-opencode-go-subq-savant-1.4-free-"
-                      f"E11a3-recall-loss-summary.json")
+                      f"{EXPERIMENT}-recall-loss-summary.json")
         path.write_text(json.dumps(summary, indent=1, default=str),
                         encoding="utf-8")
         print(f"summary: {path}", flush=True)
