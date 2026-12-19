@@ -253,9 +253,10 @@ def test_inbox_order_label_knob_off(monkeypatch) -> None:
             stop_services(services)
 
 
-def test_inbox_order_label_withheld_when_mixed(monkeypatch) -> None:
-    """A read message breaks "oldest = last id", so the label is withheld."""
+def test_inbox_order_label_mixed_wording_by_default(monkeypatch) -> None:
+    """A mixed inbox gets the truthful unread-order wording (E12b5b)."""
     monkeypatch.delenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", raising=False)
+    monkeypatch.delenv("COGNITHOR_MAIL_INBOX_MIXED_LABEL", raising=False)
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -278,6 +279,68 @@ def test_inbox_order_label_withheld_when_mixed(monkeypatch) -> None:
                 "action": {"op": "read", "id": first["id"]},
             }), "execute")
             assert read["success"]
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            summary = inbox["past_action_summary"]
+            assert ("order: ids are newest-first; the OLDEST unread is the LAST unread id"
+                    in summary)
+            assert "OLDEST message is the LAST id" not in summary
+        finally:
+            stop_services(services)
+
+
+
+def test_inbox_order_label_mixed_wording_knob_off(monkeypatch) -> None:
+    """The A/B knob withholds the mixed wording again."""
+    monkeypatch.delenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", raising=False)
+    monkeypatch.setenv("COGNITHOR_MAIL_INBOX_MIXED_LABEL", "0")
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            first = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "one", "body": "body"},
+            }), "execute")
+            result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "read", "id": first["id"]},
+            }), "execute")
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "inbox"},
+            }), "execute")
+            assert "order:" not in inbox["past_action_summary"]
+        finally:
+            stop_services(services)
+
+
+def test_inbox_order_label_mixed_wording_needs_unread(monkeypatch) -> None:
+    """No unread left: the unread-order sentence would be vacuous, so skip it."""
+    monkeypatch.delenv("COGNITHOR_MAIL_INBOX_ORDER_LABEL", raising=False)
+    monkeypatch.delenv("COGNITHOR_MAIL_INBOX_MIXED_LABEL", raising=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            first = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "send", "to": agent_id,
+                           "subject": "one", "body": "body"},
+            }), "execute")
+            result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "tab_label": APP,
+                "action": {"op": "read", "id": first["id"]},
+            }), "execute")
             inbox = result_of(dispatch(services, agent_id, {
                 "command": "execute", "app_id": APP, "tab_label": APP,
                 "action": {"op": "inbox"},

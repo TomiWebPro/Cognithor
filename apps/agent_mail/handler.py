@@ -140,11 +140,23 @@ def _inbox_size(rows, recipient: str) -> int:
 _INBOX_ORDER_LABEL = (
     " order: ids are newest-first; the OLDEST message is the LAST id")
 
+# E12b5b probe knob: a truthful wording for a MIXED inbox (some listed rows
+# are already read). The unread subset keeps the same newest-first order, so
+# the oldest unread is the last unread id. COGNITHOR_MAIL_INBOX_MIXED_LABEL=0
+# restores the withheld (empty) wording for the A/B.
+_INBOX_MIXED_ORDER_LABEL = (
+    " order: ids are newest-first; the OLDEST unread is the LAST unread id")
+
 
 def _inbox_order_label(listed) -> str:
     if os.environ.get("COGNITHOR_MAIL_INBOX_ORDER_LABEL", "1") != "1":
         return ""
-    if not listed or any(m["status"] != "unread" for m in listed):
+    if not listed:
+        return ""
+    if any(m["status"] != "unread" for m in listed):
+        if (os.environ.get("COGNITHOR_MAIL_INBOX_MIXED_LABEL", "1") == "1"
+                and any(m["status"] == "unread" for m in listed)):
+            return _INBOX_MIXED_ORDER_LABEL
         return ""
     return _INBOX_ORDER_LABEL
 
