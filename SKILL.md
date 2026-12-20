@@ -129,8 +129,10 @@ curl -s -X POST http://127.0.0.1:4470/providers \
 
 Add `headers_template` if the provider needs extra headers, e.g.
 `{"x-opencode-session":"<uuid>"}` (opencode-go rejects requests without it:
-HTTP 400 `MissingSessionID`). `GET /providers` lists what exists (keys are
-redacted, response may be encrypted).
+HTTP 400 `MissingSessionID`). **For opencode-go set it in the same request
+that creates the provider** - two clean-room deploy attempts (2026-12-20)
+each burned 3 failed agent runs before adding it. `GET /providers` lists what
+exists (keys are redacted, response may be encrypted).
 
 ## 7. Create a usable agent
 
