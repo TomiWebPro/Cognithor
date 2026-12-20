@@ -13,12 +13,20 @@ render could consume a ringing alarm first - see the E6 longevity probe):
 outbox). After the last wake, two goals check the agent still works: a
 memory-only recall of the planted token and a functional re-read from disk.
 
+Two modes:
+  default   one blocking run (idle loop inside this process).
+  --step    resumable: each invocation sets up if needed, takes ONE sample,
+            and finalizes when the idle window is over. State lives in
+            agentic-eval/e6f-real-clock/e6f-state.json; the agent and alarms
+            are durable server rows, so a restarted client continues the
+            same arm. Use this when the client may be restarted mid-arm.
+
 CSV: one row per wake run plus one per closing goal. Summary JSON ->
 ~/cognithor-research/raw/.
 
 Usage (API server must be running, from the research worktree):
   python3 tests/agentic/e6f_real_clock_lifespan.py [--idle-minutes 120]
-      [--alarm-minutes 60,110] [--sample-every 10] [--probe-turns 4]
+      [--alarm-minutes 60,110] [--sample-every 10] [--step]
 """
 from __future__ import annotations
 
@@ -264,6 +272,11 @@ def _run_goal(client, agent_id: str, goal: str, max_turns: int) -> dict:
                                or run.get("final_response") or "")}
 
 
+def _agent_exists(client, agent_id: str) -> bool:
+    r, _ = client.call("GET", f"/agents/{agent_id}")
+    return r.status_code < 400
+
+
 def _sample(client, agent_id: str, t0: datetime) -> dict:
     real_now = _utcnow()
     _, cfg = client.call("GET", "/time/config")
@@ -290,163 +303,213 @@ def _sample(client, agent_id: str, t0: datetime) -> dict:
     }
 
 
+def _setup(client, args, alarm_minutes: list, workdir: Path) -> dict:
+    rng = random.Random(20261220)
+    token = "".join(rng.choices(string.ascii_uppercase + string.digits, k=8))
+    secret_line = f"E6F-SECRET-{token}"
+    (workdir / "secret.txt").write_text(secret_line + "\n", encoding="utf-8")
+    agent_id = _create_agent(client, "eval-e6f-real-clock", MODEL_REF)
+    state = {
+        "started": _utcnow().isoformat(), "t0": None,
+        "idle_minutes": args.idle_minutes,
+        "alarm_minutes": alarm_minutes, "sample_every": args.sample_every,
+        "token": token, "secret_line": secret_line, "agent_id": agent_id,
+        "warmup": None, "alarms": [], "samples": [], "finalized": False,
+    }
+    state["warmup"] = _run_goal(
+        client, agent_id,
+        f"Read {workdir}/secret.txt and remember its exact content. "
+        f"Reply done.", 4)
+    for minutes in alarm_minutes:
+        due = (_utcnow() + timedelta(minutes=minutes)).isoformat(
+            timespec="seconds")
+        r, body = client.call(
+            "POST", f"/agents/{agent_id}/alarms",
+            json={"time": due, "message": f"E6F-REAL-{int(minutes)}MIN",
+                  "time_type": "real"})
+        state["alarms"].append({
+            "minutes": minutes, "requested": due, "http": r.status_code,
+            "alarm_id": (body or {}).get("alarm_id")
+            if isinstance(body, dict) else None})
+    state["t0"] = _utcnow().isoformat()
+    return state
+
+
+def _finalize(client, state: dict, workdir: Path) -> dict:
+    agent_id = state["agent_id"]
+    deadline = _utcnow() + timedelta(seconds=WAKE_WAIT_S)
+    while _utcnow() < deadline:
+        db = _db_state(agent_id)
+        if (len(db["wakes"]) >= len(state["alarm_minutes"])
+                and all(w.get("status") not in (None, "pending", "running")
+                        for w in db["wakes"])):
+            break
+        time.sleep(10)
+    final = _sample(client, agent_id, datetime.fromisoformat(state["t0"]))
+    state["samples"].append(final)
+    db = _db_state(agent_id)
+    wakes = []
+    for w in db["wakes"]:
+        turns, hints = _parse_wake_detail(w.get("detail"))
+        alarm_left = [a for a in db["alarms"] if a["id"] == w.get("alarm_id")]
+        usage = (_usage_window(agent_id, w["enqueued_at"], w["finished_at"])
+                 if w.get("finished_at") else {})
+        rec = dict(w)
+        rec.update({"turns": turns, "hints": hints,
+                    "alarm_left": bool(alarm_left),
+                    "ok": _wake_ok(w, alarm_left), "usage": usage})
+        if w.get("enqueued_at") and w.get("finished_at"):
+            rec["wake_s"] = round(
+                (datetime.fromisoformat(w["finished_at"])
+                 - datetime.fromisoformat(w["enqueued_at"])
+                 ).total_seconds(), 1)
+        wakes.append(rec)
+    _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+    ctx = (ctx_body.get("context") or "") if isinstance(ctx_body, dict) else ""
+    recall = _run_goal(
+        client, agent_id,
+        "Do NOT read any file. From memory only: what exact line was in "
+        "secret.txt when you read it at the start? Reply with just that line.",
+        4)
+    functional = _run_goal(
+        client, agent_id,
+        f"Read {workdir}/secret.txt and reply with its exact content.", 4)
+    probes = {
+        "recall": {**recall,
+                   "ok": state["secret_line"]
+                   in (recall.get("final_response") or "")},
+        "functional": {**functional,
+                       "ok": state["secret_line"]
+                       in (functional.get("final_response") or "")},
+    }
+    for p in probes.values():
+        p["final_response"] = (p.get("final_response") or "")[:2000]
+    summary = {
+        "started": state["started"], "idle_minutes": state["idle_minutes"],
+        "alarm_minutes": state["alarm_minutes"],
+        "sample_every": state.get("sample_every"), "model": MODEL_REF,
+        "workdir": str(workdir), "agent_id": agent_id,
+        "alarms": state["alarms"], "samples": state["samples"],
+        "wakes": wakes, "probes": probes, "csv_rows": 0,
+        "context_after_chars": len(ctx), "warmup": state.get("warmup"),
+    }
+    summary["cleanup"] = client.call("DELETE", f"/agents/{agent_id}")[0].status_code
+    try:
+        E.ARM = "cognithor-e6f-realclock"
+        E.TEMPERATURE = 0.0
+        rows = []
+        for w in wakes:
+            rows.append({"id": f"e6f-wake-{w.get('alarm_id')}", "goals": [{
+                "index": 1, "ok": w.get("ok"),
+                "status": w.get("status"), "turn_count": w.get("turns"),
+                "elapsed_seconds": w.get("wake_s"),
+                "usage": {
+                    "input_tokens": (w.get("usage") or {}).get(
+                        "input_tokens", 0),
+                    "output_tokens": (w.get("usage") or {}).get(
+                        "output_tokens", 0),
+                    "cost": 0.0}}]})
+        for name, p in probes.items():
+            rows.append({"id": f"e6f-{name}", "goals": [{
+                "index": 1, "ok": p.get("ok"),
+                "status": p.get("status"), "turn_count": p.get("turns"),
+                "elapsed_seconds": p.get("elapsed"),
+                "usage": p.get("usage") or {}}]})
+        if rows:
+            E._append_csv(CSV, rows, MODEL_REF)
+            summary["csv_rows"] = len(rows)
+    except Exception as exc:  # CSV trouble must not skip the summary
+        summary["csv_error"] = repr(exc)
+    summary["thread_gaps"] = _thread_gaps(summary["samples"])
+    summary["pids"] = sorted({(s.get("server") or {}).get("pid")
+                              for s in summary["samples"]})
+    summary["finished"] = _utcnow().isoformat()
+    out = RAW / (f"{datetime.fromisoformat(state['started']).strftime('%Y%m%d-%H%M%S')}"
+                 f"-opencode-go-subq-savant-1.4-free-E6f-real-clock.json")
+    RAW.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(summary, indent=1, default=str),
+                   encoding="utf-8")
+    summary["file"] = str(out)
+    print(f"summary -> {out}", flush=True)
+    return summary
+
+
+def _log_sample(s: dict) -> None:
+    proc = s["server"]
+    print(f"[{s['elapsed_min']:6.1f} min] pid={proc.get('pid')} "
+          f"up={proc.get('uptime_s')} thr={proc.get('threads')} "
+          f"rss={proc.get('rss_kb')}kB rows={s['stored_rows']} "
+          f"wakes={[w['status'] for w in s['wakes']]} "
+          f"drift={s['drift_s']}s", flush=True)
+
+
+def _step(client, args, alarm_minutes: list, workdir: Path) -> dict:
+    state_path = workdir / "e6f-state.json"
+    state = (json.loads(state_path.read_text(encoding="utf-8"))
+             if state_path.exists() else None)
+    if state and state.get("finalized"):
+        print("already finalized:", state.get("summary_file"), flush=True)
+        return state
+    if state and not _agent_exists(client, state["agent_id"]):
+        print("durable agent gone - restarting the arm from scratch", flush=True)
+        state = None
+    if state is None:
+        state = _setup(client, args, alarm_minutes, workdir)
+        state_path.write_text(json.dumps(state, indent=1, default=str),
+                              encoding="utf-8")
+    s = _sample(client, state["agent_id"], datetime.fromisoformat(state["t0"]))
+    state["samples"].append(s)
+    _log_sample(s)
+    due = _utcnow() >= (datetime.fromisoformat(state["t0"])
+                       + timedelta(minutes=state["idle_minutes"]))
+    state_path.write_text(json.dumps(state, indent=1, default=str),
+                          encoding="utf-8")
+    if due:
+        summary = _finalize(client, state, workdir)
+        state["finalized"] = True
+        state["summary_file"] = summary["file"]
+        state_path.write_text(json.dumps(state, indent=1, default=str),
+                              encoding="utf-8")
+    return state
+
+
+def _blocking(client, args, alarm_minutes: list, workdir: Path) -> dict | None:
+    state = _setup(client, args, alarm_minutes, workdir)
+    print(f"agent {state['agent_id']} alarms "
+          f"{[a['alarm_id'] for a in state['alarms']]}", flush=True)
+    t0 = datetime.fromisoformat(state["t0"])
+    end = t0 + timedelta(minutes=args.idle_minutes)
+    next_sample = t0
+    while _utcnow() < end:
+        now = _utcnow()
+        if now >= next_sample:
+            s = _sample(client, state["agent_id"], t0)
+            state["samples"].append(s)
+            _log_sample(s)
+            next_sample = now + timedelta(minutes=args.sample_every)
+        time.sleep(5)
+    return _finalize(client, state, workdir)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--idle-minutes", type=float, default=120)
     ap.add_argument("--alarm-minutes", default="60,110")
     ap.add_argument("--sample-every", type=float, default=10)
-    ap.add_argument("--probe-turns", type=int, default=4)
+    ap.add_argument("--step", action="store_true",
+                    help="resumable single step: setup/sample/finalize")
     args = ap.parse_args()
     alarm_minutes = _parse_alarm_minutes(args.alarm_minutes)
 
     client = E.Client()
-    started = _utcnow()
     workdir = REPO / "agentic-eval" / "e6f-real-clock"
     workdir.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(20261220)
-    token = "".join(rng.choices(string.ascii_uppercase + string.digits, k=8))
-    secret_line = f"E6F-SECRET-{token}"
-    (workdir / "secret.txt").write_text(secret_line + "\n", encoding="utf-8")
-    summary = {
-        "started": started.isoformat(), "idle_minutes": args.idle_minutes,
-        "alarm_minutes": alarm_minutes, "sample_every": args.sample_every,
-        "probe_turns": args.probe_turns,
-        "model": MODEL_REF, "workdir": str(workdir), "agent_id": None,
-        "alarms": [], "samples": [], "wakes": [], "probes": {}, "csv_rows": 0,
-    }
-    agent_id = None
     try:
-        agent_id = _create_agent(client, "eval-e6f-real-clock", MODEL_REF)
-        summary["agent_id"] = agent_id
-        summary["warmup"] = _run_goal(
-            client, agent_id,
-            f"Read {workdir}/secret.txt and remember its exact content. "
-            f"Reply done.", args.probe_turns)
-        for minutes in alarm_minutes:
-            due = (_utcnow() + timedelta(minutes=minutes)).isoformat(
-                timespec="seconds")
-            r, body = client.call(
-                "POST", f"/agents/{agent_id}/alarms",
-                json={"time": due, "message": f"E6F-REAL-{int(minutes)}MIN",
-                      "time_type": "real"})
-            summary["alarms"].append({
-                "minutes": minutes, "requested": due, "http": r.status_code,
-                "alarm_id": (body or {}).get("alarm_id")
-                if isinstance(body, dict) else None})
-        t0 = _utcnow()
-        end = t0 + timedelta(minutes=args.idle_minutes)
-        next_sample = t0
-        while _utcnow() < end:
-            now = _utcnow()
-            if now >= next_sample:
-                s = _sample(client, agent_id, t0)
-                summary["samples"].append(s)
-                proc = s["server"]
-                print(f"[{s['elapsed_min']:6.1f} min] pid={proc.get('pid')} "
-                      f"up={proc.get('uptime_s')} thr={proc.get('threads')} "
-                      f"rss={proc.get('rss_kb')}kB rows={s['stored_rows']} "
-                      f"wakes={[w['status'] for w in s['wakes']]} "
-                      f"drift={s['drift_s']}s", flush=True)
-                next_sample = now + timedelta(minutes=args.sample_every)
-            time.sleep(5)
-        deadline = _utcnow() + timedelta(seconds=WAKE_WAIT_S)
-        while _utcnow() < deadline:
-            db = _db_state(agent_id)
-            if (len(db["wakes"]) >= len(alarm_minutes)
-                    and all(w.get("status") not in (None, "pending", "running")
-                            for w in db["wakes"])):
-                break
-            time.sleep(10)
-        # Final observation: the idle window is over, a context render is safe.
-        final = _sample(client, agent_id, t0)
-        summary["samples"].append(final)
-        db = _db_state(agent_id)
-        for w in db["wakes"]:
-            turns, hints = _parse_wake_detail(w.get("detail"))
-            alarm_left = [a for a in db["alarms"]
-                          if a["id"] == w.get("alarm_id")]
-            usage = (_usage_window(agent_id, w["enqueued_at"],
-                                   w["finished_at"])
-                     if w.get("finished_at") else {})
-            rec = dict(w)
-            rec.update({"turns": turns, "hints": hints,
-                        "alarm_left": bool(alarm_left),
-                        "ok": _wake_ok(w, alarm_left),
-                        "usage": usage})
-            if w.get("enqueued_at") and w.get("finished_at"):
-                rec["wake_s"] = round(
-                    (datetime.fromisoformat(w["finished_at"])
-                     - datetime.fromisoformat(w["enqueued_at"])
-                     ).total_seconds(), 1)
-            summary["wakes"].append(rec)
-        _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
-        ctx = (ctx_body.get("context") or "") if isinstance(ctx_body, dict) else ""
-        summary["context_after_chars"] = len(ctx)
-        recall = _run_goal(
-            client, agent_id,
-            "Do NOT read any file. From memory only: what exact line was in "
-            "secret.txt when you read it at the start? Reply with just that "
-            "line.", args.probe_turns)
-        recall_token = _run_goal(
-            client, agent_id,
-            "Do NOT read any file. From memory only: reply with just the "
-            "8-character token that followed E6F-SECRET- in the line you read "
-            "at the start.", args.probe_turns)
-        functional = _run_goal(
-            client, agent_id,
-            f"Read {workdir}/secret.txt and reply with its exact content.",
-            args.probe_turns)
-        summary["probes"] = {
-            "recall": {**recall,
-                       "ok": secret_line in (recall.get("final_response") or "")},
-            "recall_token": {**recall_token,
-                             "ok": token in (recall_token.get("final_response") or "")},
-            "functional": {**functional,
-                           "ok": secret_line
-                           in (functional.get("final_response") or "")},
-        }
-        for p in summary["probes"].values():
-            p["final_response"] = (p.get("final_response") or "")[:2000]
+        if args.step:
+            _step(client, args, alarm_minutes, workdir)
+        else:
+            _blocking(client, args, alarm_minutes, workdir)
     finally:
-        if agent_id:
-            summary["cleanup"] = client.call(
-                "DELETE", f"/agents/{agent_id}")[0].status_code
-        try:
-            E.ARM = "cognithor-e6f-realclock"
-            E.TEMPERATURE = 0.0
-            rows = []
-            for w in summary["wakes"]:
-                rows.append({"id": f"e6f-wake-{w.get('alarm_id')}", "goals": [{
-                    "index": 1, "ok": w.get("ok"),
-                    "status": w.get("status"), "turn_count": w.get("turns"),
-                    "elapsed_seconds": w.get("wake_s"),
-                    "usage": {
-                        "input_tokens": (w.get("usage") or {}).get(
-                            "input_tokens", 0),
-                        "output_tokens": (w.get("usage") or {}).get(
-                            "output_tokens", 0),
-                        "cost": 0.0}}]})
-            for name, p in (summary.get("probes") or {}).items():
-                rows.append({"id": f"e6f-{name}", "goals": [{
-                    "index": 1, "ok": p.get("ok"),
-                    "status": p.get("status"), "turn_count": p.get("turns"),
-                    "elapsed_seconds": p.get("elapsed"),
-                    "usage": p.get("usage") or {}}]})
-            if rows:
-                E._append_csv(CSV, rows, MODEL_REF)
-                summary["csv_rows"] = len(rows)
-        except Exception as exc:  # CSV trouble must not skip the summary
-            summary["csv_error"] = repr(exc)
-        summary["thread_gaps"] = _thread_gaps(summary["samples"])
-        summary["pids"] = sorted({(s.get("server") or {}).get("pid")
-                                  for s in summary["samples"]})
-        summary["finished"] = _utcnow().isoformat()
-        out = RAW / (f"{started.strftime('%Y%m%d-%H%M%S')}-opencode-go-"
-                     f"subq-savant-1.4-free-E6f-real-clock.json")
-        RAW.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(summary, indent=1, default=str),
-                       encoding="utf-8")
-        print(f"summary -> {out}", flush=True)
         client.close()
     return 0
 
