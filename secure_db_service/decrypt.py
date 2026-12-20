@@ -24,7 +24,9 @@ def decrypt_databases(
 ) -> None:
     """Decrypt both main and log databases. Services must be in encrypted mode."""
     config_mgr.toggle_encryption(False, progress_callback)
-    tracker.toggle_encryption(False, progress_callback)
+    # Same shared-file hazard as encrypt_databases(): toggle each DB once.
+    if Path(tracker.db_path) != Path(config_mgr.db_path):
+        tracker.toggle_encryption(False, progress_callback)
     tracker.log.db.toggle_encryption(False, progress_callback)
     config_mgr.set_config("database_encryption_enabled", "false")
 

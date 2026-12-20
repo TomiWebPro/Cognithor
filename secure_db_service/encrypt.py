@@ -24,7 +24,11 @@ def encrypt_databases(
 ) -> None:
     """Encrypt both main and log databases. Services must be in plain-text mode."""
     config_mgr.toggle_encryption(True, progress_callback)
-    tracker.toggle_encryption(True, progress_callback)
+    # The tracker usually shares the main DB file with the config manager; a
+    # second toggle on the same path reopens the already-converted file as
+    # plaintext and aborts the conversion (leaving the log DB unconverted).
+    if Path(tracker.db_path) != Path(config_mgr.db_path):
+        tracker.toggle_encryption(True, progress_callback)
     tracker.log.db.toggle_encryption(True, progress_callback)
     config_mgr.set_config("database_encryption_enabled", "true")
 
