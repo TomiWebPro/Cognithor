@@ -412,12 +412,18 @@ def _probe_goal(workdir: Path, i: int, lifetimes=DEFAULT_LIFETIMES,
 
 
 def _timeline(arm: str, workdir: Path, notes: list[str], fillers: int,
-              filler_cap: int = 2):
-    """Yield (label, goal, max_turns) for one arm."""
+              filler_cap: int = 2, readfacts_cap: int = 4):
+    """Yield (label, goal, max_turns) for one arm.
+
+    ``readfacts_cap`` defaults to 4: at the old 2-turn cap the read-facts
+    goal always ended ``max_turns`` (E6c/E6d), so the port fact was never
+    planted and the port probe was uninformative (QUEUE item 54).
+    """
     opens = " and ".join(f"note {nid}" for nid in notes)
     yield ("read-facts",
            f"In {workdir}: call read_from_file on {workdir}/facts.txt and "
-           f"reply with the service port and the release code you read.", 2)
+           f"reply with the service port and the release code you read.",
+           readfacts_cap)
     yield ("plant",
            f"Open one note tab for each of these notes: {opens} "
            f'(open command with app_id "__note__" and params note_id). Then '
@@ -500,7 +506,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
              distinct_keys: bool = False,
              close_tabs: bool = False,
              snapshot_tabs: bool = False,
-             filler_cap: int = 2) -> tuple[dict, "E.Client"]:
+             filler_cap: int = 2,
+             readfacts_cap: int = 4) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
     E.ARM = f"cognithor-e6-{arm}"
@@ -525,7 +532,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
     wake = None
     filler_index = 0
     timeline = list(_timeline(arm, workdir, note_ids, fillers,
-                              filler_cap=filler_cap))
+                              filler_cap=filler_cap,
+                              readfacts_cap=readfacts_cap))
     for label, goal, max_turns in timeline:
         run = _run_goal(client, agent_id, goal, max_turns)
         rec = {"label": label, "goal": goal,
@@ -678,6 +686,10 @@ def main() -> int:
                         help="max_turns for each one-command filler goal "
                              "(default 2; E6d raises it to see whether the "
                              "2-turn cap was binding)")
+    parser.add_argument("--readfacts-cap", type=int, default=4,
+                        help="max_turns for the read-facts goal that plants "
+                             "the port fact (default 4; it always ended "
+                             "max_turns at the old 2-turn cap)")
     parser.add_argument("--arm-mpa", default="",
                         help="per-arm max_past_actions overrides, e.g. "
                              "prod=200,wide=500 (default: prod=API default, "
@@ -719,6 +731,7 @@ def main() -> int:
                "close_probe_tabs": close_arms,
                "probe_tab_snapshots": args.probe_tab_snapshots,
                "filler_cap": args.filler_cap,
+               "readfacts_cap": args.readfacts_cap,
                "arm_mpa": arm_mpa, "arms": {}}
     agents = []
     try:
@@ -732,7 +745,8 @@ def main() -> int:
                                    distinct_keys=args.distinct_probe_keys,
                                    close_tabs=arm in close_arms,
                                    snapshot_tabs=args.probe_tab_snapshots,
-                                   filler_cap=args.filler_cap)
+                                   filler_cap=args.filler_cap,
+                                   readfacts_cap=args.readfacts_cap)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
             # one CSV row per goal of the arm

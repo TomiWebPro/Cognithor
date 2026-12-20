@@ -121,3 +121,17 @@ def test_timeline_filler_cap_default_and_override():
     assert raised["filler-1"] == 4 and raised["filler-3"] == 4
     # non-filler goals are untouched by the filler cap
     assert default["plan"] == raised["plan"]
+
+
+def test_timeline_readfacts_cap_default_and_override():
+    """The read-facts goal gets 4 turns by default (was hardcoded 2)."""
+    workdir = probe.Path("/tmp/e6")
+    default = {label: cap for label, _goal, cap
+               in probe._timeline("prod", workdir, ["n1"], 1)}
+    old = {label: cap for label, _goal, cap
+           in probe._timeline("prod", workdir, ["n1"], 1, readfacts_cap=2)}
+    assert default["read-facts"] == 4
+    assert old["read-facts"] == 2
+    # the read-facts cap does not leak into the other goals
+    assert default["filler-1"] == old["filler-1"] == 2
+    assert default["plan"] == old["plan"]
