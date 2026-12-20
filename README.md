@@ -40,6 +40,8 @@ pip install .
 # Optional features
 pip install '.[media]'                # image metadata and PDF reading
 pip install '.[encryption]'           # encrypted storage via SQLCipher
+#   note: the pinned pysqlcipher3 builds on Python 3.12 but not on 3.14
+#   (removed C-API symbols) - use Python 3.12 for the encryption extra.
 pip install -r requirements-dev.txt   # only needed to run the test suite
 ```
 
