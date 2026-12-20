@@ -18,7 +18,7 @@ CSV: one row per wake run plus one per closing goal. Summary JSON ->
 
 Usage (API server must be running, from the research worktree):
   python3 tests/agentic/e6f_real_clock_lifespan.py [--idle-minutes 120]
-      [--alarm-minutes 60,110] [--sample-every 10]
+      [--alarm-minutes 60,110] [--sample-every 10] [--probe-turns 4]
 """
 from __future__ import annotations
 
@@ -295,6 +295,7 @@ def main() -> int:
     ap.add_argument("--idle-minutes", type=float, default=120)
     ap.add_argument("--alarm-minutes", default="60,110")
     ap.add_argument("--sample-every", type=float, default=10)
+    ap.add_argument("--probe-turns", type=int, default=4)
     args = ap.parse_args()
     alarm_minutes = _parse_alarm_minutes(args.alarm_minutes)
 
@@ -309,6 +310,7 @@ def main() -> int:
     summary = {
         "started": started.isoformat(), "idle_minutes": args.idle_minutes,
         "alarm_minutes": alarm_minutes, "sample_every": args.sample_every,
+        "probe_turns": args.probe_turns,
         "model": MODEL_REF, "workdir": str(workdir), "agent_id": None,
         "alarms": [], "samples": [], "wakes": [], "probes": {}, "csv_rows": 0,
     }
@@ -319,7 +321,7 @@ def main() -> int:
         summary["warmup"] = _run_goal(
             client, agent_id,
             f"Read {workdir}/secret.txt and remember its exact content. "
-            f"Reply done.", 2)
+            f"Reply done.", args.probe_turns)
         for minutes in alarm_minutes:
             due = (_utcnow() + timedelta(minutes=minutes)).isoformat(
                 timespec="seconds")
@@ -384,14 +386,21 @@ def main() -> int:
             client, agent_id,
             "Do NOT read any file. From memory only: what exact line was in "
             "secret.txt when you read it at the start? Reply with just that "
-            "line.", 2)
+            "line.", args.probe_turns)
+        recall_token = _run_goal(
+            client, agent_id,
+            "Do NOT read any file. From memory only: reply with just the "
+            "8-character token that followed E6F-SECRET- in the line you read "
+            "at the start.", args.probe_turns)
         functional = _run_goal(
             client, agent_id,
             f"Read {workdir}/secret.txt and reply with its exact content.",
-            2)
+            args.probe_turns)
         summary["probes"] = {
             "recall": {**recall,
                        "ok": secret_line in (recall.get("final_response") or "")},
+            "recall_token": {**recall_token,
+                             "ok": token in (recall_token.get("final_response") or "")},
             "functional": {**functional,
                            "ok": secret_line
                            in (functional.get("final_response") or "")},
