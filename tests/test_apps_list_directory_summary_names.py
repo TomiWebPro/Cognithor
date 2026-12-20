@@ -42,12 +42,33 @@ def test_empty_directory_summary_has_no_preview(tmp_path) -> None:
     assert not summary.endswith(":")
 
 
-def test_preview_is_bounded_and_counts_the_rest(tmp_path) -> None:
-    path = _mkdir_with(tmp_path, [f"file-{i:02d}.txt" for i in range(12)])
+def test_sixty_file_listing_keeps_every_name(tmp_path) -> None:
+    # P1b: the preview is a high ceiling - a 60-file directory is ordinary.
+    names = [f"file-{i:02d}.txt" for i in range(60)]
+    path = _mkdir_with(tmp_path, names)
     summary = execute_list_directory(path, app_config=_config(tmp_path))["past_action_summary"]
-    assert "file-00.txt" in summary
-    assert "file-11.txt" not in summary
-    assert "+4 more" in summary
+    for name in names:
+        assert name in summary
+    assert " more" not in summary
+
+
+def test_ten_file_listing_keeps_every_name(tmp_path) -> None:
+    """E11a3b: an ordinary 10-file directory must not lose its 10th name."""
+    names = [f"keep-{i:02d}.txt" for i in range(1, 10)] + ["zubrowka-7741.tmp"]
+    path = _mkdir_with(tmp_path, names)
+    summary = execute_list_directory(path, app_config=_config(tmp_path))["past_action_summary"]
+    for name in names:
+        assert name in summary
+    assert " more" not in summary
+
+
+def test_outrageous_listing_stays_bounded(tmp_path) -> None:
+    # The listing itself is the ceiling: MAX_LIMIT=200 entries of <=40-char
+    # names, so the summary is bounded by the app's own slice, not a count cap.
+    path = _mkdir_with(tmp_path, [f"{'n' * 36}-{i:03d}.txt" for i in range(300)])
+    summary = execute_list_directory(path, app_config=_config(tmp_path))["past_action_summary"]
+    assert len(summary) < 9000
+    assert "+100 more" in summary and summary.endswith(" (truncated)")
 
 
 def test_long_names_are_capped(tmp_path) -> None:

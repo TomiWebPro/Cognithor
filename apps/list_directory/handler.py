@@ -16,6 +16,16 @@ MAX_LIMIT = 200
 # rebuild. Cap the echoed line; the full value stays in params/result.
 _MAX_REQUEST_LINE = 200
 
+# P1b: these are HIGH CEILINGS for outrageous listings, not tight caps on
+# ordinary work. E11a3b: with an ordinary 10-file directory the target (10th)
+# name was hidden in BOTH channels (the summary previewed 8 names, the tab
+# showed 5 rows) and recall was 0/5 - while the past-action row itself was
+# kept (window 200, 69 rows, 0 evicted; E11a3 at 2 files recalled 5/5).
+# The listing is already bounded (MAX_LIMIT entries, 40-char names), so the
+# summary carries every returned name and the tab renders everything the
+# tab params persist (50 entries).
+_TAB_DISPLAY_ENTRIES = 50      # = the tab-params persist cap (_tab_params_for_result)
+
 
 def _req_line(value) -> str:
     text = str(value or "")
@@ -137,8 +147,11 @@ def execute_list_directory(
         # successful listing is unusable and the model re-runs the identical
         # call until the repeat guard stalls it (probe 2026-12-16: 12/12
         # executes carried names, 0/12 past-action summaries did).
+        # P1b: every returned name, no fixed count or char budget - the slice is
+        # already bounded (MAX_LIMIT=200 entries, 40-char names) and a fixed
+        # 8-name preview hid the 10th file of an ordinary directory.
         names = []
-        for entry in sliced[:8]:
+        for entry in sliced:
             name = str(entry.get("name") or "")
             names.append(name if len(name) <= 40 else name[:37] + "...")
         omitted = entry_count - len(names)
@@ -196,7 +209,7 @@ def generate_list_directory_interface(
             out.append(f"  Showing: {returned} of {res.get('entry_count', returned)}")
         out.append("")
         entries = res.get("entries", [])
-        for entry in entries[:5]:
+        for entry in entries[:_TAB_DISPLAY_ENTRIES]:
             etype = entry.get("type")
             ic = "+" if etype == "dir" else " " if etype == "file" else "?"
             name = entry.get("name", "")
@@ -209,8 +222,9 @@ def generate_list_directory_interface(
             else:
                 size_str = "-"
             out.append(f"  [{ic}] {name:<30} {size_str:>10}")
-        if len(entries) > 5:
-            out.append(f"  ... and {len(entries) - 5} more entries in this slice")
+        if len(entries) > _TAB_DISPLAY_ENTRIES:
+            out.append(f"  ... and {len(entries) - _TAB_DISPLAY_ENTRIES} "
+                       f"more entries in this slice")
         if res.get("truncated") and res.get("next_offset") is not None:
             out.append(f"  Next slice: run execute with offset={res.get('next_offset')} (limit={res.get('limit', DEFAULT_LIMIT)})")
         return out
