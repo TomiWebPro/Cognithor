@@ -29,6 +29,10 @@ from core.agent.runner import (
     # E4d2 r1 where the run was declared completed instead of repaired.
     '<\uff5cDSML\uff5c calls><\uff5cDSML\uff5c invoke name="open_app" app_id="read_from_file" />',
     '<\uff5cDSML\uff5c invoke name="execute" app_id="read_from_file" params="{\'path\': \'/tmp/x\'}" />',
+    # A bare XML app call instead of DSML (Q03 mt40 r4, 2026-12-20): the run
+    # ended completed with this as its final answer, no repair attempted.
+    '<read_from_file app_id="read_from_file"><path>/tmp/a.md</path></read_from_file>',
+    '<write_to_file app_id="write_to_file"><path>/tmp/out.txt</path></write_to_file>',
 ])
 def test_tool_call_dialects_are_detected(text):
     assert _looks_like_unexecuted_tool_call(text)
@@ -40,6 +44,7 @@ def test_tool_call_dialects_are_detected(text):
     '{"command": "tabs"}',
     "I will now open the notes tab.",
     "Summary ｜ Action Items ｜ owners",  # fullwidth bars in prose
+    "The report is at <report.txt> - 598 bytes.",  # angle brackets, no app_id
 ])
 def test_ordinary_replies_are_not_detected(text):
     assert not _looks_like_unexecuted_tool_call(text)

@@ -72,7 +72,11 @@ logger = logging.getLogger(__name__)
 # bounded corrective row back instead of silently declaring the goal finished.
 _UNEXECUTED_TOOL_CALL_RE = re.compile(
     r"</?(?:tool_call|tool_calls|invoke|execute|function|parameter)\b"
-    r"|<function=|<\|DSML\|",
+    r"|<function=|<\|DSML\|"
+    # Q03 2026-12-20: the model also emitted a bare XML app call
+    # (<read_from_file app_id="..."><path>...</path></read_from_file>) as its
+    # final answer; the run was declared completed instead of repaired.
+    r"|<[a-z_][a-z0-9_]*\s+app_id=",
     re.IGNORECASE,
 )
 
