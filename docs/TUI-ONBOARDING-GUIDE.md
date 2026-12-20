@@ -1,0 +1,143 @@
+# TUI Onboarding Guide
+
+This guide walks a first-time user through `python3 -m cli_service.server -i`
+(the interactive backend management CLI) from an empty machine to a running
+server with one usable agent. It is written against the real screens captured
+on 2026-12-20 (deploy/ux-onboarding @ ef4f374, fresh plain-text DB, Python
+3.14.4); the captured transcript lives in the research record
+(`runs/q22-tui-walkthrough-20261220/trace.md`).
+
+> The TUI has no guided wizard: the main menu is a flat list of 8 entries.
+> The order below is the order that actually gets you to a working agent.
+
+## 0. Before you start
+
+- Python 3.11+ and the dependencies installed (`pip install .`; see README).
+- Start the TUI from the repository root so it finds `data/cognithor.db`:
+
+```bash
+python3 -m cli_service.server -i
+```
+
+On the first run it asks **"Enable database encryption?"**. Answer `n` unless
+you installed the encryption extra (`libsqlcipher-dev` + `pysqlcipher3`);
+without it the Database Management screen says encryption is unavailable.
+The DB is created at `data/cognithor.db` and the TUI prints
+`Initialization complete` followed by the main menu.
+
+## 1. Main menu - what you are looking at
+
+```
+Main Menu
+  Database:    <repo>/data/cognithor.db
+  Encryption:  plain-text !
+  API:         0.0.0.0:4464
+  Providers:   4  active: none
+  Agents:      0  Apps:        74
+```
+
+- `Providers: 4` are catalog entries (`anthropic`, `ollama`, `openai`,
+  `openrouter`) with **NO KEY** - none of them can serve a model until you set
+  a key (or add your own provider).
+- `Apps: 74` are registered tools; an agent still needs them **installed**
+  per agent (step 3).
+- `API: 0.0.0.0:4464` is the port the server will bind. It cannot be changed
+  from the TUI - only from the database `api_config` table (see step 5).
+
+## 2. Provider Management - make a model available
+
+`Main menu → Provider Management` shows the provider table (name + whether a
+key is set).
+
+- `Set API key` - pick a provider, paste the key. For a custom endpoint
+  (e.g. an OpenAI-compatible gateway) you need a provider row first; the TUI
+  lists only existing providers, so add custom ones through the API or the
+  database.
+- `Manage models` - register/activate the model ids the provider serves.
+- `Test model` - fires one tiny call. A false negative is possible on some
+  builds: a `200 available:false "Expected 1 token, got 16"` can appear while a
+  real run of the same model succeeds - trust a real run over this check.
+
+## 3. Agent Management - create and equip the agent
+
+`Main menu → Agent Management` starts with `No agents configured`.
+
+`Add agent` asks exactly three things:
+
+| Prompt | TUI default | Use instead |
+|---|---|---|
+| Agent name | - | any name |
+| Context window | **4096** | `200000` or more |
+| Past actions limit | **15** | `500` (tuned default; min 3) |
+
+The agent is created **without a model and without apps**. The table then
+shows it plus two warnings:
+
+```
+! Agent 'tui-demo' has no apps configured - its tools are extremely limited
+! Agent 'tui-demo' context window is 4096 - too small for complex tasks
+```
+
+Finish the agent from the same menu:
+
+1. `Install apps for an agent` (App Management, step 4 below) - at least
+   `read_from_file`, `write_to_file`, `list_directory`.
+2. `Link primary model` - choose the provider and model you configured in
+   step 2.
+
+## 4. App Management - install tools per agent
+
+`Main menu → App Management` lists all 74 registered apps
+(`App ID / Name / Version / Author`). Use:
+
+- `Install app for an agent` - pick the agent, then the app.
+- `Toggle enable/disable for an agent` - installs are enabled by default but
+  this is where you check.
+- `List apps installed for an agent` - verify before you start the server.
+
+## 5. Connection Info - credentials and the port
+
+`Main menu → Connection Info` prints host/port/username/password and a
+copyable passkey, and offers to copy it to the clipboard.
+
+- On the first visit the frontend password is generated (and hashed into the
+  admin user); later visits show the stored one. It lives in `api_config`
+  (`frontend_password`) if you need to look it up again.
+- The displayed port is whatever `api_config` holds (4464 by default). To run
+  on another port edit the DB before starting the server:
+
+```bash
+sqlite3 data/cognithor.db "UPDATE api_config SET value='4470' WHERE key='api_port';"
+```
+
+## 6. Start the server
+
+Back at the main menu choose `Start server` (it is the default selection).
+Leave the TUI running: it hosts the server in this process.
+
+Verify from another terminal:
+
+```bash
+curl -s http://127.0.0.1:4464/health
+```
+
+Then talk to your agent through the API or the frontend using the username and
+password from Connection Info.
+
+## 7. Time Configuration (optional)
+
+`Main menu → Time Configuration` shows the agent clock. Until configured it
+reads the 1970 epoch. Leave it alone unless you want simulated time.
+
+## Known friction (as of 2026-12-20)
+
+1. Create-agent defaults (4096 context / 15 past actions / no model / 0 apps)
+   produce an agent that cannot do real work - the TUI warns, but only after
+   creation.
+2. No wizard: provider key, model link, app installs and server start are four
+   separate menus.
+3. Connection Info shows the server port read-only (change it in `api_config`),
+   and a first visit silently generates a new frontend password.
+4. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
+   Management screen explains the apt/pip commands.
+5. The TUI's `Test model` can report a false negative while real runs work.
