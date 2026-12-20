@@ -104,11 +104,45 @@ or the system keyring.
   it never silently writes a plaintext database [M].
 - Setting `COGNITHOR_DB_KEY` against an existing **plaintext** database does
   not encrypt it: the tool reports plain-text endpoint access and keeps
-  working on the plaintext file [M]. Encryption is a choice made at `init`
-  time; to convert an existing deployment you must export/import into a new
-  encrypted database (not exercised here - the encryption extra was not
-  installed in this test).
+  working on the plaintext file [M]. Encryption is a choice made when the
+  database is opened, so an existing deployment is converted with the two
+  shipped commands below.
 - Keep the key outside the repository and never in a shell history file.
+
+### Converting an existing deployment (plain-text <-> encrypted)
+
+Stop the server first (the commands rewrite the database files in place), take
+the backup above, and run one of:
+
+```bash
+# plain-text -> encrypted   (needs the encryption extra + COGNITHOR_DB_KEY)
+COGNITHOR_DB_KEY=<key> python -m secure_db_service.encrypt
+
+# encrypted -> plain-text
+COGNITHOR_DB_KEY=<key> python -m secure_db_service.decrypt
+```
+
+Then start the server in the matching mode (`python3 -m cli_service.server
+--encrypt` or `--no-encrypt`) and check `/health`.
+
+Verified [M] 2026-12-20 on a throwaway deployment (Python 3.12.16 +
+pysqlcipher3 1.2.0, own port, 3 agents seeded over the API):
+
+- `encrypt` converted **both** `cognithor.db` and `cognithor_logs.db`; both
+  files were then unreadable as plaintext, and the server booted with
+  `--encrypt` + `COGNITHOR_DB_KEY`, served the same 3 agents and accepted the
+  pre-conversion admin password (HTTP 200).
+- `decrypt` converted them back; the plaintext server served the same 3
+  agents with the same password.
+- A bug found here was fixed on this branch (`e7c540c`): the conversion used
+  to toggle the main DB twice (the config manager and the tracker share
+  `data/cognithor.db`), so it aborted after converting the main DB and left
+  the log DB plaintext. Reinstall the package to pick the fix up.
+- On Python 3.14 the conversion cannot run: pysqlcipher3 1.2.0 does not build
+  there (see the install note in the README). Use Python 3.12.
+- Without `COGNITHOR_DB_KEY` in the environment the key is read from the
+  system keyring; on a headless box you will also see the harmless
+  `Failed to get key ... Failed to unlock the collection!` line.
 
 ## Checklist
 
