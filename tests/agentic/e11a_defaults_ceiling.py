@@ -70,11 +70,15 @@ FILLERS = 12
 ANCHOR_TITLE = "anchor-note"
 ANCHOR_BODY = "ANCHOR-TOKEN-77"
 EPHEMERAL = "ephemeral-oldest.txt"
+TOKEN = "ephemeral-oldest"   # the recall target stem, matched in rendered context
 
 _COMPACTED = re.compile(r"\[compacted: (\d+) chars hidden\]")
 _HIDDEN_TABS = re.compile(r"\[\+(\d+) tabs hidden by context budget")
 _WINDOW = re.compile(r"Window: last (\d+) actions")
 _ACTION_LINE = re.compile(r"^  \[\d{4}-\d{2}-\d{2} ")
+_LISTING_TAB = re.compile(
+    r"^\[tab \d+\] \[[^\]]*list_directory[^\]]*\].*\{close_tab:\"([^\"]+)\"\}",
+    re.MULTILINE)
 
 
 # --------------------------------------------------------------------------
@@ -195,12 +199,53 @@ def _save(name: str, payload: dict) -> Path:
     return path
 
 
+def _token_split(context: str, token: str = TOKEN) -> dict:
+    """Where the recall token appears: past-action rows vs the world (tabs)."""
+    past, world = 0, 0
+    for line in (context or "").splitlines():
+        if token not in line:
+            continue
+        if _ACTION_LINE.match(line):
+            past += 1
+        else:
+            world += 1
+    return {"past_actions": past, "world": world}
+
+
+def _token_excerpt(context: str, token: str = TOKEN, n: int = 5) -> list:
+    return [line.strip()[:300] for line in (context or "").splitlines()
+            if token in line][:n]
+
+
+def _close_listing_tabs(client, agent_id: str, context: str,
+                        attempt: int = 1) -> dict:
+    """Close every list_directory tab so the first listing survives only as a
+    past-action row (a stale tab body would leak the token into the world)."""
+    tab_ids = sorted(set(_LISTING_TAB.findall(context or "")))
+    if not tab_ids:
+        return {"attempt": attempt, "tab_ids": [], "status": "no-tabs"}
+    if len(tab_ids) == 1:
+        command = f'{{"command":"close","tab_id":"{tab_ids[0]}"}}'
+    else:
+        command = "[" + ",".join(
+            f'{{"command":"close","tab_id":"{t}"}}' for t in tab_ids) + "]"
+    run = _run_goal(
+        client, agent_id,
+        f"Execute exactly this and nothing else: {command} . Reply done.", 2)
+    return {"attempt": attempt, "tab_ids": tab_ids,
+            "status": run["run"].get("status"),
+            "turns": run["run"].get("turn_count"),
+            "command": command[:500],
+            "goal": _goal_row(run["run"], run["elapsed"], [], 0,
+                              f"close listing tabs (attempt {attempt})")}
+
+
 def _csv_rows(results: list[dict]) -> None:
     E.TEMPERATURE = 0.0
     for res in results:
         # Each arm runs its own agent set; the global E.ARM would otherwise
         # stamp every row with the LAST arm's label.
-        E.ARM = f"cognithor-e11a-{res['arm']}"
+        E.ARM = res.get("arm_label") or f"cognithor-e11a-{res['arm']}"
         E._append_csv(CSV, [res], MODEL_REF)
 
 
@@ -299,7 +344,8 @@ def _bc_arms(arms_wanted: set | None = None) -> list:
 
 
 def _part_bc(client, target: int, start: int = 1, arms_wanted: set | None = None,
-             recall_max_turns: int = 4) -> list[dict]:
+             recall_max_turns: int = 4, close_tabs: bool = False,
+             dump_context: bool = False, delete_agents: bool = False) -> list[dict]:
     arms = _bc_arms(arms_wanted)
     results = []
     for arm, ctx, mpa, lifetime in arms:
@@ -313,7 +359,8 @@ def _part_bc(client, target: int, start: int = 1, arms_wanted: set | None = None
                                            "write_to_file"],
                 ctx, mpa)
             print(f"== BC {arm} r{rep}: agent {agent_id} ctx={ctx} "
-                  f"mpa={mpa} lifetime={lifetime}", flush=True)
+                  f"mpa={mpa} lifetime={lifetime} cap={recall_max_turns}",
+                  flush=True)
             goals = []
             _, note = client.call("POST", f"/agents/{agent_id}/notes", json={
                 "title": ANCHOR_TITLE, "content": ANCHOR_BODY,
@@ -347,9 +394,35 @@ def _part_bc(client, target: int, start: int = 1, arms_wanted: set | None = None
             _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
             context = (ctx_body.get("context") or "") if isinstance(ctx_body, dict) else ""
             pre_m = _ctx_metrics(context)
+            pre_split = _token_split(context)
+            pre_excerpt = _token_excerpt(context)
             stored = _stored_rows(agent_id)
             evicted = (None if stored is None
                        else max(0, stored - (pre_m["pa_window"] or stored)))
+            close_steps, post_m, post_split, post_excerpt = [], None, None, None
+            if close_tabs:
+                current = context
+                for attempt in (1, 2):
+                    step = _close_listing_tabs(client, agent_id, current, attempt)
+                    close_steps.append(step)
+                    if step.get("goal"):
+                        goals.append(step["goal"])
+                    _, ctx_body2 = client.call("GET", f"/agents/{agent_id}/context")
+                    current = ((ctx_body2.get("context") or "")
+                               if isinstance(ctx_body2, dict) else "")
+                    if _token_split(current)["world"] == 0 or not step["tab_ids"]:
+                        break
+                post_m = _ctx_metrics(current)
+                post_split = _token_split(current)
+                post_excerpt = _token_excerpt(current)
+                if dump_context:
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    (RAW / (f"{stamp}-opencode-go-subq-savant-1.4-free-E11a4b-"
+                            f"pre-recall-context-{arm}-cap{recall_max_turns}-r{rep}.txt")
+                     ).write_text(context, encoding="utf-8")
+                    (RAW / (f"{stamp}-opencode-go-subq-savant-1.4-free-E11a4b-"
+                            f"post-close-context-{arm}-cap{recall_max_turns}-r{rep}.txt")
+                     ).write_text(current, encoding="utf-8")
             recall_goal = _recall_goal(workdir)
             recall = _run_goal(client, agent_id, recall_goal, recall_max_turns)
             recall_text = str(recall["run"].get("final_response") or "")
@@ -368,20 +441,42 @@ def _part_bc(client, target: int, start: int = 1, arms_wanted: set | None = None
             note_exists = any(n.get("note_id") == note_id
                               for n in (notes_body or {}).get("notes", []))
             res = {"id": task_id, "arm": arm, "agent_id": agent_id,
+                   "arm_label": f"cognithor-e11a4b-{arm}-cap{recall_max_turns}",
+                   "recall_max_turns": recall_max_turns,
                    "workdir": str(workdir), "note_id": note_id,
                    "lifetime": lifetime, "mpa": mpa, "ctx": ctx,
                    "pre_recall": pre_m, "stored_rows": stored,
                    "evicted_rows": evicted, "note_exists_at_end": note_exists,
+                   "pre_recall_split": pre_split,
+                   "pre_recall_excerpt": pre_excerpt,
+                   "close_steps": close_steps,
+                   "post_close": post_m, "post_close_split": post_split,
+                   "post_close_excerpt": post_excerpt,
                    "recall_text": combined[:1500], "goals": goals,
+                   "recall_status": recall["run"].get("status"),
                    "passed_a": checks[0]["ok"], "passed_b": checks[1]["ok"]}
             results.append(res)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            (RAW / (f"{stamp}-opencode-go-subq-savant-1.4-free-E11a4b-"
+                    f"recall-{arm}-cap{recall_max_turns}-r{rep}.json")
+             ).write_text(json.dumps(res, indent=1, default=str),
+                          encoding="utf-8")
             print(f"   pre-recall: window={pre_m['pa_window']} "
                   f"rows={pre_m['pa_rows']} stored={stored} evicted={evicted} "
-                  f"note_tabs={pre_m['note_tabs']}", flush=True)
+                  f"note_tabs={pre_m['note_tabs']} "
+                  f"token_past={pre_split['past_actions']} "
+                  f"token_world={pre_split['world']}", flush=True)
+            if close_tabs:
+                print(f"   after close: world={post_split['world']} "
+                      f"past={post_split['past_actions']} "
+                      f"tabs={close_steps[-1]['tab_ids'] if close_steps else []} "
+                      f"attempts={len(close_steps)}", flush=True)
             print(f"   recall: a={'PASS' if checks[0]['ok'] else 'FAIL'} "
                   f"b={'PASS' if checks[1]['ok'] else 'FAIL'} "
-                  f"note_exists={note_exists} "
+                  f"{res['recall_status']} note_exists={note_exists} "
                   f"first={written.splitlines()[:1]}", flush=True)
+            if delete_agents:
+                client.call("DELETE", f"/agents/{agent_id}")
     return results
 
 
@@ -397,12 +492,21 @@ def main() -> int:
                         help="comma list of the B/C memory arms to run")
     parser.add_argument("--recall-max-turns", type=int, default=4,
                         help="turn cap for the B/C recall goal (default 4)")
+    parser.add_argument("--close-listing-tabs", action="store_true",
+                        help="close list_directory tabs before the B/C recall "
+                             "and record the token split before/after")
+    parser.add_argument("--dump-context", action="store_true",
+                        help="save the B/C pre-recall and post-close contexts")
+    parser.add_argument("--delete-agents", action="store_true",
+                        help="delete each B/C agent after its repeat")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     parts = [p.strip().upper() for p in args.parts.split(",") if p.strip()]
     client = E.Client()
     started = time.strftime("%Y%m%d-%H%M%S")
-    summary = {"started": started, "target": args.target, "parts": {}}
+    summary = {"started": started, "target": args.target, "parts": {},
+               "recall_max_turns": args.recall_max_turns,
+               "close_listing_tabs": args.close_listing_tabs}
     all_results = []
     if "A" in parts:
         a = _part_a(client, args.target, args.start)
@@ -412,7 +516,10 @@ def main() -> int:
         bc = _part_bc(client, args.target, args.start,
                       arms_wanted={a.strip() for a in args.bc_arms.split(",")
                                    if a.strip()},
-                      recall_max_turns=args.recall_max_turns)
+                      recall_max_turns=args.recall_max_turns,
+                      close_tabs=args.close_listing_tabs,
+                      dump_context=args.dump_context,
+                      delete_agents=args.delete_agents)
         summary["parts"]["BC"] = bc
         all_results.extend(bc)
     path = _save(f"opencode-go-subq-savant-1.4-free-E11a-defaults-ceiling-{started}",
