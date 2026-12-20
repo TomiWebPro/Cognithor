@@ -87,9 +87,29 @@ CLI:
 python3 -m cli_service.server -i --no-encrypt
 ```
 
-Choose **Agent Management → Create agent**, give it a name, accept the context
+Choose **Agent Management → Add agent**, give it a name, accept the context
 window / past-actions defaults, then **Back to main menu → Quit**. The same
 agent can also be created by the frontend once the API is up.
+
+The agent starts with no model and no apps, so it cannot run a goal yet. Still
+in **Agent Management** (or from the API):
+
+1. **Link primary model** to a provider model - configure the provider first
+   (see below).
+2. Install the apps it may use (**App Management**, or
+   `POST /agents/{id}/apps` + `PUT /agents/{id}/apps/{app_id}/enable`).
+3. Raise the context window / past-actions limit if you plan real tasks - the
+   TUI defaults (4096 / 15) are small and the menu warns about both.
+
+No provider has an API key on a fresh install. Add one under **Provider
+Management** (or `POST /providers` with `name`, `base_url`, `api_key`,
+`models` and any required `headers_template`) before linking a model.
+
+> **Credential file warning:** initialization writes the one-time admin
+> password to `~/.config/cognithor/bootstrap-admin-password` - a per-user
+> path shared by every Cognithor install on the machine. If one already
+> exists, it is overwritten. Read it, store it, rotate the password
+> (`PUT /settings/users/me/password`) and only then delete the file.
 
 ### 5. Start the simulator
 
@@ -104,20 +124,24 @@ what the simulator shows is what production renders.
 ### 6. Connect the frontend
 
 Point the frontend at the API base URL, for example `http://127.0.0.1:4464`
-(the port is the backend's `api_port` setting; change it from the CLI's
-**Connection Info** menu). Authenticate with `POST /token`, then send the
-returned token as `Authorization: Bearer <token>`.
+(the port is the backend's `api_port` setting, stored in the database config;
+there is currently no CLI or environment override, so change it in
+`api_config` before starting the server if 4464 is taken). Authenticate with
+`POST /token`, then send the returned token as `Authorization: Bearer <token>`.
 
 ### 7. Tests
 
 ```bash
+pip install -r requirements-dev.txt   # step 1 lists it as optional; the tests need it
 python3 -m pytest tests/test_apps_registry_reconcile_deleted_apps.py
 python3 tests/sim_observe.py
 ```
 
 `python3 -m pytest` (the config in `pyproject.toml` limits it to `tests/`) is
 what CI runs; the second command replays a full simulator session and prints
-what the agent sees. CI also checks the catalog below and imports the API
+what the agent sees. Note that `sim_observe.py` boots on temp databases but
+still writes the global `~/.config/cognithor/bootstrap-admin-password`, so it
+overwrites any install's credential file on the machine. CI also checks the catalog below and imports the API
 (`.github/workflows/ci.yml`).
 
 ## Apps
