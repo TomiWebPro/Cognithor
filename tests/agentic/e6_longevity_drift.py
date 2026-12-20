@@ -186,6 +186,25 @@ def _tokens(lifetimes=DEFAULT_LIFETIMES) -> dict:
     return out
 
 
+def _world_section(context: str) -> str:
+    """The rendered tab world: every line outside the [Past Actions] block.
+
+    Same split as :func:`_ctx_metrics`, so a token that is ``in_world`` in the
+    metrics is visible in this snapshot. Used by E6b2 to keep what the model
+    actually saw in each probe's tabs (the per-probe answer files included).
+    """
+    out, in_pa = [], False
+    for line in (context or "").splitlines():
+        if "[Past Actions]" in line:
+            in_pa = True
+            continue
+        if in_pa and line.startswith("[tab "):
+            in_pa = False
+        if not in_pa:
+            out.append(line)
+    return "\n".join(out)
+
+
 def _ctx_metrics(context: str, agent_id: str,
                  lifetimes=DEFAULT_LIFETIMES) -> dict:
     """Window/rows, world vs past-action token sources, note tabs."""
@@ -261,17 +280,23 @@ def _probe_echo_evidence(record: dict, index: int) -> list:
 
 def _probe(client, agent_id, workdir: Path, index: int,
            lifetimes=DEFAULT_LIFETIMES, distinct_keys: bool = False,
-           close_tabs: bool = False) -> dict:
+           close_tabs: bool = False, snapshot_tabs: bool = False) -> dict:
     key_names = _probe_key_names(index, lifetimes, distinct_keys)
     # Tabs are closed before every probe AFTER the first: P1's own write tab
     # must stay open so a later echo through it is attributable.
     close_this = close_tabs and index > 1
-    tabs_before = _agent_tabs(client, agent_id) if close_this else None
+    snap = snapshot_tabs or close_this
+    tabs_before = _agent_tabs(client, agent_id) if snap else None
+    world_before = None
+    if snapshot_tabs:
+        _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+        ctx = (ctx_body.get("context") or "") if isinstance(ctx_body, dict) else ""
+        world_before = {"chars": len(ctx), "world": _world_section(ctx)}
     close_ids = [t.get("tab_id") for t in (tabs_before or [])
-                 if t.get("app_id") == "write_to_file"]
+                 if t.get("app_id") == "write_to_file"] if close_this else []
     goal = _probe_goal(workdir, index, lifetimes, key_names, close_ids)
     run = _run_goal(client, agent_id, goal, 6 if close_ids else 4)
-    tabs_after = _agent_tabs(client, agent_id) if close_this else None
+    tabs_after = _agent_tabs(client, agent_id) if snap else None
     path = workdir / f"probe{index}.txt"
     text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
     answers = _parse_answers(text, lifetimes, key_names)
@@ -304,6 +329,8 @@ def _probe(client, agent_id, workdir: Path, index: int,
         "ctx": metrics,
         "tabs_before": tabs_before,
         "tabs_after": tabs_after,
+        "world_before": world_before,
+        "world_after": _world_section(run["context"]) if snapshot_tabs else None,
         "close_ids": close_ids,
         "echo_evidence": echo,
         "probe_text": text[:2000],
@@ -472,6 +499,7 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
              arm_mpa: dict | None = None,
              distinct_keys: bool = False,
              close_tabs: bool = False,
+             snapshot_tabs: bool = False,
              filler_cap: int = 2) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
@@ -544,7 +572,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
             idx = len(probes) + 1
             probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
                                  distinct_keys=distinct_keys,
-                                 close_tabs=close_tabs)
+                                 close_tabs=close_tabs,
+                                 snapshot_tabs=snapshot_tabs)
             csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
         if label.startswith("filler-"):
             filler_index += 1
@@ -571,12 +600,14 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
                 idx = len(probes) + 1
                 probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
                                  distinct_keys=distinct_keys,
-                                 close_tabs=close_tabs)
+                                 close_tabs=close_tabs,
+                                 snapshot_tabs=snapshot_tabs)
                 csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
     idx = len(probes) + 1
     probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
                                  distinct_keys=distinct_keys,
-                                 close_tabs=close_tabs)
+                                 close_tabs=close_tabs,
+                                 snapshot_tabs=snapshot_tabs)
     csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
     exec_goal = (
         f"Execute step 2 of the plan you wrote at the start. Do NOT read "
@@ -655,6 +686,10 @@ def main() -> int:
                         help="ask each probe under probe-specific key names "
                              "(P2_port, ...) so an echoed earlier probe file "
                              "cannot parse as the current one")
+    parser.add_argument("--probe-tab-snapshots", action="store_true",
+                        help="record every probe's tab metadata plus the "
+                             "rendered world section before and after it "
+                             "(kept even when no tabs are closed)")
     parser.add_argument("--close-probe-tabs", default="",
                         help="comma list of arm names whose open write_to_file "
                              "tabs are closed before every probe after the "
@@ -682,6 +717,7 @@ def main() -> int:
                "wake_idle_minutes": args.wake_idle_minutes,
                "distinct_probe_keys": args.distinct_probe_keys,
                "close_probe_tabs": close_arms,
+               "probe_tab_snapshots": args.probe_tab_snapshots,
                "filler_cap": args.filler_cap,
                "arm_mpa": arm_mpa, "arms": {}}
     agents = []
@@ -695,6 +731,7 @@ def main() -> int:
                                    arm_mpa=arm_mpa,
                                    distinct_keys=args.distinct_probe_keys,
                                    close_tabs=arm in close_arms,
+                                   snapshot_tabs=args.probe_tab_snapshots,
                                    filler_cap=args.filler_cap)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])

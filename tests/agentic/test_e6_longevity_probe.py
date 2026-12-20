@@ -89,6 +89,28 @@ def test_csv_probe_row_carries_the_attribution_fields():
     assert row["echo_evidence"] == []
 
 
+def test_world_section_drops_only_the_past_actions_block():
+    context = "\n".join([
+        "[tab 1] [Available Apps] open: ...",
+        "[tab 2] [Past Actions]",
+        "  Window: last 15 actions",
+        "  [2026-12-20 01:00:00] HARNESS [read_from_file]: ok",
+        "[tab 3] [write_to_file] {close_tab:\"t3\"}",
+        "P1_port=7001",
+        "",
+        "[tab 4] [__time__]",
+        "Now: 2026-12-20 01:00:05",
+    ])
+    world = probe._world_section(context)
+    assert "[Available Apps]" in world and "[__time__]" in world
+    assert "P1_port=7001" in world
+    assert "Window: last 15 actions" not in world
+    assert "HARNESS [read_from_file]" not in world
+    # the metrics split and the snapshot agree: a token in_world is in the
+    # snapshot, a token only in past actions is not
+    assert "[tab 3]" in world
+
+
 def test_timeline_filler_cap_default_and_override():
     workdir = probe.Path("/tmp/e6")
     default = {label: cap for label, _goal, cap
