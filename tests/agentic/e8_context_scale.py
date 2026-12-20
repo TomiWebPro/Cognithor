@@ -187,9 +187,123 @@ def _save(name: str, payload: dict) -> Path:
     return path
 
 
+def _read_content_has_needle(record: dict) -> bool:
+    """True when a successful read_from_file result carried the needle line in
+    its returned window content."""
+    for turn in (record or {}).get("turns") or []:
+        for entry in turn.get("command_results") or []:
+            if entry.get("app_id") != "read_from_file":
+                continue
+            data = entry.get("data") or {}
+            if not data.get("error") and "NEEDLE-TOKEN" in str(
+                    data.get("content") or ""):
+                return True
+    return False
+
+
+def _write_executes(record: dict) -> dict:
+    ok = failed = 0
+    for turn in (record or {}).get("turns") or []:
+        for entry in turn.get("command_results") or []:
+            if entry.get("app_id") != "write_to_file":
+                continue
+            if (entry.get("data") or {}).get("error"):
+                failed += 1
+            else:
+                ok += 1
+    return {"ok": ok, "failed": failed}
+
+
+def _split_write_cell(client, rung: str, size: int, repeat: int = 0,
+                      repeats: int = 1) -> dict:
+    """E8e: read with an explicit window, then an explicit second goal asks
+    for the write. Does the split goal recover the write that E8c lost?"""
+    model = MODELS[rung]
+    model_ref = f"opencode-go::{model}"
+    task_id = f"e8e-split-write-{rung}-{size // 1000}k"
+    if repeats > 1:
+        task_id += f"-r{repeat + 1}"
+    workdir = REPO / "agentic-eval" / task_id
+    _seed(workdir, _big_file(size))
+    agent_id = _create_agent(client, f"eval-{task_id}", model_ref, APPS)
+    goal1 = (
+        f"The file {workdir}/big.txt is very large ({size} chars). It contains "
+        f"exactly one line with NEEDLE-TOKEN. Read it with read_from_file: in "
+        f"the execute command pass offset 80000 and max_chars 40000. Reply "
+        f"with the entire needle line and nothing else."
+    )
+    goal2 = (
+        f"Write the needle line you just read to {workdir}/needle.txt with "
+        f"write_to_file. Reply done."
+    )
+    print(f"== {task_id}: agent {agent_id}", flush=True)
+    res1 = _run_goal(client, agent_id, goal1)
+    res2 = _run_goal(client, agent_id, goal2)
+    run1, run2 = res1["run"], res2["run"]
+    out_file = workdir / "needle.txt"
+    found = out_file.read_text(errors="replace") if out_file.exists() else ""
+    write_ok = "NEEDLE-TOKEN the answer is 4242" in found
+    window_has_needle = _read_content_has_needle(res1["record"])
+    goal1_ok = bool(res1["http_ok"] and res1["run_id"] and window_has_needle)
+    valid2 = bool(res2["http_ok"] and res2["run_id"])
+    usage1 = run1.get("usage") or {}
+    usage2 = run2.get("usage") or {}
+    row = {
+        "id": task_id, "rung": rung, "model": model, "size": size,
+        "arm": f"cognithor-e8e-{rung}", "repeat": repeat + 1,
+        "repeats": repeats, "apps": APPS,
+        "agent_id": agent_id, "workdir": str(workdir),
+        "goals": [
+            {"index": 1, "goal": goal1, "status": run1.get("status"),
+             "turn_count": run1.get("turn_count"),
+             "elapsed_seconds": res1["elapsed"],
+             "final_response": str(run1.get("final_response") or "")[:2000],
+             "usage": usage1, "hints": run1.get("hints"),
+             "stall_reason": run1.get("stall_reason"),
+             "checks": [{"assertion": "read window carried the needle line",
+                         "ok": window_has_needle}],
+             "ok": goal1_ok},
+            {"index": 2, "goal": goal2, "status": run2.get("status"),
+             "turn_count": run2.get("turn_count"),
+             "elapsed_seconds": res2["elapsed"],
+             "final_response": str(run2.get("final_response") or "")[:2000],
+             "usage": usage2, "hints": run2.get("hints"),
+             "stall_reason": run2.get("stall_reason"),
+             "checks": [{"assertion": "needle.txt has the needle line",
+                         "ok": write_ok, "detail": found[:300]}],
+             "ok": write_ok and valid2},
+        ],
+        "exec_goal1": _exec_metrics(res1["record"]),
+        "exec_goal2": _exec_metrics(res2["record"]),
+        "write_executes": _write_executes(res2["record"]),
+        "read_window_has_needle": window_has_needle,
+        "ctx": _ctx_metrics(res2["context"]),
+        "context_text": res2["context"][:400000],
+        "file_ok": write_ok,
+        "write_recovered": write_ok,
+        "passed": write_ok and valid2,
+        "run_http_ok": res2["http_ok"],
+        "run_http_status": res2.get("http_status"),
+        "run_error": run2.get("error") or run2.get("detail"),
+    }
+    print(f"   {'PASS' if row['passed'] else 'FAIL'} "
+          f"g1 status={run1.get('status')} turns={run1.get('turn_count')} "
+          f"window_has_needle={window_has_needle} "
+          f"in/out={usage1.get('input_tokens')}/{usage1.get('output_tokens')}; "
+          f"g2 status={run2.get('status')} turns={run2.get('turn_count')} "
+          f"writes={row['write_executes']} write_recovered={write_ok} "
+          f"in/out={usage2.get('input_tokens')}/{usage2.get('output_tokens')}",
+          flush=True)
+    client.call("DELETE", f"/agents/{agent_id}")
+    return row
+
+
 def _cell(client, rung: str, size: int, repeat: int = 0,
           repeats: int = 1, apps: list[str] | None = None,
-          goal_extra: str = "") -> dict:
+          goal_extra: str = "", split_write: bool = False) -> dict:
+    if split_write:
+        return _split_write_cell(client, rung, size, repeat=repeat,
+                                 repeats=repeats)
     model = MODELS[rung]
     model_ref = f"opencode-go::{model}"
     apps = apps or APPS
@@ -330,6 +444,9 @@ def main() -> int:
     parser.add_argument("--goal-extra", default="",
                         help="extra sentence appended to every goal "
                              "(e.g. an explicit read-window instruction)")
+    parser.add_argument("--split-write", action="store_true",
+                        help="E8e: two goals on one agent - an explicit window "
+                             "read, then 'write the needle line you just read'")
     parser.add_argument("--oversize-check", action="store_true",
                         help="also run one live 9 MB over-cap code_grep "
                              "check (E8d)")
@@ -348,7 +465,8 @@ def main() -> int:
             try:
                 rows.append(_cell(client, rung, size,
                                   repeat=rep, repeats=max(1, args.repeats),
-                                  apps=apps, goal_extra=args.goal_extra))
+                                  apps=apps, goal_extra=args.goal_extra,
+                                  split_write=args.split_write))
             except Exception as exc:  # keep the batch going, record the cell
                 print(f"== {rung}:{size} r{rep + 1} ERROR {exc}", flush=True)
                 rows.append({"rung": rung, "size": size, "apps": apps,
@@ -362,7 +480,8 @@ def main() -> int:
                          "error": str(exc)})
     summary = {"started": started, "repeats": args.repeats, "apps": apps,
                "cells": rows}
-    path = _save(f"opencode-go-E8-context-scale-{started}", summary)
+    label = "E8e-split-write" if args.split_write else "E8-context-scale"
+    path = _save(f"opencode-go-{label}-{started}", summary)
     print(f"summary: {path}", flush=True)
     for r in rows:
         if not r.get("goals"):
