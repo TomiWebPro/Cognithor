@@ -470,6 +470,10 @@ def generate_sqlite_query_interface(
     tab_label: Optional[str] = None,
     result: Optional[dict] = None,
 ) -> str:
+    # Imported once at the top: the render paths below are nested scopes, so a
+    # conditional import would leave `_truncate_text` unbound (NameError) when
+    # the tab params carry a result but no dbPath (issue: run-killing 500).
+    from apps._lib.output import truncate_text as _truncate_text
     label = f" ({tab_label})" if tab_label else ""
     lines = [
         f"[sqlite_query]{label}",
@@ -489,7 +493,6 @@ def generate_sqlite_query_interface(
     query = params.get("query", "")
     if db_path:
         # Issue #473: cap the display; execute keeps the full dbPath.
-        from apps._lib.output import truncate_text as _truncate_text
         lines.append(f"  Database: {_truncate_text(os.path.abspath(os.path.expanduser(db_path)), max_chars=200, marker='...')[0]}")
     if query:
         q_preview = query if len(query) <= 200 else query[:200] + "..."
