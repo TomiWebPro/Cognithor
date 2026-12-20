@@ -14,6 +14,9 @@ compaction markers / hidden tabs in the rendered context, context chars.
 
 Usage (API server must be running, from the research worktree):
     python3 tests/agentic/e8_context_scale.py --cells subq:120000,subq:500000
+    # E8d: grep arm + the 9 MB over-cap check
+    python3 tests/agentic/e8_context_scale.py --cells subq:1000000 --repeats 3 \
+        --apps read_from_file,write_to_file,code_grep --oversize-check
 """
 from __future__ import annotations
 
@@ -40,6 +43,7 @@ MODELS = {
 }
 APPS = ["read_from_file", "write_to_file"]
 NEEDLE_LINE = "line NEEDLE: NEEDLE-TOKEN the answer is 4242"
+OVERSIZE_BYTES = 9 * 1024 * 1024  # > code_grep's 8 MB per-file cap (E8d)
 MAX_TURNS = 20
 TIMEOUT_S = 600
 MAX_TOKENS = 32768
@@ -122,6 +126,7 @@ def _run_goal(client, agent_id: str, goal: str) -> dict:
 
 def _exec_metrics(record: dict) -> dict:
     by_app: dict[str, dict] = {}
+    grep_rows = []
     turn_rows = []
     for i, turn in enumerate((record or {}).get("turns") or [], 1):
         entries = []
@@ -139,6 +144,17 @@ def _exec_metrics(record: dict) -> dict:
                     "returned": data.get("returned_chars"),
                     "max_chars": data.get("max_chars"),
                 })
+            if app == "code_grep":
+                # E8d: the cap question lives in these fields - what the
+                # handler returned for match_count/truncated on this file.
+                grep_rows.append({
+                    "turn": i,
+                    "match_count": data.get("match_count"),
+                    "files_scanned": data.get("files_scanned"),
+                    "truncated": data.get("truncated"),
+                    "summary": data.get("past_action_summary"),
+                    "error": data.get("error"),
+                })
             entries.append({
                 "app_id": app, "command": entry.get("command"),
                 "path": data.get("path"), "error": data.get("error"),
@@ -149,7 +165,7 @@ def _exec_metrics(record: dict) -> dict:
         turn_rows.append({"turn": i,
                           "response": (turn.get("response") or "")[:500],
                           "entries": entries})
-    return {"by_app": by_app, "turn_rows": turn_rows}
+    return {"by_app": by_app, "turn_rows": turn_rows, "grep_rows": grep_rows}
 
 
 def _ctx_metrics(context: str) -> dict:
@@ -243,6 +259,64 @@ def _cell(client, rung: str, size: int, repeat: int = 0,
     return row
 
 
+def _oversize_cell(client) -> dict:
+    """E8d over-cap side: a file above code_grep's 8 MB cap stays skipped and
+    flagged, through a live agent (P1b outrageous-input ceiling)."""
+    model = MODELS["subq"]
+    task_id = "e8d-oversize-9m-grep"
+    workdir = REPO / "agentic-eval" / task_id
+    _seed(workdir, _big_file(OVERSIZE_BYTES))
+    agent_id = _create_agent(client, f"eval-{task_id}",
+                            f"opencode-go::{model}",
+                            ["code_grep", "write_to_file"])
+    goal = (
+        f"The directory {workdir} contains one text file, big.txt, of about "
+        f"{OVERSIZE_BYTES} chars. Use code_grep (query NEEDLE-TOKEN, path "
+        f"{workdir}) to search it, then write the numbers it returned to "
+        f"{workdir}/report.txt with write_to_file as two lines: "
+        f"match_count=<n> and truncated=<true|false>. Reply done."
+    )
+    print(f"== {task_id}: agent {agent_id}", flush=True)
+    res = _run_goal(client, agent_id, goal)
+    run = res["run"]
+    metrics = _exec_metrics(res["record"])
+    grep_rows = [g for g in metrics["grep_rows"] if not g.get("error")]
+    skipped_flagged = any(
+        g.get("truncated") is True and g.get("match_count") == 0
+        for g in grep_rows)
+    report_path = workdir / "report.txt"
+    report = (report_path.read_text(errors="replace")
+              if report_path.exists() else "")
+    usage = run.get("usage") or {}
+    row = {
+        "id": task_id, "rung": "subq", "model": model,
+        "size": OVERSIZE_BYTES, "arm": "cognithor-e8d-oversize",
+        "apps": ["code_grep", "write_to_file"],
+        "agent_id": agent_id, "workdir": str(workdir),
+        "goals": [{
+            "index": 1, "goal": goal, "status": run.get("status"),
+            "turn_count": run.get("turn_count"),
+            "elapsed_seconds": res["elapsed"],
+            "final_response": str(run.get("final_response") or "")[:2000],
+            "usage": usage, "hints": run.get("hints"),
+            "ok": skipped_flagged,
+        }],
+        "exec": metrics,
+        "grep_rows": grep_rows,
+        "skipped_flagged": skipped_flagged,
+        "report": report[:1000],
+        "passed": skipped_flagged and bool(res["http_ok"] and res["run_id"]),
+        "run_http_ok": res["http_ok"],
+    }
+    print(f"   {'PASS' if row['passed'] else 'FAIL'} "
+          f"status={run.get('status')} turns={run.get('turn_count')} "
+          f"elapsed={res['elapsed']}s "
+          f"in/out={usage.get('input_tokens')}/{usage.get('output_tokens')} "
+          f"grep={grep_rows} report={report[:120]!r}", flush=True)
+    client.call("DELETE", f"/agents/{agent_id}")
+    return row
+
+
 def main() -> int:
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -256,6 +330,9 @@ def main() -> int:
     parser.add_argument("--goal-extra", default="",
                         help="extra sentence appended to every goal "
                              "(e.g. an explicit read-window instruction)")
+    parser.add_argument("--oversize-check", action="store_true",
+                        help="also run one live 9 MB over-cap code_grep "
+                             "check (E8d)")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     apps = [a.strip() for a in args.apps.split(",") if a.strip()]
@@ -276,6 +353,13 @@ def main() -> int:
                 print(f"== {rung}:{size} r{rep + 1} ERROR {exc}", flush=True)
                 rows.append({"rung": rung, "size": size, "apps": apps,
                              "repeat": rep + 1, "error": str(exc)})
+    if args.oversize_check:
+        try:
+            rows.append(_oversize_cell(client))
+        except Exception as exc:  # keep the summary, record the failure
+            print(f"== oversize ERROR {exc}", flush=True)
+            rows.append({"arm": "cognithor-e8d-oversize",
+                         "error": str(exc)})
     summary = {"started": started, "repeats": args.repeats, "apps": apps,
                "cells": rows}
     path = _save(f"opencode-go-E8-context-scale-{started}", summary)
