@@ -22,6 +22,7 @@ cli_service edits.
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import sys as _sys
 from types import SimpleNamespace
@@ -98,6 +99,38 @@ def test_seed_defaults_never_prints_the_live_password_fix(
     assert _stat.S_IMODE(cred_file.stat().st_mode) == 0o600
     assert GENERATED in cred_file.read_text(encoding="utf-8")
     assert mgr._bootstrap_password_file == str(cred_file)
+
+
+def test_existing_shared_credential_file_is_never_clobbered(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    """Deploy F1: a second install must not overwrite another install's
+    one-time credential. It writes its own, namespaced by data dir, instead.
+    """
+    created: list = []
+    _record_create_user(monkeypatch, created)
+    monkeypatch.setattr("api_service.database.secrets.token_urlsafe", lambda n: GENERATED)
+    from api_service import database as api_db
+
+    install_dir = tmp_path / "install-b"
+    monkeypatch.setattr(api_db, "DB_DIR", install_dir)
+    shared = tmp_path / "bootstrap-admin-password"
+    shared.write_text("username=admin\npassword=OTHER-INSTALL\n", encoding="utf-8")
+    monkeypatch.setenv("COGNITHOR_BOOTSTRAP_FILE", str(shared))
+
+    mgr = ApiConfigManager(svc=_stub_svc())
+
+    # the other install's credential is untouched ...
+    assert shared.read_text(encoding="utf-8") == "username=admin\npassword=OTHER-INSTALL\n"
+    # ... and this install's landed next to it, namespaced by its data dir
+    suffix = hashlib.sha256(str(install_dir).encode("utf-8")).hexdigest()[:8]
+    mine = shared.with_name(f"{shared.name}.{suffix}")
+    assert mine.exists()
+    assert GENERATED in mine.read_text(encoding="utf-8")
+    assert mgr._bootstrap_password_file == str(mine)
+    err = capsys.readouterr().err
+    assert str(mine) in err
+    assert GENERATED not in err
 
 
 def test_cmd_init_prints_the_credential_file_path_not_the_password_fix(

@@ -189,6 +189,24 @@ class ApiConfigManager:
             )
             try:
                 cred_path.parent.mkdir(parents=True, exist_ok=True)
+                # Deployability F1: the default credential path is shared by
+                # every Cognithor install on the machine. A second install
+                # must never overwrite the first one's one-time credential
+                # (the first install's operator may not have read it yet).
+                # When the default path is taken, namespace this install's
+                # file by its data dir instead.
+                if cred_path.exists():
+                    suffix = hashlib.sha256(
+                        str(DB_DIR).encode("utf-8")
+                    ).hexdigest()[:8]
+                    cred_path = cred_path.with_name(f"{cred_path.name}.{suffix}")
+                    print(
+                        f"[BOOTSTRAP] WARNING: the shared credential file is "
+                        f"already used by another install; writing this "
+                        f"install's to {cred_path}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 fd = os.open(cred_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     fh.write(f"username=admin\npassword={password}\n")

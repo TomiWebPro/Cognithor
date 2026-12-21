@@ -111,9 +111,12 @@ Management** (or `POST /providers` with `name`, `base_url`, `api_key`,
 > **Credential file warning:** initialization writes the one-time admin
 > password to `~/.config/cognithor/bootstrap-admin-password` - a per-user
 > path shared by every Cognithor install on the machine. If one already
-> exists, it is overwritten. Read it, store it, rotate the password
-> (`PUT /settings/users/me/password`) and only then delete the file.
-> To keep several installs on one machine from clobbering each other, set
+> exists, it is never overwritten: the new install's credential goes to a
+> sibling file named `bootstrap-admin-password.<8-hex>` (keyed by its data
+> dir) and the shared one is left for its owner. Read it, store it, rotate
+> the password (`PUT /settings/users/me/password`) and only then delete the
+> file.
+> To choose the location yourself, set
 > `COGNITHOR_BOOTSTRAP_FILE=/some/private/dir/bootstrap-admin-password`
 > before `init` (and for any first server boot that creates the admin on an
 > empty database): it overrides the default path wherever the credential is

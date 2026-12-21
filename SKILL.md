@@ -56,7 +56,9 @@ python -m cli_service.onboarding init --no-encrypt
 - Creates `data/cognithor.db` and `data/cognithor_logs.db` in the checkout,
   seeds 4 providers and creates user `admin` with a random password.
 - The password is written to `$HOME/.config/cognithor/bootstrap-admin-password`
-  (0600). The file holds **two lines**: `username=admin` and
+  (0600) - or, when that shared file already belongs to another install, to a
+  sibling `bootstrap-admin-password.<8-hex>` whose path is printed on stderr.
+  The file holds **two lines**: `username=admin` and
   `password=<value>`. **Copy it to `$WORK/admin-password` (0600) and use that
   copy** - do not print it. Extract the password value for the login, and
   JSON-escape it (it may contain characters that break a naive JSON body).
