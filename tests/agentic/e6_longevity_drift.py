@@ -850,7 +850,7 @@ def main() -> int:
                                    bundles=args.bundles)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
-            if not bundles:
+            if not args.bundles:
                 # one CSV row per goal of the arm (bundle mode writes
                 # per-goal rows with run_id inside _write_goal_bundle)
                 task = {"id": f"e6-{arm}", "goals": res["csv_goals"]}
