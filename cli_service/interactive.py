@@ -230,6 +230,63 @@ def _pick_provider(tracker, title: str = "Select provider") -> tuple:
     return providers[idx], names[idx]
 
 
+def _pick_model_ref(tracker, prompt_title: str = "Select model") -> Optional[str]:
+    from agents_service import build_model_ref
+
+    providers = tracker.list_providers()
+    if not providers:
+        print_warning("No providers configured")
+        pause()
+        return None
+    pnames = [p.name for p in providers]
+    pidx = choose(pnames, title=f"{prompt_title} — Provider")
+    provider = providers[pidx]
+    if not provider.models:
+        print_warning(f"No models for {provider.name}")
+        pause()
+        return None
+    mlist = list(provider.models.keys())
+    midx = choose(mlist, title=f"{prompt_title} — Model for {provider.name}")
+    return build_model_ref(provider.name, mlist[midx])
+
+
+def _link_primary_model(agent, agent_mgr, tracker) -> None:
+    """Pick a provider model and link it as the agent's primary model."""
+    ref = _pick_model_ref(tracker, "Primary model")
+    if ref is None:
+        return
+    agent_mgr.update_agent(agent.agent_id, model_ref=ref)
+    _cli_record(agent.agent_id, None, "flags_set",
+                "Agent primary model changed via operator console",
+                extra={"type": "agent", "fields": ["model_ref"]})
+    print_success(f"Linked {agent.agent_id} primary → {ref}")
+
+
+BASIC_AGENT_APPS = ("read_from_file", "write_to_file", "list_directory")
+
+
+def _install_basic_apps(agent, agent_app_mgr) -> list:
+    """Install the basic file apps on a fresh agent; returns the app ids installed."""
+    installed = []
+    if agent_app_mgr is None:
+        return installed
+    for app_id in BASIC_AGENT_APPS:
+        try:
+            result = agent_app_mgr.install_app(agent.agent_id, app_id)
+        except Exception as exc:  # an app may be absent from this installation
+            print_warning(f"Could not install '{app_id}': {exc}")
+            continue
+        if result is None:
+            continue
+        _cli_record(agent.agent_id, "__list_apps__", "installed",
+                    f"App installed via operator console ({app_id})",
+                    extra={"type": "apps", "app_id": app_id})
+        installed.append(app_id)
+    if installed:
+        print_success(f"Installed basic apps on {agent.agent_id}: {', '.join(installed)}")
+    return installed
+
+
 def cmd_providers_menu() -> None:
     tracker = CONFIG["tracker"]
 
@@ -380,24 +437,6 @@ def cmd_providers_menu() -> None:
 def cmd_agents_menu() -> None:
     agent_mgr = CONFIG["agent_mgr"]
     tracker = CONFIG["tracker"]
-    from agents_service import build_model_ref, parse_model_ref
-
-    def _pick_model_ref(prompt_title: str = "Select model") -> Optional[str]:
-        providers = tracker.list_providers()
-        if not providers:
-            print_warning("No providers configured")
-            pause()
-            return None
-        pnames = [p.name for p in providers]
-        pidx = choose(pnames, title=f"{prompt_title} — Provider")
-        provider = providers[pidx]
-        if not provider.models:
-            print_warning(f"No models for {provider.name}")
-            pause()
-            return None
-        mlist = list(provider.models.keys())
-        midx = choose(mlist, title=f"{prompt_title} — Model for {provider.name}")
-        return build_model_ref(provider.name, mlist[midx])
 
     while True:
         print_header("Agent Management", "Main > Agents")
@@ -484,6 +523,13 @@ def cmd_agents_menu() -> None:
                         f"Agent created via operator console ({name})",
                         extra={"type": "agent"})
             print_success(f"Created agent {agent.agent_id} ({name})")
+            # Guided follow-up: a fresh agent has no model and no apps, so it
+            # cannot run a goal. Offer both setup steps right here instead of
+            # sending the newcomer back into the menus.
+            if confirm("Link a model now?", default=True):
+                _link_primary_model(agent, agent_mgr, tracker)
+            if confirm("Install the basic apps (read/write/list) now?", default=True):
+                _install_basic_apps(agent, CONFIG.get("agent_app_mgr"))
 
         elif choice == 1:
             agents = agent_mgr.list_agents()
@@ -657,15 +703,7 @@ def cmd_agents_menu() -> None:
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
             aidx = choose(alist, title="Select agent to link primary model")
-            agent = agents[aidx]
-            ref = _pick_model_ref("Primary model")
-            if ref is None:
-                continue
-            agent_mgr.update_agent(agent.agent_id, model_ref=ref)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        "Agent primary model changed via operator console",
-                        extra={"type": "agent", "fields": ["model_ref"]})
-            print_success(f"Linked {agent.agent_id} primary → {ref}")
+            _link_primary_model(agents[aidx], agent_mgr, tracker)
 
         elif choice == 10:
             agents = agent_mgr.list_agents()
@@ -676,7 +714,7 @@ def cmd_agents_menu() -> None:
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
             aidx = choose(alist, title="Select agent to link backup model")
             agent = agents[aidx]
-            ref = _pick_model_ref("Backup model")
+            ref = _pick_model_ref(tracker, "Backup model")
             if ref is None:
                 continue
             agent_mgr.update_agent(agent.agent_id, backup_model_ref=ref)
