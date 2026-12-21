@@ -147,9 +147,9 @@ python3 tests/sim_observe.py
 
 `python3 -m pytest` (the config in `pyproject.toml` limits it to `tests/`) is
 what CI runs; the second command replays a full simulator session and prints
-what the agent sees. Note that `sim_observe.py` boots on temp databases but
-still writes the global `~/.config/cognithor/bootstrap-admin-password`, so it
-overwrites any install's credential file on the machine. CI also checks the catalog below and imports the API
+what the agent sees. `sim_observe.py` boots on temp databases and keeps its
+admin credential in that temp tree too, so it never touches an install's
+`~/.config/cognithor/bootstrap-admin-password`. CI also checks the catalog below and imports the API
 (`.github/workflows/ci.yml`).
 
 ## Apps

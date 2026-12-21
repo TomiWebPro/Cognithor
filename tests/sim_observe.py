@@ -8,6 +8,7 @@ Exit code is 0 unless something raised — there are no assertions here.
 Review the output for qualitative changes. Pytest checks the deterministic contracts.
 """
 
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -110,6 +111,10 @@ def main() -> int:
     t_http.start()
     local_url = f"http://127.0.0.1:{port}/hello"
 
+    # Keep the operator's ~/.config/cognithor/bootstrap-admin-password intact:
+    # this simulator boots throwaway databases and its admin is throwaway too.
+    os.environ.setdefault("COGNITHOR_BOOTSTRAP_FILE",
+                          str(tmp / "bootstrap-admin-password"))
     services, agent_id = make_services(tmp)
     try:
         for app_id in ("list_directory", "read_from_file", "write_to_file", "terminal", "file_watch", "edit_file", "patch_apply", "fetch_url", "git", "python_sandbox", "text_diff", "code_grep", "code_outline", "code_gate", "code_scan", "diagnose", "call_site_audit", "api_diff", "test_coverage_map", "change_impact", "test_scaffold", "commit_message", "evidence_synth", "memory_search", "cron_job", "reminder", "notify", "stage_digest", "edit_plan", "test_selector", "patch_sketch", "flaky_detector", "launch_decision", "regression_proof", "repo_map", "change_brief", "run_diagnose", "workflow", "agent_mail", "agent_chat", "run_compose", "run_control", "claim_audit", "plan_rehearsal", "plan_validate", "research_loop"):
