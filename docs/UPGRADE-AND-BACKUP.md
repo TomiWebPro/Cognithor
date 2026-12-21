@@ -77,6 +77,59 @@ sqlite3 ~/backups/cognithor-<stamp>.db "PRAGMA integrity_check; SELECT count(*) 
 # ok
 ```
 
+If the database is **encrypted**, the plain `sqlite3` commands above cannot
+open it (they would fail with *file is not a database*). Use the SQLCipher
+export recipe under [Encryption](#encryption) instead.
+
+### Online backup of an encrypted database
+
+The backup API equivalent for SQLCipher is an export into an attached
+encrypted database. With the server running and `COGNITHOR_DB_KEY` in the
+environment:
+
+```bash
+mkdir -p ~/backups
+python3 - <<'EOF'
+import os
+from pysqlcipher3 import dbapi2   # the driver from the encryption extra
+
+key = os.environ["COGNITHOR_DB_KEY"]
+backup_dir = os.path.expanduser("~/backups")
+for name in ("cognithor.db", "cognithor_logs.db"):
+    conn = dbapi2.connect(f"data/{name}")
+    conn.execute(f"PRAGMA key = '{key}'")
+    conn.execute(f"ATTACH DATABASE '{backup_dir}/{name}' AS bk KEY '{key}'")
+    conn.execute("SELECT sqlcipher_export('bk')")
+    conn.execute("DETACH DATABASE bk")
+    conn.commit()
+    conn.close()
+EOF
+```
+
+The source is read under a snapshot, so writes the server accepts during the
+export are not half-copied; the backup carries the same key. Verify it and
+restore it like a plain-text backup (stop the server, copy the files back,
+remove `-wal`/`-shm`, start with `--encrypt`):
+
+```bash
+python3 - <<'EOF'
+import os
+from pysqlcipher3 import dbapi2
+key = os.environ["COGNITHOR_DB_KEY"]
+conn = dbapi2.connect(os.path.expanduser("~/backups/cognithor.db"))
+conn.execute(f"PRAGMA key = '{key}'")
+print(conn.execute("PRAGMA integrity_check").fetchone()[0],
+      conn.execute("SELECT count(*) FROM agents").fetchone()[0])
+EOF
+```
+
+Verified [M] 2026-12-21 on a throwaway encrypted deployment (Python 3.12.16 +
+pysqlcipher3 1.2.0, own port 4476): with 3 seeded agents and the server
+accepting more agent creations during the export, the export took 1.3 s, the
+backup passed `integrity_check` with 5 agents (the snapshot), and a second
+server booted from the restored files on port 4477 - healthy, admin login 200,
+the same 5 agents in the restored database.
+
 ## Restore
 
 ```bash
