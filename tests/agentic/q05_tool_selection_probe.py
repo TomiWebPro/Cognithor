@@ -6,6 +6,7 @@ runs on two arms with a fresh agent:
 
   minimal = read_from_file, write_to_file, list_directory + the designated app
   broad   = the same basics + all five designated apps + 8 plausible distractors
+  full    = the same basics + every app shipped in apps/ (the real catalog)
 
 Per run the probe records which apps were actually executed (right-app used),
 the pass/fail of a deterministic answer assertion, turns and tokens, and saves a
@@ -197,9 +198,18 @@ def _seed(task: dict, workdir: Path) -> None:
             conn.close()
 
 
+def _all_apps() -> list[str]:
+    """Every app shipped in apps/ (the real catalog, ~73 at 2026-12-21)."""
+    apps_dir = REPO / "apps"
+    return sorted(p.name for p in apps_dir.iterdir()
+                  if p.is_dir() and not p.name.startswith("_"))
+
+
 def _arm_apps(task: dict, arm: str) -> list[str]:
     if arm == "minimal":
         return BASICS + [task["app"]]
+    if arm == "full":
+        return sorted(set(BASICS) | set(_all_apps()))
     return BASICS + DESIGNATED + DISTRACTORS
 
 
