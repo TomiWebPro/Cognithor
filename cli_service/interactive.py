@@ -58,6 +58,14 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "cognithor.db"
 APPS_DIR = Path(__file__).resolve().parent.parent / "apps"
 
+# First-agent defaults for the operator console. The historical API defaults
+# (4096 ctx / 15 past actions) are flagged by this very console as "too small
+# for complex tasks" / "extremely limited", so the human onboarding path starts
+# from research-backed values instead: a 1M context cap and a 128-row window.
+# The REST API's own defaults are unchanged.
+CREATE_AGENT_DEFAULT_CONTEXT_WINDOW = 1_000_000
+CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS = 128
+
 CONFIG: dict = {
     "config_mgr": None,
     "tracker": None,
@@ -448,22 +456,24 @@ def cmd_agents_menu() -> None:
             if not name:
                 print_warning("Cancelled")
                 continue
-            cw_input = ask("Context window", default="4096", hint="Max tokens for context")
+            cw_input = ask("Context window",
+                           default=str(CREATE_AGENT_DEFAULT_CONTEXT_WINDOW),
+                           hint="Max tokens for context")
             try:
                 cw = int(cw_input)
             except ValueError:
-                print_error("Invalid number, using 4096")
-                cw = 4096
+                print_error(f"Invalid number, using {CREATE_AGENT_DEFAULT_CONTEXT_WINDOW}")
+                cw = CREATE_AGENT_DEFAULT_CONTEXT_WINDOW
             mpa_input = ask(
                 "Past actions limit",
-                default="15",
+                default=str(CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS),
                 hint="Number of past actions to keep in context (minimum 3)",
             )
             try:
                 mpa = int(mpa_input)
             except ValueError:
-                print_error("Invalid number, using 15")
-                mpa = 15
+                print_error(f"Invalid number, using {CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS}")
+                mpa = CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS
             if mpa < 3:
                 print_warning("Minimum is 3, using 3")
                 mpa = 3
