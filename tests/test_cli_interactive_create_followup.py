@@ -39,6 +39,25 @@ class _FakeAgentMgr:
         self.updated.append((agent_id, fields))
 
 
+class _FakeProvider:
+    def __init__(self, name: str, api_key: str | None = None) -> None:
+        self.name = name
+        self.api_key = api_key
+
+
+class _FakeTracker:
+    def __init__(self, providers: list[_FakeProvider] | None = None) -> None:
+        self.providers = providers or []
+        self.saved: list[_FakeProvider] = []
+
+    def list_providers(self):
+        return list(self.providers)
+
+    def save_provider(self, rec):
+        self.saved.append(rec)
+        return rec
+
+
 def test_install_basic_apps_installs_the_file_apps(monkeypatch) -> None:
     recorded = []
     monkeypatch.setattr(interactive, "_cli_record", lambda *a, **k: recorded.append(a))
@@ -77,10 +96,48 @@ def test_link_primary_model_updates_the_agent(monkeypatch) -> None:
     monkeypatch.setattr(interactive, "_pick_model_ref",
                         lambda tracker, title="Select model": "opencode-go::subq")
     mgr = _FakeAgentMgr()
+    tracker = _FakeTracker([])
 
-    interactive._link_primary_model(_FakeAgent(), mgr, tracker=object())
+    ref = interactive._link_primary_model(_FakeAgent(), mgr, tracker=tracker)
 
     assert mgr.updated == [("AGT123", {"model_ref": "opencode-go::subq"})]
+    assert ref == "opencode-go::subq"
+
+
+def test_link_primary_model_cancelled_returns_none(monkeypatch) -> None:
+    monkeypatch.setattr(interactive, "_pick_model_ref",
+                        lambda tracker, title="Select model": None)
+    mgr = _FakeAgentMgr()
+    assert interactive._link_primary_model(_FakeAgent(), mgr, _FakeTracker()) is None
+    assert mgr.updated == []
+
+
+def test_ensure_provider_key_prompts_when_missing(monkeypatch) -> None:
+    asked = {}
+    monkeypatch.setattr(interactive, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(interactive, "ask_secret",
+                        lambda label, hint=None: asked.setdefault("key", "sk-test"))
+    tracker = _FakeTracker([_FakeProvider("opencode-go")])
+
+    assert interactive._ensure_provider_key("opencode-go", tracker) is True
+    assert tracker.providers[0].api_key == "sk-test"
+    assert tracker.saved == [tracker.providers[0]]
+
+
+def test_ensure_provider_key_is_a_noop_when_set_or_declined(monkeypatch) -> None:
+    called = []
+    monkeypatch.setattr(interactive, "ask_secret",
+                        lambda *a, **k: called.append(1) or "sk-test")
+    # key already present -> no prompt
+    with_key = _FakeTracker([_FakeProvider("opencode-go", api_key="sk-existing")])
+    assert interactive._ensure_provider_key("opencode-go", with_key) is False
+    # user declines -> no prompt
+    monkeypatch.setattr(interactive, "confirm", lambda *a, **k: False)
+    no_key = _FakeTracker([_FakeProvider("opencode-go")])
+    assert interactive._ensure_provider_key("opencode-go", no_key) is False
+    assert called == []
+    # unknown provider -> no prompt
+    assert interactive._ensure_provider_key("nope", no_key) is False
 
 
 def test_create_flow_offers_the_model_and_apps_followup() -> None:

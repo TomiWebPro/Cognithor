@@ -76,7 +76,8 @@ key is set).
 Then it offers the two setup steps right away:
 
 - `Link a model now? [Y/n]` - the provider/model picker (accept after you
-  configured a provider in step 2).
+  configured a provider in step 2). If the chosen provider has no API key yet,
+  the flow asks for it right here (`API Key`, hidden input) and stores it.
 - `Install the basic apps (read/write/list) now? [Y/n]` - installs
   `read_from_file`, `write_to_file`, `list_directory`.
 

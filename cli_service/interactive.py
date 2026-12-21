@@ -250,16 +250,43 @@ def _pick_model_ref(tracker, prompt_title: str = "Select model") -> Optional[str
     return build_model_ref(provider.name, mlist[midx])
 
 
-def _link_primary_model(agent, agent_mgr, tracker) -> None:
+def _ensure_provider_key(provider_name: str, tracker) -> bool:
+    """Offer to set the provider API key when it is missing.
+
+    A model link without a key cannot run a goal, so the follow-up asks for
+    the key right here instead of sending the newcomer into the provider menu.
+    Returns True when a key was set.
+    """
+    providers = tracker.list_providers() if tracker is not None else []
+    provider = next((p for p in providers if p.name == provider_name), None)
+    if provider is None or provider.api_key:
+        return False
+    if not confirm(f"Provider '{provider_name}' has no API key. Set it now?",
+                   default=True):
+        return False
+    key = ask_secret("API Key",
+                    hint=f"Stored in the database for provider {provider_name}")
+    if not key:
+        print_warning("Cancelled")
+        return False
+    provider.api_key = key
+    tracker.save_provider(provider)
+    print_success(f"API key set for {provider_name}")
+    return True
+
+
+def _link_primary_model(agent, agent_mgr, tracker) -> Optional[str]:
     """Pick a provider model and link it as the agent's primary model."""
     ref = _pick_model_ref(tracker, "Primary model")
     if ref is None:
-        return
+        return None
     agent_mgr.update_agent(agent.agent_id, model_ref=ref)
     _cli_record(agent.agent_id, None, "flags_set",
                 "Agent primary model changed via operator console",
                 extra={"type": "agent", "fields": ["model_ref"]})
     print_success(f"Linked {agent.agent_id} primary → {ref}")
+    _ensure_provider_key(ref.split("::", 1)[0], tracker)
+    return ref
 
 
 BASIC_AGENT_APPS = ("read_from_file", "write_to_file", "list_directory")
