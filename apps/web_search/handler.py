@@ -254,6 +254,7 @@ def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
         port = parsed.port or 443
     except ValueError:
         raise _DestinationBlocked("Blocked redirect: invalid port")
+    infos = _getaddrinfo_bounded(hostname, port)
     if infos is None:
         raise _DestinationBlocked(f"Blocked redirect: could not resolve host {hostname}")
     addrs = [info[4][0] for info in infos if info[4]]
