@@ -73,14 +73,21 @@ key is set).
 | Context window | **1,000,000** | accept it (smaller only for a tiny window test) |
 | Past actions limit | **128** | accept it (min 3) |
 
-The agent is created **without a model and without apps**. The table then
-shows it plus one warning:
+Then it offers the two setup steps right away:
+
+- `Link a model now? [Y/n]` - the provider/model picker (accept after you
+  configured a provider in step 2).
+- `Install the basic apps (read/write/list) now? [Y/n]` - installs
+  `read_from_file`, `write_to_file`, `list_directory`.
+
+Say no to either and the agent stays bare; the table then shows it plus one
+warning:
 
 ```
 ! Agent 'tui-demo' has no apps configured - its tools are extremely limited
 ```
 
-Finish the agent from the same menu:
+You can finish it later from the same menu:
 
 1. `Install apps for an agent` (App Management, step 4 below) - at least
    `read_from_file`, `write_to_file`, `list_directory`.
@@ -133,13 +140,11 @@ reads the 1970 epoch. Leave it alone unless you want simulated time.
 
 ## Known friction (as of 2026-12-21)
 
-1. Create-agent flow has no model and no apps step - the agent is created
-   bare (the defaults are now 1M context / 128 past actions) and must be
-   finished from separate menus.
-2. No wizard: provider key, model link, app installs and server start are four
-   separate menus.
-3. Connection Info shows the server port read-only (change it in `api_config`),
+1. No wizard: provider key, model link, app installs and server start are still
+   separate menus (the create flow now offers the model link and the basic
+   apps, but not the provider key or the server start).
+2. Connection Info shows the server port read-only (change it in `api_config`),
    and a first visit silently generates a new frontend password.
-4. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
+3. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
    Management screen explains the apt/pip commands.
-5. The TUI's `Test model` can report a false negative while real runs work.
+4. The TUI's `Test model` can report a false negative while real runs work.
