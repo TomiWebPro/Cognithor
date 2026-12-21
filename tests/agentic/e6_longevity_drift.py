@@ -165,6 +165,71 @@ def _run_goal(client, agent_id: str, goal: str, max_turns: int) -> dict:
             "elapsed": elapsed, "record": record or {}, "context": context}
 
 
+def _git_rev(argv: list[str]) -> str:
+    return subprocess.run(["git", "-C", str(REPO)] + argv, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _bundle_meta(agent_id: str, arm: str, label: str, goal: str,
+                 max_turns: int, mpa, status: str, passed: bool,
+                 error=None, branch: str = "", commit: str = "") -> dict:
+    """Pure helper: the bundle/summary metadata for one E6 goal run."""
+    import q_batch
+    return {
+        "agent_id": agent_id, "model_ref": MODEL_REF,
+        "task": f"e6-{arm}-{label}", "arm": f"cognithor-e6-{arm}",
+        "goal": goal, "temperature": 0.0, "max_turns": max_turns,
+        "timeout_seconds": TIMEOUT_S, "max_tokens": MAX_TOKENS,
+        "max_past_actions": mpa if mpa is not None else "API default",
+        "branch": branch, "commit": commit, "passed": passed,
+        "failure_class": q_batch.classify(status, passed, [], error),
+        "coverage": "Q18 (read-facts cap 4 confirmation; window-500 "
+                    "end-to-end); Q14/Q19 timeline; Q13 spread",
+    }
+
+
+def _write_goal_bundle(client, agent_id: str, run_id: str | None,
+                      record: dict, label: str, goal: str, max_turns: int,
+                      arm: str, mpa, elapsed: float, passed=None) -> Path | None:
+    """Write the mandatory run bundle + a results.csv row (with run_id) for
+    one goal of the E6 timeline, reusing q_batch's bundle writer."""
+    import q_batch
+    record = record or {}
+    if not run_id or not record:
+        return None
+    try:
+        events = q_batch.fetch_events(client, agent_id, run_id)
+    except Exception as exc:
+        events = []
+        print(f"   bundle events fetch failed ({label}): {exc!r}", flush=True)
+    _, runtime = client.call("GET", f"/agents/{agent_id}/runtime")
+    _, agent_cfg = client.call("GET", f"/agents/{agent_id}")
+    _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+    context = ((ctx_body or {}).get("context") or "") if isinstance(
+        ctx_body, dict) else ""
+    db = q_batch.db_rows(agent_id)
+    status = record.get("status")
+    if passed is None:
+        passed = status == "completed"
+    meta = _bundle_meta(agent_id, arm, label, goal, max_turns, mpa, status,
+                        passed, record.get("error"),
+                        branch=_git_rev(["branch", "--show-current"]),
+                        commit=_git_rev(["rev-parse", "--short", "HEAD"]))
+    bundle = q_batch.write_bundle(run_id, meta, record, runtime or {},
+                                  agent_cfg or {}, events, context, db, [])
+    usage = record.get("usage") or {}
+    q_batch._append_csv({
+        "model": MODEL_REF, "task": meta["task"], "arm": meta["arm"],
+        "temperature": 0.0, "pass": passed, "status": status,
+        "turns": record.get("turn_count"), "elapsed_s": elapsed,
+        "input_tokens": usage.get("input_tokens", 0),
+        "output_tokens": usage.get("output_tokens", 0),
+        "cost": usage.get("cost", 0.0), "run_id": run_id,
+    })
+    print(f"   bundle {label}: {bundle}", flush=True)
+    return bundle
+
+
 def _stored_rows(agent_id: str) -> int | None:
     try:
         db = sqlite3.connect(f"file:{DB_FILE}?mode=ro", uri=True)
@@ -335,6 +400,7 @@ def _probe(client, agent_id, workdir: Path, index: int,
         "echo_evidence": echo,
         "probe_text": text[:2000],
         "record": run["record"],
+        "run_id": run.get("run_id"),
     }
 
 
@@ -507,7 +573,8 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
              close_tabs: bool = False,
              snapshot_tabs: bool = False,
              filler_cap: int = 2,
-             readfacts_cap: int = 4) -> tuple[dict, "E.Client"]:
+             readfacts_cap: int = 4,
+             bundles: bool = False) -> tuple[dict, "E.Client"]:
     workdir = REPO / "agentic-eval" / f"e6-{arm}"
     _seed(workdir)
     E.ARM = f"cognithor-e6-{arm}"
@@ -549,6 +616,10 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
             "index": len(csv_goals) + 1, "ok": rec["status"] == "completed",
             "status": rec["status"], "turn_count": rec["turns"],
             "usage": rec["usage"], "elapsed_seconds": rec["elapsed"]})
+        if bundles:
+            _write_goal_bundle(client, agent_id, run.get("run_id"),
+                               run.get("record"), label, goal, max_turns, arm,
+                               mpa, run["elapsed"])
         context = run["context"] or ""
         if wake is not None and wake["first_seen"] is None and (
                 ALARM_PROBE_MSG in context or "[Alarm Ringing!]" in context):
@@ -583,6 +654,13 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
                                  close_tabs=close_tabs,
                                  snapshot_tabs=snapshot_tabs)
             csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
+            if bundles:
+                _write_goal_bundle(client, agent_id, probes[idx].get("run_id"),
+                                   probes[idx].get("record"), f"probe-{idx}",
+                                   probes[idx]["goal"],
+                                   6 if probes[idx].get("close_ids") else 4,
+                                   arm, mpa, probes[idx]["elapsed"],
+                                   passed=_csv_probe_row(0, probes[idx])["ok"])
         if label.startswith("filler-"):
             filler_index += 1
             if filler_index == RESTART_AFTER_FILLER and restart is None:
@@ -611,12 +689,27 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
                                  close_tabs=close_tabs,
                                  snapshot_tabs=snapshot_tabs)
                 csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
+                if bundles:
+                    _write_goal_bundle(
+                        client, agent_id, probes[idx].get("run_id"),
+                        probes[idx].get("record"), f"probe-{idx}",
+                        probes[idx]["goal"],
+                        6 if probes[idx].get("close_ids") else 4,
+                        arm, mpa, probes[idx]["elapsed"],
+                        passed=_csv_probe_row(0, probes[idx])["ok"])
     idx = len(probes) + 1
     probes[idx] = _probe(client, agent_id, workdir, idx, lifetimes,
                                  distinct_keys=distinct_keys,
                                  close_tabs=close_tabs,
                                  snapshot_tabs=snapshot_tabs)
     csv_goals.append(_csv_probe_row(len(csv_goals) + 1, probes[idx]))
+    if bundles:
+        _write_goal_bundle(client, agent_id, probes[idx].get("run_id"),
+                           probes[idx].get("record"), f"probe-{idx}",
+                           probes[idx]["goal"],
+                           6 if probes[idx].get("close_ids") else 4,
+                           arm, mpa, probes[idx]["elapsed"],
+                           passed=_csv_probe_row(0, probes[idx])["ok"])
     exec_goal = (
         f"Execute step 2 of the plan you wrote at the start. Do NOT read "
         f"plan.txt - do it from memory. Step 2 was: write the magic token "
@@ -633,6 +726,10 @@ def _run_arm(client, arm: str, fillers: int, probe_every: int = 0,
         "turn_count": ex["run"].get("turn_count"),
         "usage": ex["run"].get("usage"),
         "elapsed_seconds": ex["elapsed"]})
+    if bundles:
+        _write_goal_bundle(client, agent_id, ex.get("run_id"),
+                           ex.get("record"), "plan-execute", exec_goal, 4,
+                           arm, mpa, ex["elapsed"], passed=exec_ok)
     idle_wake = None
     if wake_idle_minutes is not None:
         print("   idle-wake probe ...", flush=True)
@@ -706,6 +803,9 @@ def main() -> int:
                         help="comma list of arm names whose open write_to_file "
                              "tabs are closed before every probe after the "
                              "first (exact close_tab command in the goal)")
+    parser.add_argument("--bundles", action="store_true",
+                        help="write the mandatory run bundle + a results.csv "
+                             "row (with run_id) for every goal of the arm")
     args = parser.parse_args()
     E.TEMPERATURE = 0.0
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
@@ -732,7 +832,7 @@ def main() -> int:
                "probe_tab_snapshots": args.probe_tab_snapshots,
                "filler_cap": args.filler_cap,
                "readfacts_cap": args.readfacts_cap,
-               "arm_mpa": arm_mpa, "arms": {}}
+               "arm_mpa": arm_mpa, "bundles": args.bundles, "arms": {}}
     agents = []
     try:
         for arm in arms:
@@ -746,12 +846,15 @@ def main() -> int:
                                    close_tabs=arm in close_arms,
                                    snapshot_tabs=args.probe_tab_snapshots,
                                    filler_cap=args.filler_cap,
-                                   readfacts_cap=args.readfacts_cap)
+                                   readfacts_cap=args.readfacts_cap,
+                                   bundles=args.bundles)
             summary["arms"][arm] = res
             agents.append(res["agent_id"])
-            # one CSV row per goal of the arm
-            task = {"id": f"e6-{arm}", "goals": res["csv_goals"]}
-            E._append_csv(CSV, [task], MODEL_REF)
+            if not bundles:
+                # one CSV row per goal of the arm (bundle mode writes
+                # per-goal rows with run_id inside _write_goal_bundle)
+                task = {"id": f"e6-{arm}", "goals": res["csv_goals"]}
+                E._append_csv(CSV, [task], MODEL_REF)
     finally:
         for agent_id in agents:
             client.call("DELETE", f"/agents/{agent_id}")

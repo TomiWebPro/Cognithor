@@ -135,3 +135,22 @@ def test_timeline_readfacts_cap_default_and_override():
     # the read-facts cap does not leak into the other goals
     assert default["filler-1"] == old["filler-1"] == 2
     assert default["plan"] == old["plan"]
+
+
+def test_bundle_meta_carries_run_identity_and_failure_class():
+    meta = probe._bundle_meta("abc123", "prod", "read-facts", "read facts", 4,
+                              500, "completed", True,
+                              branch="research/harness-eval", commit="deadbee")
+    assert meta["task"] == "e6-prod-read-facts"
+    assert meta["arm"] == "cognithor-e6-prod"
+    assert meta["max_past_actions"] == 500
+    assert meta["failure_class"] == "none"
+    assert meta["branch"] == "research/harness-eval"
+    assert meta["commit"] == "deadbee"
+
+
+def test_bundle_meta_default_window_and_failed_class():
+    meta = probe._bundle_meta("abc123", "tight", "filler-1", "list", 2, None,
+                              "max_turns", False)
+    assert meta["max_past_actions"] == "API default"
+    assert meta["failure_class"] == "MODEL-STRATEGY"
