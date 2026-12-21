@@ -43,6 +43,12 @@ def _service_path_error(resolved: str) -> Optional[str]:
 
 _MAX_CONTENT_CHARS = 16000
 _HARD_MAX_CONTENT_CHARS = 128000
+# The past-action row is the only channel a read result reaches the model on
+# later turns (compact_for_past_action keeps past_action_summary but drops
+# `content`, capped at 300 chars). Keep the summary under that cap while
+# carrying a single-line preview of the text that was just read.
+_SUMMARY_MAX_CHARS = 280
+_SUMMARY_PREVIEW_MIN = 20
 # The execute result may carry the full windowed preview, and the copy
 # persisted into tab params is what the agent sees on later turns - so it gets
 # the same hard bound instead of a short excerpt. Metadata (char/line counts,
@@ -190,10 +196,24 @@ def execute_read_file(
             "content_truncated": window_truncated,
         }
         window_info = f"offset {offset}, {returned_chars}/{total_chars} chars"
-        result["past_action_summary"] = (
+        summary = (
             f"Read {result['path']} ({result['size_formatted']}, {line_count} lines, {window_info}"
             + (", truncated" if window_truncated else "") + ")"
         )
+        # Q17 (2026-12-21): the read tab body is compacted/hidden first when the
+        # context budget binds, and the past-action row kept only this line, so
+        # freshly read content could vanish from the world before the next
+        # turn and the agent re-read the same file in a loop. Preview the
+        # window (whitespace-collapsed, bounded) the way list_directory
+        # previews its entry names (9fe4b23).
+        preview_budget = _SUMMARY_MAX_CHARS - len(summary) - 2
+        if preview_budget > _SUMMARY_PREVIEW_MIN and window:
+            collapsed = " ".join(window[: max(400, preview_budget * 4)].split())
+            if len(collapsed) > preview_budget:
+                collapsed = collapsed[: preview_budget - 3].rstrip() + "..."
+            if collapsed:
+                summary += f": {collapsed}"
+        result["past_action_summary"] = summary
         return result
     except FileNotFoundError as e:
         return {"success": False, "error": f"File not found: {e}", "path": str(file_path)}
