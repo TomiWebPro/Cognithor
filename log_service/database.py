@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import os
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -15,7 +16,8 @@ MAX_LOG_ROWS = 20000
 _MAX_LOG_ROWS = MAX_LOG_ROWS
 
 
-DB_DIR = Path(__file__).resolve().parent.parent / "data"
+DB_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+              or Path(__file__).resolve().parent.parent / "data").expanduser().resolve()
 DB_NAME = "cognithor_logs.db"
 DB_PATH = DB_DIR / DB_NAME
 

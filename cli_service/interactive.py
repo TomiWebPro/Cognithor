@@ -7,6 +7,7 @@ Breadcrumb navigation, step guidance, and context-sensitive hints.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -54,7 +55,8 @@ try:
 except ImportError:
     pass
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DATA_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+                 or Path(__file__).resolve().parent.parent / "data").expanduser().resolve()
 DB_PATH = DATA_DIR / "cognithor.db"
 APPS_DIR = Path(__file__).resolve().parent.parent / "apps"
 

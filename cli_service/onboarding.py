@@ -16,15 +16,18 @@ Importable:
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
 
 sys.path.insert(0, str(PROJECT_ROOT))
+
+DATA_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+                or PROJECT_ROOT / "data").expanduser().resolve()
 
 DB_FILES: list[Path] = [
     DATA_DIR / "cognithor.db",

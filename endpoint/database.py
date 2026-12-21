@@ -1,6 +1,7 @@
 from __future__ import annotations
 import datetime
 import json
+import os
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -15,7 +16,8 @@ from secure_db_service.cache import TtlCache
 from .models import ProviderRecord
 
 
-DB_DIR = Path(__file__).resolve().parent.parent / "data"
+DB_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+              or Path(__file__).resolve().parent.parent / "data").expanduser().resolve()
 DB_NAME = "cognithor.db"
 DB_PATH = DB_DIR / DB_NAME
 

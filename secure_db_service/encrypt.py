@@ -6,6 +6,7 @@ Can be used from CLI, API, or standalone:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
@@ -36,7 +37,8 @@ def encrypt_databases(
 def _detect_encryption() -> bool | None:
     from secure_db_service.service import SecureDbService
 
-    DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+    DATA_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+                    or Path(__file__).resolve().parent.parent / "data").expanduser().resolve()
     db_path = DATA_DIR / "cognithor.db"
 
     if not db_path.exists():
@@ -89,7 +91,8 @@ def main():
     from endpoint.database import Tracker
     from log_service import LogDatabase, LogService
 
-    DATA_DIR = PROJECT_ROOT / "data"
+    DATA_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+                    or PROJECT_ROOT / "data").expanduser().resolve()
 
     state = _detect_encryption()
     if state is None:

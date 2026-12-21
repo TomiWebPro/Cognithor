@@ -131,6 +131,12 @@ there is currently no CLI or environment override, so change it in
 `api_config` before starting the server if 4464 is taken). Authenticate with
 `POST /token`, then send the returned token as `Authorization: Bearer <token>`.
 
+The databases live in `data/` inside the checkout by default. Set
+`COGNITHOR_DATA_DIR=/some/dir` before any command (`init`, the server, the TUI,
+the encryption tools) to keep them elsewhere - needed when the package is
+installed and the checkout must stay read-only, or when several deployments
+share one machine.
+
 ### 7. Tests
 
 ```bash

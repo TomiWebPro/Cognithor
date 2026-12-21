@@ -31,7 +31,9 @@ from cli_service.display import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-DB_PATH = PROJECT_ROOT / "data" / "cognithor.db"
+DB_PATH = (Path(os.environ.get("COGNITHOR_DATA_DIR")
+                 or PROJECT_ROOT / "data").expanduser().resolve()
+           / "cognithor.db")
 
 
 def _cipher_driver_available() -> bool:
