@@ -2,9 +2,11 @@
 
 This guide walks a first-time user through `python3 -m cli_service.server -i`
 (the interactive backend management CLI) from an empty machine to a running
-server with one usable agent. It is written against the real screens captured
+server with one usable agent. The guide was written against the real screens captured
 on 2026-12-20 (deploy/ux-onboarding @ ef4f374, fresh plain-text DB, Python
-3.14.4); the captured transcript lives in the research record
+3.14.4); the create-agent defaults and the test-model note below were
+re-verified on 2026-12-21 @ e08774b8 (clean-room deploy re-audit,
+`runs/q138-deploy-20261221-055926`). The captured transcript lives in the research record
 (`runs/q22-tui-walkthrough-20261220/trace.md`).
 
 > The TUI has no guided wizard: the main menu is a flat list of 8 entries.
@@ -54,9 +56,10 @@ key is set).
   lists only existing providers, so add custom ones through the API or the
   database.
 - `Manage models` - register/activate the model ids the provider serves.
-- `Test model` - fires one tiny call. A false negative is possible on some
-  builds: a `200 available:false "Expected 1 token, got 16"` can appear while a
-  real run of the same model succeeds - trust a real run over this check.
+- `Test model` - fires one tiny call. The old false negative
+  (`200 available:false "Expected 1 token, got 16"` on a working model) is
+  fixed (2026-12-21): the probe now allows up to 64 output tokens and passes on
+  at least one, so `available:true` means the model really answered.
 
 ## 3. Agent Management - create and equip the agent
 
@@ -67,15 +70,14 @@ key is set).
 | Prompt | TUI default | Use instead |
 |---|---|---|
 | Agent name | - | any name |
-| Context window | **4096** | `200000` or more |
-| Past actions limit | **15** | `500` (tuned default; min 3) |
+| Context window | **1,000,000** | accept it (smaller only for a tiny window test) |
+| Past actions limit | **128** | accept it (min 3) |
 
 The agent is created **without a model and without apps**. The table then
-shows it plus two warnings:
+shows it plus one warning:
 
 ```
 ! Agent 'tui-demo' has no apps configured - its tools are extremely limited
-! Agent 'tui-demo' context window is 4096 - too small for complex tasks
 ```
 
 Finish the agent from the same menu:
@@ -129,11 +131,11 @@ password from Connection Info.
 `Main menu → Time Configuration` shows the agent clock. Until configured it
 reads the 1970 epoch. Leave it alone unless you want simulated time.
 
-## Known friction (as of 2026-12-20)
+## Known friction (as of 2026-12-21)
 
-1. Create-agent defaults (4096 context / 15 past actions / no model / 0 apps)
-   produce an agent that cannot do real work - the TUI warns, but only after
-   creation.
+1. Create-agent flow has no model and no apps step - the agent is created
+   bare (the defaults are now 1M context / 128 past actions) and must be
+   finished from separate menus.
 2. No wizard: provider key, model link, app installs and server start are four
    separate menus.
 3. Connection Info shows the server port read-only (change it in `api_config`),

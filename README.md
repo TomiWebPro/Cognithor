@@ -101,7 +101,8 @@ in **Agent Management** (or from the API):
 2. Install the apps it may use (**App Management**, or
    `POST /agents/{id}/apps` + `PUT /agents/{id}/apps/{app_id}/enable`).
 3. Raise the context window / past-actions limit if you plan real tasks - the
-   TUI defaults (4096 / 15) are small and the menu warns about both.
+   TUI defaults are now 1,000,000 tokens / 128 past actions (the menu still
+   warns when the agent has no apps).
 
 No provider has an API key on a fresh install. Add one under **Provider
 Management** (or `POST /providers` with `name`, `base_url`, `api_key`,
