@@ -42,17 +42,36 @@ def _log(msg: str) -> None:
     print(f"  [{msg}]")
 
 
+def _key_status_line(use_encryption: bool, svc_key: str | None) -> None:
+    """One accurate line about the at-rest key - never claims keyring storage."""
+    if not use_encryption:
+        _log("plain-text mode - no keyring key needed")
+    elif svc_key:
+        _log("SecureDbService key ready")
+    else:
+        _log("no SecureDbService key (set COGNITHOR_DB_KEY or unlock the keyring)")
+
+
+def _resolve_init_key(use_encryption: bool) -> str | None:
+    """Resolve/store the at-rest key only when encryption is actually used."""
+    if not use_encryption:
+        return None
+    from secure_db_service import get_or_create_key
+    return get_or_create_key()
+
+
 def cmd_init(use_encryption: bool, verbose: bool) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     enc_label = "encrypted" if use_encryption else "plain-text"
     print(f"Initialising all services ({enc_label}) …")
 
-    from secure_db_service import get_or_create_key, has_key, set_key
-
-    svc_key = get_or_create_key()
+    # Plain-text deployments need no at-rest key: touching the keyring here
+    # only produced a scary "Failed to unlock the collection!" line on
+    # headless boxes (Q25 F5). Encrypted init still resolves/stores the key.
+    svc_key = _resolve_init_key(use_encryption)
     if verbose:
-        _log(f"SecureDbService key {'already exists' if has_key() else 'created and stored in system keyring'}")
+        _key_status_line(use_encryption, svc_key)
 
     from log_service import LogDatabase, LogService
 
