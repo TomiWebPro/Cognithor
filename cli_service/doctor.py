@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Cognithor ``doctor`` - read-only environment & deployment checks.
+
+Usage:
+    cognithor --doctor                  # installed entry point
+    python -m cli_service.server --doctor
+    python -m cli_service.onboarding status   # the older DB status view
+
+Every check prints one line: ``[OK]``, ``[WARN]`` or ``[FAIL]`` with a short
+detail and, when it fails, the exact command or menu that fixes it.  Nothing is
+written to the databases and no secret value is ever printed (a provider key is
+reported as set/not set only).
+
+Exit code: 0 when there is no FAIL, 1 when at least one check failed.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+DATA_DIR = Path(os.environ.get("COGNITHOR_DATA_DIR")
+                or PROJECT_ROOT / "data").expanduser().resolve()
+DB_PATH = DATA_DIR / "cognithor.db"
+LOG_DB_PATH = DATA_DIR / "cognithor_logs.db"
+DB_FILES = [DB_PATH, LOG_DB_PATH]
+APPS_DIR = PROJECT_ROOT / "apps"
+BOOTSTRAP_FILE = Path(
+    os.environ.get("COGNITHOR_BOOTSTRAP_FILE")
+    or Path.home() / ".config" / "cognithor" / "bootstrap-admin-password"
+).expanduser()
+
+OK, WARN, FAIL = "OK", "WARN", "FAIL"
+
+_results: list[tuple[str, str, str, str]] = []
+
+
+def package_version() -> str:
+    """Installed package version, with the /health constant as fallback."""
+    try:
+        from importlib.metadata import version
+        return version("cognithor")
+    except Exception:  # noqa: BLE001 - running from a bare checkout
+        return "0.1.0"  # keep in sync with api_service/routers/base.py
+
+
+def _add(level: str, name: str, detail: str, hint: str = "") -> None:
+    _results.append((level, name, detail, hint))
+    line = f"  [{level}] {name}: {detail}"
+    print(line)
+    if hint and level != OK:
+        print(f"         -> {hint}")
+
+
+def _is_encrypted_file(path: Path) -> bool:
+    """SQLCipher files do not start with the SQLite magic header (issue #300)."""
+    with open(path, "rb") as fh:
+        return fh.read(16) != b"SQLite format 3\x00"
+
+
+def check_python() -> None:
+    v = sys.version_info
+    ok = v >= (3, 11)
+    _add(OK if ok else FAIL, "python", f"{v.major}.{v.minor}.{v.micro} (needs >= 3.11)",
+         "" if ok else "install Python 3.11 or newer and recreate the venv")
+
+
+def check_data_dir() -> None:
+    if not DATA_DIR.exists():
+        _add(FAIL, "data dir", f"{DATA_DIR} does not exist",
+             "python -m cli_service.onboarding init")
+    elif not os.access(DATA_DIR, os.W_OK):
+        _add(FAIL, "data dir", f"{DATA_DIR} is not writable",
+             f"fix permissions: chmod u+rwx {DATA_DIR}")
+    else:
+        _add(OK, "data dir", str(DATA_DIR))
+
+
+def check_databases() -> None:
+    missing = [p.name for p in DB_FILES if not p.exists()]
+    if missing:
+        _add(FAIL, "databases", "missing " + ", ".join(missing),
+             "python -m cli_service.onboarding init")
+        return
+    parts = []
+    for p in DB_FILES:
+        kind = "encrypted" if _is_encrypted_file(p) else "plain-text"
+        parts.append(f"{p.name} {p.stat().st_size} B {kind}")
+    _add(OK, "databases", "; ".join(parts))
+
+
+def check_encryption_driver() -> bool:
+    """Returns True when the DBs are encrypted and a driver is available."""
+    try:
+        from secure_db_service.service import _import_cipher_driver
+    except ImportError as exc:  # a broken install, not just a missing driver
+        _add(FAIL, "sqlcipher", f"secure_db_service not importable: {exc}",
+             "reinstall: pip install .")
+        return False
+    driver = _import_cipher_driver()
+    if driver is not None:
+        _add(OK, "sqlcipher", f"driver available ({driver.__name__})")
+        return True
+    _add(WARN, "sqlcipher", "no SQLCipher driver (plain-text DBs still work)",
+         "for encrypted DBs: pip install .[encryption] on Python 3.12 + libsqlcipher-dev")
+    return False
+
+
+def check_bootstrap_credential() -> None:
+    if BOOTSTRAP_FILE.exists():
+        mode = oct(BOOTSTRAP_FILE.stat().st_mode & 0o777)
+        _add(OK, "admin credential", f"{BOOTSTRAP_FILE} ({mode})")
+    else:
+        _add(WARN, "admin credential", f"no file at {BOOTSTRAP_FILE}",
+             "the server prints a one-time credential at first start; set "
+             "COGNITHOR_BOOTSTRAP_FILE to keep it per-install")
+
+
+def _open_services(use_encryption: bool):
+    from secure_db_service import SecureDbService
+    from log_service import LogDatabase, LogService
+    from endpoint import Tracker
+    from api_service.database import ApiConfigManager
+    from agents_service.database import AgentManager
+    from apps_service.database import AgentAppManager
+
+    svc = SecureDbService(
+        db_path=DB_PATH, use_encryption=use_encryption, wal_mode=True,
+        retry_attempts=3, retry_delay_seconds=0.1,
+        service_name="Cognithor", key_name="db_key",
+    )
+    log_db = LogDatabase(db_path=LOG_DB_PATH, use_encryption=use_encryption)
+    log_svc = LogService(database=log_db)
+    config_mgr = ApiConfigManager(db_path=DB_PATH, svc=svc, key_name="db_key")
+    tracker = Tracker(db_path=DB_PATH, svc=svc, log_service=log_svc)
+    agent_mgr = AgentManager(svc=svc)
+    agent_app_mgr = AgentAppManager(svc=svc)
+    return svc, config_mgr, tracker, agent_mgr, agent_app_mgr
+
+
+def check_api_config(config_mgr) -> tuple[str, str]:
+    cfg = config_mgr.get_all_config()
+    host = cfg.get("api_host") or "0.0.0.0"
+    port = cfg.get("api_port") or "4464"
+    _add(OK, "api config", f"{host}:{port}")
+    return host, port
+
+
+def check_providers(tracker) -> None:
+    providers = tracker.list_providers()
+    if not providers:
+        _add(WARN, "providers", "none configured",
+             "TUI: Providers -> add one (e.g. opencode-go), then test its model")
+        return
+    for p in providers:
+        models = getattr(p, "models", None) or []
+        has_key = bool(getattr(p, "api_key", None))
+        detail = f"{p.name}: models {len(models)}, key {'set' if has_key else 'MISSING'}"
+        if not has_key:
+            _add(WARN, "provider", detail,
+                 "TUI: Providers -> set the API key, then test-model")
+        elif not models:
+            _add(WARN, "provider", detail,
+                 "register at least one model on the provider (TUI: Providers -> Models)")
+        else:
+            _add(OK, "provider", detail)
+
+
+def check_agents(agent_mgr, agent_app_mgr) -> None:
+    agents = agent_mgr.list_agents()
+    if not agents:
+        _add(WARN, "agents", "none created",
+             "TUI: Agents -> Create agent (the create flow now links a model and installs basic apps)")
+        return
+    for a in agents:
+        apps = agent_app_mgr.list_enabled_agent_apps(a.agent_id) or []
+        problems = []
+        if not getattr(a, "model_ref", None):
+            problems.append("no model linked")
+        if a.context_window < 100_000:
+            problems.append(f"small context_window {a.context_window}")
+        if not apps:
+            problems.append("no apps enabled")
+        detail = (f"{a.name} ({a.agent_id}): ctx {a.context_window}, "
+                  f"past {a.max_past_actions}, apps {len(apps)}, "
+                  f"model {a.model_ref or '-'}")
+        if problems:
+            _add(WARN, "agent", detail + " - " + ", ".join(problems),
+                 "TUI: Agents -> edit the agent (model, apps, 1M context)")
+        else:
+            _add(OK, "agent", detail)
+
+
+def check_server(host: str, port: str) -> None:
+    import json
+    from urllib.request import urlopen
+
+    connect_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{connect_host}:{port}/health"
+    try:
+        with urlopen(url, timeout=2) as resp:  # noqa: S310 - local health endpoint
+            body = json.loads(resp.read().decode("utf-8"))
+        _add(OK, "server", f"{url} -> {body.get('status')} (v{body.get('version')})")
+    except Exception as exc:  # noqa: BLE001 - any failure means not reachable
+        _add(WARN, "server", f"not reachable at {url} ({type(exc).__name__})",
+             "start it: cognithor (or python -m cli_service.server); not needed for offline setup")
+
+
+def check_apps() -> None:
+    if not APPS_DIR.exists():
+        _add(WARN, "apps", f"apps directory missing: {APPS_DIR}",
+             "run from a checkout or reinstall the package")
+        return
+    n = len([d for d in APPS_DIR.iterdir()
+             if d.is_dir() and (d / "handler.py").exists()])
+    _add(OK if n else WARN, "apps", f"{n} app(s) in {APPS_DIR}")
+
+
+def cmd_doctor(use_encryption: bool | None = None) -> int:
+    print("Cognithor doctor - read-only checks")
+    print(f"  checkout: {PROJECT_ROOT}")
+    print(f"  python:   {sys.executable}")
+    print()
+
+    check_python()
+    check_data_dir()
+    check_databases()
+    check_encryption_driver()
+    check_bootstrap_credential()
+    check_apps()
+
+    if DB_PATH.exists():
+        if use_encryption is None:
+            try:
+                from cli_service.server import detect_db_encryption
+                use_encryption = detect_db_encryption()
+            except Exception as exc:  # noqa: BLE001 - report, never crash
+                _add(FAIL, "encryption", f"cannot determine the DB mode: {exc}",
+                     "check the data dir / COGNITHOR_DB_KEY")
+                use_encryption = False
+        _add(OK, "db mode", "encrypted" if use_encryption else "plain-text")
+        try:
+            _svc, config_mgr, tracker, agent_mgr, agent_app_mgr = _open_services(use_encryption)
+        except Exception as exc:  # noqa: BLE001 - a doctor must not crash
+            _add(FAIL, "database", f"cannot open the databases: {exc}",
+                 "check the bootstrap credential / COGNITHOR_DB_KEY / file permissions")
+        else:
+            host, port = check_api_config(config_mgr)
+            try:
+                check_providers(tracker)
+            except Exception as exc:  # noqa: BLE001
+                _add(FAIL, "providers", f"cannot read providers: {exc}")
+            try:
+                check_agents(agent_mgr, agent_app_mgr)
+            except Exception as exc:  # noqa: BLE001
+                _add(FAIL, "agents", f"cannot read agents: {exc}")
+            check_server(host, port)
+    else:
+        print("  (DB-backed checks skipped - no database yet; "
+              "run: python -m cli_service.onboarding init)")
+
+    counts = {lvl: sum(1 for r in _results if r[0] == lvl) for lvl in (OK, WARN, FAIL)}
+    print()
+    print(f"Summary: {counts[OK]} ok, {counts[WARN]} warning(s), {counts[FAIL]} failure(s)")
+    if counts[FAIL]:
+        print("Doctor found failures - fix the [FAIL] lines above, then re-run.")
+        return 1
+    if counts[WARN]:
+        print("No failures. Warnings are optional improvements or a server that is simply not running.")
+    else:
+        print("Everything looks good.")
+    return 0

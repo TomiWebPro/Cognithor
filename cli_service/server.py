@@ -191,8 +191,36 @@ def main() -> None:
         action="store_true",
         help="Launch agent simulation CLI (test context coherence)",
     )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Run read-only environment/deployment checks and exit",
+    )
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        help="Print the Cognithor version and exit",
+    )
 
     args = parser.parse_args()
+
+    if args.version:
+        from cli_service.doctor import package_version
+        print(package_version())
+        return
+
+    if args.doctor:
+        from cli_service.doctor import cmd_doctor
+        if args.no_encrypt:
+            use_encryption = False
+        elif args.encrypt:
+            use_encryption = True
+        else:
+            try:
+                use_encryption = detect_db_encryption()
+            except Exception:  # noqa: BLE001 - the doctor reports the error itself
+                use_encryption = None
+        sys.exit(cmd_doctor(use_encryption=use_encryption))
 
     if args.simulate:
         from sim_agent_service import simulation_main

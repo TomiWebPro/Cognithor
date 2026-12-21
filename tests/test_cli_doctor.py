@@ -1,0 +1,97 @@
+"""The read-only ``doctor`` command (``cognithor --doctor``).
+
+Q24/Q27: the console entry point had no way to check a deployment - the
+onboarding module only had ``status`` (DB tables).  The doctor reports
+python / data dir / databases / SQLCipher driver / admin credential / apps /
+api config / providers / agents / server health, never prints a secret and
+exits non-zero only on a real failure.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from cli_service import doctor
+
+
+def _run_doctor(tmp_path: Path, *extra: str) -> subprocess.CompletedProcess:
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home),
+        "COGNITHOR_DATA_DIR": str(data),
+        "COGNITHOR_BOOTSTRAP_FILE": str(tmp_path / "cred" / "bootstrap-admin-password"),
+    }
+    return subprocess.run(
+        [sys.executable, "-m", "cli_service.server", "--doctor", *extra],
+        cwd=Path(doctor.PROJECT_ROOT), env=env, capture_output=True, text=True,
+        timeout=180,
+    )
+
+
+def test_version_flag_prints_the_package_version() -> None:
+    r = subprocess.run(
+        [sys.executable, "-m", "cli_service.server", "--version"],
+        cwd=Path(doctor.PROJECT_ROOT), capture_output=True, text=True, timeout=120,
+    )
+    assert r.returncode == 0
+    assert r.stdout.strip() == doctor.package_version()
+    assert r.stdout.strip()
+
+
+def test_is_encrypted_file_distinguishes_sqlcipher_from_sqlite(tmp_path: Path) -> None:
+    plain = tmp_path / "plain.db"
+    plain.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
+    cipher = tmp_path / "enc.db"
+    cipher.write_bytes(b"\x11\x22\x33" + b"\x00" * 32)
+    assert doctor._is_encrypted_file(plain) is False
+    assert doctor._is_encrypted_file(cipher) is True
+
+
+def test_doctor_without_a_database_fails_with_the_init_hint(tmp_path: Path) -> None:
+    r = _run_doctor(tmp_path)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "[FAIL] databases" in r.stdout
+    assert "onboarding init" in r.stdout
+    assert "DB-backed checks skipped" in r.stdout
+    assert "Summary:" in r.stdout
+
+
+def test_doctor_reports_a_failure_for_a_missing_data_dir(tmp_path: Path) -> None:
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path / "home"),
+        "COGNITHOR_DATA_DIR": str(tmp_path / "does-not-exist"),
+    }
+    r = subprocess.run(
+        [sys.executable, "-m", "cli_service.server", "--doctor"],
+        cwd=Path(doctor.PROJECT_ROOT), env=env, capture_output=True, text=True,
+        timeout=180,
+    )
+    assert r.returncode == 1
+    assert "[FAIL] data dir" in r.stdout
+    assert "onboarding init" in r.stdout
+
+
+def test_doctor_never_prints_a_secret(tmp_path: Path, monkeypatch) -> None:
+    """Provider keys are reported set/MISSING only - never their value."""
+    secret = "sk-this-must-never-be-printed"
+
+    class FakeProvider:
+        name = "fake"
+        models = ["m1"]
+        api_key = secret
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    captured: list[str] = []
+    monkeypatch.setattr(doctor, "_add", lambda *a: captured.append(" ".join(map(str, a))))
+    doctor.check_providers(FakeTracker())
+    assert secret not in " ".join(captured)
+    assert "key set" in " ".join(captured)
