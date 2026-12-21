@@ -168,13 +168,35 @@ class EndpointManager:
         content, usage = self.chat(messages, name, model, temperature, max_tokens, context)
         return content, usage, name
 
+    @staticmethod
+    def _probe_model(record: Optional[ProviderRecord]) -> Optional[str]:
+        """Model name for a provider liveness ping.
+
+        OpenAI-compatible endpoints (opencode-go among them) reject a request
+        that carries no model name, so a status check without one reported a
+        reachable provider as down (Q20 F4 follow-up). Prefer an active model,
+        else the first registered one; None keeps the old behaviour for
+        providers with no models configured.
+        """
+        if record is None:
+            return None
+        models = list(record.models or {})
+        if not models:
+            return None
+        for model in models:
+            if (record.active_models or {}).get(model):
+                return model
+        return models[0]
+
     def check_status(self, name: str) -> EndpointStatus:
         status = EndpointStatus(provider=name)
         try:
             instance = self._get_provider_instance(name)
+            probe_model = self._probe_model(self.tracker.get_provider(name))
             start = time.perf_counter()
             _, usage = instance.chat(
                 [Message(role="user", content="hello")],
+                model=probe_model,
                 max_tokens=64,
             )
             status.latency_ms = (time.perf_counter() - start) * 1000

@@ -51,14 +51,16 @@ class _StubTracker:
 
 
 class _FixedProvider:
-    """Answers with a fixed usage; records the max_tokens the probe sent."""
+    """Answers with a fixed usage; records the model/max_tokens the probe sent."""
 
     def __init__(self, output_tokens: int) -> None:
         self.output_tokens = output_tokens
         self.max_tokens_seen: list = []
+        self.models_seen: list = []
 
     def chat(self, messages, model=None, max_tokens=None):
         self.max_tokens_seen.append(max_tokens)
+        self.models_seen.append(model)
         return "hello", UsageInfo(input_tokens=5,
                                   output_tokens=self.output_tokens)
 
@@ -66,8 +68,8 @@ class _FixedProvider:
         pass
 
 
-def _manager(provider: _FixedProvider) -> EndpointManager:
-    record = ProviderRecord(
+def _manager(provider: _FixedProvider, record: ProviderRecord | None = None) -> EndpointManager:
+    record = record or ProviderRecord(
         name=NAME,
         models={MODEL: MODEL},
         active_models={MODEL: False},
@@ -114,3 +116,33 @@ def test_check_status_zero_tokens_is_unavailable() -> None:
     status = mgr.check_status(NAME)
     assert status.available is False
     assert status.error
+
+
+def test_check_status_sends_a_registered_model() -> None:
+    """opencode-go 400s without a model name - the status ping must send one."""
+    provider = _FixedProvider(output_tokens=16)
+    mgr = _manager(provider)
+    assert mgr.check_status(NAME).available is True
+    assert provider.models_seen == [MODEL]
+
+
+def test_check_status_prefers_the_active_model() -> None:
+    record = ProviderRecord(
+        name=NAME,
+        models={"first-model": "First", "active-model": "Active"},
+        active_models={"first-model": False, "active-model": True},
+        is_active=True,
+    )
+    provider = _FixedProvider(output_tokens=16)
+    mgr = _manager(provider, record)
+    assert mgr.check_status(NAME).available is True
+    assert provider.models_seen == ["active-model"]
+
+
+def test_check_status_without_models_sends_none() -> None:
+    """Backwards compatible: no registered models -> no model in the ping."""
+    record = ProviderRecord(name=NAME, models={}, active_models={})
+    provider = _FixedProvider(output_tokens=16)
+    mgr = _manager(provider, record)
+    assert mgr.check_status(NAME).available is True
+    assert provider.models_seen == [None]
