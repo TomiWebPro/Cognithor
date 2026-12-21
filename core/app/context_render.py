@@ -13,10 +13,22 @@ _MAX_NOTE_TABS_PER_CONTEXT = 50
 _NOTE_TABS_HIDDEN_MARKER = "[+{n} more notes — execute list_notes to view]"
 _HIDDEN_TABS_MARKER = "[+{n} tabs hidden by context budget — reopen to view]"
 _CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"
+# A compacted body keeps a bounded head preview: the first lines of a file are
+# usually the most informative, and dropping the whole body silently is exactly
+# what made a just-read tab unrecoverable (Q17). Bounded so a compacted section
+# stays cheap; the stored tab record is untouched either way.
+_COMPACT_PREVIEW_CHARS = 200
 
 
 def format_tab_section(text: str, index: int) -> str:
     return f"[tab {index}] {text}"
+
+
+def _compact_preview(body: str) -> str:
+    collapsed = " ".join(body.split())
+    if len(collapsed) <= _COMPACT_PREVIEW_CHARS:
+        return collapsed
+    return collapsed[:_COMPACT_PREVIEW_CHARS] + "…"
 
 
 def _compact_tab_section(text: str) -> str:
@@ -24,7 +36,9 @@ def _compact_tab_section(text: str) -> str:
     header, sep, body = text.partition("\n")
     if not sep or not body:
         return text
-    replacement = f"{header}\n  {_CONTEXT_COMPACT_MARKER.format(n=len(body))}"
+    preview = _compact_preview(body)
+    marker = _CONTEXT_COMPACT_MARKER.format(n=len(body))
+    replacement = f"{header}\n  {marker} {preview}" if preview else f"{header}\n  {marker}"
     if len(replacement) >= len(text):
         return text
     return replacement
