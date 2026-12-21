@@ -113,6 +113,11 @@ Management** (or `POST /providers` with `name`, `base_url`, `api_key`,
 > path shared by every Cognithor install on the machine. If one already
 > exists, it is overwritten. Read it, store it, rotate the password
 > (`PUT /settings/users/me/password`) and only then delete the file.
+> To keep several installs on one machine from clobbering each other, set
+> `COGNITHOR_BOOTSTRAP_FILE=/some/private/dir/bootstrap-admin-password`
+> before `init` (and for any first server boot that creates the admin on an
+> empty database): it overrides the default path wherever the credential is
+> written or read.
 
 ### 5. Start the simulator
 

@@ -13,7 +13,9 @@ older `37fdd2a` code and restoring a backup of it.
 - `~/.config/cognithor/bootstrap-admin-password` - the one-time admin
   credential file written by `init` (delete it after storing the password;
   note it is a **shared path**, a second init on the same machine overwrites
-  it - see README step 4)
+  it - see README step 4). Set `COGNITHOR_BOOTSTRAP_FILE` to move it to a
+  per-install path before running `init` (or before a first server boot that
+  creates the admin on an empty database).
 
 The `data/` directory is resolved **relative to the installed package**, not
 the current directory. Running the installed package from outside the source
