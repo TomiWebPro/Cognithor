@@ -37,6 +37,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO))
 
+import q_batch as qb  # noqa: E402
 import run_agentic_eval as E  # noqa: E402
 from api_service.encryption import decrypt_payload, request_aad  # noqa: E402
 
@@ -80,6 +81,7 @@ def fetch_events(client, agent_id: str, run_id: str) -> list:
 def create_agent(client, name: str, apps: list) -> str:
     r, body = client.call("POST", "/agents", json={
         "name": name[:120], "model_ref": MODEL_REF,
+        "context_window": 1000000, "max_past_actions": 128,
     })
     if r.status_code >= 400:
         raise RuntimeError(f"create agent failed: {r.status_code} {body}")
@@ -101,8 +103,47 @@ def _payload(goal: str, max_turns: int, timeout: int) -> dict:
             "max_tokens": MAX_TOKENS, "temperature": 0.0}
 
 
+# ---------------------------------------------------------------- bundles
+def _write_bundle(client, agent_id: str, run_id: str, record: dict,
+                  events: list, goal: str, arm: str, max_turns: int,
+                  timeout: int, checks: list) -> str | None:
+    """Save the mandatory run bundle for one goal run (qb.write_bundle)."""
+    if not run_id:
+        return None
+    context, runtime, agent_cfg, db = "", {}, {}, {}
+    try:
+        _, ctx_body = client.call("GET", f"/agents/{agent_id}/context")
+        context = ((ctx_body or {}).get("context") or ""
+                   if isinstance(ctx_body, dict) else "")
+        _, runtime = client.call("GET", f"/agents/{agent_id}/runtime")
+        _, agent_cfg = client.call("GET", f"/agents/{agent_id}")
+        db = qb.db_rows(agent_id)
+    except Exception as exc:  # evidence stays partial, the run still counts
+        print(f"   bundle state fetch failed: {exc}", flush=True)
+    passed = all(c["ok"] for c in checks)
+    meta = {
+        "agent_id": agent_id, "model_ref": MODEL_REF,
+        "task": "probe-e12-multiagent", "arm": arm, "goal": goal,
+        "temperature": 0.0, "max_turns": max_turns,
+        "timeout_seconds": timeout, "max_tokens": MAX_TOKENS,
+        "max_past_actions": 128,
+        "branch": qb._git(["branch", "--show-current"]),
+        "commit": qb._git(["rev-parse", "--short", "HEAD"]),
+        "passed": passed,
+        "failure_class": qb.classify(record.get("status"), passed, checks,
+                                     record.get("error")),
+        "coverage": "Q10 (multi-agent: mail handoff / parallel race / chat); "
+                    "bounds Q09 (shared state) / Q19 (mail as wake channel)",
+        "system_prompt_file": None, "system_prompt_chars": 0,
+        "system_prompt": None,
+    }
+    return str(qb.write_bundle(run_id, meta, record, runtime or {},
+                              agent_cfg or {}, events, context, db, checks))
+
+
 def run_goal(client, agent_id: str, goal: str, max_turns: int,
-             timeout: int) -> dict:
+             timeout: int, arm: str | None = None,
+             checks: list | None = None) -> dict:
     """Blocking goal run; returns run result + record + events."""
     t0 = time.monotonic()
     r, run = client.call("POST", f"/agents/{agent_id}/runs",
@@ -117,6 +158,9 @@ def run_goal(client, agent_id: str, goal: str, max_turns: int,
             events = fetch_events(client, agent_id, run_id)
         except Exception as exc:  # evidence stays partial, the run still counts
             print(f"   events fetch failed: {exc}", flush=True)
+    if arm:
+        _write_bundle(client, agent_id, run_id, record or run, events, goal,
+                      arm, max_turns, timeout, checks or [])
     return {"http_status": r.status_code, "goal": goal, "run_id": run_id,
             "run": run, "record": record, "events": events,
             "elapsed_s": elapsed}
@@ -133,7 +177,9 @@ def start_run_background(client, agent_id: str, goal: str, max_turns: int,
             "t_start": t0}
 
 
-def wait_run(client, handle: dict, poll_s: float = 2.0) -> dict:
+def wait_run(client, handle: dict, poll_s: float = 2.0,
+             arm: str | None = None, checks: list | None = None,
+             max_turns: int = 0, timeout: int = 0) -> dict:
     """Poll a started run until it leaves 'running'; fetch events after."""
     run_id = handle.get("run_id")
     record = {}
@@ -150,6 +196,10 @@ def wait_run(client, handle: dict, poll_s: float = 2.0) -> dict:
             events = fetch_events(client, handle["agent_id"], run_id)
         except Exception as exc:
             print(f"   bg events fetch failed: {exc}", flush=True)
+    if arm:
+        _write_bundle(client, handle["agent_id"], run_id, record or {},
+                      events, handle["goal"], arm, max_turns, timeout,
+                      checks or [])
     return {"http_status": handle["http_status"], "goal": handle["goal"],
             "run_id": run_id, "run": record or {}, "record": record,
             "events": events, "elapsed_s": elapsed,
@@ -290,8 +340,10 @@ def arm_mail(client, repeats: int, timeout: int, kept: list) -> list:
             f"reply body to {workdir}/reply.txt with write_to_file."
         )
 
-        p1 = run_goal(client, planner, p1_goal, 8, timeout)
-        w1 = run_goal(client, worker, w_goal, 16, timeout)
+        p1 = run_goal(client, planner, p1_goal, 8, timeout,
+                      arm=f"{tag}-planner-send")
+        w1 = run_goal(client, worker, w_goal, 16, timeout,
+                      arm=f"{tag}-worker-act")
         p2 = run_goal(client, planner, p2_goal, 10, timeout)
 
         checks = []
@@ -302,6 +354,10 @@ def arm_mail(client, repeats: int, timeout: int, kept: list) -> list:
             ok, detail = _check(client, planner, workdir, spec,
                                 p2.get("run") or {})
             checks.append({"assertion": spec, "ok": ok, "detail": detail})
+        _write_bundle(client, planner, p2.get("run_id"),
+                      p2.get("record") or p2.get("run") or {},
+                      p2.get("events") or [], p2_goal,
+                      f"{tag}-planner-read", 10, timeout, checks)
         rows = [_goal_row(p1, [], 1, f"{tag}-planner-send"),
                 _goal_row(w1, [], 2, f"{tag}-worker-act"),
                 _goal_row(p2, checks, 3, f"{tag}-planner-read")]
@@ -373,6 +429,16 @@ def arm_parallel(client, repeats: int, timeout: int, kept: list) -> list:
                    "lost-update" if final_value == "1" else
                    f"other:{final_value}")
         passed = both_done and final_value in ("1", "2")
+        verdict_check = [{
+            "assertion": {"type": "counter_not_corrupted"},
+            "ok": final_value in ("1", "2"),
+            "detail": f"final counter {final_value} -> {verdict}"}]
+        for ag, res in ((agent_a, ra), (agent_b, rb)):
+            _write_bundle(client, ag, res.get("run_id"),
+                          res.get("record") or res.get("run") or {},
+                          res.get("events") or [], goal,
+                          f"{tag}-{'agent-a' if ag == agent_a else 'agent-b'}",
+                          8, timeout, verdict_check)
         print(f"   A {ra['run'].get('status')} {ra['run'].get('turn_count')}t | "
               f"B {rb['run'].get('status')} {rb['run'].get('turn_count')}t | "
               f"overlap={overlap:.1f}s counter={final_value} -> {verdict}",
@@ -424,7 +490,8 @@ def arm_chat(client, repeats: int, timeout: int, kept: list) -> list:
             f"{workdir}/chat.txt with write_to_file. If there is none, write "
             f"NONE to {workdir}/chat.txt."
         )
-        s_run = run_goal(client, sender, s_goal, 6, timeout)
+        s_run = run_goal(client, sender, s_goal, 6, timeout,
+                         arm=f"{tag}-send")
         r_run = run_goal(client, receiver, r_goal, 10, timeout)
         checks = []
         spec = {"type": "file_contains", "path": "chat.txt",
@@ -432,6 +499,10 @@ def arm_chat(client, repeats: int, timeout: int, kept: list) -> list:
         ok, detail = _check(client, receiver, workdir, spec,
                             r_run.get("run") or {})
         checks.append({"assertion": spec, "ok": ok, "detail": detail})
+        _write_bundle(client, receiver, r_run.get("run_id"),
+                      r_run.get("record") or r_run.get("run") or {},
+                      r_run.get("events") or [], r_goal,
+                      f"{tag}-poll", 10, timeout, checks)
         rows = [_goal_row(s_run, [], 1, f"{tag}-send"),
                 _goal_row(r_run, checks, 2, f"{tag}-poll")]
         _append_csv(rows, f"probe-e12-{tag}")
