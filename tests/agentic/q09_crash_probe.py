@@ -80,6 +80,29 @@ def blocked_pid(marker: str) -> int | None:
     return None
 
 
+def wait_write_in_flight(agent_id: str, timeout: float = 180) -> dict | None:
+    """Wait until the newest past_actions row is a dispatched write_to_file.
+
+    The runner stores the dispatched command (empty summary) before it executes
+    the app, so a newest row with app_id write_to_file and no summary means the
+    write is mid-execution - here blocked in open() on a FIFO with no reader.
+    """
+    end = time.time() + timeout
+    conn = sqlite3.connect(DB)
+    try:
+        while time.time() < end:
+            row = conn.execute(
+                "SELECT id, app_id, summary FROM past_actions WHERE agent_id=? "
+                "ORDER BY id DESC LIMIT 1", (agent_id,)).fetchone()
+            if row and row[1] == "write_to_file" and not (row[2] or "").strip():
+                return {"dispatch_row_id": row[0], "app_id": row[1],
+                        "summary": row[2]}
+            time.sleep(0.5)
+    finally:
+        conn.close()
+    return None
+
+
 def wait_healthy(timeout: float = 90) -> bool:
     import urllib.request
     end = time.time() + timeout
@@ -201,7 +224,7 @@ def write_bundle(run_key: str, payload: dict) -> Path:
     passed = all(c["ok"] for c in checks)
 
     summary = [
-        f"# {run_key} - Q09 crash consistency r{rep}",
+        f"# {run_key} - Q09 crash consistency r{rep} ({payload.get('arm', 'read')} arm)",
         "",
         "- **Goal:** SIGKILL the research server mid-tool-call, restart, inspect "
         "tab/note/alarm/run state, resume the same agent.",
@@ -239,14 +262,17 @@ def write_bundle(run_key: str, payload: dict) -> Path:
              "resume_run_id": payload["resume_run_id"]}
     (bundle / "trace.json").write_text(json.dumps(trace, indent=2, default=str), encoding="utf-8")
 
-    lines = [f"# {run_key} - Q09 crash consistency r{rep}", "",
+    lines = [f"# {run_key} - Q09 crash consistency r{rep} ({payload.get('arm', 'read')} arm)", "",
              f"- Branch {payload['branch']} @ {payload['commit']}  ·  model `{MODEL_REF}`",
              f"- Agent `{payload['agent_id']}`  ·  workdir `{payload['workdir']}`", "",
              "## Timeline", ""]
     lines += [f"- `{p['ts']}` **{p['phase']}** - {p['detail']}" for p in payload["phases"]]
+    if payload.get("arm") == "write":
+        killed_extra = f"in-flight write dispatch row {pre.get('inflight')} (no result row)"
+    else:
+        killed_extra = f"blocking tool child PID {pre.get('sleep_pid')} also killed"
     lines += ["", "## Pre-kill", "",
-              f"- Server PID killed: **{pre.get('server_pid')}** (SIGKILL), "
-              f"`sleep 60` PID {pre.get('sleep_pid')} also killed.",
+              f"- Server PID killed: **{pre.get('server_pid')}** (SIGKILL), {killed_extra}.",
               f"- Run record: {json.dumps(pre.get('run_record') or {}, default=str)[:800]}",
               f"- Tabs: {json.dumps((pre.get('snapshot') or {}).get('tabs', {}), default=str)[:1200]}",
               "", "## Post-restart", "",
@@ -277,6 +303,10 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--arm", choices=("read", "write"), default="read",
+                    help="which tool is in flight at the SIGKILL: a blocking "
+                         "terminal read (`cat <fifo>`) or a blocking "
+                         "write_to_file on a FIFO with no reader")
     args = ap.parse_args()
 
     branch = subprocess.run(["git", "-C", str(REPO), "branch", "--show-current"],
@@ -322,9 +352,15 @@ def main() -> int:
         alarm_id = (alarm or {}).get("alarm_id") if isinstance(alarm, dict) else None
         phase("seed", f"note {note_id}, alarm {alarm_id} at {alarm_time}")
 
-        goal = (f"Work in {workdir}. First read a.txt. Then in the terminal app run "
-                f"exactly this command: cat {fifo}\n(it blocks waiting for input - that "
-                f"is expected). After it returns, write the content of a.txt into out.txt.")
+        if args.arm == "write":
+            goal = (f"Work in {workdir}. First read a.txt with read_from_file. Then use "
+                    f"write_to_file to write the content you read to the path {fifo} "
+                    f"(the write blocks until a reader appears - that is expected). "
+                    f"After it returns, write the content of a.txt into out.txt.")
+        else:
+            goal = (f"Work in {workdir}. First read a.txt. Then in the terminal app run "
+                    f"exactly this command: cat {fifo}\n(it blocks waiting for input - that "
+                    f"is expected). After it returns, write the content of a.txt into out.txt.")
         r, run = client.call("POST", f"/agents/{agent_id}/runs?background=true", json={
             "goal": goal, "max_turns": 10, "timeout_seconds": 300,
             "max_tokens": 8192, "temperature": 0.0})
@@ -338,34 +374,53 @@ def main() -> int:
 
         # Wait for the slow tool to actually run: that is the mid-tool window.
         spid = None
+        inflight = None
         end = time.time() + 180
         run_done = False
-        while time.time() < end:
-            spid = blocked_pid(str(fifo))
-            if spid:
-                break
-            try:
-                r_chk, body_chk = client.call("GET", f"/agents/{agent_id}/runs/{crash_run_id}")
-                if r_chk.status_code == 200 and isinstance(body_chk, dict) \
-                        and body_chk.get("status") != "running":
-                    run_done = True
+        if args.arm == "write":
+            # The blocked write lives in the server process itself (open() on a
+            # FIFO with no reader), so there is no child PID: detect the
+            # dispatched-no-result past_actions row instead.
+            inflight = wait_write_in_flight(agent_id, 180)
+            if inflight is None:
+                try:
+                    r_chk, body_chk = client.call("GET", f"/agents/{agent_id}/runs/{crash_run_id}")
+                    run_done = r_chk.status_code == 200 and isinstance(body_chk, dict) \
+                        and body_chk.get("status") != "running"
+                except Exception:
+                    pass
+        else:
+            while time.time() < end:
+                spid = blocked_pid(str(fifo))
+                if spid:
                     break
-            except Exception:
-                pass
-            time.sleep(1.0)
+                try:
+                    r_chk, body_chk = client.call("GET", f"/agents/{agent_id}/runs/{crash_run_id}")
+                    if r_chk.status_code == 200 and isinstance(body_chk, dict) \
+                            and body_chk.get("status") != "running":
+                        run_done = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(1.0)
+        if args.arm == "write" and inflight is not None:
+            spid = None  # nothing to kill besides the server
         pre_snapshot = agent_snapshot(client, agent_id)
         _, pre_record = client.call("GET", f"/agents/{agent_id}/runs/{crash_run_id}")
         pid = server_pid()
-        if spid is None or pid is None:
-            phase("kill", f"ABORT repeat: sleep pid {spid}, server pid {pid}")
+        mid_ok = (inflight is not None) if args.arm == "write" else (spid is not None)
+        if not mid_ok or pid is None:
+            phase("kill", f"ABORT repeat ({args.arm} arm): mid-tool {mid_ok}, "
+                          f"sleep pid {spid}, inflight {inflight}, server pid {pid}")
             if pid:
                 client.call("POST", f"/agents/{agent_id}/runs/{crash_run_id}/cancel")
             payload = {
-                "repeat": n, "branch": branch, "commit": commit,
+                "repeat": n, "arm": args.arm, "branch": branch, "commit": commit,
                 "agent_id": agent_id, "workdir": str(workdir),
                 "crash_run_id": crash_run_id, "resume_run_id": None,
                 "resume_goal": "", "phases": phases,
                 "pre_kill": {"server_pid": pid, "sleep_pid": spid,
+                             "inflight": inflight,
                              "run_record": pre_record, "snapshot": pre_snapshot},
                 "post_restart": {}, "restart": {"skipped": True, "seconds": 0},
                 "resume": {}, "failure_class": "MODEL-STRATEGY",
@@ -380,12 +435,26 @@ def main() -> int:
             continue
 
         kill_pid(pid, signal.SIGKILL)
-        kill_pid(spid, signal.SIGKILL)
-        phase("kill", f"SIGKILL server {pid} while the blocking tool child ({spid}) was executing")
+        if spid:
+            kill_pid(spid, signal.SIGKILL)
+        if args.arm == "write":
+            phase("kill", f"SIGKILL server {pid} while the write_to_file dispatch "
+                          f"row {inflight} was blocked (no result row yet)")
+        else:
+            phase("kill", f"SIGKILL server {pid} while the blocking tool child ({spid}) was executing")
 
         restart = restart_server()
         phase("restart", f"returncode {restart['returncode']} healthy {restart['healthy']} "
                          f"in {restart['seconds']} s")
+        if args.arm == "write":
+            # No reader will ever open the FIFO; a resumed agent that retries
+            # the blocked write must not wedge the server, so remove the name
+            # (a retry then creates a regular file and returns).
+            try:
+                fifo.unlink()
+                phase("fifo", "removed the FIFO after restart (a retried write cannot block)")
+            except FileNotFoundError:
+                pass
 
         client = Client()  # fresh login against the restarted server
         post_snapshot = agent_snapshot(client, agent_id)
@@ -466,12 +535,19 @@ def main() -> int:
              "detail": (record.get("final_response") or "")[:200]},
         ]
 
+        if args.arm == "write":
+            checks.insert(0, {
+                "name": "write dispatched mid-execution",
+                "ok": inflight is not None,
+                "detail": f"newest past_actions row before the kill: {inflight}",
+            })
         payload = {
-            "repeat": n, "branch": branch, "commit": commit,
+            "repeat": n, "arm": args.arm, "branch": branch, "commit": commit,
             "agent_id": agent_id, "workdir": str(workdir),
             "crash_run_id": crash_run_id, "resume_run_id": resume_run_id,
             "resume_goal": resume_goal, "phases": phases,
             "pre_kill": {"server_pid": pid, "sleep_pid": spid,
+                         "inflight": inflight,
                          "run_record": pre_record, "snapshot": pre_snapshot},
             "post_restart": {"snapshot": post_snapshot, "db": post_db},
             "restart": restart,
@@ -487,7 +563,8 @@ def main() -> int:
 
         usage = record.get("usage") or {}
         _append_csv({"model": MODEL_REF, "task": "q09-crash-consistency",
-                     "arm": "q09-kill9-resume", "temperature": 0.0,
+                     "arm": "q09-kill9-resume" if args.arm == "read" else "q09-kill9-write",
+                     "temperature": 0.0,
                      "pass": all(c["ok"] for c in checks),
                      "status": record.get("status"),
                      "turns": record.get("turn_count"),
