@@ -138,8 +138,12 @@ exists (keys are redacted, response may be encrypted).
 
 ## 7. Create a usable agent
 
-Do **not** accept the TUI defaults (4096 context / 15 past actions / no model /
-no apps - the TUI itself warns). Create by API instead:
+The create step's defaults are now usable: the console prompts for
+**1,000,000 context / 128 past actions** and `POST /agents` defaults to the same
+values when you omit `context_window` / `max_past_actions` (both are ceilings -
+pass a smaller value only if you know the deployment needs it). What the create
+step does **not** set is the **model** and the **apps** - link a model and
+install the basic apps afterwards (the console offers both; by API):
 
 ```bash
 curl -s -X POST http://127.0.0.1:4470/agents \
