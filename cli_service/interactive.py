@@ -473,6 +473,70 @@ def cmd_get_started() -> bool:
     return _offer_server_start(CONFIG.get("config_mgr"))
 
 
+def _create_provider_guided(tracker) -> Optional[str]:
+    """Create a provider from the console: name, URL, key, models, headers.
+
+    Mirrors ``POST /providers`` defaults (bearer auth, /chat/completions, the
+    default body template) and the same target validation (#183), so a
+    console-made provider behaves exactly like an API-made one. Returns the
+    provider name on success.
+    """
+    from endpoint.models import ProviderRecord
+    from endpoint.providers import DEFAULT_BODY_TEMPLATE, validate_provider_target
+
+    name = str(ask("Provider name", hint="e.g. opencode-go")).strip()
+    if not name:
+        print_warning("Cancelled")
+        return None
+    if any(p.name == name for p in tracker.list_providers()):
+        print_warning(f"Provider '{name}' already exists - use Set API key / Manage models")
+        return None
+    base_url = str(ask("Base URL", default="https://api.openai.com/v1",
+                       hint="e.g. https://opencode.ai/zen/go/v1")).strip()
+    endpoint_path = str(ask("Endpoint path", default="/chat/completions")).strip() \
+        or "/chat/completions"
+    try:
+        validate_provider_target(base_url, endpoint_path)
+    except ValueError as exc:
+        print_error(f"Invalid provider target: {exc}")
+        return None
+    models_raw = str(ask("Models",
+                         hint="comma-separated model ids, e.g. subq-savant-1.4-free")
+                     ).strip()
+    models = {m.strip(): m.strip() for m in models_raw.split(",") if m.strip()}
+    if not models:
+        print_warning("No models given - cancelled (a provider without models is unusable)")
+        return None
+    api_key = ask_secret("API key", hint="stored in the database; leave empty to set it later")
+    headers: dict[str, str] = {}
+    if confirm("Add a custom header? (some providers require one, e.g. x-opencode-session)",
+               default=False):
+        header_name = str(ask("Header name", hint="e.g. x-opencode-session")).strip()
+        if header_name:
+            header_value = ask_secret(f"Value for {header_name}",
+                                      hint="never shown again").strip()
+            if header_value:
+                headers[header_name] = header_value
+    record = ProviderRecord(
+        name=name,
+        api_key=api_key.strip() or None,
+        base_url=base_url,
+        endpoint_path=endpoint_path,
+        models=models,
+        active_models={},
+        headers_template=headers,
+        auth_type="bearer",
+        body_template=DEFAULT_BODY_TEMPLATE,
+        is_streaming=False,
+        is_active=False,
+    )
+    tracker.save_provider(record)
+    print_success(f"Provider '{name}' created ({len(models)} model(s)"
+                  + (f", {len(headers)} header(s)" if headers else "") + ")")
+    print_hint("Next: Test model - it catches a missing header before your first run")
+    return name
+
+
 def cmd_providers_menu() -> None:
     tracker = CONFIG["tracker"]
 
@@ -505,14 +569,15 @@ def cmd_providers_menu() -> None:
                 "Manage models",
                 "Test model",
                 "Delete provider",
+                "Add provider",
                 "Back to main menu",
             ],
             title="Select an action",
-            default=5,
+            default=5 if not providers else 6,
             hint="Manage or configure providers for LLM access",
         )
 
-        if choice == 5:
+        if choice == 6:
             return
 
         if choice == 0:
@@ -617,6 +682,10 @@ def cmd_providers_menu() -> None:
                 print_success(f"Deleted provider: {name}")
             else:
                 print_warning("Cancelled")
+            pause()
+
+        elif choice == 5:
+            _create_provider_guided(tracker)
             pause()
 
 
