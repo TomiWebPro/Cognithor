@@ -24,6 +24,10 @@ python3 -m cli_service.server -i
 On the first run it asks **"Enable database encryption?"**. Answer `n` unless
 you installed the encryption extra (`libsqlcipher-dev` + `pysqlcipher3`);
 without it the Database Management screen says encryption is unavailable.
+For an encrypted deployment (Python 3.12 + the extra + `COGNITHOR_DB_KEY` or
+a working keyring) follow
+[docs/UPGRADE-AND-BACKUP.md](UPGRADE-AND-BACKUP.md) → *Running an encrypted
+deployment (quickstart)*.
 The DB is created at `data/cognithor.db` and the TUI prints
 `Initialization complete` followed by the main menu.
 

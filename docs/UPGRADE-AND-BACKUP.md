@@ -164,6 +164,35 @@ or the system keyring.
   shipped commands below.
 - Keep the key outside the repository and never in a shell history file.
 
+### Running an encrypted deployment (quickstart)
+
+Prerequisites: **Python 3.12** (the pinned `pysqlcipher3` does not build on
+3.14), `libsqlcipher-dev`, and `pip install '.[encryption]'`.
+
+1. **Decide where the key comes from.** Either export `COGNITHOR_DB_KEY` with
+   a long random value (e.g. `python3 -c 'import secrets; print(secrets.token_hex(32))'`,
+   stored in a 0600 file you source, never in the repo), or rely on a working
+   OS keyring. On a headless box without a keyring, encrypted `init` **refuses
+   to invent a key** - the env var is the supported path [C]
+   (`secure_db_service/key_manager.py`: the env key wins; with no keyring it
+   logs *refusing to substitute a known key* and returns no key).
+2. **Initialise encrypted**: `python3 -m cli_service.onboarding init`
+   (without `--no-encrypt`), or answer `y` to *Enable database encryption?* in
+   the TUI. This fails closed without the SQLCipher driver.
+3. **Start the server**: `python3 -m cli_service.server --encrypt`, or plain
+   `python3 -m cli_service.server` - it detects the DB mode and asks for the
+   key from the env/keyring [C] (`cli_service/server.py`, `--encrypt` /
+   `--no-encrypt` force a mode). Check `curl -s http://127.0.0.1:4464/health`.
+4. **Check the install**: `cognithor --doctor` reports the SQLCipher driver,
+   whether the DBs are encrypted, and whether the admin credential is present.
+5. **Back up** with the SQLCipher export under
+   [Online backup of an encrypted database](#online-backup-of-an-encrypted-database);
+   converting later uses the `encrypt`/`decrypt` commands below.
+
+Caveats: there is no key rotation; if the key is lost the database is
+unreadable (the key is never stored in the DB). Keep the key out of the same
+backups as the database.
+
 ### Converting an existing deployment (plain-text <-> encrypted)
 
 Stop the server first (the commands rewrite the database files in place), take
