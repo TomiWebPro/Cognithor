@@ -1456,6 +1456,16 @@ def _dispatch_inner(
     return results
 
 
+def is_bare_quit(raw: str) -> bool:
+    """True for a bare ``quit``/``exit`` line (README step 5's leave command).
+
+    The JSON command forms are handled by the dispatcher; this covers the
+    plain words a human types, which are not JSON and used to fall through to
+    "Nothing matched". Ctrl+D (EOF) stays the other documented way out.
+    """
+    return raw.strip().lower() in ("quit", "exit")
+
+
 def simulation_main() -> None:
     use_encryption = _detect_encryption()
     if use_encryption and not PYSQLCIPHER_AVAILABLE:
@@ -1569,6 +1579,12 @@ def simulation_main() -> None:
 
         if not raw:
             continue
+        # README step 5: "Type quit (or Ctrl+D) to leave." A bare word is not
+        # JSON, so before 2026-12-22 it fell through to "Nothing matched" and
+        # re-rendered the world instead of leaving. The JSON forms
+        # {"command":"quit"}/"exit" keep working through the dispatcher.
+        if is_bare_quit(raw):
+            return
 
         results = _dispatch(raw, services, agent_id, agent=agent,
                             alarm_notification=pending_alarm_banner)
