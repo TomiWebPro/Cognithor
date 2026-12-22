@@ -175,6 +175,14 @@ admin credential in that temp tree too, so it never touches an install's
 `~/.config/cognithor/bootstrap-admin-password`. CI also checks the catalog below and imports the API
 (`.github/workflows/ci.yml`).
 
+## Documentation
+
+- [docs/TUI-ONBOARDING-GUIDE.md](docs/TUI-ONBOARDING-GUIDE.md) - the console, screen by screen
+- [docs/API-WALKTHROUGH.md](docs/API-WALKTHROUGH.md) - driving the API by hand: login, encrypted responses, provider/model/apps, running a goal (verified commands)
+- [docs/UPGRADE-AND-BACKUP.md](docs/UPGRADE-AND-BACKUP.md) - upgrade, backup, restore and encrypted storage
+- [docs/COGNITHOR_HARNESS_TECHNICAL_REPORT.md](docs/COGNITHOR_HARNESS_TECHNICAL_REPORT.md) - harness architecture report
+- [SKILL.md](SKILL.md) - agent-facing deploy instructions
+
 ## Troubleshooting
 
 ### Run the doctor first
