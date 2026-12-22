@@ -198,7 +198,7 @@ def _run_one(client, cls: str, n: int, args, stamp: str) -> dict:
     workdir = REPO / f"agentic-eval/probe-q08-{cls}-{n}-{suffix}"
     seeded = _seed(workdir, cls)
     task = {"id": f"probe-q08-{cls}", "apps": list(spec["apps"]), "seed": {}}
-    agent = E._create_agent(client, task, MODEL_REF, f"{stamp}-{cls}-{n}",
+    agent = E._create_agent(client, task, args.model, f"{stamp}-{cls}-{n}",
                             max_past_actions=128)
     goal = spec["goal"](workdir)
     t0 = time.monotonic()
@@ -245,7 +245,7 @@ def _run_one(client, cls: str, n: int, args, stamp: str) -> dict:
     status = record.get("status")
     usage = record.get("usage") or {}
     meta = {
-        "agent_id": agent, "model_ref": MODEL_REF, "task": f"probe-q08-{cls}",
+        "agent_id": agent, "model_ref": args.model, "task": f"probe-q08-{cls}",
         "arm": f"{args.arm}-{cls}", "goal": goal, "temperature": 0.0,
         "max_turns": args.max_turns, "timeout_seconds": args.timeout,
         "max_tokens": MAX_TOKENS, "max_past_actions": 128,
@@ -265,10 +265,10 @@ def _run_one(client, cls: str, n: int, args, stamp: str) -> dict:
     raw = {"meta": meta, "run": record, "events": events, "context": context,
            "runtime": runtime, "checks": checks, "metrics": metrics,
            "seed_files": seeded}
-    raw_name = f"{stamp}-opencode-go-subq-savant-1.4-free-Q08-{cls}-r{n}.json"
+    raw_name = f"{stamp}-{args.model.replace('::', '-')}-Q08-{cls}-r{n}.json"
     (RAW / raw_name).write_text(json.dumps(raw, indent=2, default=str))
     qb._append_csv({
-        "model": MODEL_REF, "task": f"probe-q08-{cls}", "arm": f"{args.arm}-{cls}",
+        "model": args.model, "task": f"probe-q08-{cls}", "arm": f"{args.arm}-{cls}",
         "temperature": 0.0, "pass": passed, "status": status,
         "turns": record.get("turn_count"),
         "elapsed_s": elapsed or round(record.get("elapsed_seconds") or 0, 1),
@@ -300,11 +300,13 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=300)
     ap.add_argument("--arm", default="q08")
     ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--model", default=MODEL_REF,
+                    help="provider::model to test (default: subq)")
     args = ap.parse_args()
 
     client = E.Client()
-    model = MODEL_REF.split("::", 1)[1]
-    provider = MODEL_REF.split("::", 1)[0]
+    model = args.model.split("::", 1)[1]
+    provider = args.model.split("::", 1)[0]
     r, body = client.call("POST", f"/providers/{provider}/test-model/{model}", json={})
     print(f"provider test-model: {r.status_code} {qb.trunc(body, 200)}", flush=True)
     if r.status_code >= 400 or (isinstance(body, dict) and body.get("available") is False):
@@ -317,7 +319,7 @@ def main() -> int:
             rows.append(_run_one(client, cls, n, args, stamp))
 
     (RAW / f"{stamp}-Q08-summary.json").write_text(json.dumps({
-        "stamp": stamp, "model_ref": MODEL_REF, "max_turns": args.max_turns,
+        "stamp": stamp, "model_ref": args.model, "max_turns": args.max_turns,
         "timeout": args.timeout, "rows": rows}, indent=2, default=str))
     total = sum(r.get("turns") or 0 for r in rows)
     print(f"BATCH Q08: {sum(1 for r in rows if r.get('passed'))}/{len(rows)} passed, "
