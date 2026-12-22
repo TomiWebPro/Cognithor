@@ -76,3 +76,15 @@ def test_token_for_unknown_user_is_refused(env):
     client.headers["Authorization"] = f"Bearer {token}"
     resp = client.post("/agents", json={"name": "ghost"})
     assert resp.status_code in (401, 403, 404)
+
+
+def test_malformed_token_body_is_400_not_500(env):
+    """A hand-built JSON body with a control character (a random password can
+    contain one) or a non-object body must be a 400, not a 500 stack trace."""
+    client, _, _ = env
+    resp = client.post("/token", content=b'{"username": "a", "password": "b\x01"}',
+                       headers={"Content-Type": "application/json"})
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == "Invalid JSON body"
+    resp = client.post("/token", json=["not", "an", "object"])
+    assert resp.status_code == 400, resp.text

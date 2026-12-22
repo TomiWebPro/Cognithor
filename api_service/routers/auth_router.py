@@ -110,7 +110,14 @@ async def login(
     client_ip = request.client.host if request.client else "unknown"
     _check_and_record_login_attempt(client_ip)
 
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Invalid JSON body")
     username = body.get("username", "")
     password = body.get("password", "")
 
