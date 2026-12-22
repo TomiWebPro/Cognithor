@@ -46,9 +46,36 @@ from q_batch import _append_csv, db_rows  # noqa: E402
 
 MODEL_REF = "opencode-go::subq-savant-1.4-free"
 APPS = ["read_from_file", "write_to_file", "list_directory", "terminal"]
+MAIL_APPS = APPS + ["agent_mail"]
 NOTE_TOKEN = "CRASH-NOTE-7f3a"
+B_NOTE_TOKEN = "CRASH-NOTE-B-51c2"
 FACT_A = "ALPHA-crash-content-9174"
 FACT_B = "BRAVO-resume-content-2836"
+FACT_F1 = "CONCURRENT-F1-8801"
+FACT_F2 = "CONCURRENT-F2-8802"
+
+
+def mail_rows(token: str) -> list[dict]:
+    """Mail records whose stored payload carries the probe token (read-only)."""
+    conn = sqlite3.connect(DB)
+    try:
+        rows = conn.execute(
+            "SELECT agent_id, app_id, record_id, data FROM agent_app_records "
+            "WHERE app_id='agent_mail' AND data LIKE ?", (f"%{token}%",)).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for agent_id, app_id, record_id, data in rows:
+        try:
+            rec = json.loads(data)
+        except Exception:
+            rec = {"raw": str(data)[:200]}
+        out.append({"scope": agent_id, "app_id": app_id, "key": record_id,
+                    "from": rec.get("sender"), "to": rec.get("recipient"),
+                    "subject": rec.get("subject"),
+                    "body": str(rec.get("body") or "")[:200],
+                    "status": rec.get("status")})
+    return out
 
 
 def now() -> str:
@@ -222,17 +249,29 @@ def write_bundle(run_key: str, payload: dict) -> Path:
     pre, post, resume = payload["pre_kill"], payload["post_restart"], payload["resume"]
     checks = payload["checks"]
     passed = all(c["ok"] for c in checks)
+    arm = payload.get("arm", "read")
+    concurrent = arm == "concurrent"
+    coverage = ("Q10 (primary: multi-agent concurrency during a crash - mail survives, "
+                "tabs isolated, both agents resume); Q09 (last shape: concurrent agent "
+                "during the SIGKILL); Q26 cross-link (DB consistency)"
+                if concurrent else
+                "Q09 (confirms/narrows); Q10 cross-link (server state), "
+                "Q26 cross-link (DB consistency after an unclean stop)")
 
     summary = [
-        f"# {run_key} - Q09 crash consistency r{rep} ({payload.get('arm', 'read')} arm)",
+        f"# {run_key} - Q09 crash consistency r{rep} ({arm} arm)",
         "",
         "- **Goal:** SIGKILL the research server mid-tool-call, restart, inspect "
-        "tab/note/alarm/run state, resume the same agent.",
+        "tab/note/alarm/run state, resume the same agent."
+        + (" A second agent runs concurrently and must keep its own state."
+           if concurrent else ""),
         f"- **Model:** `{MODEL_REF}`  ·  temperature 0.0  ·  max_turns 10/8  ·  "
         "timeout 300 s  ·  max_past_actions 128  ·  context 1M",
         f"- **Stream:** H  ·  **Branch+commit:** {payload['branch']} @ {payload['commit']}",
         f"- **Crash run:** `{payload['crash_run_id']}`  ·  **Resume run:** "
-        f"`{payload['resume_run_id']}`",
+        f"`{payload['resume_run_id']}`"
+        + (f"  ·  **Second agent:** `{payload.get('b_agent_id')}` (run "
+           f"`{payload.get('b_run_id')}`)" if concurrent else ""),
         f"- **Status:** crash run killed mid-tool; resume run "
         f"`{(resume.get('record') or {}).get('status')}`  ·  **Pass:** {passed}",
         f"- **Turns:** crash {(pre.get('run_record') or {}).get('turn_count')} before kill; "
@@ -241,8 +280,7 @@ def write_bundle(run_key: str, payload: dict) -> Path:
         f"{json.dumps((resume.get('record') or {}).get('usage') or {})}",
         f"- **Wall:** kill at turn-in-flight; restart {payload['restart']['seconds']} s",
         f"- **Failure class:** {payload['failure_class']}",
-        "- **Question coverage:** Q09 (confirms/narrows); Q10 cross-link (server state), "
-        "Q26 cross-link (DB consistency after an unclean stop).",
+        f"- **Question coverage:** {coverage}.",
         "",
         "## Checks",
         "",
@@ -267,7 +305,7 @@ def write_bundle(run_key: str, payload: dict) -> Path:
              f"- Agent `{payload['agent_id']}`  ·  workdir `{payload['workdir']}`", "",
              "## Timeline", ""]
     lines += [f"- `{p['ts']}` **{p['phase']}** - {p['detail']}" for p in payload["phases"]]
-    if payload.get("arm") == "write":
+    if arm in ("write", "concurrent"):
         killed_extra = f"in-flight write dispatch row {pre.get('inflight')} (no result row)"
     else:
         killed_extra = f"blocking tool child PID {pre.get('sleep_pid')} also killed"
@@ -289,6 +327,26 @@ def write_bundle(run_key: str, payload: dict) -> Path:
               f"- Record: {json.dumps(resume.get('record') or {}, default=str)[:1200]}",
               f"- resume.txt: {resume.get('resume_file')!r}",
               f"- Final reply: {(resume.get('record') or {}).get('final_response')!r}"]
+    if concurrent:
+        b_pre = payload.get("b_pre") or {}
+        b_post = payload.get("b_post") or {}
+        b_resume = payload.get("b_resume") or {}
+        lines += ["", "## Second agent (concurrent)", "",
+                  f"- Agent `{payload.get('b_agent_id')}`  ·  workdir "
+                  f"`{payload.get('b_workdir')}`  ·  run `{payload.get('b_run_id')}`",
+                  f"- Running at the kill: **{payload.get('b_running_at_kill')}**",
+                  f"- Mail token `{payload.get('mail_token')}` pre-kill rows: "
+                  f"{len(payload.get('mail_pre') or [])}  ·  post-restart rows: "
+                  f"{len(payload.get('mail_post') or [])}",
+                  f"- Pre-kill tabs: {json.dumps((b_pre.get('snapshot') or {}).get('tabs', {}), default=str)[:800]}",
+                  f"- Post-restart tabs: {json.dumps((b_post.get('snapshot') or {}).get('tabs', {}), default=str)[:800]}",
+                  f"- Post-restart run GET: {json.dumps(payload.get('b_run_get'), default=str)[:400]}",
+                  f"- DB integrity (B): {(b_post.get('db') or {}).get('integrity_check')}  ·  "
+                  f"running rows (B): {(b_post.get('db') or {}).get('running_rows')}",
+                  "", "## Resume run (second agent)", "",
+                  f"- Goal: {payload.get('b_resume_goal')}",
+                  f"- Record: {json.dumps(b_resume.get('record') or {}, default=str)[:1000]}",
+                  f"- b_resume.txt: {b_resume.get('resume_file')!r}"]
     (bundle / "trace.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     st = bundle / "state"
@@ -309,6 +367,17 @@ def write_bundle(run_key: str, payload: dict) -> Path:
     for name, value in (("pre-kill.json", pre), ("post-restart.json", post),
                         ("resume.json", resume), ("checks.json", checks)):
         (st / name).write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
+    if concurrent:
+        (st / "pre-kill-b.json").write_text(
+            json.dumps(payload.get("b_pre") or {}, indent=2, default=str), encoding="utf-8")
+        (st / "post-restart-b.json").write_text(
+            json.dumps(payload.get("b_post") or {}, indent=2, default=str), encoding="utf-8")
+        (st / "resume-b.json").write_text(
+            json.dumps(payload.get("b_resume") or {}, indent=2, default=str), encoding="utf-8")
+        (st / "mail-rows.json").write_text(
+            json.dumps({"pre": payload.get("mail_pre") or [],
+                        "post": payload.get("mail_post") or []}, indent=2),
+            encoding="utf-8")
     (bundle / "raw.json").write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
     return bundle
 
@@ -317,10 +386,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--start", type=int, default=1)
-    ap.add_argument("--arm", choices=("read", "write"), default="read",
+    ap.add_argument("--arm", choices=("read", "write", "concurrent"), default="read",
                     help="which tool is in flight at the SIGKILL: a blocking "
                          "terminal read (`cat <fifo>`) or a blocking "
-                         "write_to_file on a FIFO with no reader")
+                         "write_to_file on a FIFO with no reader; `concurrent` "
+                         "runs the write arm while a second agent works")
     args = ap.parse_args()
 
     branch = subprocess.run(["git", "-C", str(REPO), "branch", "--show-current"],
@@ -342,6 +412,18 @@ def main() -> int:
         def phase(name: str, detail: str) -> None:
             phases.append({"ts": now(), "phase": name, "detail": detail})
             print(f"[{now()}] {name}: {detail}", flush=True)
+
+        # concurrent-arm state (only filled when --arm concurrent)
+        b_agent_id = b_run_id = b_workdir = None
+        b_pre: dict = {}
+        b_post: dict = {}
+        b_resume: dict = {}
+        mail_token = ""
+        mail_pre: list = []
+        mail_post: list = []
+        b_running_at_kill = None
+        b_run_get = None
+        b_resume_goal = ""
 
         workdir = AG / "workdirs" / f"q09-crash-{stamp}-r{n}"
         workdir.mkdir(parents=True, exist_ok=True)
@@ -366,7 +448,7 @@ def main() -> int:
         alarm_id = (alarm or {}).get("alarm_id") if isinstance(alarm, dict) else None
         phase("seed", f"note {note_id}, alarm {alarm_id} at {alarm_time}")
 
-        if args.arm == "write":
+        if args.arm in ("write", "concurrent"):
             goal = (f"Work in {workdir}. First read a.txt with read_from_file. Then use "
                     f"write_to_file to write the content you read to the path {fifo} "
                     f"(the write blocks until a reader appears - that is expected). "
@@ -391,7 +473,7 @@ def main() -> int:
         inflight = None
         end = time.time() + 180
         run_done = False
-        if args.arm == "write":
+        if args.arm in ("write", "concurrent"):
             # The blocked write lives in the server process itself (open() on a
             # FIFO with no reader), so there is no child PID: detect the
             # dispatched-no-result past_actions row instead.
@@ -417,12 +499,12 @@ def main() -> int:
                 except Exception:
                     pass
                 time.sleep(1.0)
-        if args.arm == "write" and inflight is not None:
+        if args.arm in ("write", "concurrent") and inflight is not None:
             spid = None  # nothing to kill besides the server
         pre_snapshot = agent_snapshot(client, agent_id)
         _, pre_record = client.call("GET", f"/agents/{agent_id}/runs/{crash_run_id}")
         pid = server_pid()
-        mid_ok = (inflight is not None) if args.arm == "write" else (spid is not None)
+        mid_ok = (inflight is not None) if args.arm in ("write", "concurrent") else (spid is not None)
         if not mid_ok or pid is None:
             phase("kill", f"ABORT repeat ({args.arm} arm): mid-tool {mid_ok}, "
                           f"sleep pid {spid}, inflight {inflight}, server pid {pid}")
@@ -448,10 +530,61 @@ def main() -> int:
             client.call("DELETE", f"/agents/{agent_id}")
             continue
 
+        if args.arm == "concurrent":
+            # Second agent works while agent A is blocked inside its tool:
+            # first a mail send (a committed cross-agent write), then file
+            # reads/writes in its own workdir. It must be in flight when the
+            # server is killed.
+            b_workdir = AG / "workdirs" / f"q10-crash-{stamp}-r{n}-b"
+            b_workdir.mkdir(parents=True, exist_ok=True)
+            (b_workdir / "f1.txt").write_text(FACT_F1 + "\n", encoding="utf-8")
+            (b_workdir / "f2.txt").write_text(FACT_F2 + "\n", encoding="utf-8")
+            b_agent_id = _create_agent(client, {"id": "q10-crash-b", "apps": MAIL_APPS},
+                                       MODEL_REF, f"q10b-{stamp}-{n}")
+            phase("agent-b", f"created {b_agent_id}")
+            client.call("POST", f"/agents/{b_agent_id}/notes",
+                        json={"title": "b-note", "content": B_NOTE_TOKEN})
+            mail_token = f"CONCURRENT-MAIL-{stamp}-r{n}"
+            b_goal = (
+                f"Work in {b_workdir}. Your agent id is {b_agent_id}. FIRST open "
+                f"agent_mail and execute it with "
+                f'{{"op":"send","to":"{agent_id}","subject":"q10-crash",'
+                f'"body":"{mail_token}"}}. '
+                f"Then read f1.txt with read_from_file and write its content to "
+                f"out1.txt with write_to_file, then read f2.txt and write its "
+                f"content to out2.txt.")
+            r, brun = client.call("POST", f"/agents/{b_agent_id}/runs?background=true",
+                                  json={"goal": b_goal, "max_turns": 5,
+                                        "timeout_seconds": 300, "max_tokens": 8192,
+                                        "temperature": 0.0})
+            b_run_id = (brun or {}).get("run_id") if isinstance(brun, dict) else None
+            phase("b-run", f"{r.status_code} {b_run_id}")
+            end_b = time.time() + 120
+            while time.time() < end_b:
+                mail_pre = mail_rows(mail_token)
+                if mail_pre:
+                    break
+                time.sleep(1.0)
+            phase("mail", f"{len(mail_pre)} mail row(s) carry {mail_token}")
+            b_pre = {"snapshot": agent_snapshot(client, b_agent_id)}
+            try:
+                rb, b_body = client.call("GET", f"/agents/{b_agent_id}/runs/{b_run_id}")
+                b_running_at_kill = (rb.status_code == 200
+                                     and isinstance(b_body, dict)
+                                     and b_body.get("status") == "running")
+                b_pre["run"] = {"status_code": rb.status_code, "body": b_body}
+            except Exception as exc:
+                b_pre["run"] = {"error": repr(exc)}
+            phase("b-snapshot", f"running at kill: {b_running_at_kill}")
+
         kill_pid(pid, signal.SIGKILL)
         if spid:
             kill_pid(spid, signal.SIGKILL)
-        if args.arm == "write":
+        if args.arm == "concurrent":
+            phase("kill", f"SIGKILL server {pid} while the write_to_file dispatch "
+                          f"row {inflight} was blocked and agent {b_agent_id} "
+                          f"was {'in flight' if b_running_at_kill else 'idle/unknown'}")
+        elif args.arm == "write":
             phase("kill", f"SIGKILL server {pid} while the write_to_file dispatch "
                           f"row {inflight} was blocked (no result row yet)")
         else:
@@ -460,7 +593,7 @@ def main() -> int:
         restart = restart_server()
         phase("restart", f"returncode {restart['returncode']} healthy {restart['healthy']} "
                          f"in {restart['seconds']} s")
-        if args.arm == "write":
+        if args.arm in ("write", "concurrent"):
             # No reader will ever open the FIFO; a resumed agent that retries
             # the blocked write must not wedge the server, so remove the name
             # (a retry then creates a regular file and returns).
@@ -481,6 +614,20 @@ def main() -> int:
         post_run_status = (body_get or {}).get("status") if isinstance(body_get, dict) else None
         post_db = db_inspect(agent_id, crash_run_id)
 
+        if args.arm == "concurrent":
+            b_post = {"snapshot": agent_snapshot(client, b_agent_id)}
+            try:
+                rb, b_body = client.call("GET", f"/agents/{b_agent_id}/runs/{b_run_id}")
+                b_run_get = {"status_code": rb.status_code, "body": b_body}
+            except Exception as exc:
+                b_run_get = {"error": repr(exc)}
+            b_post["run_get"] = b_run_get
+            b_post["db"] = db_inspect(b_agent_id, b_run_id)
+            mail_post = mail_rows(mail_token)
+            phase("b-post", f"mail rows {len(mail_post)}, run GET "
+                            f"{b_run_get.get('status_code')}, tabs "
+                            f"{len((((b_post.get('snapshot') or {}).get('tabs') or {}).get('body')) or [])}")
+
         resume_goal = (f"Read your saved note titled crash-note and reply with its exact "
                        f"content. Also write the content of {workdir}/b.txt into "
                        f"{workdir}/resume.txt.")
@@ -495,6 +642,25 @@ def main() -> int:
         resume_text = resume_file.read_text(encoding="utf-8", errors="replace") if resume_file.exists() else None
         phase("resume-end", f"status {record.get('status')} turns {record.get('turn_count')} "
                             f"reply {(record.get('final_response') or '')[:120]!r}")
+
+        if args.arm == "concurrent":
+            b_resume_goal = (f"Read {b_workdir}/f1.txt with read_from_file and write its "
+                             f"content to {b_workdir}/b_resume.txt with write_to_file.")
+            r, brrun = client.call("POST", f"/agents/{b_agent_id}/runs?background=true",
+                                   json={"goal": b_resume_goal, "max_turns": 4,
+                                         "timeout_seconds": 300, "max_tokens": 8192,
+                                         "temperature": 0.0})
+            b_resume_run_id = (brrun or {}).get("run_id") if isinstance(brrun, dict) else None
+            b_record = (wait_run(client, b_agent_id, b_resume_run_id)
+                        if b_resume_run_id else {"status": f"http-{r.status_code}"})
+            b_resume_file = b_workdir / "b_resume.txt"
+            b_resume_text = (b_resume_file.read_text(encoding="utf-8", errors="replace")
+                             if b_resume_file.exists() else None)
+            b_resume = {"record": b_record, "resume_file": b_resume_text,
+                        "run_id": b_resume_run_id}
+            phase("b-resume-end", f"status {b_record.get('status')} "
+                                  f"turns {b_record.get('turn_count')} "
+                                  f"file {b_resume_text!r}")
 
         tabs_pre = {t.get("tab_id"): t for t in
                     (((pre_snapshot.get("tabs") or {}).get("body")) or [])
@@ -549,12 +715,61 @@ def main() -> int:
              "detail": (record.get("final_response") or "")[:200]},
         ]
 
-        if args.arm == "write":
+        if args.arm in ("write", "concurrent"):
             checks.insert(0, {
                 "name": "write dispatched mid-execution",
                 "ok": inflight is not None,
                 "detail": f"newest past_actions row before the kill: {inflight}",
             })
+        if args.arm == "concurrent":
+            b_tabs_pre = {t.get("tab_id") for t in
+                          ((((b_pre.get("snapshot") or {}).get("tabs") or {}).get("body")) or [])
+                          if isinstance((((b_pre.get("snapshot") or {}).get("tabs") or {}).get("body")), list)}
+            b_tabs_post = {t.get("tab_id") for t in
+                           ((((b_post.get("snapshot") or {}).get("tabs") or {}).get("body")) or [])
+                           if isinstance((((b_post.get("snapshot") or {}).get("tabs") or {}).get("body")), list)}
+            b_notes_post = (((b_post.get("snapshot") or {}).get("notes") or {}).get("body") or {}).get("notes") \
+                if isinstance(((b_post.get("snapshot") or {}).get("notes") or {}).get("body"), dict) else []
+            b_status = ((b_run_get or {}).get("body") or {}).get("status") \
+                if isinstance((b_run_get or {}).get("body"), dict) else None
+            checks += [
+                {"name": "second agent survives restart",
+                 "ok": ((b_post.get("snapshot") or {}).get("agent") or {}).get("status_code") == 200,
+                 "detail": f"GET /agents/{b_agent_id} -> "
+                           f"{((b_post.get('snapshot') or {}).get('agent') or {}).get('status_code')}"},
+                {"name": "second agent tabs not lost",
+                 "ok": b_tabs_pre <= b_tabs_post,
+                 "detail": f"pre {len(b_tabs_pre)} vs post {len(b_tabs_post)} "
+                           f"(pre ⊆ post: {b_tabs_pre <= b_tabs_post})"},
+                {"name": "no tab cross-contamination",
+                 "ok": not (set(tabs_post) & b_tabs_post),
+                 "detail": f"A {len(tabs_post)} tabs, B {len(b_tabs_post)} tabs, "
+                           f"shared: {sorted(set(tabs_post) & b_tabs_post)}"},
+                {"name": "second agent note intact",
+                 "ok": any((x.get("content") or "") == B_NOTE_TOKEN for x in b_notes_post),
+                 "detail": f"B note present: "
+                           f"{any((x.get('content') or '') == B_NOTE_TOKEN for x in b_notes_post)}"},
+                {"name": "second agent run recorded after restart",
+                 "ok": (b_run_get or {}).get("status_code") == 200
+                       and b_status in ("interrupted", "completed"),
+                 "detail": f"GET B run after restart -> "
+                           f"{(b_run_get or {}).get('status_code')} status {b_status}"},
+                {"name": "no stuck running row (second agent)",
+                 "ok": ((b_post.get("db") or {}).get("running_rows") or 0) == 0,
+                 "detail": f"running rows: {(b_post.get('db') or {}).get('running_rows')}"},
+                {"name": "concurrent mail survived restart",
+                 "ok": (not mail_pre) or bool(mail_post),
+                 "detail": f"mail rows pre-kill {len(mail_pre)} -> post-restart "
+                           f"{len(mail_post)} (token {mail_token})"},
+                {"name": "second agent resume completes",
+                 "ok": ((b_resume.get("record") or {}).get("status")) == "completed",
+                 "detail": f"status {(b_resume.get('record') or {}).get('status')} turns "
+                           f"{(b_resume.get('record') or {}).get('turn_count')}"},
+                {"name": "second agent resume writes f1 content",
+                 "ok": bool(b_resume.get("resume_file")
+                            and FACT_F1 in (b_resume.get("resume_file") or "")),
+                 "detail": repr(b_resume.get("resume_file"))},
+            ]
         payload = {
             "repeat": n, "arm": args.arm, "branch": branch, "commit": commit,
             "agent_id": agent_id, "workdir": str(workdir),
@@ -569,6 +784,15 @@ def main() -> int:
             "failure_class": "HARNESS-BUG-SMALL" if not all(c["ok"] for c in checks) else "none",
             "checks": checks,
         }
+        if args.arm == "concurrent":
+            payload.update({
+                "b_agent_id": b_agent_id, "b_run_id": b_run_id,
+                "b_workdir": str(b_workdir), "b_pre": b_pre, "b_post": b_post,
+                "b_resume": b_resume, "b_resume_goal": b_resume_goal,
+                "mail_token": mail_token, "mail_pre": mail_pre,
+                "mail_post": mail_post, "b_running_at_kill": b_running_at_kill,
+                "b_run_get": b_run_get,
+            })
         bundle = write_bundle(f"q09-crash-{stamp}-r{n}", payload)
         rows.append({"repeat": n, "agent_id": agent_id,
                      "status": record.get("status"), "crash_run_id": crash_run_id,
@@ -576,8 +800,11 @@ def main() -> int:
                      "passed": all(c["ok"] for c in checks), "bundle": str(bundle)})
 
         usage = record.get("usage") or {}
-        _append_csv({"model": MODEL_REF, "task": "q09-crash-consistency",
-                     "arm": "q09-kill9-resume" if args.arm == "read" else "q09-kill9-write",
+        arm_label = {"read": "q09-kill9-resume", "write": "q09-kill9-write",
+                     "concurrent": "q10-crash-concurrent-a"}[args.arm]
+        _append_csv({"model": MODEL_REF,
+                     "task": "q10-crash-concurrent" if args.arm == "concurrent" else "q09-crash-consistency",
+                     "arm": arm_label,
                      "temperature": 0.0,
                      "pass": all(c["ok"] for c in checks),
                      "status": record.get("status"),
@@ -586,11 +813,27 @@ def main() -> int:
                      "input_tokens": usage.get("input_tokens", 0),
                      "output_tokens": usage.get("output_tokens", 0),
                      "cost": usage.get("cost", 0.0), "run_id": resume_run_id})
+        if args.arm == "concurrent":
+            b_usage = (b_resume.get("record") or {}).get("usage") or {}
+            _append_csv({"model": MODEL_REF, "task": "q10-crash-concurrent-b",
+                         "arm": "q10-crash-concurrent-b", "temperature": 0.0,
+                         "pass": all(c["ok"] for c in checks),
+                         "status": (b_resume.get("record") or {}).get("status"),
+                         "turns": (b_resume.get("record") or {}).get("turn_count"),
+                         "elapsed_s": (b_resume.get("record") or {}).get("elapsed_seconds") or 0,
+                         "input_tokens": b_usage.get("input_tokens", 0),
+                         "output_tokens": b_usage.get("output_tokens", 0),
+                         "cost": b_usage.get("cost", 0.0),
+                         "run_id": b_resume.get("run_id")})
         client.call("DELETE", f"/agents/{agent_id}")
         phase("cleanup", f"agent {agent_id} deleted")
+        if args.arm == "concurrent" and b_agent_id:
+            client.call("DELETE", f"/agents/{b_agent_id}")
+            phase("cleanup-b", f"agent {b_agent_id} deleted")
 
     server = server_pid()
-    (RAW / f"{stamp}-Q09-crash-summary.json").write_text(json.dumps({
+    summary_name = f"{stamp}-Q{'10' if args.arm == 'concurrent' else '09'}-crash-summary.json"
+    (RAW / summary_name).write_text(json.dumps({
         "branch": branch, "commit": commit, "server_pid_at_end": server,
         "healthy_at_end": wait_healthy(10), "rows": rows}, indent=2))
     ok = sum(1 for row in rows if row.get("passed"))
