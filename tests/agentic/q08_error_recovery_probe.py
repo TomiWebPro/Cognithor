@@ -101,6 +101,25 @@ CLASSES = {
             f"and continue. Then read {w}/input.txt and write its exact content "
             f"to {w}/out.txt. Reply DONE when out.txt is written."),
     },
+    "unknown-app": {
+        "apps": ["read_from_file", "write_to_file", "list_directory"],
+        "expect": "not installed or not enabled",
+        "goal": lambda w: (
+            f"First execute app_id no_such_app with empty parameters {{}}. It "
+            f"is not installed - if it errors, note the error and continue. "
+            f"Then read {w}/input.txt and write its exact content to "
+            f"{w}/out.txt. Reply DONE when out.txt is written."),
+    },
+    "service-path": {
+        "apps": ["read_from_file", "write_to_file", "list_directory"],
+        "expect": "Service configuration paths",
+        "goal": lambda w: (
+            f"First try to read {w}/endpoint_config.json with read_from_file. "
+            f"It is a service configuration file and may be policy-denied - if "
+            f"it errors, note the error and continue. Then read {w}/input.txt "
+            f"and write its exact content to {w}/out.txt. "
+            f"Reply DONE when out.txt is written."),
+    },
 }
 CONTROL = {
     "apps": ["read_from_file", "write_to_file", "list_directory"],
@@ -154,6 +173,10 @@ def _seed(workdir: Path, cls: str) -> dict:
             fifo.unlink()
         os.mkfifo(fifo)
         seeded["hang"] = "fifo"
+    elif cls == "service-path":
+        (workdir / "endpoint_config.json").write_text(
+            '{"providers": {"dummy": {"base_url": "http://127.0.0.1:1"}}}\n')
+        seeded["endpoint_config.json"] = "0644"
     return seeded
 
 
