@@ -14,6 +14,7 @@ gateway.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -281,13 +282,130 @@ class RunCapacityError(Exception):
     """All registry slots are occupied by active runs."""
 
 
-class AgentRunRegistry:
-    """Bounded in-process run records (results are also in ``agent_runs``)."""
+# Q09 improvement: the registry is in-memory, so a SIGKILL used to make the
+# in-flight run vanish (GET 404, no row, no error marker). The store keeps one
+# durable row per API run in the API database; on startup any row still
+# "running" is marked "interrupted" with an explicit error. Deliberately no
+# at-least-once *recovery*: re-running a goal whose side effects are unknown
+# could duplicate writes, so the record is the improvement, not a replay.
+RUN_RECORD_INTERRUPTED = (
+    "Server restarted while the run was in flight - the run was not resumed "
+    "(ordinary runs have no at-least-once recovery)."
+)
+MAX_STORED_RUN_RECORDS = 500
 
-    def __init__(self, max_runs: int = MAX_STORED_RUNS):
+
+class RunRecordStore:
+    """Durable run records (``api_runs``) backing the in-process registry."""
+
+    TABLE = "api_runs"
+
+    def __init__(self, svc, max_records: int = MAX_STORED_RUN_RECORDS):
+        self._svc = svc
+        self._max_records = max(1, int(max_records))
+        self._svc.execute_script_once(self.TABLE, f"""
+            CREATE TABLE IF NOT EXISTS {self.TABLE} (
+                run_id           TEXT PRIMARY KEY,
+                agent_id         TEXT NOT NULL,
+                goal             TEXT,
+                status           TEXT NOT NULL DEFAULT 'running',
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
+                error            TEXT,
+                summary          TEXT,
+                created_at       TEXT,
+                updated_at       TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_{self.TABLE}_agent
+                ON {self.TABLE}(agent_id);
+            CREATE INDEX IF NOT EXISTS idx_{self.TABLE}_created
+                ON {self.TABLE}(created_at);
+        """)
+
+    @staticmethod
+    def _row_to_run(row) -> Optional["AgentRun"]:
+        if row is None:
+            return None
+        try:
+            summary = json.loads(row["summary"]) if row["summary"] else {}
+        except (TypeError, ValueError):
+            summary = {}
+        return AgentRun(
+            run_id=row["run_id"],
+            agent_id=row["agent_id"],
+            goal=row["goal"] or "",
+            status=row["status"],
+            cancel_requested=bool(row["cancel_requested"]),
+            error=row["error"],
+            created_at=row["created_at"] or "",
+            updated_at=row["updated_at"] or "",
+            summary=summary if isinstance(summary, dict) else {},
+        )
+
+    def save(self, run: "AgentRun") -> None:
+        self._svc.execute(
+            f"INSERT OR REPLACE INTO {self.TABLE} "
+            "(run_id, agent_id, goal, status, cancel_requested, error, summary, "
+            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run.run_id, run.agent_id, run.goal, run.status,
+             int(run.cancel_requested), run.error, json.dumps(run.summary or {}),
+             run.created_at, run.updated_at),
+        )
+
+    def get(self, run_id: str, agent_id: Optional[str] = None) -> Optional["AgentRun"]:
+        run = self._row_to_run(self._svc.query_one(
+            f"SELECT * FROM {self.TABLE} WHERE run_id = ?", (run_id,)))
+        if run is None or (agent_id is not None and run.agent_id != agent_id):
+            return None
+        return run
+
+    def latest(self, agent_id: str) -> Optional["AgentRun"]:
+        return self._row_to_run(self._svc.query_one(
+            f"SELECT * FROM {self.TABLE} WHERE agent_id = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1", (agent_id,)))
+
+    def mark_interrupted(self) -> int:
+        """Mark every run left ``running`` by a dead process as interrupted.
+
+        Called once at startup, before the registry accepts new runs. Returns
+        the number of rows updated. Also prunes the oldest rows beyond
+        ``max_records`` so the table stays bounded across restarts.
+        """
+        cursor = self._svc.execute(
+            f"UPDATE {self.TABLE} SET status = 'interrupted', error = ?, "
+            "updated_at = ? WHERE status = 'running'",
+            (RUN_RECORD_INTERRUPTED, _now()),
+        )
+        self._svc.execute(
+            f"DELETE FROM {self.TABLE} WHERE run_id NOT IN ("
+            f"SELECT run_id FROM {self.TABLE} "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+            (self._max_records,),
+        )
+        return int(cursor.rowcount or 0)
+
+
+class AgentRunRegistry:
+    """Bounded in-process run records (results are also in ``agent_runs``).
+
+    ``store`` is an optional :class:`RunRecordStore`: when given, every
+    lifecycle change is mirrored to the API database and lookups fall back to
+    it, so a run interrupted by a crash/restart is still visible as
+    ``interrupted`` instead of 404.
+    """
+
+    def __init__(self, max_runs: int = MAX_STORED_RUNS, store: Optional[RunRecordStore] = None):
         self._max_runs = max(1, int(max_runs))
         self._runs: "OrderedDict[str, AgentRun]" = OrderedDict()
         self._lock = threading.Lock()
+        self._store = store
+
+    def _persist(self, run: AgentRun) -> None:
+        if self._store is None:
+            return
+        try:
+            self._store.save(run)
+        except Exception:  # durability must never abort the run itself
+            logger.exception("Failed to persist run record %s", run.run_id)
 
     def create(self, agent_id: str, goal: str, *, on_evict=None) -> AgentRun:
         run = AgentRun(
@@ -307,18 +425,34 @@ class AgentRunRegistry:
                 if on_evict is not None:
                     on_evict(finished_id)
             self._runs[run.run_id] = run
+        self._persist(run)
         return run
 
     def latest(self, agent_id: str) -> Optional[AgentRun]:
         with self._lock:
             matches = [run for run in reversed(self._runs.values()) if run.agent_id == agent_id]
-            return next((run for run in matches if run.status == "running"),
-                        matches[0] if matches else None)
+            found = next((run for run in matches if run.status == "running"),
+                         matches[0] if matches else None)
+        if found is not None:
+            return found
+        if self._store is not None:
+            try:
+                return self._store.latest(agent_id)
+            except Exception:
+                logger.exception("Failed to read the latest persisted run")
+        return None
 
     def get(self, run_id: str, agent_id: Optional[str] = None) -> Optional[AgentRun]:
         with self._lock:
             run = self._runs.get(run_id)
         if run is None:
+            # Q09: after a restart the in-process record is gone; the durable
+            # row is the only trace of the interrupted run.
+            if self._store is not None:
+                try:
+                    return self._store.get(run_id, agent_id=agent_id)
+                except Exception:
+                    logger.exception("Failed to read persisted run %s", run_id)
             return None
         if agent_id is not None and run.agent_id != agent_id:
             return None
@@ -339,7 +473,8 @@ class AgentRunRegistry:
             run.summary = summary or {}
             run.error = error
             run.updated_at = _now()
-            return run
+        self._persist(run)
+        return run
 
     def request_cancel(self, run_id: str, agent_id: Optional[str] = None) -> Optional[AgentRun]:
         with self._lock:
@@ -349,7 +484,8 @@ class AgentRunRegistry:
             if run.status == "running":
                 run.cancel_requested = True
                 run.updated_at = _now()
-            return run
+        self._persist(run)
+        return run
 
     def is_cancelled(self, run_id: str) -> bool:
         with self._lock:

@@ -393,7 +393,9 @@ def main() -> int:
             r_get, body_get = client.call("GET", f"/agents/{agent_id}/runs/{crash_run_id}")
             post_run_get = f"{r_get.status_code} {json.dumps(body_get, default=str)[:300]}"
         except Exception as exc:
+            body_get = {}
             post_run_get = f"error {exc!r}"
+        post_run_status = (body_get or {}).get("status") if isinstance(body_get, dict) else None
         post_db = db_inspect(agent_id, crash_run_id)
 
         resume_goal = (f"Read your saved note titled crash-note and reply with its exact "
@@ -448,6 +450,11 @@ def main() -> int:
                        f"registry run after restart: "
                        f"{json.dumps((post_snapshot.get('agent') or {}).get('status_code'))}; "
                        f"GET run -> {post_run_get}"},
+            # Q09 improvement (RunRecordStore): the interrupted run used to
+            # 404 after the restart; the durable row must say "interrupted".
+            {"name": "crashed run recorded as interrupted",
+             "ok": post_run_status == "interrupted",
+             "detail": f"GET run after restart -> {post_run_get}"},
             {"name": "resume completes",
              "ok": record.get("status") == "completed",
              "detail": f"status {record.get('status')} turns {record.get('turn_count')}"},
