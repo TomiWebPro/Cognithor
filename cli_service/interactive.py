@@ -314,6 +314,43 @@ def _install_basic_apps(agent, agent_app_mgr) -> list:
     return installed
 
 
+def _api_server_reachable(config_mgr) -> tuple[bool, str]:
+    """Probe the local API server's /health endpoint briefly.
+
+    Returns (reachable, "host:port"). Any failure means not reachable - the
+    console only uses this to avoid offering to start a second server.
+    """
+    try:
+        cfg = config_mgr.get_all_config() if config_mgr else {}
+    except Exception:  # noqa: BLE001 - a config read failure is just "unknown"
+        cfg = {}
+    host = str(cfg.get("api_host") or "0.0.0.0")
+    port = str(cfg.get("api_port") or "4464")
+    connect_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    url = f"http://{connect_host}:{port}/health"
+    try:
+        from urllib.request import urlopen
+
+        with urlopen(url, timeout=1.5):  # noqa: S310 - local health endpoint
+            return True, f"{host}:{port}"
+    except Exception:  # noqa: BLE001 - unreachable is the answer we want
+        return False, f"{host}:{port}"
+
+
+def _offer_server_start(config_mgr) -> bool:
+    """Offer to start the API server after setup; True = caller should start it."""
+    reachable, where = _api_server_reachable(config_mgr)
+    if reachable:
+        print_info(f"API server already running on {where} - the agent can run goals now")
+        return False
+    if not confirm("Start the API server now? (an agent needs it to run goals)",
+                   default=True):
+        print_hint("Later: main menu -> Start server, or `python3 -m cli_service.server`")
+        return False
+    print_hint("Starting the API server - Ctrl+C stops it and returns to the console")
+    return True
+
+
 def cmd_providers_menu() -> None:
     tracker = CONFIG["tracker"]
 
@@ -461,7 +498,7 @@ def cmd_providers_menu() -> None:
             pause()
 
 
-def cmd_agents_menu() -> None:
+def cmd_agents_menu() -> bool:
     agent_mgr = CONFIG["agent_mgr"]
     tracker = CONFIG["tracker"]
 
@@ -517,7 +554,7 @@ def cmd_agents_menu() -> None:
         )
 
         if choice == 12:
-            return
+            return False
 
         if choice == 0:
             name = ask("Agent name", hint="A friendly name for this agent")
@@ -557,6 +594,8 @@ def cmd_agents_menu() -> None:
                 _link_primary_model(agent, agent_mgr, tracker)
             if confirm("Install the basic apps (read/write/list) now?", default=True):
                 _install_basic_apps(agent, CONFIG.get("agent_app_mgr"))
+            if _offer_server_start(CONFIG.get("config_mgr")):
+                return True
 
         elif choice == 1:
             agents = agent_mgr.list_agents()
@@ -1857,7 +1896,8 @@ def interactive_main() -> bool:
             if choice == 0:
                 cmd_providers_menu()
             elif choice == 1:
-                cmd_agents_menu()
+                if cmd_agents_menu():
+                    return True
             elif choice == 2:
                 cmd_apps_menu()
             elif choice == 3:

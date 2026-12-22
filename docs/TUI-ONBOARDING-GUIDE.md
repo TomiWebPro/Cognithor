@@ -73,13 +73,18 @@ key is set).
 | Context window | **1,000,000** | accept it (smaller only for a tiny window test) |
 | Past actions limit | **128** | accept it (min 3) |
 
-Then it offers the two setup steps right away:
+Then it offers the setup steps right away:
 
 - `Link a model now? [Y/n]` - the provider/model picker (accept after you
   configured a provider in step 2). If the chosen provider has no API key yet,
   the flow asks for it right here (`API Key`, hidden input) and stores it.
 - `Install the basic apps (read/write/list) now? [Y/n]` - installs
   `read_from_file`, `write_to_file`, `list_directory`.
+- `Start the API server now? [Y/n]` - only asked when nothing answers on the
+  configured host/port. Yes starts the server in this process (same as
+  `Start server` in the main menu, step 6): the console is replaced by the
+  server until you press Ctrl+C. No leaves you in the menu; the agent cannot
+  run a goal until the server is up.
 
 Say no to either and the agent stays bare; the table then shows it plus one
 warning:
@@ -122,8 +127,9 @@ sqlite3 data/cognithor.db "UPDATE api_config SET value='4470' WHERE key='api_por
 
 ## 6. Start the server
 
-Back at the main menu choose `Start server` (it is the default selection).
-Leave the TUI running: it hosts the server in this process.
+Back at the main menu choose `Start server` (it is the default selection) -
+or answer yes to `Start the API server now?` at the end of the create flow
+(step 3). Leave the TUI running: it hosts the server in this process.
 
 Verify from another terminal:
 
@@ -141,9 +147,9 @@ reads the 1970 epoch. Leave it alone unless you want simulated time.
 
 ## Known friction (as of 2026-12-21)
 
-1. No wizard: provider key, model link, app installs and server start are still
-   separate menus (the create flow now offers the model link and the basic
-   apps, but not the provider key or the server start).
+1. No wizard: the main menu is still a flat list (the create flow now offers the
+   model link, the basic apps, the provider key and the server start; provider
+   creation and the port stay separate menus).
 2. Connection Info shows the server port read-only (change it in `api_config`),
    and a first visit silently generates a new frontend password.
 3. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
