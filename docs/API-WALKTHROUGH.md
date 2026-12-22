@@ -57,11 +57,13 @@ def decrypt(payload, method, path):
 agent = decrypt(response, "POST", "/agents")
 ```
 
-Observed in the walkthrough: `POST /agents`, `POST /providers`,
-`POST /agents/{id}/apps`, `PUT /agents/{id}` and `GET /providers/{name}`
-are envelopes; `/token`, `POST /agents/{id}/runs` and
-`GET /agents/{id}/runs/{run_id}` are plain JSON. Provider rows return a
-**masked** `api_key` - the real key is never echoed.
+Observed in the walkthrough (re-verified 2026-12-22): every management
+response is an envelope - `POST/GET /providers`,
+`POST /providers/{name}/test-model/{model}`, `POST /agents`, `PUT /agents/{id}`,
+`POST /agents/{id}/apps`, `PUT /agents/{id}/apps/{app}/enable`,
+`POST /agents/{id}/runs` and `GET /agents/{id}/runs/{run_id}`. Only `/token`
+is plain JSON. The `data:` lines of the run event stream are envelopes too.
+Provider rows return a **masked** `api_key` - the real key is never echoed.
 
 If you only need an id and do not want to decrypt, read it from the database:
 
@@ -88,7 +90,15 @@ JSON
 # test it before spending runs
 curl -s -X POST http://127.0.0.1:4464/providers/go-demo/test-model/subq-savant-1.4-free \
   -H "Authorization: Bearer $TOKEN"
-# -> available true, latency_ms ~1000, output_tokens 44
+# -> an envelope; decrypt with AAD "POST:/providers/go-demo/test-model/subq-savant-1.4-free":
+#    available true, latency_ms ~1000-1400, output_tokens 20-44
+
+# create the agent (`name` is the only required field; the defaults are
+# 1,000,000 context / 128 past actions, same as the console)
+curl -s -X POST http://127.0.0.1:4464/agents \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "doc-agent"}'
+# -> an envelope; decrypt with AAD "POST:/agents" and take agent_id
 
 # link the model, install + enable the basic apps
 curl -s -X PUT http://127.0.0.1:4464/agents/$AGENT \
@@ -113,12 +123,14 @@ curl -s -X POST http://127.0.0.1:4464/agents/$AGENT/runs \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"goal": "List the files in your working directory, then reply done.",
        "max_turns": 4, "temperature": 0.0}'
-# -> {"run_id":"e18fe...","status":"completed","turn_count":3,
+# -> an envelope; decrypt with AAD "POST:/agents/$AGENT/runs":
+#    {"run_id":"e18fe...","status":"completed","turn_count":3,
 #     "elapsed_seconds":..., "final_response":"...", "usage":{...}, "turns":[...]}
 ```
 
 The POST is synchronous by default: it returns when the run ends. Add
-`?background=true` to get a run id immediately, then poll:
+`?background=true` to get a run id immediately, then poll (decrypt with AAD
+`GET:/agents/$AGENT/runs/$RUN`):
 
 ```bash
 curl -s http://127.0.0.1:4464/agents/$AGENT/runs/$RUN \
@@ -127,7 +139,8 @@ curl -s http://127.0.0.1:4464/agents/$AGENT/runs/$RUN \
 
 `usage` carries `input_tokens`, `output_tokens`, `cost` and `model` per run.
 The run's event stream (turns, commands, tool results, hints) is served as
-server-sent events:
+server-sent events; each `data:` line is an encrypted envelope (same
+`transport_key`), so decrypt it before reading the event JSON:
 
 ```bash
 curl -sN "http://127.0.0.1:4464/agents/$AGENT/runs/$RUN/events?limit=100" \
@@ -140,6 +153,9 @@ curl -sN "http://127.0.0.1:4464/agents/$AGENT/runs/$RUN/events?limit=100" \
   actions) and `data/cognithor_logs.db` - or `COGNITHOR_DATA_DIR` when set.
 - Admin credential file: `~/.config/cognithor/bootstrap-admin-password`
   (override with `COGNITHOR_BOOTSTRAP_FILE`); rotate with
-  `PUT /settings/users/me/password`.
+  `PUT /settings/users/me/password`. If the default file already exists (a
+  second install on the same machine), the new one-time credential is written
+  next to it as `bootstrap-admin-password.<sha256(data dir)[:8]>` (0600; the
+  path is printed, never the password).
 - Interactive equivalents: `python3 -m cli_service.server -i` (console) and
   `-s` (simulator).
