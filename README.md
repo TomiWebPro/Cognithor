@@ -93,20 +93,33 @@ Choose **Agent Management → Add agent**, give it a name, accept the context
 window / past-actions defaults, then **Back to main menu → Quit**. The same
 agent can also be created by the frontend once the API is up.
 
-The agent starts with no model and no apps, so it cannot run a goal yet. Still
-in **Agent Management** (or from the API):
+The agent starts with no model and no apps, so it cannot run a goal yet.
 
-1. **Link primary model** to a provider model - configure the provider first
-   (see below).
-2. Install the apps it may use (**App Management**, or
-   `POST /agents/{id}/apps` + `PUT /agents/{id}/apps/{app_id}/enable`).
-3. Raise the context window / past-actions limit if you plan real tasks - the
-   TUI defaults are now 1,000,000 tokens / 128 past actions (the menu still
-   warns when the agent has no apps).
+On a fresh install the fastest path is the guided entry: from the main menu
+choose **Get started (guided setup)** (the default while no agent exists) -
+it creates the agent, links a model, asks for the provider key, installs the
+basic apps and offers to start the server.
 
-No provider has an API key on a fresh install. Add one under **Provider
-Management** (or `POST /providers` with `name`, `base_url`, `api_key`,
-`models` and any required `headers_template`) before linking a model.
+To do the same steps by hand - in the console (`-i`) or through the API - in
+this order:
+
+1. **Provider Management → Add provider** (API: `POST /providers` with
+   `name`, `base_url`, `api_key`, `models`): name, base URL, endpoint path
+   (default `/chat/completions`), the model ids it serves, the API key, and
+   any required custom header. `Test model` right after creating it catches a
+   wrong URL or a missing header before the first run. A fresh install has 4
+   catalog providers (`anthropic`, `ollama`, `openai`, `openrouter`) with **no
+   key** - none of them can serve a model until you set one.
+2. **Agent Management → Link primary model** (API: `PUT /agents/{id}` with
+   `{"model_ref": "<provider>::<model>"}`) - the agent needs the provider row
+   from step 1 first.
+3. **App Management → Install app for an agent** (API:
+   `POST /agents/{id}/apps` then `PUT /agents/{id}/apps/{app_id}/enable`) -
+   at least `read_from_file`, `write_to_file`, `list_directory`.
+
+The context window / past-actions defaults are 1,000,000 tokens / 128 past
+actions; raise them only for very long sessions (the menu warns while the
+agent has no apps).
 
 > **Credential file warning:** initialization writes the one-time admin
 > password to `~/.config/cognithor/bootstrap-admin-password` - a per-user
@@ -134,11 +147,12 @@ what the simulator shows is what production renders.
 
 ### 6. Connect the frontend
 
-Point the frontend at the API base URL, for example `http://127.0.0.1:4464`
-(the port is the backend's `api_port` setting, stored in the database config;
-there is currently no CLI or environment override, so change it in
-`api_config` before starting the server if 4464 is taken). Authenticate with
-`POST /token`, then send the returned token as `Authorization: Bearer <token>`.
+Point the frontend at the API base URL, for example `http://127.0.0.1:4464`.
+The port is the backend's `api_port` setting (stored in the database config);
+`--host` / `--port` override it for one run (`python3 -m cli_service.server
+--port 4470`), and the console's **Connection Info** screen edits the stored
+value. Authenticate with `POST /token`, then send the returned token as
+`Authorization: Bearer <token>`.
 
 The databases live in `data/` inside the checkout by default. Set
 `COGNITHOR_DATA_DIR=/some/dir` before any command (`init`, the server, the TUI,

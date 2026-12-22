@@ -62,10 +62,10 @@ Main Menu
 `Main menu → Provider Management` shows the provider table (name + whether a
 key is set).
 
-- `Set API key` - pick a provider, paste the key. For a custom endpoint
-  (e.g. an OpenAI-compatible gateway) you need a provider row first; the TUI
-  lists only existing providers, so add custom ones through the API or the
-  database.
+- `Set API key` - pick a provider, paste the key.
+- `Add provider` - create a custom provider (e.g. an OpenAI-compatible
+  gateway): name, base URL, endpoint path, model ids, API key, and an optional
+  custom header (`x-opencode-session` for opencode-go gateways).
 - `Manage models` - register/activate the model ids the provider serves.
 - `Test model` - fires one tiny call. The old false negative
   (`200 available:false "Expected 1 token, got 16"` on a working model) is
