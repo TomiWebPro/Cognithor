@@ -166,6 +166,21 @@ def _recovery_prompt(degraded_services: list[tuple[str, str]]) -> None:
         console.print(Text("Invalid choice. Enter R, I, or E.", style="red"))
 
 
+def resolve_bind(config_host: str, config_port, cli_host: str | None = None,
+                 cli_port: int | None = None) -> tuple[str, int]:
+    """Effective (host, port) for this run: CLI flags win over stored config.
+
+    A second instance on the same box dies with ``address already in use``
+    unless the port can be overridden for one run; the TUI can change the
+    stored value but the headless entry point had no per-run override.
+    """
+    host = (cli_host or "").strip() or str(config_host or "0.0.0.0")
+    port = cli_port if cli_port is not None else int(config_port or 4464)
+    if not 1 <= port <= 65535:
+        raise ValueError(f"port must be 1-65535, got {port}")
+    return host, port
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="Cognithor",
@@ -200,6 +215,17 @@ def main() -> None:
         "--version",
         action="store_true",
         help="Print the Cognithor version and exit",
+    )
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Override the API bind host for this run (the DB api_host is the default)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="Override the API bind port for this run (the DB api_port is the default)",
     )
 
     args = parser.parse_args()
@@ -268,8 +294,13 @@ def main() -> None:
         _recovery_prompt(degraded)
 
     config = config_mgr.get_all_config()
-    host = config.get("api_host", "0.0.0.0")
-    port = int(config.get("api_port", "4464"))
+    try:
+        host, port = resolve_bind(config.get("api_host", "0.0.0.0"),
+                                  config.get("api_port", "4464"),
+                                  args.host, args.port)
+    except ValueError as exc:
+        print_error(str(exc))
+        sys.exit(2)
 
     print_empty()
     print_status_panel([
