@@ -292,6 +292,20 @@ def write_bundle(run_key: str, payload: dict) -> Path:
     (bundle / "trace.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     st = bundle / "state"
+    knobs = {
+        "model_ref": MODEL_REF,
+        "arm": payload.get("arm", "read"),
+        "temperature": 0.0,
+        "max_turns_crash": 10,
+        "max_turns_resume": 8,
+        "timeout_seconds": 300,
+        "max_tokens": 8192,
+        "max_past_actions": 128,
+        "context_window": 1_000_000,
+        "apps": APPS,
+        "note": "knobs in effect for both runs (from the probe request)",
+    }
+    (st / "knobs.json").write_text(json.dumps(knobs, indent=2), encoding="utf-8")
     for name, value in (("pre-kill.json", pre), ("post-restart.json", post),
                         ("resume.json", resume), ("checks.json", checks)):
         (st / name).write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
