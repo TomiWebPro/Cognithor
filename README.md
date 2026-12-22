@@ -188,6 +188,7 @@ exits non-zero only when a `[FAIL]` needs action.
 | `[WARN] agent ... no apps enabled` | TUI -> Agents -> edit -> install the basic apps |
 | `[WARN] server: not reachable` | start it: `python3 -m cli_service.server` |
 | `[WARN] sqlcipher: no SQLCipher driver` | plain-text works; for encryption use Python 3.12 + `pip install .[encryption]` |
+| a freshly installed CLI misses a new flag (`--doctor`, `--version`) | a leftover `build/` dir can make `pip install .` ship stale modules: `rm -rf build/` and reinstall (or install from a clean export) |
 | the TUI agent has no model | TUI -> Agents -> edit -> link a model (the create flow offers it too) |
 
 ## Apps
