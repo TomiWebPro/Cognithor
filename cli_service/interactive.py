@@ -337,6 +337,49 @@ def _api_server_reachable(config_mgr) -> tuple[bool, str]:
         return False, f"{host}:{port}"
 
 
+def _prompt_api_port_change(config_mgr) -> str:
+    """Offer to change the API port from Connection Info.
+
+    Returns the port in effect afterwards (the old one unless a valid new one
+    was written). The restart hint only appears when a server answers on the
+    old port, because a running server keeps the old binding.
+    """
+    try:
+        config = config_mgr.get_all_config() if config_mgr else {}
+    except Exception:  # noqa: BLE001 - a config read failure keeps the default
+        config = {}
+    current = str(config.get("api_port") or "4464")
+    if not confirm(f"Change API port? (currently {current})", default=False):
+        return current
+
+    def _valid(raw: str) -> str | None:
+        try:
+            number = int(raw)
+        except ValueError:
+            return "The port must be a number"
+        if not 1 <= number <= 65535:
+            return "The port must be between 1 and 65535"
+        return None
+
+    answer = str(ask("API port", default=current, validate=_valid)).strip()
+    if answer == current:
+        print_info(f"API port unchanged ({current})")
+        return current
+    try:
+        number = int(answer)
+    except ValueError:
+        number = -1
+    if not 1 <= number <= 65535:
+        print_error(f"Invalid port '{answer}' - keeping {current}")
+        return current
+    reachable, where = _api_server_reachable(config_mgr)
+    config_mgr.set_config("api_port", str(number))
+    print_success(f"API port set to {number}")
+    if reachable and where.endswith(f":{current}"):
+        print_hint("Restart the API server for the new port to take effect")
+    return str(number)
+
+
 def _offer_server_start(config_mgr) -> bool:
     """Offer to start the API server after setup; True = caller should start it."""
     reachable, where = _api_server_reachable(config_mgr)
@@ -1322,6 +1365,7 @@ def cmd_connection_info() -> None:
         )
         print_info("Generated new frontend password")
 
+    port = _prompt_api_port_change(config_mgr)
     b64 = _make_passkey(raw_host, port, username, password)
 
     print_empty()

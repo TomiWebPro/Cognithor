@@ -47,8 +47,8 @@ Main Menu
   a key (or add your own provider).
 - `Apps: 74` are registered tools; an agent still needs them **installed**
   per agent (step 3).
-- `API: 0.0.0.0:4464` is the port the server will bind. It cannot be changed
-  from the TUI - only from the database `api_config` table (see step 5).
+- `API: 0.0.0.0:4464` is the port the server will bind. Change it from
+  `Connection Info` (step 5) when the port is taken.
 
 ## 2. Provider Management - make a model available
 
@@ -122,12 +122,10 @@ copyable passkey, and offers to copy it to the clipboard.
 - On the first visit the frontend password is generated (and hashed into the
   admin user); later visits show the stored one. It lives in `api_config`
   (`frontend_password`) if you need to look it up again.
-- The displayed port is whatever `api_config` holds (4464 by default). To run
-  on another port edit the DB before starting the server:
-
-```bash
-sqlite3 data/cognithor.db "UPDATE api_config SET value='4470' WHERE key='api_port';"
-```
+- The displayed port is whatever `api_config` holds (4464 by default). It
+  offers `Change API port?` - answer yes and give a port (1-65535); the value
+  is written to `api_config`. If the server is already answering on the old
+  port, restart it for the change to take effect.
 
 ## 6. Start the server
 
@@ -154,8 +152,8 @@ reads the 1970 epoch. Leave it alone unless you want simulated time.
 1. No wizard: the main menu is still a flat list (the create flow now offers the
    model link, the basic apps, the provider key and the server start; provider
    creation and the port stay separate menus).
-2. Connection Info shows the server port read-only (change it in `api_config`),
-   and a first visit silently generates a new frontend password.
+2. Connection Info can now change the server port, but a first visit still
+   silently generates a new frontend password.
 3. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
    Management screen explains the apt/pip commands.
 4. The TUI's `Test model` can report a false negative while real runs work.
