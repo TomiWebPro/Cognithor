@@ -39,6 +39,14 @@ from ..encryption import encrypt_payload
 
 router = APIRouter(tags=["agents"], dependencies=[Depends(require_agent_scope)])
 
+# First-agent defaults for POST /agents. They match the console wizard
+# (cli_service.interactive CREATE_AGENT_DEFAULT_CONTEXT_WINDOW /
+# CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS): a 4096-token window and a 15-row
+# past cap truncate legitimate work. Both are ceilings, not targets - an
+# explicit value in the payload still wins.
+DEFAULT_AGENT_CONTEXT_WINDOW = 1_000_000
+DEFAULT_AGENT_MAX_PAST_ACTIONS = 128
+
 
 def _get_agent_mgr(request: Request) -> AgentManager:
     return request.app.state.agent_mgr
@@ -545,12 +553,16 @@ async def create_agent(
         raise HTTPException(
             status_code=422,
             detail=f"'name' must be at most {MAX_AGENT_NAME_CHARS} characters")
-    context_window = payload.get("context_window", 4096)
+    # First-agent defaults match the console wizard (cli_service.interactive
+    # CREATE_AGENT_DEFAULT_*): a 4096-token window / 15-row past cap truncates
+    # legitimate work. The caps are ceilings, not targets - an explicit value
+    # in the payload still wins.
+    context_window = payload.get("context_window", DEFAULT_AGENT_CONTEXT_WINDOW)
     try:
         context_window = int(context_window)
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="'context_window' must be an integer")
-    max_past_actions = payload.get("max_past_actions", 15)
+    max_past_actions = payload.get("max_past_actions", DEFAULT_AGENT_MAX_PAST_ACTIONS)
     try:
         max_past_actions = int(max_past_actions)
     except (TypeError, ValueError):
