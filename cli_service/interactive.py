@@ -394,6 +394,85 @@ def _offer_server_start(config_mgr) -> bool:
     return True
 
 
+def _create_agent_guided() -> bool:
+    """Create an agent and walk the newcomer through the setup it needs.
+
+    One block: name -> knobs -> create -> model link (+ key) -> basic apps ->
+    server start offer. Returns True when the caller should start the API
+    server (the console's Start-server path).
+    """
+    agent_mgr = CONFIG["agent_mgr"]
+    tracker = CONFIG["tracker"]
+    name = ask("Agent name", hint="A friendly name for this agent")
+    if not name:
+        print_warning("Cancelled")
+        return False
+    cw_input = ask("Context window",
+                   default=str(CREATE_AGENT_DEFAULT_CONTEXT_WINDOW),
+                   hint="Max tokens for context")
+    try:
+        cw = int(cw_input)
+    except ValueError:
+        print_error(f"Invalid number, using {CREATE_AGENT_DEFAULT_CONTEXT_WINDOW}")
+        cw = CREATE_AGENT_DEFAULT_CONTEXT_WINDOW
+    mpa_input = ask(
+        "Past actions limit",
+        default=str(CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS),
+        hint="Number of past actions to keep in context (minimum 3)",
+    )
+    try:
+        mpa = int(mpa_input)
+    except ValueError:
+        print_error(f"Invalid number, using {CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS}")
+        mpa = CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS
+    if mpa < 3:
+        print_warning("Minimum is 3, using 3")
+        mpa = 3
+    agent = agent_mgr.create_agent(name=name, context_window=cw, max_past_actions=mpa)
+    _cli_record(agent.agent_id, None, "created",
+                f"Agent created via operator console ({name})",
+                extra={"type": "agent"})
+    print_success(f"Created agent {agent.agent_id} ({name})")
+    # Guided follow-up: a fresh agent has no model and no apps, so it
+    # cannot run a goal. Offer both setup steps right here instead of
+    # sending the newcomer back into the menus.
+    if confirm("Link a model now?", default=True):
+        _link_primary_model(agent, agent_mgr, tracker)
+    if confirm("Install the basic apps (read/write/list) now?", default=True):
+        _install_basic_apps(agent, CONFIG.get("agent_app_mgr"))
+    return _offer_server_start(CONFIG.get("config_mgr"))
+
+
+def cmd_get_started() -> bool:
+    """One guided path from a fresh install to a runnable agent + server.
+
+    No agents yet -> the full guided create flow. Agents exist -> repair the
+    first (or picked) agent's missing model/apps and offer the server start,
+    so the entry stays useful after the first run.
+    Returns True when the caller should start the API server.
+    """
+    agent_mgr = CONFIG["agent_mgr"]
+    tracker = CONFIG["tracker"]
+    agents = agent_mgr.list_agents()
+    if not agents:
+        return _create_agent_guided()
+    if len(agents) == 1:
+        agent = agents[0]
+    else:
+        labels = [f"{a.agent_id} - {a.name}" for a in agents]
+        agent = agents[choose(labels, title="Which agent do you want to set up?")]
+    print_hint(f"Using existing agent {agent.agent_id} ({agent.name})")
+    if not agent.model_ref and confirm("Link a model now?", default=True):
+        _link_primary_model(agent, agent_mgr, tracker)
+    agent_app_mgr = CONFIG.get("agent_app_mgr")
+    if (agent_app_mgr is not None
+            and not agent_app_mgr.list_enabled_agent_apps(agent.agent_id)
+            and confirm("Install the basic apps (read/write/list) now?",
+                        default=True)):
+        _install_basic_apps(agent, agent_app_mgr)
+    return _offer_server_start(CONFIG.get("config_mgr"))
+
+
 def cmd_providers_menu() -> None:
     tracker = CONFIG["tracker"]
 
@@ -600,44 +679,7 @@ def cmd_agents_menu() -> bool:
             return False
 
         if choice == 0:
-            name = ask("Agent name", hint="A friendly name for this agent")
-            if not name:
-                print_warning("Cancelled")
-                continue
-            cw_input = ask("Context window",
-                           default=str(CREATE_AGENT_DEFAULT_CONTEXT_WINDOW),
-                           hint="Max tokens for context")
-            try:
-                cw = int(cw_input)
-            except ValueError:
-                print_error(f"Invalid number, using {CREATE_AGENT_DEFAULT_CONTEXT_WINDOW}")
-                cw = CREATE_AGENT_DEFAULT_CONTEXT_WINDOW
-            mpa_input = ask(
-                "Past actions limit",
-                default=str(CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS),
-                hint="Number of past actions to keep in context (minimum 3)",
-            )
-            try:
-                mpa = int(mpa_input)
-            except ValueError:
-                print_error(f"Invalid number, using {CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS}")
-                mpa = CREATE_AGENT_DEFAULT_MAX_PAST_ACTIONS
-            if mpa < 3:
-                print_warning("Minimum is 3, using 3")
-                mpa = 3
-            agent = agent_mgr.create_agent(name=name, context_window=cw, max_past_actions=mpa)
-            _cli_record(agent.agent_id, None, "created",
-                        f"Agent created via operator console ({name})",
-                        extra={"type": "agent"})
-            print_success(f"Created agent {agent.agent_id} ({name})")
-            # Guided follow-up: a fresh agent has no model and no apps, so it
-            # cannot run a goal. Offer both setup steps right here instead of
-            # sending the newcomer back into the menus.
-            if confirm("Link a model now?", default=True):
-                _link_primary_model(agent, agent_mgr, tracker)
-            if confirm("Install the basic apps (read/write/list) now?", default=True):
-                _install_basic_apps(agent, CONFIG.get("agent_app_mgr"))
-            if _offer_server_start(CONFIG.get("config_mgr")):
+            if _create_agent_guided():
                 return True
 
         elif choice == 1:
@@ -1945,6 +1987,7 @@ def interactive_main() -> bool:
 
             choice = choose(
                 [
+                    "Get started (guided setup)",
                     "Provider Management",
                     "Agent Management",
                     "App Management",
@@ -1955,26 +1998,29 @@ def interactive_main() -> bool:
                     "Quit",
                 ],
                 title="Select an option",
-                default=6,
+                default=0 if status_agents == "0" else 7,
                 hint="Manage Cognithor backend configuration",
             )
 
             if choice == 0:
-                cmd_providers_menu()
+                if cmd_get_started():
+                    return True
             elif choice == 1:
+                cmd_providers_menu()
+            elif choice == 2:
                 if cmd_agents_menu():
                     return True
-            elif choice == 2:
-                cmd_apps_menu()
             elif choice == 3:
-                cmd_time_menu()
+                cmd_apps_menu()
             elif choice == 4:
-                cmd_database_menu()
+                cmd_time_menu()
             elif choice == 5:
-                cmd_connection_info()
+                cmd_database_menu()
             elif choice == 6:
-                return True
+                cmd_connection_info()
             elif choice == 7:
+                return True
+            elif choice == 8:
                 print_empty()
                 console.print(
                     Panel(

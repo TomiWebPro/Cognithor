@@ -1,0 +1,96 @@
+"""The operator console has ONE guided entry from a fresh install to a runnable agent.
+
+Q22: the create flow gained model/apps/key/server steps one by one, but they were
+reachable only through the menus. `Get started (guided setup)` chains them, and
+is the default entry while no agent exists.
+"""
+from __future__ import annotations
+
+import inspect
+
+from cli_service import interactive
+
+
+class _FakeAgent:
+    def __init__(self, agent_id: str = "AGT1", model_ref: str | None = None) -> None:
+        self.agent_id = agent_id
+        self.name = "demo"
+        self.model_ref = model_ref
+
+
+class _FakeAgentMgr:
+    def __init__(self, agents: list[_FakeAgent]) -> None:
+        self._agents = agents
+
+    def list_agents(self):
+        return list(self._agents)
+
+
+class _FakeAppMgr:
+    def __init__(self, enabled: list[str]) -> None:
+        self.enabled = enabled
+
+    def list_enabled_agent_apps(self, agent_id: str):
+        return list(self.enabled)
+
+
+def _patch_config(monkeypatch, agents, enabled_apps=()) -> None:
+    monkeypatch.setitem(interactive.CONFIG, "agent_mgr", _FakeAgentMgr(agents))
+    monkeypatch.setitem(interactive.CONFIG, "agent_app_mgr", _FakeAppMgr(list(enabled_apps)))
+    monkeypatch.setitem(interactive.CONFIG, "tracker", object())
+    monkeypatch.setitem(interactive.CONFIG, "config_mgr", object())
+
+
+def test_no_agents_runs_the_guided_create_flow(monkeypatch) -> None:
+    _patch_config(monkeypatch, [])
+    called = []
+    monkeypatch.setattr(interactive, "_create_agent_guided",
+                        lambda: called.append(True) or True)
+
+    assert interactive.cmd_get_started() is True
+    assert called == [True]
+
+
+def test_existing_agent_without_model_or_apps_gets_both_offers(monkeypatch) -> None:
+    _patch_config(monkeypatch, [_FakeAgent()])
+    calls = []
+    monkeypatch.setattr(interactive, "_link_primary_model",
+                        lambda *a: calls.append("link"))
+    monkeypatch.setattr(interactive, "_install_basic_apps",
+                        lambda *a: calls.append("apps"))
+    monkeypatch.setattr(interactive, "_offer_server_start",
+                        lambda *a: calls.append("server") or False)
+    monkeypatch.setattr(interactive, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(interactive, "print_hint", lambda *a, **k: None)
+
+    assert interactive.cmd_get_started() is False
+    assert calls == ["link", "apps", "server"]
+
+
+def test_a_configured_agent_only_gets_the_server_offer(monkeypatch) -> None:
+    _patch_config(monkeypatch, [_FakeAgent(model_ref="p::m")], enabled_apps=["read_from_file"])
+    calls = []
+    monkeypatch.setattr(interactive, "_link_primary_model",
+                        lambda *a: calls.append("link"))
+    monkeypatch.setattr(interactive, "_install_basic_apps",
+                        lambda *a: calls.append("apps"))
+    monkeypatch.setattr(interactive, "_offer_server_start",
+                        lambda *a: calls.append("server") or True)
+    monkeypatch.setattr(interactive, "print_hint", lambda *a, **k: None)
+
+    assert interactive.cmd_get_started() is True
+    assert calls == ["server"]
+
+
+def test_the_menu_exposes_get_started_and_defaults_to_it_on_a_fresh_install() -> None:
+    src = inspect.getsource(interactive.interactive_main)
+    assert '"Get started (guided setup)"' in src
+    assert "default=0 if status_agents == \"0\" else 7" in src
+
+
+def test_the_agents_menu_reuses_the_guided_flow() -> None:
+    src = inspect.getsource(interactive.cmd_agents_menu)
+    assert "_create_agent_guided()" in src
+    # the prompts live in exactly one place now
+    whole = inspect.getsource(interactive)
+    assert whole.count('ask("Agent name"') == 1

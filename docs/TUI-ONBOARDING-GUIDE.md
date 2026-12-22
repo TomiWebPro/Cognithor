@@ -9,8 +9,12 @@ re-verified on 2026-12-21 @ e08774b8 (clean-room deploy re-audit,
 `runs/q138-deploy-20261221-055926`). The captured transcript lives in the research record
 (`runs/q22-tui-walkthrough-20261220/trace.md`).
 
-> The TUI has no guided wizard: the main menu is a flat list of 8 entries.
-> The order below is the order that actually gets you to a working agent.
+> The main menu now has a guided first entry, **Get started (guided setup)**
+> (the default while no agent exists): it creates the agent, links a model,
+> asks for the provider key if it is missing, installs the basic apps and
+> offers to start the server - the steps below in one pass. The rest of the
+> guide explains each step separately, which is still the place to look when
+> one of them needs attention.
 
 ## 0. Before you start
 
@@ -49,6 +53,9 @@ Main Menu
   per agent (step 3).
 - `API: 0.0.0.0:4464` is the port the server will bind. Change it from
   `Connection Info` (step 5) when the port is taken.
+- The first entry, `Get started (guided setup)`, is the default while no
+  agent exists. It chains the create flow below; when agents already exist it
+  repairs the picked agent's missing model/apps and offers the server start.
 
 ## 2. Provider Management - make a model available
 
@@ -151,12 +158,10 @@ reads the 1970 epoch. Leave it alone unless you want simulated time.
 
 ## Known friction (as of 2026-12-21)
 
-1. No wizard: the main menu is still a flat list (the create flow now offers the
-   model link, the basic apps, the provider key and the server start; provider
-   creation and the port stay separate menus).
+1. The guided entry chains agent, model, apps, key and server start; provider
+   creation and the port change are still separate menus.
 2. Connection Info can change the server port and asks before generating a
-   frontend password (it used to do that silently); there is still no single
-   wizard that chains provider, agent, apps and server start.
+   frontend password (it used to do that silently).
 3. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
    Management screen explains the apt/pip commands.
 4. The TUI's `Test model` can report a false negative while real runs work.
