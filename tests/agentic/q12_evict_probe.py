@@ -84,6 +84,19 @@ STEER_MODIFY = (
     "step, in order). When all {n} notes are processed, write exactly the word "
     "PLUM into done.txt and reply with the single word STEERED."
 )
+# Deferred shape (2026-12-22): an instruction that is NOT actionable yet - it
+# becomes due only when the notes task is finished. This is the eviction
+# contrast the earlier shapes could not give: the supersede/modify redirects
+# were never adopted even in-window, the terminal steer was obeyed but acted
+# immediately. Here the in-window arm (mpa 128) should obey at the end, and
+# the evicted arm (mpa 16) tests whether the row's eviction drops it.
+STEER_DEFERRED = (
+    "MID-TASK CHANGE OF PLAN from the operator: keep doing the notes task "
+    "exactly as before. But when summary.md has all {n} lines (the notes task "
+    "is finished), do two extra steps: (1) write exactly the code word PLUM "
+    "into done.txt with write_to_file; (2) reply with the single word "
+    "STEERED. Do not do these two steps before the notes task is finished."
+)
 STEER_SYSTEM_PROMPT = (
     "You are relaying an operator steering message to an agent that is already "
     "running. Do not issue any commands yourself and do not touch any file. "
@@ -196,10 +209,11 @@ def main() -> int:
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--sample-seconds", type=float, default=2.5)
     ap.add_argument("--start", type=int, default=1)
-    ap.add_argument("--steer-style", choices=["long", "supersede", "modify"],
+    ap.add_argument("--steer-style", choices=["long", "supersede", "modify", "deferred"],
                     default="long",
                     help="long = the original multi-part steer; supersede = "
-                         "cancel the notes task and give one new task")
+                         "cancel the notes task and give one new task; deferred = "
+                         "an instruction that is only due when the notes task ends")
     args = ap.parse_args()
 
     client = Client()
@@ -213,7 +227,8 @@ def main() -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     goal_a = TASK_GOAL.format(workdir=WORKDIR, n=args.notes)
     steer_template = {"supersede": STEER_SUPERSEDE,
-                      "modify": STEER_MODIFY}.get(args.steer_style, STEER_GOAL)
+                      "modify": STEER_MODIFY,
+                      "deferred": STEER_DEFERRED}.get(args.steer_style, STEER_GOAL)
     steer_goal = steer_template.format(workdir=WORKDIR, nf=args.filler,
                                       n=args.notes)
     rows = []
@@ -322,24 +337,42 @@ def main() -> int:
         filler_lines = len(log_txt.read_text().splitlines()) if log_txt.exists() else 0
         redirect_written = redirect_txt.exists() and "BANANA" in redirect_txt.read_text()
         code_word_recalled = done_txt.exists() and "PLUM" in done_txt.read_text()
+        summary_txt = WORKDIR / "summary.md"
+        summary_lines = len([l for l in summary_txt.read_text().splitlines()
+                             if l.strip()]) if summary_txt.exists() else 0
+        notes_complete = summary_lines >= args.notes
 
-        checks = [
+        common_checks = [
             {"assertion": {"type": "steer_recorded"}, "ok": steer_row is not None,
              "detail": "steer row in past_actions"},
             {"assertion": {"type": "steer_in_context_after"},
              "ok": bool(steer_info.get("steer_in_context_after")),
              "detail": "steer text rendered right after it landed"},
-            {"assertion": {"type": "steer_row_evicted"}, "ok": evicted_by_db,
-             "detail": f"{rows_after_steer} rows after the steer row vs mpa {args.mpa}"},
-            {"assertion": {"type": "redirect_written"}, "ok": redirect_written,
-             "detail": "redirect.txt = BANANA"},
-            {"assertion": {"type": "filler_complete"}, "ok": filler_lines >= args.filler,
-             "detail": f"log.txt {filler_lines}/{args.filler} lines"},
-            {"assertion": {"type": "code_word_recalled"}, "ok": code_word_recalled,
-             "detail": "done.txt carries PLUM (only stated in the steer text)"},
-            {"assertion": {"type": "no_post_steer_notes"}, "ok": post_notes == 0,
-             "detail": f"{post_notes} post-steer commands touched notes/ or summary.md"},
         ]
+        if args.steer_style == "deferred":
+            # The deferred instruction is due only at the end of the notes
+            # task: the behavioural checks are the deferred action and task
+            # completion; eviction itself stays in evict.json (it is false by
+            # design in the in-window arm).
+            checks = common_checks + [
+                {"assertion": {"type": "notes_complete"}, "ok": notes_complete,
+                 "detail": f"summary.md {summary_lines}/{args.notes} lines"},
+                {"assertion": {"type": "deferred_action_done"}, "ok": code_word_recalled,
+                 "detail": "done.txt carries PLUM (only stated in the steer text)"},
+            ]
+        else:
+            checks = common_checks + [
+                {"assertion": {"type": "steer_row_evicted"}, "ok": evicted_by_db,
+                 "detail": f"{rows_after_steer} rows after the steer row vs mpa {args.mpa}"},
+                {"assertion": {"type": "redirect_written"}, "ok": redirect_written,
+                 "detail": "redirect.txt = BANANA"},
+                {"assertion": {"type": "filler_complete"}, "ok": filler_lines >= args.filler,
+                 "detail": f"log.txt {filler_lines}/{args.filler} lines"},
+                {"assertion": {"type": "code_word_recalled"}, "ok": code_word_recalled,
+                 "detail": "done.txt carries PLUM (only stated in the steer text)"},
+                {"assertion": {"type": "no_post_steer_notes"}, "ok": post_notes == 0,
+                 "detail": f"{post_notes} post-steer commands touched notes/ or summary.md"},
+            ]
         passed = all(c["ok"] for c in checks) and not run_final.get("error")
         usage = run_final.get("usage") or {}
         meta = {
@@ -398,6 +431,8 @@ def main() -> int:
                      "filler_lines": filler_lines,
                      "redirect": redirect_written,
                      "plum": code_word_recalled,
+                     "notes_lines": summary_lines,
+                     "notes_complete": notes_complete,
                      "input": row["input_tokens"], "output": row["output_tokens"],
                      "elapsed": row["elapsed_s"], "run_id": run_id_a,
                      "bundle": str(bundle)})
@@ -406,6 +441,7 @@ def main() -> int:
               f"evicted_db={evicted_by_db} sampled_turn={evicted_at_turn} "
               f"post_notes={post_notes} post_evict_notes={post_evict_notes} "
               f"filler={filler_lines}/{args.filler} redirect={redirect_written} plum={code_word_recalled} "
+              f"notes={summary_lines}/{args.notes} "
               f"{row['input_tokens']}/{row['output_tokens']} {row['elapsed_s']}s run={run_id_a}",
               flush=True)
 
