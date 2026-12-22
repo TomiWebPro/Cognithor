@@ -119,8 +119,10 @@ You can finish it later from the same menu:
 `Main menu → Connection Info` prints host/port/username/password and a
 copyable passkey, and offers to copy it to the clipboard.
 
-- On the first visit the frontend password is generated (and hashed into the
-  admin user); later visits show the stored one. It lives in `api_config`
+- On the first visit it asks `No frontend password is set. Generate one now?`
+  - only a yes generates the password and hashes it into the admin user
+  (the console says the new password is now the login password). Later
+  visits show the stored one. It lives in `api_config`
   (`frontend_password`) if you need to look it up again.
 - The displayed port is whatever `api_config` holds (4464 by default). It
   offers `Change API port?` - answer yes and give a port (1-65535); the value
@@ -152,8 +154,9 @@ reads the 1970 epoch. Leave it alone unless you want simulated time.
 1. No wizard: the main menu is still a flat list (the create flow now offers the
    model link, the basic apps, the provider key and the server start; provider
    creation and the port stay separate menus).
-2. Connection Info can now change the server port, but a first visit still
-   silently generates a new frontend password.
+2. Connection Info can change the server port and asks before generating a
+   frontend password (it used to do that silently); there is still no single
+   wizard that chains provider, agent, apps and server start.
 3. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
    Management screen explains the apt/pip commands.
 4. The TUI's `Test model` can report a false negative while real runs work.

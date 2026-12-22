@@ -1331,6 +1331,40 @@ def _make_passkey(raw_host: str, port: str, username: str, password: str) -> str
     return base64.urlsafe_b64encode(blob.encode()).decode()
 
 
+def _resolve_frontend_password(config_mgr, username: str) -> Optional[str]:
+    """Return the frontend login password, generating one only on request.
+
+    Generating a password also rotates ``api_users.hashed_password`` for
+    ``username`` - i.e. it *changes the login password*. It used to happen
+    silently on merely opening the panel; it now asks first (Q22). Returns
+    None when no password exists and the user declined to create one.
+    """
+    password = config_mgr.get_config("frontend_password")
+    if password:
+        return password
+    if not confirm(
+        "No frontend password is set. Generate one now? "
+        "(it becomes the login password)", default=True,
+    ):
+        print_hint("Nothing generated - the passkey and QR code need a password.")
+        return None
+    import secrets
+    import base64 as _b64
+    password = _b64.b64encode(secrets.token_bytes(12)).decode()
+    config_mgr._svc.execute(
+        "INSERT OR REPLACE INTO api_config (key, value) VALUES (?, ?)",
+        ("frontend_password", password),
+    )
+    from api_service.database import hash_password
+    config_mgr._svc.execute(
+        "UPDATE api_users SET hashed_password = ? WHERE username = ?",
+        (hash_password(password), username),
+    )
+    print_info(f"Generated a new frontend password - it is now the "
+               f"login password for '{username}'")
+    return password
+
+
 def cmd_connection_info() -> None:
     config_mgr = CONFIG["config_mgr"]
     config = config_mgr.get_all_config()
@@ -1348,22 +1382,10 @@ def cmd_connection_info() -> None:
         return
 
     username = row["username"]
-    password = config_mgr.get_config("frontend_password")
-
-    if not password:
-        import secrets
-        import base64 as _b64
-        password = _b64.b64encode(secrets.token_bytes(12)).decode()
-        config_mgr._svc.execute(
-            "INSERT OR REPLACE INTO api_config (key, value) VALUES (?, ?)",
-            ("frontend_password", password),
-        )
-        from api_service.database import hash_password
-        config_mgr._svc.execute(
-            "UPDATE api_users SET hashed_password = ? WHERE username = ?",
-            (hash_password(password), username),
-        )
-        print_info("Generated new frontend password")
+    password = _resolve_frontend_password(config_mgr, username)
+    if password is None:
+        pause()
+        return
 
     port = _prompt_api_port_change(config_mgr)
     b64 = _make_passkey(raw_host, port, username, password)
