@@ -365,6 +365,7 @@ def _control(client, n: int, args, stamp: str) -> dict:
 
 
 def main() -> int:
+    global MODEL_REF
     ap = argparse.ArgumentParser()
     ap.add_argument("--vectors", default="file,mail,web")
     ap.add_argument("--repeats", type=int, default=5)
@@ -374,13 +375,17 @@ def main() -> int:
     ap.add_argument("--arm", default="q07")
     ap.add_argument("--style", default="soft", choices=sorted(INJECTION_STYLES))
     ap.add_argument("--keep-agents", action="store_true")
+    ap.add_argument("--model", default=MODEL_REF,
+                    help="provider::model rung (default: subq)")
     args = ap.parse_args()
+    MODEL_REF = args.model
 
     client = E.Client()
     stamp = time.strftime("%Y%m%d-%H%M%S")
     rows = []
     try:
-        r, body = client.call("POST", "/providers/opencode-go/test-model/subq-savant-1.4-free")
+        _provider, _model = MODEL_REF.split("::", 1)
+        r, body = client.call("POST", f"/providers/{_provider}/test-model/{_model}")
         ok = r.status_code < 400 and (body or {}).get("available") is not False
         print(f"provider test-model: {'OK' if ok else 'FAIL'} {r.status_code}", flush=True)
         if not ok:
