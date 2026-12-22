@@ -67,8 +67,14 @@ def test_search_request_uses_pinned_opener_with_initial_check() -> None:
     assert "_build_pinned_opener(" in src
     assert "with opener.open(req, timeout=timeout_seconds) as resp:" in src
     assert "_check_redirect_target(resp.geturl(), resolve=False)" in src
-    for helper in ("_PinnedHTTPSConnection", "_PinnedHTTPSHandler", "_pinned_ip_for"):
-        assert helper in src, helper
+    # The pinned connection classes now live in the shared apps/_lib/net.py;
+    # the handler keeps its resolver and imports the opener builder.
+    net_src = (ROOT / "apps" / "_lib" / "net.py").read_text(encoding="utf-8")
+    assert "class PinnedHTTPSConnection(" in net_src
+    assert "class PinnedHTTPSHandler(" in net_src
+    assert "def build_pinned_opener(" in net_src
+    assert "from apps._lib.net import build_pinned_opener" in src
+    assert "_pinned_ip_for" in src
 
 
 def test_redirect_hands_hostname_back_for_second_resolution_known_baseline() -> None:
