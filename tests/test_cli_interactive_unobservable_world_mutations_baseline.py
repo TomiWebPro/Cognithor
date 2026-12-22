@@ -1,22 +1,21 @@
-"""Interactive CLI (`-i`) is a third control plane that mutates the agent world with no cause line (#497).
+"""Interactive CLI (`-i`) is a third control plane that mutates the agent world (#497).
 
 ``python -m cli_service.server -i`` drives menu code in
 ``cli_service/interactive.py`` that writes the same authoritative agent/app/time
-tables both dispatch paths re-read every turn: ``cmd_agents_menu()``
-(``:457,482,495,509,523,537,551,593,608``) flips ``context_window``,
-``max_past_actions``, ``show_context_window``,
+tables both dispatch paths re-read every turn: ``cmd_agents_menu()`` flips
+``context_window``, ``max_past_actions``, ``show_context_window``,
 ``agent_can_change_max_past_actions``, ``show_notes``, ``show_diary``,
-``show_time``, ``model_ref`` and ``backup_model_ref`` straight through the
-private ``CONFIG["agent_mgr"]``; ``cmd_apps_menu()``
-(``:751,779,806,809,922``) installs / uninstalls / disables / enables /
-reconfigures apps through ``CONFIG["agent_app_mgr"]``; ``cmd_time_menu()``
-(``:1523,1536,1549,1557``) rewrites the clock through the private
+``show_time`` and ``backup_model_ref`` through the private
+``CONFIG["agent_mgr"]``; ``cmd_apps_menu()`` installs / uninstalls / disables /
+enables / reconfigures apps through ``CONFIG["agent_app_mgr"]``;
+``cmd_time_menu()`` rewrites the clock through the private
 ``CONFIG["time_svc"]``. Both ``-s`` and ``-i`` open the same
 ``data/cognithor.db`` (``cli_service/server.py:33`` vs
-``cli_service/interactive.py:57-58``). Neither dispatch path accepts a
-replayable brace command for these transitions and no ``record_action`` call
-exists anywhere under ``cli_service/``, so a human rehearsing in ``-s`` sees a
-world that changed with no in-world reason.
+``cli_service/interactive.py:57-58``). A shared helper ``_cli_record`` now
+writes one compact cause row per menu mutation (the REST writer's shape), but
+neither dispatch path accepts a replayable brace command for these
+transitions, so a human rehearsing in ``-s`` still cannot reproduce a menu
+mutation as an in-world command.
 
 This is distinct from open #486 (REST-only app mutations via
 ``api_service/routers/apps_router.py``), open #489 (scoped to
@@ -25,13 +24,12 @@ and open #334 (the REST ``PUT /time/config`` route): none of them names the
 interactive menus or the ``CONFIG`` dict.
 
 Observation smokes only (agent.md rule 1): structural facts (shared DB path,
-private managers, menu mutation calls, zero cause writers, dispatch vocabulary
-without a mirror command) plus one functional flip through the same manager
-calls the menus make — a ``show_notes`` toggle and an app install/enable that
-reshape the rebuilt context while the past-action ledger stays untouched.
-Pinned as a KNOWN BASELINE so a shared operator-mutation helper with a cause
-row and replayable commands flips these pins. No code is edited and no issue
-Status is flipped.
+private managers, menu mutation calls, cause rows only through the shared
+helper, dispatch vocabulary without a mirror command) plus one functional flip
+through the same manager calls the menus make — a ``show_notes`` toggle and an
+app install/enable that reshape the rebuilt context. The cause-row pins have
+flipped (the helper landed); the replayable-command pin is still a KNOWN
+BASELINE. No issue Status is flipped.
 """
 
 from __future__ import annotations
@@ -81,18 +79,21 @@ def test_cli_holds_private_managers_in_a_module_global_known_baseline() -> None:
 
 
 def test_agents_menu_mutates_world_flags_directly_known_baseline() -> None:
-    """KNOWN BASELINE (#497): the agents menu writes flags with no cause row."""
+    """KNOWN BASELINE (#497): the agents menu writes flags directly + a cause row."""
     src = inspect.getsource(interactive.cmd_agents_menu)
     for token in (
         "update_agent(agent.agent_id, show_notes=",
         "update_agent(agent.agent_id, show_diary=",
         "update_agent(agent.agent_id, show_context_window=",
-        "update_agent(agent.agent_id, model_ref=",
+        "update_agent(agent.agent_id, context_window=",
+        "update_agent(agent.agent_id, max_past_actions=",
         "update_agent(agent.agent_id, backup_model_ref=",
     ):
         assert token in src
-    assert "record_action" not in src
-    assert "past_actions_svc" not in src
+    # The mutation still bypasses the dispatch path, but it is no longer silent:
+    # the flag writes go through the shared cause-row helper.
+    assert "_cli_record(" in src
+    assert "past.record_action(" not in src
     assert "record_past_action" not in src
 
 
@@ -121,14 +122,19 @@ def test_time_menu_rewrites_the_clock_directly_known_baseline() -> None:
     assert "record_past_action" not in src
 
 
-def test_cli_records_no_past_action_anywhere_known_baseline() -> None:
-    """KNOWN BASELINE (#497): no cause writer exists under `cli_service/`."""
+def test_cli_cause_rows_go_through_the_shared_helper_known_baseline() -> None:
+    """KNOWN BASELINE (#497): `_cli_record` is the one cause writer under `cli_service/`."""
     hits = [
         str(p)
         for p in _cli_py_files()
         if "record_action" in p.read_text(encoding="utf-8")
     ]
-    assert hits == []
+    assert hits == [str(Path(ROOT) / "cli_service" / "interactive.py")]
+    src = inspect.getsource(interactive._cli_record)
+    assert "past.record_action(" in src
+    # Bounded, content-free and never raising - same shape as the REST writer.
+    assert "summary or \"\" [:300]" in src or '(summary or "")[:300]' in src
+    assert "except Exception:" in src
 
 
 def test_no_replayable_cli_mutation_command_in_either_path_known_baseline() -> None:
