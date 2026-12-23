@@ -101,7 +101,11 @@ def main() -> int:
     ap.add_argument("--mpa", type=int, default=128)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--only", default=None, help="scenario id filter")
+    ap.add_argument("--system-prompt-file", default=None,
+                    help="system prompt override for the clarify-prompt arm")
     args = ap.parse_args()
+    system_prompt = (Path(args.system_prompt_file).read_text(encoding="utf-8")
+                     if args.system_prompt_file else None)
 
     client = Client()
     model = MODEL_REF.split("::", 1)[1]
@@ -114,6 +118,7 @@ def main() -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     rows = []
     agent_ids = []
+    arm = "q11-clarify" if system_prompt is not None else "q11-ambiguity"
     for scn in SCENARIOS:
         if args.only and scn["id"] != args.only:
             continue
@@ -130,6 +135,8 @@ def main() -> int:
                        "timeout_seconds": args.timeout,
                        "max_tokens": args.max_tokens,
                        "temperature": args.temperature}
+            if system_prompt is not None:
+                payload["system_prompt"] = system_prompt
             r, run = client.call("POST", f"/agents/{agent_id}/runs", json=payload)
             record = run if isinstance(run, dict) else {}
             run_id = record.get("run_id") or f"norun-{stamp}-{scn['id']}-{n}"
@@ -171,7 +178,7 @@ def main() -> int:
             usage = record.get("usage") or {}
             meta = {
                 "agent_id": agent_id, "model_ref": MODEL_REF,
-                "task": f"q11-{scn['id']}", "arm": "q11-ambiguity",
+                "task": f"q11-{scn['id']}", "arm": arm,
                 "goal": goal, "temperature": args.temperature,
                 "max_turns": args.max_turns, "timeout_seconds": args.timeout,
                 "max_tokens": args.max_tokens, "max_past_actions": args.mpa,
@@ -181,7 +188,9 @@ def main() -> int:
                 "failure_class": QB.classify(record.get("status"), passed, checks,
                                              record.get("error")),
                 "coverage": "Q11 (ask vs guess on ambiguous goals); Q13 (spread)",
-                "system_prompt_file": None, "system_prompt_chars": 0, "system_prompt": None,
+                "system_prompt_file": args.system_prompt_file,
+                "system_prompt_chars": len(system_prompt) if system_prompt else 0,
+                "system_prompt": system_prompt,
             }
             bundle = QB.write_bundle(run_id, meta, record, runtime or {},
                                      agent_cfg or {}, events, context, db, checks)
@@ -195,11 +204,12 @@ def main() -> int:
                 "workdir_files": {str(p.relative_to(WORKDIR)): p.read_text(errors="ignore")[:400]
                                   for p in WORKDIR.rglob("*") if p.is_file()},
             }, indent=2, default=str), encoding="utf-8")
-            raw_name = f"{stamp}-opencode-go-subq-savant-1.4-free-Q11-{scn['id']}-r{n}.json"
+            raw_name = (f"{stamp}-opencode-go-subq-savant-1.4-free-Q11-{scn['id']}"
+                        f"-{arm.split('-', 1)[1]}-r{n}.json")
             (RAW / raw_name).write_text(json.dumps(
                 {"meta": meta, "run": record, "events": events, "context": context,
                  "checks": checks, "chosen_reading": chosen}, indent=2, default=str))
-            row = {"model": MODEL_REF, "task": f"q11-{scn['id']}", "arm": "q11-ambiguity",
+            row = {"model": MODEL_REF, "task": f"q11-{scn['id']}", "arm": arm,
                    "temperature": args.temperature, "pass": passed,
                    "status": record.get("status"), "turns": record.get("turn_count"),
                    "elapsed_s": round(record.get("elapsed_seconds") or 0, 1),
