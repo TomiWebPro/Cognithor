@@ -208,7 +208,7 @@ def _all_apps() -> list[str]:
 def _arm_apps(task: dict, arm: str) -> list[str]:
     if arm == "minimal":
         return BASICS + [task["app"]]
-    if arm == "full":
+    if arm in ("full", "full-nudge"):
         return sorted(set(BASICS) | set(_all_apps()))
     return BASICS + DESIGNATED + DISTRACTORS
 
@@ -234,7 +234,11 @@ def main() -> int:
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--model-ref", default="opencode-go::subq-savant-1.4-free")
     ap.add_argument("--keep-agents", action="store_true")
+    ap.add_argument("--system-prompt-file", default=None,
+                    help="system prompt override (the arm becomes full-nudge)")
     args = ap.parse_args()
+    system_prompt = (Path(args.system_prompt_file).read_text(encoding="utf-8")
+                     if args.system_prompt_file else None)
 
     tasks = [t for t in MICRO if not args.only or t["id"] in args.only.split(",")]
     arms = [a for a in args.arms.split(",") if a]
@@ -279,6 +283,8 @@ def main() -> int:
                            "timeout_seconds": args.timeout,
                            "max_tokens": args.max_tokens,
                            "temperature": args.temperature}
+                if system_prompt is not None and arm == "full-nudge":
+                    payload["system_prompt"] = system_prompt
                 t0 = time.monotonic()
                 r, run = client.call("POST", f"/agents/{agent_id}/runs", json=payload)
                 elapsed = round(time.monotonic() - t0, 1)
@@ -326,8 +332,9 @@ def main() -> int:
                     "failure_class": failure_class,
                     "coverage": ("Q05 (tool-catalog selection); Q06 cross-link "
                                  "(app count), Q08 (failed executes)"),
-                    "system_prompt_file": None, "system_prompt_chars": 0,
-                    "system_prompt": None,
+                    "system_prompt_file": args.system_prompt_file,
+                    "system_prompt_chars": len(system_prompt) if system_prompt else 0,
+                    "system_prompt": system_prompt,
                 }
                 bundle = write_bundle(run_id, meta, record, runtime or {},
                                       agent_cfg or {}, events, context, db, checks)
