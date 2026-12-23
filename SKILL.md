@@ -50,7 +50,7 @@ The plain install needs no system packages. Only the encryption extra needs
 ## 2. Initialize the database
 
 ```bash
-python -m cli_service.server --init --no-encrypt
+cognithor --init --no-encrypt          # same as: python -m cli_service.server --init --no-encrypt
 ```
 
 - Creates `data/cognithor.db` and `data/cognithor_logs.db` in the checkout,
@@ -69,8 +69,10 @@ python -m cli_service.server --init --no-encrypt
 
 ## 3. Set the port
 
-The port comes **only** from the database config; there is no CLI or env
-override.
+The persistent port lives in the database config (`api_config.api_port`).
+Both `cognithor` and `python -m cli_service.server` also accept per-run
+`--host` / `--port` overrides, which win over the stored config - handy when
+you only need one run on another port.
 
 ```bash
 python - <<'EOF'
@@ -213,8 +215,8 @@ past actions) contains `ORBIT-42`.
 | API response looks like `{"iv":...,"data":...}` | encrypted envelope - read state from `data/cognithor.db` instead of parsing it |
 | provider HTTP 400 `MissingSessionID` | add the required header via `headers_template` (e.g. `x-opencode-session`) |
 | file app: "access denied ... outside the allowed sandbox root" | put all task files inside the checkout directory |
-| port already in use | pick another port, update `api_config`, restart |
-| test-model says `available:false` | known false negative if the error is `Expected 1 token, got N`; trust the proof run |
+| port already in use | restart with `--port <free port>` (per-run override) or update `api_config` and restart |
+| test-model says `available:false` | a real failure now (the old `Expected 1 token` false negative is fixed): check the provider key, base URL and required headers |
 | `data/` appears in site-packages | run from the checkout directory, not from elsewhere |
 | server log shows cipher errors | you initialized an encrypted DB; redo with `--no-encrypt` on a fresh data dir |
 
