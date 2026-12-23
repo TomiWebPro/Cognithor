@@ -6,7 +6,9 @@ server with one usable agent. The guide was written against the real screens cap
 on 2026-12-20 (deploy/ux-onboarding @ ef4f374, fresh plain-text DB, Python
 3.14.4); the create-agent defaults and the test-model note below were
 re-verified on 2026-12-21 @ e08774b8 (clean-room deploy re-audit,
-`runs/q138-deploy-20261221-055926`). The captured transcript lives in the research record
+`runs/q138-deploy-20261221-055926`) and again on 2026-12-23 @ 410434fb (live
+guided-flow walkthrough, `runs/q180-d-tui-guide-20261223`). The captured
+transcript lives in the research record
 (`runs/q22-tui-walkthrough-20261220/trace.md`).
 
 > The main menu now has a guided first entry, **Get started (guided setup)**
@@ -23,7 +25,14 @@ re-verified on 2026-12-21 @ e08774b8 (clean-room deploy re-audit,
 
 ```bash
 python3 -m cli_service.server -i
+# or, once installed: cognithor -i
 ```
+
+After `pip install .` the `cognithor` entry point offers the same pieces without
+the TUI: `cognithor --init` (create the data dir and both databases),
+`cognithor --doctor` (read-only self-check with fix hints) and
+`cognithor --port <n>` (serve on another port). `--init --no-encrypt` is the
+quickest plain-text start; the TUI below is the guided version.
 
 On the first run it asks **"Enable database encryption?"**. Answer `n` unless
 you installed the encryption extra (`libsqlcipher-dev` + `pysqlcipher3`);
@@ -156,12 +165,12 @@ password from Connection Info.
 `Main menu → Time Configuration` shows the agent clock. Until configured it
 reads the 1970 epoch. Leave it alone unless you want simulated time.
 
-## Known friction (as of 2026-12-21)
+## Known friction (as of 2026-12-23)
 
 1. The guided entry chains agent, model, apps, key and server start; provider
    creation and the port change are still separate menus.
 2. Connection Info can change the server port and asks before generating a
    frontend password (it used to do that silently).
-3. Encryption is unavailable unless `pysqlcipher3` is installed; the Database
-   Management screen explains the apt/pip commands.
-4. The TUI's `Test model` can report a false negative while real runs work.
+3. Encryption is unavailable unless `pysqlcipher3` is installed; it builds on
+   Python 3.12, not 3.14 (README note). The Database Management screen explains
+   the apt/pip commands.
