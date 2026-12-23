@@ -131,6 +131,11 @@ agent has no apps).
 > dir) and the shared one is left for its owner. Read it, store it, rotate
 > the password (`PUT /settings/users/me/password`) and only then delete the
 > file.
+> The file holds **two lines** - `username=admin` and `password=<value>`. Use
+> only the value after `password=` for `POST /token`, never the whole file:
+> `PW=$(grep '^password=' ~/.config/cognithor/bootstrap-admin-password | cut -d= -f2-)`
+> (the value is random and may contain JSON-breaking characters - build the
+> request body with `jq`/Python, see docs/API-WALKTHROUGH.md §1).
 > To choose the location yourself, set
 > `COGNITHOR_BOOTSTRAP_FILE=/some/private/dir/bootstrap-admin-password`
 > before `init` (and for any first server boot that creates the admin on an
@@ -208,6 +213,7 @@ exits non-zero only when a `[FAIL]` needs action.
 | Symptom | Fix |
 |---|---|
 | `[FAIL] databases: missing ...` | `cognithor --init --no-encrypt` |
+| `POST /token` 401 right after a fresh install | the credential file is `username=admin` + `password=<value>` lines - send only the value after `password=` (never the whole file): `PW=$(grep '^password=' <cred-file> \| cut -d= -f2-)` |
 | `[FAIL] data dir ... does not exist` | run init, or point `COGNITHOR_DATA_DIR` at the right directory |
 | `[WARN] provider ... key MISSING` | TUI (`-i`) -> Providers -> set the API key, then test the model |
 | `[WARN] agent ... no apps enabled` | TUI -> Agents -> edit -> install the basic apps |

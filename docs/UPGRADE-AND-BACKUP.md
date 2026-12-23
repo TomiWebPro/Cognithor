@@ -12,8 +12,11 @@ older `37fdd2a` code and restoring a backup of it.
 - `data/cognithor_logs.db` - structured logs
 - `~/.config/cognithor/bootstrap-admin-password` - the one-time admin
   credential file written by `init` (delete it after storing the password;
-  note it is a **shared path**, a second init on the same machine overwrites
-  it - see README step 4). Set `COGNITHOR_BOOTSTRAP_FILE` to move it to a
+  it holds `username=admin` + `password=<value>` - log in with only the value
+  after `password=`). It is a **shared path**: a second init on the same
+  machine never overwrites it - that install writes
+  `bootstrap-admin-password.<sha256(data dir)[:8]>` instead (see README step
+  4). Set `COGNITHOR_BOOTSTRAP_FILE` to move it to a
   per-install path before running `init` (or before a first server boot that
   creates the admin on an empty database).
 

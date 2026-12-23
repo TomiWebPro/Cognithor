@@ -95,3 +95,41 @@ def test_doctor_never_prints_a_secret(tmp_path: Path, monkeypatch) -> None:
     doctor.check_providers(FakeTracker())
     assert secret not in " ".join(captured)
     assert "key set" in " ".join(captured)
+
+
+def test_admin_credential_shape_is_named_but_never_its_value(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q27: the file is username= + password= lines - the doctor says so
+    without ever echoing the password (a whole-file paste gets a 401)."""
+    secret = "SENTINEL-credential-value-never-printed"
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text(f"username=admin\npassword={secret}\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[OK] admin credential" in out
+    assert "username= + password= lines" in out
+    assert secret not in out
+
+
+def test_admin_credential_bare_password_file_is_recognised(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text("just-one-bare-line\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "bare password line" in out
+    assert "just-one-bare-line" not in out
+
+
+def test_admin_credential_missing_file_warns_with_the_override_hint(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", tmp_path / "missing")
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential" in out
+    assert "COGNITHOR_BOOTSTRAP_FILE" in out

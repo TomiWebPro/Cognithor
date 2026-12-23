@@ -20,9 +20,12 @@ is random and may contain quotes or control characters, so never paste it
 into a hand-written JSON string; build the request with `jq` or Python:
 
 ```bash
+# the file is two lines: username=admin and password=<value>
+# send only the value after password=, never the whole file:
+PW=$(grep '^password=' ~/.config/cognithor/bootstrap-admin-password | cut -d= -f2-)
 curl -s -X POST http://127.0.0.1:4464/token \
   -H 'Content-Type: application/json' \
-  -d "$(jq -n --arg u admin --arg p "$PASSWORD" '{username:$u,password:$p}')"
+  -d "$(jq -n --arg u admin --arg p "$PW" '{username:$u,password:$p}')"
 # -> {"access_token":"<jwt>","transport_key":"<base64 AES key>","token_type":"bearer"}
 ```
 

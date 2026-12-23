@@ -110,10 +110,27 @@ def check_encryption_driver() -> bool:
     return False
 
 
+def _credential_shape(path: Path) -> str:
+    """Describe the file's lines by name only - values are never read out."""
+    try:
+        lines = [line.strip() for line in
+                 path.read_text(encoding="utf-8", errors="replace").splitlines()
+                 if line.strip()]
+    except OSError:
+        return "unreadable"
+    keys = {line.split("=", 1)[0] for line in lines if "=" in line}
+    if {"username", "password"} <= keys:
+        return "username= + password= lines"
+    if any("=" not in line for line in lines) and not keys:
+        return "bare password line"
+    return f"{len(lines)} lines"
+
+
 def check_bootstrap_credential() -> None:
     if BOOTSTRAP_FILE.exists():
         mode = oct(BOOTSTRAP_FILE.stat().st_mode & 0o777)
-        _add(OK, "admin credential", f"{BOOTSTRAP_FILE} ({mode})")
+        _add(OK, "admin credential",
+             f"{BOOTSTRAP_FILE} ({mode}, {_credential_shape(BOOTSTRAP_FILE)})")
     else:
         _add(WARN, "admin credential", f"no file at {BOOTSTRAP_FILE}",
              "the server prints a one-time credential at first start; set "
