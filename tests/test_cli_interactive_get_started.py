@@ -94,3 +94,51 @@ def test_the_agents_menu_reuses_the_guided_flow() -> None:
     # the prompts live in exactly one place now
     whole = inspect.getsource(interactive)
     assert whole.count('ask("Agent name"') == 1
+
+
+class _FakeProvider:
+    def __init__(self, name: str, api_key: str | None = None) -> None:
+        self.name = name
+        self.api_key = api_key
+        self.models = {"m1": {}}
+
+
+class _FakeTracker:
+    def __init__(self, providers) -> None:
+        self._providers = providers
+
+    def list_providers(self):
+        return list(self._providers)
+
+
+def test_model_picker_lists_keyed_providers_first(monkeypatch) -> None:
+    seen = {}
+
+    def fake_choose(options, title=""):
+        seen.setdefault("provider_options", list(options))
+        return 0
+
+    monkeypatch.setattr(interactive, "choose", fake_choose)
+    tracker = _FakeTracker([_FakeProvider("anthropic"),
+                            _FakeProvider("ollama"),
+                            _FakeProvider("opencode-go", api_key="k")])
+
+    ref = interactive._pick_model_ref(tracker, "Primary model")
+
+    assert seen["provider_options"] == ["opencode-go", "anthropic", "ollama"]
+    assert ref == "opencode-go::m1"
+
+
+def test_model_picker_without_keys_keeps_the_catalog_order(monkeypatch) -> None:
+    seen = {}
+
+    def fake_choose(options, title=""):
+        seen.setdefault("provider_options", list(options))
+        return 0
+
+    monkeypatch.setattr(interactive, "choose", fake_choose)
+    tracker = _FakeTracker([_FakeProvider("anthropic"), _FakeProvider("ollama")])
+
+    interactive._pick_model_ref(tracker, "Primary model")
+
+    assert seen["provider_options"] == ["anthropic", "ollama"]

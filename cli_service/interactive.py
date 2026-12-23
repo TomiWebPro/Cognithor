@@ -238,9 +238,13 @@ def _pick_model_ref(tracker, prompt_title: str = "Select model") -> Optional[str
         print_warning("No providers configured")
         pause()
         return None
-    pnames = [p.name for p in providers]
+    # A provider that already has a key can actually run the model it serves;
+    # list those first so the default choice is a usable one (a fresh install
+    # otherwise defaults to a catalog provider with no key - Q20/Q25 friction).
+    ordered = sorted(providers, key=lambda p: 0 if getattr(p, "api_key", None) else 1)
+    pnames = [p.name for p in ordered]
     pidx = choose(pnames, title=f"{prompt_title} — Provider")
-    provider = providers[pidx]
+    provider = ordered[pidx]
     if not provider.models:
         print_warning(f"No models for {provider.name}")
         pause()
