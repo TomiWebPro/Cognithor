@@ -1,6 +1,8 @@
 from __future__ import annotations
+import hashlib
 import os
 import secrets
+from pathlib import Path
 from typing import Optional
 
 
@@ -9,6 +11,46 @@ KEY_NAME = "db_key"
 # Headless installs can supply the at-rest key here even when a caller passes
 # key_env_var=None (api_service/log_service/endpoint all do by default).
 DEFAULT_KEY_ENV_VAR = "COGNITHOR_DB_KEY"
+
+
+def _data_dir() -> Path:
+    """The install's data dir, resolved like api_service.database.DB_DIR."""
+    return Path(os.environ.get("COGNITHOR_DATA_DIR")
+                or Path(__file__).resolve().parent.parent / "data"
+                ).expanduser().resolve()
+
+
+def install_key_name(key_name: str = KEY_NAME) -> str:
+    """Keyring entry for THIS install: the global name plus a data-dir suffix.
+
+    Every install of the same OS user used to share one ``Cognithor/db_key``
+    entry, so one install could read or overwrite another's at-rest key (the
+    same isolation gap the bootstrap admin password had before d1526200).
+    The suffix is the first 8 hex chars of sha256(DB_DIR), exactly like the
+    per-install bootstrap credential file.
+    """
+    digest = hashlib.sha256(str(_data_dir()).encode()).hexdigest()[:8]
+    return f"{key_name}.{digest}"
+
+
+def _read_names(key_name: str) -> list[str]:
+    """Entries to try when reading: this install's first, then the legacy one.
+
+    The legacy global ``db_key`` entry is only consulted for an install that
+    already has a database, so a fresh install never adopts another install's
+    key - it creates its own suffixed entry. Existing installs keep working.
+    """
+    if key_name != KEY_NAME:
+        return [key_name]
+    names = [install_key_name()]
+    if (_data_dir() / "cognithor.db").exists():
+        names.append(KEY_NAME)
+    return names
+
+
+def _write_name(key_name: str) -> str:
+    """Entry to write: the per-install one for the at-rest key."""
+    return install_key_name() if key_name == KEY_NAME else key_name
 
 
 class NoEncryptionKeyError(RuntimeError):
@@ -39,12 +81,15 @@ def get_key(
     if not _keyring_available():
         return None
     import keyring
-    try:
-        val = keyring.get_password(service_name, key_name)
-        return val if val else None
-    except Exception as e:
-        logger.error("Failed to get key '%s/%s': %s", service_name, key_name, e)
-        return None
+    for name in _read_names(key_name):
+        try:
+            val = keyring.get_password(service_name, name)
+        except Exception as e:
+            logger.error("Failed to get key '%s/%s': %s", service_name, name, e)
+            continue
+        if val:
+            return val
+    return None
 
 
 def set_key(
@@ -55,11 +100,12 @@ def set_key(
     if not _keyring_available():
         return False
     import keyring
+    name = _write_name(key_name)
     try:
-        keyring.set_password(service_name, key_name, key)
+        keyring.set_password(service_name, name, key)
         return True
     except Exception as e:
-        logger.error("Failed to set key '%s/%s': %s", service_name, key_name, e)
+        logger.error("Failed to set key '%s/%s': %s", service_name, name, e)
         return False
 
 
@@ -67,16 +113,17 @@ def delete_key(
     service_name: str = SERVICE_NAME,
     key_name: str = KEY_NAME,
 ) -> bool:
-    if not get_key(service_name, key_name):
+    name = _write_name(key_name)
+    if not get_key(service_name, name):
         return True
     if not _keyring_available():
         return False
     import keyring
     try:
-        keyring.delete_password(service_name, key_name)
+        keyring.delete_password(service_name, name)
         return True
     except Exception as e:
-        logger.error("Failed to delete key '%s/%s': %s", service_name, key_name, e)
+        logger.error("Failed to delete key '%s/%s': %s", service_name, name, e)
         return False
 
 
