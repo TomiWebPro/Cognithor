@@ -51,7 +51,9 @@ so tests and the installed package cannot drift apart.
 ### 2. Initialize the databases
 
 ```bash
-python3 -m cli_service.onboarding init --no-encrypt
+cognithor --init --no-encrypt
+# equivalent without the entry point on PATH:
+# python3 -m cli_service.server --init --no-encrypt
 ```
 
 This creates `data/cognithor.db` (agents, providers, apps) and
@@ -205,7 +207,7 @@ exits non-zero only when a `[FAIL]` needs action.
 
 | Symptom | Fix |
 |---|---|
-| `[FAIL] databases: missing ...` | `python3 -m cli_service.onboarding init --no-encrypt` |
+| `[FAIL] databases: missing ...` | `cognithor --init --no-encrypt` |
 | `[FAIL] data dir ... does not exist` | run init, or point `COGNITHOR_DATA_DIR` at the right directory |
 | `[WARN] provider ... key MISSING` | TUI (`-i`) -> Providers -> set the API key, then test the model |
 | `[WARN] agent ... no apps enabled` | TUI -> Agents -> edit -> install the basic apps |

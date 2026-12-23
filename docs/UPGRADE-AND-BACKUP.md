@@ -176,7 +176,7 @@ Prerequisites: **Python 3.12** (the pinned `pysqlcipher3` does not build on
    to invent a key** - the env var is the supported path [C]
    (`secure_db_service/key_manager.py`: the env key wins; with no keyring it
    logs *refusing to substitute a known key* and returns no key).
-2. **Initialise encrypted**: `python3 -m cli_service.onboarding init`
+2. **Initialise encrypted**: `python3 -m cli_service.server --init`
    (without `--no-encrypt`), or answer `y` to *Enable database encryption?* in
    the TUI. This fails closed without the SQLCipher driver.
 3. **Start the server**: `python3 -m cli_service.server --encrypt`, or plain

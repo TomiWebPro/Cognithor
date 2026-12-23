@@ -50,7 +50,7 @@ The plain install needs no system packages. Only the encryption extra needs
 ## 2. Initialize the database
 
 ```bash
-python -m cli_service.onboarding init --no-encrypt
+python -m cli_service.server --init --no-encrypt
 ```
 
 - Creates `data/cognithor.db` and `data/cognithor_logs.db` in the checkout,

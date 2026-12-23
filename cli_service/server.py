@@ -212,6 +212,12 @@ def main() -> None:
         help="Run read-only environment/deployment checks and exit",
     )
     parser.add_argument(
+        "--init",
+        action="store_true",
+        help="Initialise data directories and databases (same as "
+             "`python -m cli_service.onboarding init`) and exit",
+    )
+    parser.add_argument(
         "--version",
         action="store_true",
         help="Print the Cognithor version and exit",
@@ -256,6 +262,21 @@ def main() -> None:
     if args.encrypt and args.no_encrypt:
         print_error("Cannot specify both --encrypt and --no-encrypt.")
         sys.exit(1)
+
+    if args.init:
+        # One entry point for install + init + doctor + serve: the docs used to
+        # send newcomers to `python -m cli_service.onboarding init` while
+        # `cognithor --doctor` already lived here (Q24/Q27).
+        from cli_service.onboarding import cmd_init
+
+        if args.no_encrypt:
+            use_encryption = False
+        elif args.encrypt:
+            use_encryption = True
+        else:
+            use_encryption = detect_db_encryption()
+        cmd_init(use_encryption, verbose=True)
+        return
 
     if args.interactive:
         from cli_service.interactive import interactive_main

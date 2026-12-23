@@ -56,7 +56,7 @@ def test_doctor_without_a_database_fails_with_the_init_hint(tmp_path: Path) -> N
     r = _run_doctor(tmp_path)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "[FAIL] databases" in r.stdout
-    assert "onboarding init" in r.stdout
+    assert "--init" in r.stdout
     assert "DB-backed checks skipped" in r.stdout
     assert "Summary:" in r.stdout
 
@@ -74,7 +74,7 @@ def test_doctor_reports_a_failure_for_a_missing_data_dir(tmp_path: Path) -> None
     )
     assert r.returncode == 1
     assert "[FAIL] data dir" in r.stdout
-    assert "onboarding init" in r.stdout
+    assert "--init" in r.stdout
 
 
 def test_doctor_never_prints_a_secret(tmp_path: Path, monkeypatch) -> None:
