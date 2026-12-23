@@ -76,7 +76,12 @@ _UNEXECUTED_TOOL_CALL_RE = re.compile(
     # Q03 2026-12-20: the model also emitted a bare XML app call
     # (<read_from_file app_id="..."><path>...</path></read_from_file>) as its
     # final answer; the run was declared completed instead of repaired.
-    r"|<[a-z_][a-z0-9_]*\s+app_id=",
+    r"|<[a-z_][a-z0-9_]*\s+app_id="
+    # Q05 2026-12-23: the same dialect without app_id= - <open_app id="..."/>,
+    # <list_directory path="..."/> - was not repaired either. The command
+    # vocabulary below is the harness's own, so prose/HTML answers stay clear.
+    r"|<(?:open_app|get_app_schema|close_tab|read_from_file|write_to_file"
+    r"|list_directory|edit_file|file_search|code_grep)\b",
     re.IGNORECASE,
 )
 

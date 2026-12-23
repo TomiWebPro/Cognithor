@@ -117,3 +117,27 @@ def test_unknown_value_falls_back_to_generic(monkeypatch) -> None:
         monkeypatch, {"COGNITHOR_REPAIR_HINT": "loud"}, [_BLOB, "All done."])
     assert result["hints"]["protocol_repair"] == 1
     assert _PROTOCOL_REPAIR_HINT in endpoint.prompts[-1]
+
+
+# Q05 2026-12-23: bare XML app calls without an app_id= attribute were not
+# detected, so the run was declared completed with no work done.
+@pytest.mark.parametrize("blob", [
+    '<open_app id="text_diff" />',
+    '<list_directory path="/tmp/x"/>',
+    '<read_from_file path="a.txt" />',
+    '<get_app_schema app="text_diff"/>',
+])
+def test_bare_xml_app_call_is_repaired(monkeypatch, blob) -> None:
+    result, endpoint = _loop(monkeypatch, {}, [blob, "All done."])
+    assert result["hints"]["protocol_repair"] == 1
+    assert _PROTOCOL_REPAIR_HINT in endpoint.prompts[-1]
+
+
+@pytest.mark.parametrize("answer", [
+    "The changed line is value=12.",
+    '<div id="x">a plain html snippet</div>',
+    "Done: answer.txt written.",
+])
+def test_plain_answers_are_not_repaired(monkeypatch, answer) -> None:
+    result, _ = _loop(monkeypatch, {}, [answer])
+    assert result["hints"]["protocol_repair"] == 0
