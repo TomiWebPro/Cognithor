@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
+import re
 import sqlite3
 import sys
 import time
@@ -33,6 +35,61 @@ sys.path.insert(0, str(REPO))
 from run_agentic_eval import Client, _check_assertion, _create_agent, _seed_workdir  # noqa: E402
 from tasks import TASKS  # noqa: E402
 from api_service.encryption import decrypt_payload, request_aad  # noqa: E402
+
+
+# Credential shapes that must never reach a bundle even when the literal value
+# is not known to this process (Q28): auth-header tokens and sk- style keys.
+_SECRET_PATTERNS = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}"), r"\1<REDACTED>"),
+    (re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{12,}"), r"\1<REDACTED>"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "sk-<REDACTED>"),
+)
+
+
+def _secret_literals() -> list[str]:
+    """Known credential values to scrub, read at call time and never embedded.
+
+    Sources: the provider key files and bootstrap-password files under
+    ~/.config/cognithor/, the deployment credential file named by
+    COGNITHOR_BOOTSTRAP_FILE, and COGNITHOR_BOOTSTRAP_ADMIN_PASSWORD. A missing
+    or unreadable file is skipped. Longest first so a value containing another
+    is fully masked.
+    """
+    values: list[str] = []
+    env_pw = os.environ.get("COGNITHOR_BOOTSTRAP_ADMIN_PASSWORD")
+    if env_pw:
+        values.append(env_pw)
+    cfg = Path.home() / ".config" / "cognithor"
+    candidates = sorted(cfg.glob("*api-key*")) + sorted(cfg.glob("*bootstrap*password*"))
+    bootstrap_file = os.environ.get("COGNITHOR_BOOTSTRAP_FILE")
+    if bootstrap_file:
+        candidates.append(Path(bootstrap_file))
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines() or [""]:
+            value = (line.split("=", 1)[1] if "=" in line else line).strip()
+            if len(value) >= 12:
+                values.append(value)
+    return sorted(dict.fromkeys(values), key=len, reverse=True)
+
+
+def redact_secrets(text: str) -> str:
+    """Scrub known credentials and auth-header token shapes from bundle text."""
+    if not text:
+        return text
+    for value in _secret_literals():
+        text = text.replace(value, "<REDACTED>")
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _write(path: Path, text: str) -> None:
+    """Write bundle text through the redaction layer (Q28: by construction)."""
+    path.write_text(redact_secrets(text), encoding="utf-8")
 
 
 def fetch_events(client, agent_id: str, run_id: str) -> list:
@@ -196,8 +253,7 @@ def write_bundle(run_id: str, meta: dict, run: dict, runtime: dict,
                                if e.get("type") in ("run_started", "run_ended",
                                                     "error", "cancelled")],
     }
-    (bundle / "trace.json").write_text(json.dumps(trace, indent=2, default=str),
-                                      encoding="utf-8")
+    _write(bundle / "trace.json", json.dumps(trace, indent=2, default=str))
 
     # ---- trace.md: readable without the server --------------------------
     lines = [
@@ -254,7 +310,7 @@ def write_bundle(run_id: str, meta: dict, run: dict, runtime: dict,
     lines += ["", "## Hints found in past actions", ""]
     hr = hint_rows(db.get("past_actions") or [])
     lines += [f"- {h['created_at']}: {h['content']}" for h in hr] or ["_none_"]
-    (bundle / "trace.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write(bundle / "trace.md", "\n".join(lines) + "\n")
 
     # ---- summary.md -------------------------------------------------------
     summary = [
@@ -285,19 +341,19 @@ def write_bundle(run_id: str, meta: dict, run: dict, runtime: dict,
                 "- `state/` - agent config, runtime, past actions, notes, alarms, context",
                 "- `raw.json` - untouched API payloads (run record, events, context, runtime)",
                 ""]
-    (bundle / "summary.md").write_text("\n".join(summary), encoding="utf-8")
+    _write(bundle / "summary.md", "\n".join(summary))
 
     # ---- state/ -----------------------------------------------------------
     st = bundle / "state"
-    (st / "agent-config.json").write_text(json.dumps(agent_cfg, indent=2, default=str))
-    (st / "runtime.json").write_text(json.dumps(runtime, indent=2, default=str))
-    (st / "system-prompt.txt").write_text(
-        meta.get("system_prompt") or "(API default - no override)", encoding="utf-8")
-    (st / "past-actions.json").write_text(json.dumps(db.get("past_actions"), indent=2, default=str))
-    (st / "notes.json").write_text(json.dumps(db.get("notes"), indent=2, default=str))
-    (st / "alarms.json").write_text(json.dumps(db.get("alarms"), indent=2, default=str))
-    (st / "context.txt").write_text(context or "", encoding="utf-8")
-    (st / "stored-row-counts.json").write_text(json.dumps({
+    _write(st / "agent-config.json", json.dumps(agent_cfg, indent=2, default=str))
+    _write(st / "runtime.json", json.dumps(runtime, indent=2, default=str))
+    _write(st / "system-prompt.txt",
+           meta.get("system_prompt") or "(API default - no override)")
+    _write(st / "past-actions.json", json.dumps(db.get("past_actions"), indent=2, default=str))
+    _write(st / "notes.json", json.dumps(db.get("notes"), indent=2, default=str))
+    _write(st / "alarms.json", json.dumps(db.get("alarms"), indent=2, default=str))
+    _write(st / "context.txt", context or "")
+    _write(st / "stored-row-counts.json", json.dumps({
         "past_actions": len(db.get("past_actions") or []),
         "notes": len(db.get("notes") or []),
         "alarms": len(db.get("alarms") or []),
@@ -307,10 +363,10 @@ def write_bundle(run_id: str, meta: dict, run: dict, runtime: dict,
     }, indent=2))
 
     # ---- raw.json ---------------------------------------------------------
-    (bundle / "raw.json").write_text(json.dumps({
+    _write(bundle / "raw.json", json.dumps({
         "run": run, "events": events, "context": context,
         "runtime": runtime, "agent_config": agent_cfg,
-    }, indent=2, default=str), encoding="utf-8")
+    }, indent=2, default=str))
     return bundle
 
 
@@ -416,7 +472,7 @@ def main() -> int:
         raw = {"meta": meta, "run": record, "events": events, "context": context,
                "runtime": runtime, "checks": checks}
         raw_name = f"{stamp}-opencode-go-subq-savant-1.4-free-{args.exp}-r{n}.json"
-        (RAW / raw_name).write_text(json.dumps(raw, indent=2, default=str))
+        _write(RAW / raw_name, json.dumps(raw, indent=2, default=str))
         row = {
             "model": args.model_ref.replace("::", "::", 1),
             "task": args.task, "arm": args.arm,
@@ -438,7 +494,7 @@ def main() -> int:
               f"{row['input_tokens']}/{row['output_tokens']} {row['elapsed_s']}s "
               f"run={run_id} class={failure_class}", flush=True)
 
-    (RAW / f"{stamp}-{args.exp}-summary.json").write_text(json.dumps({
+    _write(RAW / f"{stamp}-{args.exp}-summary.json", json.dumps({
         "task": args.task, "arm": args.arm, "model_ref": args.model_ref,
         "max_turns": args.max_turns, "timeout": args.timeout, "mpa": args.mpa,
         "temperature": args.temperature, "branch": branch, "commit": commit,
