@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import inspect
 
+import pytest
+
 from cli_service import interactive
 
 
@@ -125,7 +127,8 @@ def test_model_picker_lists_keyed_providers_first(monkeypatch) -> None:
 
     ref = interactive._pick_model_ref(tracker, "Primary model")
 
-    assert seen["provider_options"] == ["opencode-go", "anthropic", "ollama"]
+    assert seen["provider_options"] == ["opencode-go", "anthropic", "ollama",
+                                        "+ Add a new provider"]
     assert ref == "opencode-go::m1"
 
 
@@ -141,4 +144,66 @@ def test_model_picker_without_keys_keeps_the_catalog_order(monkeypatch) -> None:
 
     interactive._pick_model_ref(tracker, "Primary model")
 
-    assert seen["provider_options"] == ["anthropic", "ollama"]
+    assert seen["provider_options"] == ["anthropic", "ollama", "+ Add a new provider"]
+
+
+def test_model_picker_offers_provider_creation_when_none_exists(monkeypatch) -> None:
+    """A fresh install has no provider: the guided flow offers to create one
+    inline instead of dead-ending the agent without a model."""
+    tracker = _FakeTracker([])
+    created = []
+
+    def fake_create(t):
+        created.append(True)
+        t._providers.append(_FakeProvider("opencode-go", api_key="k"))
+        return "opencode-go"
+
+    monkeypatch.setattr(interactive, "_create_provider_guided", fake_create)
+    monkeypatch.setattr(interactive, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(interactive, "choose", lambda options, title="": 0)
+
+    ref = interactive._pick_model_ref(tracker, "Primary model")
+
+    assert created == [True]
+    assert ref == "opencode-go::m1"
+
+
+def test_model_picker_still_dead_ends_when_provider_creation_is_declined(monkeypatch) -> None:
+    tracker = _FakeTracker([])
+    paused = []
+
+    monkeypatch.setattr(interactive, "_create_provider_guided",
+                        lambda t: pytest.fail("must not create when declined"))
+    monkeypatch.setattr(interactive, "confirm", lambda *a, **k: False)
+    monkeypatch.setattr(interactive, "pause", lambda *a, **k: paused.append(True))
+
+    assert interactive._pick_model_ref(tracker, "Primary model") is None
+    assert paused == [True]
+
+
+def test_model_picker_can_add_a_provider_from_the_list(monkeypatch) -> None:
+    """The picker carries a "+ Add a new provider" entry: picking it runs the
+    guided provider creation and re-loads the list instead of dropping the
+    newcomer back to the main menu."""
+    tracker = _FakeTracker([_FakeProvider("anthropic")])
+    created = []
+    provider_picks = [[1], [0]]  # provider list 1st: [anthropic, add] -> add;
+                                # reloaded list: [aaa-gw (keyed), anthropic, add]
+
+    def fake_create(t):
+        created.append(True)
+        t._providers.append(_FakeProvider("aaa-gw", api_key="k"))
+        return "aaa-gw"
+
+    def fake_choose(options, title=""):
+        if title.endswith("Provider"):
+            return provider_picks.pop(0)[0]
+        return 0  # the model list
+
+    monkeypatch.setattr(interactive, "_create_provider_guided", fake_create)
+    monkeypatch.setattr(interactive, "choose", fake_choose)
+
+    ref = interactive._pick_model_ref(tracker, "Primary model")
+
+    assert created == [True]
+    assert ref == "aaa-gw::m1"

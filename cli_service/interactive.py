@@ -233,25 +233,41 @@ def _pick_provider(tracker, title: str = "Select provider") -> tuple:
 def _pick_model_ref(tracker, prompt_title: str = "Select model") -> Optional[str]:
     from agents_service import build_model_ref
 
-    providers = tracker.list_providers()
-    if not providers:
-        print_warning("No providers configured")
-        pause()
-        return None
-    # A provider that already has a key can actually run the model it serves;
-    # list those first so the default choice is a usable one (a fresh install
-    # otherwise defaults to a catalog provider with no key - Q20/Q25 friction).
-    ordered = sorted(providers, key=lambda p: 0 if getattr(p, "api_key", None) else 1)
-    pnames = [p.name for p in ordered]
-    pidx = choose(pnames, title=f"{prompt_title} — Provider")
-    provider = ordered[pidx]
-    if not provider.models:
-        print_warning(f"No models for {provider.name}")
-        pause()
-        return None
-    mlist = list(provider.models.keys())
-    midx = choose(mlist, title=f"{prompt_title} — Model for {provider.name}")
-    return build_model_ref(provider.name, mlist[midx])
+    while True:
+        providers = tracker.list_providers()
+        if not providers:
+            print_warning("No providers configured")
+            # No provider at all: the guided setup would dead-end here and the
+            # new agent would stay model-less. Offer the same creation flow the
+            # Provider menu uses, inline.
+            if not confirm("Create a provider now?", default=True):
+                pause()
+                return None
+            _create_provider_guided(tracker)
+            providers = tracker.list_providers()
+            if not providers:
+                pause()
+                return None
+        # A provider that already has a key can actually run the model it
+        # serves; list those first so the default choice is a usable one (a
+        # fresh install otherwise defaults to a catalog provider with no key -
+        # Q20/Q25 friction).
+        ordered = sorted(providers, key=lambda p: 0 if getattr(p, "api_key", None) else 1)
+        pnames = [p.name for p in ordered] + ["+ Add a new provider"]
+        pidx = choose(pnames, title=f"{prompt_title} — Provider")
+        if pidx == len(ordered):
+            # the newcomer's provider is not in the list yet - create it here
+            # instead of sending them back to the main menu
+            _create_provider_guided(tracker)
+            continue
+        provider = ordered[pidx]
+        if not provider.models:
+            print_warning(f"No models for {provider.name}")
+            pause()
+            return None
+        mlist = list(provider.models.keys())
+        midx = choose(mlist, title=f"{prompt_title} — Model for {provider.name}")
+        return build_model_ref(provider.name, mlist[midx])
 
 
 def _ensure_provider_key(provider_name: str, tracker) -> bool:

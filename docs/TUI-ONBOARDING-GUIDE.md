@@ -167,8 +167,9 @@ reads the 1970 epoch. Leave it alone unless you want simulated time.
 
 ## Known friction (as of 2026-12-23)
 
-1. The guided entry chains agent, model, apps, key and server start; provider
-   creation and the port change are still separate menus.
+1. The guided entry chains agent, model, apps, key and server start; the model
+   picker carries a `+ Add a new provider` entry so a missing provider is
+   created inline (the port change is still a separate menu, Connection Info).
 2. Connection Info can change the server port and asks before generating a
    frontend password (it used to do that silently).
 3. Encryption is unavailable unless `pysqlcipher3` is installed; it builds on
