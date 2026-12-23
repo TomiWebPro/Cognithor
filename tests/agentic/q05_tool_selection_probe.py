@@ -241,6 +241,7 @@ def main() -> int:
     client = Client()
     model = args.model_ref.split("::", 1)[1]
     provider = args.model_ref.split("::", 1)[0]
+    model_slug = args.model_ref.replace("::", "-").replace("/", "-")
     r, body = client.call("POST", f"/providers/{provider}/test-model/{model}", json={})
     print(f"provider test-model {provider}/{model}: {r.status_code} {trunc(body, 300)}",
           flush=True)
@@ -335,7 +336,7 @@ def main() -> int:
                 raw = {"meta": meta, "run": record, "events": events,
                        "context": context, "runtime": runtime, "checks": checks,
                        "app_counts": counts, "right_app": right_app}
-                (RAW / f"{stamp}-opencode-go-subq-savant-1.4-free-Q05-"
+                (RAW / f"{stamp}-{model_slug}-Q05-"
                        f"{task['id']}-{arm}-r{n}.json").write_text(
                     json.dumps(raw, indent=2, default=str))
                 row = {
