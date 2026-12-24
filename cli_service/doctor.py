@@ -80,12 +80,13 @@ def check_data_dir() -> None:
         _add(OK, "data dir", str(DATA_DIR))
 
 
-def check_databases() -> None:
+def check_databases() -> bool:
+    """Validate that required DB files exist and have a readable SQLite/cipher header."""
     missing = [p.name for p in DB_FILES if not p.exists()]
     if missing:
         _add(FAIL, "databases", "missing " + ", ".join(missing),
              "cognithor --init (or python -m cli_service.server --init)")
-        return
+        return False
     parts = []
     problems = []
     for p in DB_FILES:
@@ -110,8 +111,9 @@ def check_databases() -> None:
         detail = "; ".join(parts + problems)
         _add(FAIL, "databases", detail,
              "check file permissions or re-initialize the corrupt/empty DB with cognithor --init")
-        return
+        return False
     _add(OK, "databases", "; ".join(parts))
+    return True
 
 
 def check_encryption_driver() -> bool:
@@ -340,12 +342,12 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
 
     check_python()
     check_data_dir()
-    check_databases()
+    db_ok = check_databases()
     check_encryption_driver()
     check_bootstrap_credential()
     check_apps()
 
-    if DB_PATH.exists():
+    if db_ok and DB_PATH.exists():
         if use_encryption is None:
             try:
                 from cli_service.server import detect_db_encryption

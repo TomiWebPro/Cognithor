@@ -375,14 +375,14 @@ def test_doctor_fails_on_empty_or_unreadable_database(
     db1.write_bytes(b"")
     db2.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
     monkeypatch.setattr(doctor, "DB_FILES", [db1, db2])
-    doctor.check_databases()
+    assert doctor.check_databases() is False
     out = capsys.readouterr().out
     assert "[FAIL] databases" in out
     assert "cognithor.db is empty (0 B)" in out
     assert "cognithor_logs.db 48 B plain-text" in out
 
     db1.write_bytes(b"short")
-    doctor.check_databases()
+    assert doctor.check_databases() is False
     out_trunc = capsys.readouterr().out
     assert "[FAIL] databases" in out_trunc
     assert "cognithor.db is truncated (5 B < 16 B header)" in out_trunc
@@ -391,10 +391,24 @@ def test_doctor_fails_on_empty_or_unreadable_database(
     def _boom(_p: Path) -> bool:
         raise PermissionError("denied")
     monkeypatch.setattr(doctor, "_is_encrypted_file", _boom)
-    doctor.check_databases()
+    assert doctor.check_databases() is False
     out2 = capsys.readouterr().out
     assert "[FAIL] databases" in out2
     assert "unreadable (PermissionError)" in out2
+
+
+def test_doctor_skips_db_backed_checks_when_db_header_is_truncated(tmp_path: Path) -> None:
+    """Q24/Q27: avoid misleading cascading db-mode/open failures on a truncated DB."""
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "cognithor.db").write_bytes(b"short")
+    (data / "cognithor_logs.db").write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
+    r = _run_doctor(tmp_path)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "[FAIL] databases" in r.stdout
+    assert "truncated (5 B < 16 B header)" in r.stdout
+    assert "DB-backed checks skipped" in r.stdout
+    assert "[OK] db mode" not in r.stdout
 
 
 def test_doctor_warns_on_whitespace_or_placeholder_provider_api_key(capsys) -> None:
