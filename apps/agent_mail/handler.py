@@ -230,14 +230,16 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     rows = store.all()
 
     if op == "inbox":
-        inbox = _matching(rows, recipient=agent_id)
+        all_inbox = _matching(rows, recipient=agent_id)
         # SQL order: status unread-first, then created_at DESC, id DESC.
-        inbox = sorted(
-            inbox,
+        all_inbox = sorted(
+            all_inbox,
             key=lambda r: (0 if str(_field(r, "status", "")) == "unread" else 1,
                            _desc(str(_field(r, "created_at", ""))),
                            _desc(str(_field(r, "id", "")))),
-        )[:max_rows]
+        )
+        truncated = len(all_inbox) > max_rows
+        inbox = all_inbox[:max_rows]
         listed = [_summary(r) for r in inbox]
         # Every listed id must survive: #408 drops the rows from tabbed
         # results, so this line is the only place the ids reach the next turn.
@@ -245,19 +247,23 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         # unreachable, the agent re-listed until the guard stalled it). The
         # count is already bounded by max_rows (default 20, hard 50).
         ids = ",".join(m["id"] for m in listed)
-        return done(True, _rows=rows, messages=listed,
+        return done(True, _rows=rows, messages=listed, truncated=truncated,
                     past_action_summary=(
                         f"agent_mail: inbox -> unread={_unread_count(rows, agent_id)} "
-                        f"ids={ids}{_inbox_order_label(listed)}"))
+                        f"ids={ids}{_inbox_order_label(listed)}"
+                        + (" [truncated rows]" if truncated else "")))
 
     if op == "sent":
-        sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
+        all_sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")
+        truncated = len(all_sent) > max_rows
+        sent = all_sent[:max_rows]
         listed = [_summary(r) for r in sent]
         ids = ",".join(m["id"] for m in listed)
-        return done(True, _rows=rows, messages=listed,
+        return done(True, _rows=rows, messages=listed, truncated=truncated,
                     past_action_summary=(
                         f"agent_mail: sent -> unread={_unread_count(rows, agent_id)} "
-                        f"ids={ids}"))
+                        f"ids={ids}"
+                        + (" [truncated rows]" if truncated else "")))
 
     if op == "send" or op == "reply":
         recipient = _clean_str(params.get("to"), 64)
@@ -272,10 +278,16 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                 recipient = str(original["sender"] or "")
         if not _RECIPIENT_RE.match(recipient):
             return done(False, f"Invalid recipient: {recipient!r}")
-        body = _clean_str(params.get("body"), min(max_body, max_chars))
+        body_cap = min(max_body, max_chars)
+        raw_body = "".join(c for c in str(params.get("body") or "") if c >= " " or c in "\t\n").strip()
+        body = _clean_str(params.get("body"), body_cap)
         if not body:
             return done(False, "body is required")
+        raw_subject = "".join(c for c in str(params.get("subject") or "") if c >= " " or c in "\t\n").strip()
         subject = _clean_str(params.get("subject"), _MAX_SUBJECT)
+        body_truncated = len(raw_body) > len(body)
+        subject_truncated = len(raw_subject) > len(subject)
+        truncated = body_truncated or subject_truncated
         if op == "send" and not subject:
             return done(False, "subject is required for send")
         if op == "reply" and original is not None and not subject:
@@ -319,9 +331,19 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                     trimmed += 1
         # A self-send or a global trim changes counts derived from the
         # pre-send rows — reload for those cases.
+        trunc_note = ""
+        if body_truncated:
+            trunc_note += f" [truncated body {len(raw_body)}->{len(body)} chars; pass max_chars up to {_HARD_MAX_CHARS}]"
+        if subject_truncated:
+            trunc_note += f" [truncated subject {len(raw_subject)}->{len(subject)} chars]"
+        extra = {}
+        if body_truncated:
+            extra["original_body_len"] = len(raw_body)
+            extra["stored_body_len"] = len(body)
         return done(True, _rows=None if (recipient == agent_id or trimmed) else rows,
                     id=mid, thread=thread, to=recipient, trimmed=trimmed,
-                    past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}")
+                    truncated=truncated, **extra,
+                    past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}{trunc_note}")
 
     if op in ("read", "ack", "delete"):
         mid = _clean_str(params.get("id"), 64)

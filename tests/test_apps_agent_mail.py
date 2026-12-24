@@ -64,3 +64,42 @@ def test_missing_recipient_fails_cleanly() -> None:
             assert "recipient" in executed["error"]
         finally:
             stop_services(services)
+
+
+def test_truncation_is_reported_on_send_and_list() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            long_body = "x" * 650
+            sent_long = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Long", "body": long_body},
+            }), "execute")
+            assert sent_long["success"] is True
+            assert sent_long["truncated"] is True
+            assert sent_long["original_body_len"] == 650
+            assert sent_long["stored_body_len"] == 500
+            assert "truncated body 650->500" in sent_long["past_action_summary"]
+
+            sent_short = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Short", "body": "ok"},
+            }), "execute")
+            assert sent_short["success"] is True
+            assert sent_short["truncated"] is False
+
+            inbox_cut = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "inbox", "max_rows": 1},
+            }), "execute")
+            assert inbox_cut["truncated"] is True
+            assert "[truncated rows]" in inbox_cut["past_action_summary"]
+
+            inbox_full = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "inbox", "max_rows": 10},
+            }), "execute")
+            assert inbox_full["truncated"] is False
+        finally:
+            stop_services(services)
