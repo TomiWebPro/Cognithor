@@ -93,6 +93,14 @@ def test_path_alias_and_missing_path_fail_fast() -> None:
             assert executed["success"] is True
             assert "alias content" in executed["content"]
 
+            executed_snake = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "read_from_file",
+                "action": {"file_path": str(target)},
+            }), "execute")
+            assert executed_snake["success"] is True
+            assert "alias content" in executed_snake["content"]
+
             missing = result_of(dispatch(services, agent_id, {
                 "command": "execute",
                 "app_id": "read_from_file",

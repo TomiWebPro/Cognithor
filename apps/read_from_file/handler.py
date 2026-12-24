@@ -80,7 +80,7 @@ def _requested_file_path(params: dict) -> str:
     carried the right absolute path under ``path``).  Accept both; callers
     must still reject a missing path instead of running on "".
     """
-    for key in ("filePath", "path"):
+    for key in ("filePath", "path", "file_path"):
         value = params.get(key)
         if value not in (None, ""):
             return value
@@ -117,7 +117,7 @@ def execute_read_file(
         # on.  Say what is actually missing instead.
         return {
             "success": False,
-            "error": "missing required parameter: filePath (path is accepted as an alias)",
+            "error": "missing required parameter: filePath (path and file_path are accepted as aliases)",
             "path": "",
             "past_action_summary": "read_from_file denied: filePath is required",
         }
