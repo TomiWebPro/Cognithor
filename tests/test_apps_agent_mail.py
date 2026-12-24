@@ -197,3 +197,23 @@ def test_message_id_alias_on_read_ack_delete() -> None:
             assert deleted["success"] is True
         finally:
             stop_services(services)
+
+
+def test_reply_accepts_message_id_alias() -> None:
+    """Parity with read/ack/delete: reply also accepts 'message_id' for 'id'."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Orig", "body": "ping"},
+            }), "execute")
+            replied = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "reply", "message_id": sent["id"], "body": "pong"},
+            }), "execute")
+            assert replied["success"] is True
+            assert replied["thread"] == sent["thread"]
+        finally:
+            stop_services(services)

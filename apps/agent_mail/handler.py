@@ -278,7 +278,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         recipient = _clean_str(params.get("to"), 64)
         original = None
         if op == "reply":
-            mid = _clean_str(params.get("id"), 64)
+            mid = _clean_str(params.get("id") or params.get("message_id"), 64)
             if mid:
                 found = _matching(rows, message_id=mid, recipient=agent_id)
                 original = found[0] if found else None
