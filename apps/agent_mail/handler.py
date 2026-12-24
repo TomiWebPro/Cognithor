@@ -435,6 +435,9 @@ def generate_agent_mail_interface(
         for m in rows:
             lines.append(f"  {m.get('id', '')} {m.get('from', '')} \u2192 {m.get('subject', '')} "
                          f"[{str(m.get('thread', ''))[:8]}] ({m.get('status', '')})")
+        first_id = rows[0].get("id", "")
+        if first_id and not (result and result.get("reply_params")):
+            lines.append(f'  Next: read with {{"op":"read","id":"{first_id}"}}')
 
     if result and result.get("reply_params"):
         lines.append(f"  Next: reply {result['reply_params'][:160]}")

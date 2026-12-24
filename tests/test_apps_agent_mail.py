@@ -244,3 +244,19 @@ def test_reply_accepts_message_id_alias() -> None:
             assert replied["thread"] == sent["thread"]
         finally:
             stop_services(services)
+
+
+def test_inbox_interface_hints_read_op() -> None:
+    """Inbox listing should show a concrete read command for the first message."""
+    from apps.agent_mail.handler import generate_agent_mail_interface
+
+    text = generate_agent_mail_interface({
+        "result": {
+            "success": True,
+            "op": "inbox",
+            "unread_count": 1,
+            "messages": [{"id": "abc123def456", "from": "boss1", "subject": "Do X",
+                          "thread": "t12345678", "status": "unread"}],
+        }
+    })
+    assert '{"op":"read","id":"abc123def456"}' in text
