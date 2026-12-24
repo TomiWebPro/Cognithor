@@ -223,7 +223,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     if not agent_id:
         return done(False, "agent_id is required")
     if op not in _VALID_OPS:
-        return done(False, f"Unknown op: {op!r}")
+        return done(False, f"Unknown op: {op!r}. Valid ops: {', '.join(_VALID_OPS)}")
     if store is None:
         return done(False, "Mail service unavailable (no agent-scoped record store)")
 
@@ -431,7 +431,8 @@ def generate_agent_mail_interface(
         lines.append(error_line(result))
     elif result is None:
         lines.append(not_executed(
-            'Run execute with {"op":"send","to":"<agent_id>","subject":"...","body":"..."}.'
+            'Run execute with {"op":"send","to":"<agent_id>","subject":"...","body":"..."}. '
+            f'Valid ops: {", ".join(_VALID_OPS)}.'
         ))
 
     out, _, _, _ = truncate_lines("\n".join(lines), max_lines=_MAX_INTERFACE_LINES,

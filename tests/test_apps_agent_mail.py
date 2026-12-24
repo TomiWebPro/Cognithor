@@ -103,3 +103,24 @@ def test_truncation_is_reported_on_send_and_list() -> None:
             assert inbox_full["truncated"] is False
         finally:
             stop_services(services)
+
+
+def test_valid_ops_listed_on_open_and_unknown_op() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            opened = result_of(dispatch(services, agent_id, {
+                "command": "open", "app_id": APP, "params": {},
+            }), "open")
+            for op_name in ("send", "inbox", "sent", "read", "ack", "reply", "delete", "clear"):
+                assert op_name in opened["interface"]
+
+            bad = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "action": {"op": "list_inbox"},
+            }), "execute")
+            assert bad["success"] is False
+            assert "Valid ops:" in bad["error"]
+            assert "inbox" in bad["error"] and "read" in bad["error"]
+        finally:
+            stop_services(services)
