@@ -105,6 +105,7 @@ def test_admin_credential_shape_is_named_but_never_its_value(
     secret = "SENTINEL-credential-value-never-printed"
     cred = tmp_path / "bootstrap-admin-password"
     cred.write_text(f"username=admin\npassword={secret}\n", encoding="utf-8")
+    cred.chmod(0o600)
     monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
     doctor.check_bootstrap_credential()
     out = capsys.readouterr().out
@@ -167,6 +168,7 @@ def test_admin_credential_prefers_namespaced_per_install_file(
     shared.write_text("username=admin\npassword=OTHER-INSTALL-SECRET\n", encoding="utf-8")
     per_install = shared.with_name(f"{shared.name}.{suffix}")
     per_install.write_text("username=admin\npassword=THIS-INSTALL-SECRET\n", encoding="utf-8")
+    per_install.chmod(0o600)
     monkeypatch.setattr(doctor, "DATA_DIR", data_dir)
     monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", shared)
     doctor.check_bootstrap_credential()
@@ -272,3 +274,21 @@ def test_doctor_warns_on_opencode_missing_session_header(monkeypatch, capsys) ->
     assert "x-opencode-session" in out
     assert "[OK] provider: oc-ok:" in out
     assert "sk-never-printed" not in out
+
+
+def test_admin_credential_warns_on_loose_permissions(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q25/Q27: bootstrap-admin-password should not be group/world-readable."""
+    secret = "SENTINEL-loose-mode-never-printed"
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text(f"username=admin\npassword={secret}\n", encoding="utf-8")
+    cred.chmod(0o600)
+    cred.chmod(0o644)
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential" in out
+    assert "readable by group/others" in out
+    assert "chmod 600" in out
+    assert secret not in out

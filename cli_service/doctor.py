@@ -133,12 +133,18 @@ def check_bootstrap_credential() -> None:
     namespaced = BOOTSTRAP_FILE.with_name(f"{BOOTSTRAP_FILE.name}.{suffix}")
     target = namespaced if namespaced.exists() else BOOTSTRAP_FILE
     if target.exists():
-        mode = oct(target.stat().st_mode & 0o777)
+        mode_bits = target.stat().st_mode & 0o777
+        mode = oct(mode_bits)
         note = "per-install" if target == namespaced else ""
         parts = [mode, _credential_shape(target)]
         if note:
             parts.append(note)
-        _add(OK, "admin credential", f"{target} ({', '.join(parts)})")
+        if mode_bits & 0o077:
+            _add(WARN, "admin credential",
+                 f"{target} ({', '.join(parts)}) - readable by group/others",
+                 f"restrict permissions: chmod 600 {target}")
+        else:
+            _add(OK, "admin credential", f"{target} ({', '.join(parts)})")
     else:
         _add(WARN, "admin credential", f"no file at {BOOTSTRAP_FILE}",
              "run cognithor --init (or start the server) to generate it; set "
