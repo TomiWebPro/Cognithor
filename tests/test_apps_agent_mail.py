@@ -247,7 +247,8 @@ def test_reply_accepts_message_id_alias() -> None:
 
 
 def test_inbox_interface_hints_read_op() -> None:
-    """Inbox listing should show a concrete read command for the first message."""
+    """Inbox listing should show a concrete read command for the first message;
+    sent listing should not (read only accepts messages addressed to you)."""
     from apps.agent_mail.handler import generate_agent_mail_interface
 
     text = generate_agent_mail_interface({
@@ -260,3 +261,37 @@ def test_inbox_interface_hints_read_op() -> None:
         }
     })
     assert '{"op":"read","id":"abc123def456"}' in text
+
+    sent_text = generate_agent_mail_interface({
+        "result": {
+            "success": True,
+            "op": "sent",
+            "unread_count": 0,
+            "messages": [{"id": "sent123def45", "from": "me", "subject": "Sent X",
+                          "thread": "t12345678", "status": "unread"}],
+        }
+    })
+    assert '{"op":"read","id":"sent123def45"}' not in sent_text
+
+
+def test_inbox_past_action_summary_hints_read_op() -> None:
+    """past_action_summary on inbox must echo the read command so agents don't loop inbox."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Ping", "body": "hello"},
+            }), "execute")
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "action": {"op": "inbox"},
+            }), "execute")
+            assert f'Next: {{"op":"read","id":"{sent["id"]}"}}' in inbox["past_action_summary"]
+
+            sent_list = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "action": {"op": "sent"},
+            }), "execute")
+            assert '{"op":"read"' not in sent_list["past_action_summary"]
+        finally:
+            stop_services(services)

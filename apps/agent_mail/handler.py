@@ -258,10 +258,11 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         # unreachable, the agent re-listed until the guard stalled it). The
         # count is already bounded by max_rows (default 20, hard 50).
         ids = ",".join(m["id"] for m in listed)
+        next_hint = f' Next: {{"op":"read","id":"{listed[0]["id"]}"}}' if listed else ""
         return done(True, _rows=rows, messages=listed, truncated=truncated,
                     past_action_summary=(
                         f"agent_mail: inbox -> unread={_unread_count(rows, agent_id)} "
-                        f"ids={ids}{_inbox_order_label(listed)}"
+                        f"ids={ids}{_inbox_order_label(listed)}{next_hint}"
                         + (" [truncated rows]" if truncated else "")))
 
     if op == "sent":
@@ -436,7 +437,7 @@ def generate_agent_mail_interface(
             lines.append(f"  {m.get('id', '')} {m.get('from', '')} \u2192 {m.get('subject', '')} "
                          f"[{str(m.get('thread', ''))[:8]}] ({m.get('status', '')})")
         first_id = rows[0].get("id", "")
-        if first_id and not (result and result.get("reply_params")):
+        if first_id and (result or {}).get("op", "inbox") == "inbox" and not (result and result.get("reply_params")):
             lines.append(f'  Next: read with {{"op":"read","id":"{first_id}"}}')
 
     if result and result.get("reply_params"):
