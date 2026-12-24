@@ -320,3 +320,21 @@ def test_doctor_warns_on_missing_or_malformed_provider_base_url(monkeypatch, cap
     assert "api.example.com/v1" in out
     assert "[OK] provider: good-url:" in out
     assert "sk-never-printed" not in out
+
+
+def test_doctor_warns_on_invalid_api_port(capsys) -> None:
+    """Q25/Q27: api_port must be an integer in 1..65535."""
+    class FakeConfig:
+        def __init__(self, port: str):
+            self._port = port
+
+        def get_all_config(self):
+            return {"api_host": "127.0.0.1", "api_port": self._port}
+
+    doctor.check_api_config(FakeConfig("abc"))
+    doctor.check_api_config(FakeConfig("70000"))
+    doctor.check_api_config(FakeConfig("0"))
+    doctor.check_api_config(FakeConfig("4464"))
+    out = capsys.readouterr().out
+    assert out.count("invalid api_port") == 3
+    assert "[OK] api config: 127.0.0.1:4464" in out

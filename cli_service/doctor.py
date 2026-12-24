@@ -176,8 +176,17 @@ def _open_services(use_encryption: bool):
 def check_api_config(config_mgr) -> tuple[str, str]:
     cfg = config_mgr.get_all_config()
     host = cfg.get("api_host") or "0.0.0.0"
-    port = cfg.get("api_port") or "4464"
-    _add(OK, "api config", f"{host}:{port}")
+    port = str(cfg.get("api_port") or "4464").strip()
+    try:
+        port_num = int(port)
+        valid_port = 1 <= port_num <= 65535
+    except ValueError:
+        valid_port = False
+    if not valid_port:
+        _add(WARN, "api config", f"{host}:{port} - invalid api_port",
+             "set a port between 1 and 65535 in cognithor -i -> Connection Info")
+    else:
+        _add(OK, "api config", f"{host}:{port}")
     return host, port
 
 
