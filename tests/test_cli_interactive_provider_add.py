@@ -50,7 +50,7 @@ def _feed(monkeypatch, answers, secrets=(), confirms=()):
 def test_add_provider_saves_models_key_and_header(monkeypatch) -> None:
     _feed(monkeypatch,
           answers=["opencode-go", "https://opencode.ai/zen/go/v1", None,
-                   "subq-savant-1.4-free, beam-contributor", "x-opencode-session"],
+                   "iceman-contributor-free, beam-contributor", "x-opencode-session"],
           secrets=["sk-test-key", "e3188bf7-uuid"],
           confirms=[True])
     tracker = _FakeTracker()
@@ -63,7 +63,7 @@ def test_add_provider_saves_models_key_and_header(monkeypatch) -> None:
     assert rec.name == "opencode-go"
     assert rec.base_url == "https://opencode.ai/zen/go/v1"
     assert rec.endpoint_path == "/chat/completions"
-    assert rec.models == {"subq-savant-1.4-free": "subq-savant-1.4-free",
+    assert rec.models == {"iceman-contributor-free": "iceman-contributor-free",
                           "beam-contributor": "beam-contributor"}
     assert rec.api_key == "sk-test-key"
     assert rec.headers_template == {"x-opencode-session": "e3188bf7-uuid"}
