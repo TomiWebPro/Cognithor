@@ -355,7 +355,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                     past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}{trunc_note}")
 
     if op in ("read", "ack", "delete"):
-        mid = _clean_str(params.get("id"), 64)
+        mid = _clean_str(params.get("id") or params.get("message_id"), 64)
         if not mid:
             return done(False, "id is required")
         found = _matching(rows, message_id=mid, recipient=agent_id)

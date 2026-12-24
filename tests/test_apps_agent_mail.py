@@ -166,3 +166,34 @@ def test_missing_op_with_message_fields_fails_instead_of_inbox() -> None:
             assert empty["op"] == "inbox"
         finally:
             stop_services(services)
+
+
+def test_message_id_alias_on_read_ack_delete() -> None:
+    """Agents sometimes pass 'message_id' instead of 'id' for read/ack/delete."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Alias", "body": "ok"},
+            }), "execute")
+            mid = sent["id"]
+            read = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "message_id": mid},
+            }), "execute")
+            assert read["success"] is True
+            assert read["id"] == mid
+            ack = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "ack", "message_id": mid},
+            }), "execute")
+            assert ack["success"] is True
+            deleted = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "delete", "message_id": mid},
+            }), "execute")
+            assert deleted["success"] is True
+        finally:
+            stop_services(services)
