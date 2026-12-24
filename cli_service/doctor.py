@@ -208,6 +208,8 @@ def check_agents(agent_mgr, agent_app_mgr) -> None:
             problems.append("no model linked")
         if a.context_window < 100_000:
             problems.append(f"small context_window {a.context_window}")
+        if a.max_past_actions < 64:
+            problems.append(f"small max_past_actions {a.max_past_actions}")
         if not apps:
             problems.append("no apps enabled")
         detail = (f"{a.name} ({a.agent_id}): ctx {a.context_window}, "
@@ -215,7 +217,8 @@ def check_agents(agent_mgr, agent_app_mgr) -> None:
                   f"model {a.model_ref or '-'}")
         if problems:
             _add(WARN, "agent", detail + " - " + ", ".join(problems),
-                 "cognithor -i -> Agent Management -> edit the agent (model, apps, 1M context)")
+                 "cognithor -i -> Agent Management -> edit the agent "
+                 "(model, apps, 1M context, 128 past actions)")
         else:
             _add(OK, "agent", detail)
 

@@ -176,3 +176,31 @@ def test_admin_credential_prefers_namespaced_per_install_file(
     assert "per-install" in out
     assert "OTHER-INSTALL-SECRET" not in out
     assert "THIS-INSTALL-SECRET" not in out
+
+
+def test_doctor_warns_on_small_max_past_actions(monkeypatch, capsys) -> None:
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, max_past_actions: int):
+            self.name = name
+            self.agent_id = agent_id
+            self.context_window = 1_000_000
+            self.max_past_actions = max_past_actions
+            self.model_ref = "opencode-go::beam-contributor"
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("small", "a1", 15),
+                FakeAgent("good", "a2", 128),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps())
+    out = capsys.readouterr().out
+    assert "[WARN] agent: small (a1):" in out
+    assert "small max_past_actions 15" in out
+    assert "128 past actions" in out
+    assert "[OK] agent: good (a2):" in out
