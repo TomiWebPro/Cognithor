@@ -452,7 +452,8 @@ def run_task(
     for s in steps:
         for t in s.get("turn_timeline") or []:
             for res in t.get("results") or []:
-                err = str((res or {}).get("error") or (res or {}).get("raw") or "")
+                rdata = (res or {}).get("data") if isinstance((res or {}).get("data"), dict) else {}
+                err = str((res or {}).get("error") or rdata.get("error") or (res or {}).get("raw") or "")
                 if "Missing 'op'" in err:
                     missing_op_hits += 1
                 if "Unknown op" in err:

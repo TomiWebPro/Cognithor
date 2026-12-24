@@ -239,8 +239,19 @@ def run_step(
     out_tok = int(usage.get("output_tokens") or sum(int((t.get("usage") or {}).get("output_tokens") or 0) for t in tl))
     cache_tok = int(
         usage.get("cached_tokens")
+        or usage.get("cache_read_tokens")
         or usage.get("cache_read_input_tokens")
-        or sum(int((t.get("usage") or {}).get("cached_tokens") or (t.get("usage") or {}).get("cache_read_input_tokens") or 0) for t in tl)
+        or usage.get("prompt_cache_hit_tokens")
+        or sum(
+            int(
+                (t.get("usage") or {}).get("cached_tokens")
+                or (t.get("usage") or {}).get("cache_read_tokens")
+                or (t.get("usage") or {}).get("cache_read_input_tokens")
+                or (t.get("usage") or {}).get("prompt_cache_hit_tokens")
+                or 0
+            )
+            for t in tl
+        )
     )
     return {
         "label": label,
@@ -490,7 +501,8 @@ def run_org_sim(
     for s in steps:
         for t in s.get("turn_timeline") or []:
             for res in t.get("results") or []:
-                err = str((res or {}).get("error") or (res or {}).get("raw") or "")
+                rdata = (res or {}).get("data") if isinstance((res or {}).get("data"), dict) else {}
+                err = str((res or {}).get("error") or rdata.get("error") or (res or {}).get("raw") or "")
                 if "Missing 'op'" in err:
                     missing_op_hits += 1
                 if "Unknown op" in err:
