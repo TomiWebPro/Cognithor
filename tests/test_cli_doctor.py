@@ -338,3 +338,24 @@ def test_doctor_warns_on_invalid_api_port(capsys) -> None:
     out = capsys.readouterr().out
     assert out.count("invalid api_port") == 3
     assert "[OK] api config: 127.0.0.1:4464" in out
+
+
+def test_admin_credential_warns_on_empty_or_unreadable_file(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q25/Q27: empty or unreadable bootstrap-admin-password must warn, not OK."""
+    empty = tmp_path / "bootstrap-admin-password"
+    empty.write_text("   \n\n", encoding="utf-8")
+    empty.chmod(0o600)
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", empty)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential" in out
+    assert "0 lines" in out
+    assert "cognithor --init" in out
+
+    monkeypatch.setattr(doctor, "_credential_shape", lambda _p: "unreadable")
+    doctor.check_bootstrap_credential()
+    out2 = capsys.readouterr().out
+    assert "[WARN] admin credential" in out2
+    assert "unreadable" in out2

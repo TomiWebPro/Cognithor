@@ -136,10 +136,15 @@ def check_bootstrap_credential() -> None:
         mode_bits = target.stat().st_mode & 0o777
         mode = oct(mode_bits)
         note = "per-install" if target == namespaced else ""
-        parts = [mode, _credential_shape(target)]
+        shape = _credential_shape(target)
+        parts = [mode, shape]
         if note:
             parts.append(note)
-        if mode_bits & 0o077:
+        if shape in ("unreadable", "0 lines"):
+            _add(WARN, "admin credential",
+                 f"{target} ({', '.join(parts)}) - file is {shape}",
+                 "regenerate it with cognithor --init or fix file permissions")
+        elif mode_bits & 0o077:
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - readable by group/others",
                  f"restrict permissions: chmod 600 {target}")
