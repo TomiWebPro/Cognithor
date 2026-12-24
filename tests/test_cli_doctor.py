@@ -389,3 +389,30 @@ def test_doctor_fails_on_empty_or_unreadable_database(
     out2 = capsys.readouterr().out
     assert "[FAIL] databases" in out2
     assert "unreadable (PermissionError)" in out2
+
+
+def test_doctor_warns_on_whitespace_or_placeholder_provider_api_key(capsys) -> None:
+    """Q25/Q27: whitespace-only or <placeholder> api_key must warn without leaking value."""
+    class FakeProvider:
+        def __init__(self, name: str, api_key: str):
+            self.name = name
+            self.models = ["m1"]
+            self.api_key = api_key
+            self.base_url = "https://api.example.com/v1"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("ws-key", "   "),
+                FakeProvider("ph-key", "<YOUR_API_KEY>"),
+                FakeProvider("real-key", "sk-never-printed"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: ws-key: models 1, key MISSING" in out
+    assert "[WARN] provider: ph-key: models 1, key PLACEHOLDER" in out
+    assert "[OK] provider: real-key: models 1, key set" in out
+    assert "<YOUR_API_KEY>" not in out
+    assert "sk-never-printed" not in out

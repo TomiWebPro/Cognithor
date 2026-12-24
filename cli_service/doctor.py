@@ -221,7 +221,13 @@ def check_providers(tracker) -> None:
         return
     for p in providers:
         models = getattr(p, "models", None) or []
-        has_key = bool(getattr(p, "api_key", None))
+        raw_key = getattr(p, "api_key", None)
+        key_str = str(raw_key or "").strip()
+        is_placeholder_key = bool(
+            key_str and key_str.startswith("<") and key_str.endswith(">")
+        )
+        has_key = bool(key_str) and not is_placeholder_key
+        key_state = "set" if has_key else ("PLACEHOLDER" if is_placeholder_key else "MISSING")
         raw_base_url = getattr(p, "base_url", None)
         base_url = str(raw_base_url or "").strip().lower()
         hdrs = getattr(p, "headers_template", None) or {}
@@ -233,7 +239,7 @@ def check_providers(tracker) -> None:
                     if val and not (val.startswith("<") and val.endswith(">")):
                         has_opencode_session = True
                     break
-        detail = f"{p.name}: models {len(models)}, key {'set' if has_key else 'MISSING'}"
+        detail = f"{p.name}: models {len(models)}, key {key_state}"
         if raw_base_url is not None and not base_url.startswith(("http://", "https://")):
             _add(WARN, "provider", detail + f" - invalid base_url {str(raw_base_url)!r}",
                  "set an http:// or https:// base_url in cognithor -i -> Provider Management")
