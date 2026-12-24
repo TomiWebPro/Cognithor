@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_TIMEOUT_SECONDS = 120
 MAX_CONTENT_CHARS = 200_000
+RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+MAX_RETRY_BACKOFF_SECONDS = 15.0
 
 # Default request body for an OpenAI-compatible chat endpoint. Providers
 # created without an explicit template used to store "", which made every
@@ -343,16 +345,38 @@ class HttpProvider:
             header_name = self.record.auth_header_name or "x-api-key"
             headers[header_name] = self.record.api_key or ""
 
+        max_retries = max(0, int(self.record.max_retries or 0))
         start = time.perf_counter()
         try:
-            with client.stream("POST", url, json=body, headers=headers) as resp:
-                resp.raise_for_status()
-                elapsed = (time.perf_counter() - start) * 1000
-                if self.record.is_streaming:
-                    content, usage_data, response_bytes = self._parse_streaming(resp, max_bytes, deadline)
-                else:
-                    data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
-                    content, usage_data = self._parse_json(data)
+            for attempt in range(max_retries + 1):
+                with client.stream("POST", url, json=body, headers=headers) as resp:
+                    if resp.status_code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                        remaining = deadline - time.monotonic()
+                        delay = min(1.0 * (2 ** attempt), MAX_RETRY_BACKOFF_SECONDS)
+                        retry_after = resp.headers.get("retry-after")
+                        if retry_after:
+                            try:
+                                delay = min(max(0.0, float(retry_after)), MAX_RETRY_BACKOFF_SECONDS)
+                            except ValueError:
+                                pass
+                        if remaining > 1.0:
+                            sleep_for = min(delay, remaining - 1.0)
+                            self.log.warning(
+                                f"Transient HTTP {resp.status_code} from provider={self.record.name}; "
+                                f"retry {attempt + 1}/{max_retries} in {sleep_for:.1f}s",
+                                folder="endpoint/providers", file=__file__,
+                            )
+                            if sleep_for > 0:
+                                time.sleep(sleep_for)
+                            continue
+                    resp.raise_for_status()
+                    elapsed = (time.perf_counter() - start) * 1000
+                    if self.record.is_streaming:
+                        content, usage_data, response_bytes = self._parse_streaming(resp, max_bytes, deadline)
+                    else:
+                        data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
+                        content, usage_data = self._parse_json(data)
+                    break
         except Exception as exc:
             self.log.error(
                 f"HTTP request failed provider={self.record.name} url={redact_url_credentials(self._request_target(url))}: {redact_url_credentials(str(exc))}",
