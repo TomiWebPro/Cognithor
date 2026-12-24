@@ -735,7 +735,7 @@ def write_bundle_and_csv(batch: dict) -> Path:
         f"- **Totals:** {all_turns} turns, {all_in:,} in / {all_out:,} out, wall {all_wall}s",
         "- **Per arm:**",
         *arm_lines,
-        "- **Question coverage:** Q29 (primary: multi-agent mail, jigsaw, multi-hop, fan-out, truncation), Q10 (shared scope / isolation), Q30 (thread/reply baseline), Q32 (`agent_mail` default `max_chars=500`, `truncated` flag, `task_board.add` mention)",
+        "- **Question coverage:** Q29 (primary: multi-agent mail, jigsaw, multi-hop, fan-out, truncation), Q10 (shared scope / isolation), Q30 (thread/reply baseline), Q32 (`agent_mail` default `max_chars=2000` (raised from 500 in 3042c24e), `truncated` flag, `task_board.add` mention)",
         "",
     ])
 
