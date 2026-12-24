@@ -318,3 +318,45 @@ def test_unknown_op_includes_did_you_mean_hint() -> None:
                 assert "Valid ops:" in bad["error"], guessed
         finally:
             stop_services(services)
+
+
+def test_duplicate_unread_send_is_rejected() -> None:
+    """Identical unread send bursts (same sender/recipient/subject/body) must be
+    rejected cleanly, while distinct sends or re-sends after read still succeed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            first = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "REVISE: Brief", "body": "Missing file."},
+            }), "execute")
+            assert first["success"] is True
+
+            dup = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "REVISE: Brief", "body": "Missing file."},
+            }), "execute")
+            assert dup["success"] is False
+            assert "Duplicate unread message" in dup["error"]
+            assert first["id"] in dup["error"]
+
+            diff = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "REVISE: Brief v2", "body": "Missing file."},
+            }), "execute")
+            assert diff["success"] is True
+
+            read = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "id": first["id"]},
+            }), "execute")
+            assert read["success"] is True
+
+            resend = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "REVISE: Brief", "body": "Missing file."},
+            }), "execute")
+            assert resend["success"] is True
+        finally:
+            stop_services(services)

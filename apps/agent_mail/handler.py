@@ -320,6 +320,23 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             subject = "Re: " + str(original["subject"] or "")[:_MAX_SUBJECT - 4]
         if _inbox_size(rows, recipient) >= max_inbox:
             return done(False, f"Inbox full for {recipient} ({max_inbox})")
+        if op == "send":
+            dup = next(
+                (r for r in rows
+                 if str(_field(r, "sender", "")) == agent_id
+                 and str(_field(r, "recipient", "")) == recipient
+                 and str(_field(r, "subject", "")) == subject
+                 and str(_field(r, "body", "")) == body
+                 and str(_field(r, "status", "")) == "unread"),
+                None,
+            )
+            if dup is not None:
+                return done(
+                    False,
+                    f"Duplicate unread message with identical recipient, subject, and body "
+                    f"already exists (id={_field(dup, 'id', '')}). Wait for a reply or change "
+                    f"the subject/body.",
+                )
 
         thread = _clean_str(params.get("thread"), 80)
         if not thread and original is not None:
