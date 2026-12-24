@@ -295,7 +295,7 @@ def generate_read_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath" (or "path"): "...", "offset": 0, "max_chars": 16000} to read.',
+        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "offset": 0, "max_chars": 16000} to read.',
     )
 
 
