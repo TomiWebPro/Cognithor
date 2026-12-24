@@ -309,6 +309,7 @@ def test_unknown_op_includes_did_you_mean_hint() -> None:
                 ("list_inbox", '{"op":"inbox"}'),
                 ("get_message", '{"op":"read","id":"<id>"}'),
                 ("list_sent", '{"op":"sent"}'),
+                ("help", '{"op":"inbox"} or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}'),
             ):
                 bad = result_of(dispatch(services, agent_id, {
                     "command": "execute", "app_id": APP, "action": {"op": guessed},

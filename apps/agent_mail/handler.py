@@ -243,6 +243,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             "get_message": '{"op":"read","id":"<id>"}',
             "read_message": '{"op":"read","id":"<id>"}',
             "send_message": '{"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
+            "help": '{"op":"inbox"} or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
         }
         did_you_mean = f" Did you mean {_hint_map[op]}?" if op in _hint_map else ""
         return done(
