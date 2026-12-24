@@ -274,10 +274,10 @@ caller's agents (admin: all).
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | string | required | Friendly agent name |
-| `context_window` | int | 4096 | Max token limit for context |
+| `context_window` | int | 1000000 | Max token limit for context |
 | `model_ref` | string | null | Primary model in `provider::model` format |
 | `backup_model_ref` | string | null | Fallback model |
-| `max_past_actions` | int | 15 | Number of past actions in context (min 3) |
+| `max_past_actions` | int | 128 | Number of past actions in context (min 3) |
 | `agent_can_change_max_past_actions` | bool | false | Whether agent can self-adjust past action limit |
 | `show_context_window` | bool | true | Show token usage tab |
 | `show_notes` | bool | true | Show Notes tab (temporal memory, overwritable, auto-expires) |

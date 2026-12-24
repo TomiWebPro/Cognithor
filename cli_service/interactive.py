@@ -521,7 +521,7 @@ def _create_provider_guided(tracker) -> Optional[str]:
         print_error(f"Invalid provider target: {exc}")
         return None
     models_raw = str(ask("Models",
-                         hint="comma-separated model ids, e.g. subq-savant-1.4-free")
+                         hint="comma-separated model ids, e.g. gpt-4o-mini or beam-contributor")
                      ).strip()
     models = {m.strip(): m.strip() for m in models_raw.split(",") if m.strip()}
     if not models:
