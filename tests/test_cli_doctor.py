@@ -265,12 +265,16 @@ def test_doctor_warns_on_opencode_missing_session_header(monkeypatch, capsys) ->
         def list_providers(self):
             return [
                 FakeProvider("oc-missing", {}),
+                FakeProvider("oc-empty", {"x-opencode-session": "   "}),
+                FakeProvider("oc-placeholder", {"x-opencode-session": "<uuid>"}),
                 FakeProvider("oc-ok", {"X-OpenCode-Session": "00000000-0000-4000-8000-000000000000"}),
             ]
 
     doctor.check_providers(FakeTracker())
     out = capsys.readouterr().out
     assert "[WARN] provider: oc-missing:" in out
+    assert "[WARN] provider: oc-empty:" in out
+    assert "[WARN] provider: oc-placeholder:" in out
     assert "x-opencode-session" in out
     assert "[OK] provider: oc-ok:" in out
     assert "sk-never-printed" not in out

@@ -225,9 +225,14 @@ def check_providers(tracker) -> None:
         raw_base_url = getattr(p, "base_url", None)
         base_url = str(raw_base_url or "").strip().lower()
         hdrs = getattr(p, "headers_template", None) or {}
-        has_opencode_session = isinstance(hdrs, dict) and any(
-            str(k).lower() == "x-opencode-session" for k in hdrs
-        )
+        has_opencode_session = False
+        if isinstance(hdrs, dict):
+            for k, v in hdrs.items():
+                if str(k).lower() == "x-opencode-session":
+                    val = str(v or "").strip()
+                    if val and not (val.startswith("<") and val.endswith(">")):
+                        has_opencode_session = True
+                    break
         detail = f"{p.name}: models {len(models)}, key {'set' if has_key else 'MISSING'}"
         if raw_base_url is not None and not base_url.startswith(("http://", "https://")):
             _add(WARN, "provider", detail + f" - invalid base_url {str(raw_base_url)!r}",
