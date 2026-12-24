@@ -87,9 +87,27 @@ def check_databases() -> None:
              "cognithor --init (or python -m cli_service.server --init)")
         return
     parts = []
+    problems = []
     for p in DB_FILES:
-        kind = "encrypted" if _is_encrypted_file(p) else "plain-text"
-        parts.append(f"{p.name} {p.stat().st_size} B {kind}")
+        try:
+            size = p.stat().st_size
+        except OSError as exc:
+            problems.append(f"{p.name} unreadable ({type(exc).__name__})")
+            continue
+        if size == 0:
+            problems.append(f"{p.name} is empty (0 B)")
+            continue
+        try:
+            kind = "encrypted" if _is_encrypted_file(p) else "plain-text"
+        except OSError as exc:
+            problems.append(f"{p.name} unreadable ({type(exc).__name__})")
+            continue
+        parts.append(f"{p.name} {size} B {kind}")
+    if problems:
+        detail = "; ".join(parts + problems)
+        _add(FAIL, "databases", detail,
+             "check file permissions or re-initialize the corrupt/empty DB with cognithor --init")
+        return
     _add(OK, "databases", "; ".join(parts))
 
 

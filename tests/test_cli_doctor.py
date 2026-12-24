@@ -359,3 +359,29 @@ def test_admin_credential_warns_on_empty_or_unreadable_file(
     out2 = capsys.readouterr().out
     assert "[WARN] admin credential" in out2
     assert "unreadable" in out2
+
+
+def test_doctor_fails_on_empty_or_unreadable_database(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q24/Q27: empty (0 B) or unreadable DB files must fail loudly instead of
+    being mislabelled as encrypted or crashing doctor."""
+    db1 = tmp_path / "cognithor.db"
+    db2 = tmp_path / "cognithor_logs.db"
+    db1.write_bytes(b"")
+    db2.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
+    monkeypatch.setattr(doctor, "DB_FILES", [db1, db2])
+    doctor.check_databases()
+    out = capsys.readouterr().out
+    assert "[FAIL] databases" in out
+    assert "cognithor.db is empty (0 B)" in out
+    assert "cognithor_logs.db 48 B plain-text" in out
+
+    db1.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
+    def _boom(_p: Path) -> bool:
+        raise PermissionError("denied")
+    monkeypatch.setattr(doctor, "_is_encrypted_file", _boom)
+    doctor.check_databases()
+    out2 = capsys.readouterr().out
+    assert "[FAIL] databases" in out2
+    assert "unreadable (PermissionError)" in out2
