@@ -86,16 +86,15 @@ curl -s -X POST http://127.0.0.1:4464/providers \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d @- <<'JSON'
 {"name": "go-demo", "base_url": "https://opencode.ai/zen/go/v1",
- "api_key": "<key>", "models": ["subq-savant-1.4-free"],
+ "api_key": "<key>", "models": ["beam-contributor"],
  "headers_template": {"x-opencode-session": "<uuid>"}}
 JSON
 
 # test it before spending runs
-# replace <model> with an active model on your provider (the 2026-12-22 run
-# used subq-savant-1.4-free, which later returned 410 Gone)
-curl -s -X POST http://127.0.0.1:4464/providers/go-demo/test-model/subq-savant-1.4-free \
+# (the original 2026-12-22 run used subq-savant-1.4-free, which later returned 410 Gone)
+curl -s -X POST http://127.0.0.1:4464/providers/go-demo/test-model/beam-contributor \
   -H "Authorization: Bearer $TOKEN"
-# -> an envelope; decrypt with AAD "POST:/providers/go-demo/test-model/subq-savant-1.4-free":
+# -> an envelope; decrypt with AAD "POST:/providers/go-demo/test-model/beam-contributor":
 #    available true, latency_ms ~1000-1400, output_tokens 20-44
 
 # create the agent (`name` is the only required field; the defaults are
@@ -108,7 +107,7 @@ curl -s -X POST http://127.0.0.1:4464/agents \
 # link the model, install + enable the basic apps
 curl -s -X PUT http://127.0.0.1:4464/agents/$AGENT \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"model_ref": "go-demo::subq-savant-1.4-free"}'
+  -d '{"model_ref": "go-demo::beam-contributor"}'
 for app in read_from_file write_to_file list_directory; do
   curl -s -X POST http://127.0.0.1:4464/agents/$AGENT/apps \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
