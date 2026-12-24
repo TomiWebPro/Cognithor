@@ -19,8 +19,9 @@ services beyond pip and the LLM provider.
   ...). Never disturb a server you did not start.
 - Use a **per-deployment HOME** so the credential file and keyring stay out of
   other installs: prefix every command with `HOME=$WORK/home` (mkdir it
-  first). This is required: the admin password file is per-user, not
-  per-install, and other installs overwrite it.
+  first). Existing installs no longer overwrite each other (per-install
+  `bootstrap-admin-password.<8-hex>` suffix and `db_key.<sha256[:8]>` keyring
+  entry), but a dedicated `HOME` keeps the throwaway deployment self-contained.
 - Stop the server by the **exact PID you started** (`kill <pid>`); never
   `pkill -f`.
 - Never print API keys or the admin password to the transcript. Keep them in
@@ -97,10 +98,12 @@ read `$WORK/server.log`, fix the cause, retry once; 3 failures = stop.
 ## 5. Authenticate
 
 ```bash
-TOKEN=$(curl -s -X POST http://127.0.0.1:4470/token \
-  -H 'content-type: application/json' \
-  -d "{\"username\":\"admin\",\"password\":\"$(cat $WORK/admin-password)\"}" \
-  | python -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+ADMIN_PW=$(grep '^password=' "$WORK/admin-password" | cut -d= -f2-)
+TOKEN=$(ADMIN_PW="$ADMIN_PW" python3 -c 'import json,os; print(json.dumps({"username":"admin","password":os.environ["ADMIN_PW"]}))' \
+  | curl -s -X POST http://127.0.0.1:4470/token \
+      -H 'content-type: application/json' -d @- \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+unset ADMIN_PW
 ```
 
 Use `-H "Authorization: Bearer $TOKEN"` on every API call below. Never echo
@@ -176,9 +179,8 @@ If the agent was created without a model: `PUT /agents/$AGENT` with
 
 1. `curl -s http://127.0.0.1:4470/health` -> healthy.
 2. `POST /providers/myprovider/test-model/my-model`.
-   **Warning:** a 200 answer with `available:false` and
-   `"Expected 1 token, got N"` is a known false negative - do not treat it as
-   a failure. Only a network/auth error is real.
+   The old `"Expected 1 token, got N"` false negative is fixed: `available:false`
+   is now a real failure (check the provider key, base URL, and required headers).
 3. Proof run - the real check. The file apps are sandboxed to the checkout
    root, so the note **must live inside the checkout directory**:
 
@@ -210,7 +212,7 @@ past actions) contains `ORBIT-42`.
 | Symptom | Cause / fix |
 |---|---|
 | keyring "Failed to unlock" | harmless with `--no-encrypt`; ignore |
-| `POST /token` 401 | the shared `$HOME/.config/cognithor/bootstrap-admin-password` was overwritten by another install; restore the right HOME or rotate the password |
+| `POST /token` 401 | wrong password, or passing the two-line credential file whole; extract the value with `grep '^password=' <file> | cut -d= -f2-` (or check stderr for the per-install `bootstrap-admin-password.<8-hex>` path) |
 | `POST /token` 401 with the right password | the file is `username=...` + `password=...`; extract only the password and JSON-escape it |
 | API response looks like `{"iv":...,"data":...}` | encrypted envelope - read state from `data/cognithor.db` instead of parsing it |
 | provider HTTP 400 `MissingSessionID` | add the required header via `headers_template` (e.g. `x-opencode-session`) |
