@@ -175,12 +175,12 @@ Prerequisites: **Python 3.12** (the pinned `pysqlcipher3` does not build on
 1. **Decide where the key comes from.** Either export `COGNITHOR_DB_KEY` with
    a long random value (e.g. `python3 -c 'import secrets; print(secrets.token_hex(32))'`,
    stored in a 0600 file you source, never in the repo), or rely on a working
-   OS keyring. On a headless box without a keyring, encrypted `init` **refuses
+   OS keyring (per-install entry `db_key.<sha256(data dir)[:8]>`). On a headless box without a keyring, encrypted `init` **refuses
    to invent a key** - the env var is the supported path [C]
    (`secure_db_service/key_manager.py`: the env key wins; with no keyring it
    logs *refusing to substitute a known key* and returns no key).
-2. **Initialise encrypted**: `python3 -m cli_service.server --init`
-   (without `--no-encrypt`), or answer `y` to *Enable database encryption?* in
+2. **Initialise encrypted**: `cognithor --init` (same as
+   `python3 -m cli_service.server --init`, without `--no-encrypt`), or answer `y` to *Enable database encryption?* in
    the TUI. This fails closed without the SQLCipher driver.
 3. **Start the server**: `python3 -m cli_service.server --encrypt`, or plain
    `python3 -m cli_service.server` - it detects the DB mode and asks for the

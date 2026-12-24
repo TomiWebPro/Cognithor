@@ -72,7 +72,7 @@ def check_python() -> None:
 def check_data_dir() -> None:
     if not DATA_DIR.exists():
         _add(FAIL, "data dir", f"{DATA_DIR} does not exist",
-             "python -m cli_service.server --init")
+             "cognithor --init (or python -m cli_service.server --init)")
     elif not os.access(DATA_DIR, os.W_OK):
         _add(FAIL, "data dir", f"{DATA_DIR} is not writable",
              f"fix permissions: chmod u+rwx {DATA_DIR}")
@@ -84,7 +84,7 @@ def check_databases() -> None:
     missing = [p.name for p in DB_FILES if not p.exists()]
     if missing:
         _add(FAIL, "databases", "missing " + ", ".join(missing),
-             "python -m cli_service.server --init")
+             "cognithor --init (or python -m cli_service.server --init)")
         return
     parts = []
     for p in DB_FILES:
@@ -278,7 +278,7 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
             check_server(host, port)
     else:
         print("  (DB-backed checks skipped - no database yet; "
-              "run: python -m cli_service.server --init)")
+              "run: cognithor --init)")
 
     counts = {lvl: sum(1 for r in _results if r[0] == lvl) for lvl in (OK, WARN, FAIL)}
     print()

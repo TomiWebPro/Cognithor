@@ -75,7 +75,7 @@ Backups and upgrades: see [UPGRADE-AND-BACKUP.md](UPGRADE-AND-BACKUP.md).
 
 ## 5. Checklist for a remote deployment
 
-1. `python -m cli_service.server --init` (or `--no-encrypt` for a plain-text DB); store and rotate the admin password before deleting the credential file.
+1. `cognithor --init` (or `python -m cli_service.server --init`; add `--no-encrypt` for a plain-text DB); store and rotate the admin password before deleting the credential file.
 2. Decide the bind: reverse proxy or tunnel -> `--host 127.0.0.1`; trusted LAN -> leave the default.
 3. Start the server under a supervisor (systemd, tmux, …) - it runs in the foreground.
 4. Firewall: allow only the proxy / VPN port, never the API port from the internet.

@@ -91,6 +91,8 @@ curl -s -X POST http://127.0.0.1:4464/providers \
 JSON
 
 # test it before spending runs
+# replace <model> with an active model on your provider (the 2026-12-22 run
+# used subq-savant-1.4-free, which later returned 410 Gone)
 curl -s -X POST http://127.0.0.1:4464/providers/go-demo/test-model/subq-savant-1.4-free \
   -H "Authorization: Bearer $TOKEN"
 # -> an envelope; decrypt with AAD "POST:/providers/go-demo/test-model/subq-savant-1.4-free":
