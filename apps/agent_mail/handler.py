@@ -234,7 +234,21 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             f"Missing 'op' field. Valid ops: {', '.join(_VALID_OPS)}",
         )
     if op not in _VALID_OPS:
-        return done(False, f"Unknown op: {op!r}. Valid ops: {', '.join(_VALID_OPS)}")
+        _hint_map = {
+            "list": '{"op":"inbox"}',
+            "list_inbox": '{"op":"inbox"}',
+            "list_messages": '{"op":"inbox"}',
+            "messages": '{"op":"inbox"}',
+            "list_sent": '{"op":"sent"}',
+            "get_message": '{"op":"read","id":"<id>"}',
+            "read_message": '{"op":"read","id":"<id>"}',
+            "send_message": '{"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
+        }
+        did_you_mean = f" Did you mean {_hint_map[op]}?" if op in _hint_map else ""
+        return done(
+            False,
+            f"Unknown op: {op!r}.{did_you_mean} Valid ops: {', '.join(_VALID_OPS)}",
+        )
     if store is None:
         return done(False, "Mail service unavailable (no agent-scoped record store)")
 

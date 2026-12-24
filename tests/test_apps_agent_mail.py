@@ -295,3 +295,26 @@ def test_inbox_past_action_summary_hints_read_op() -> None:
             assert '{"op":"read"' not in sent_list["past_action_summary"]
         finally:
             stop_services(services)
+
+
+def test_unknown_op_includes_did_you_mean_hint() -> None:
+    """Common guessed op names (list, list_inbox, get_message, etc.) should
+    return a concrete Did you mean hint alongside Valid ops."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            for guessed, expected in (
+                ("list", '{"op":"inbox"}'),
+                ("list_inbox", '{"op":"inbox"}'),
+                ("get_message", '{"op":"read","id":"<id>"}'),
+                ("list_sent", '{"op":"sent"}'),
+            ):
+                bad = result_of(dispatch(services, agent_id, {
+                    "command": "execute", "app_id": APP, "action": {"op": guessed},
+                }), "execute")
+                assert bad["success"] is False, guessed
+                assert f"Did you mean {expected}?" in bad["error"], (guessed, bad["error"])
+                assert "Valid ops:" in bad["error"], guessed
+        finally:
+            stop_services(services)
