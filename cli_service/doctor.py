@@ -184,6 +184,11 @@ def check_providers(tracker) -> None:
     for p in providers:
         models = getattr(p, "models", None) or []
         has_key = bool(getattr(p, "api_key", None))
+        base_url = str(getattr(p, "base_url", "") or "").lower()
+        hdrs = getattr(p, "headers_template", None) or {}
+        has_opencode_session = isinstance(hdrs, dict) and any(
+            str(k).lower() == "x-opencode-session" for k in hdrs
+        )
         detail = f"{p.name}: models {len(models)}, key {'set' if has_key else 'MISSING'}"
         if not has_key:
             _add(WARN, "provider", detail,
@@ -191,6 +196,10 @@ def check_providers(tracker) -> None:
         elif not models:
             _add(WARN, "provider", detail,
                  "register at least one model on the provider (cognithor -i -> Provider Management -> Models)")
+        elif "opencode.ai" in base_url and not has_opencode_session:
+            _add(WARN, "provider", detail + " - missing x-opencode-session header",
+                 "opencode.ai endpoints return HTTP 400 without headers_template "
+                 "{'x-opencode-session': '<uuid>'}")
         else:
             _add(OK, "provider", detail)
 

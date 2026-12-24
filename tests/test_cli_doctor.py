@@ -247,3 +247,28 @@ def test_doctor_warns_on_stale_or_unregistered_model_ref(monkeypatch, capsys) ->
     assert "model 'retired-model' not registered on 'opencode-go'" in out
     assert "[OK] agent: ok (a4):" in out
     assert "sk-never-printed" not in out
+
+
+def test_doctor_warns_on_opencode_missing_session_header(monkeypatch, capsys) -> None:
+    """Q21/Q25/Q27: opencode.ai endpoints fail with HTTP 400 without x-opencode-session."""
+    class FakeProvider:
+        def __init__(self, name: str, headers_template: dict):
+            self.name = name
+            self.models = ["beam-contributor"]
+            self.api_key = "sk-never-printed"
+            self.base_url = "https://opencode.ai/zen/go/v1"
+            self.headers_template = headers_template
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("oc-missing", {}),
+                FakeProvider("oc-ok", {"X-OpenCode-Session": "00000000-0000-4000-8000-000000000000"}),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: oc-missing:" in out
+    assert "x-opencode-session" in out
+    assert "[OK] provider: oc-ok:" in out
+    assert "sk-never-printed" not in out
