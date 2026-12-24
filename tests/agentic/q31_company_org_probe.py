@@ -175,7 +175,10 @@ def create_agent(
     if not agent_id:
         raise RuntimeError(f"no agent_id in response: {body}")
     for app_id in ORG_APPS:
-        r3, b3 = client.call("POST", f"/agents/{agent_id}/apps/{app_id}/enable")
+        r2, b2 = client.call("POST", f"/agents/{agent_id}/apps", json={"app_id": app_id})
+        if r2.status_code >= 400:
+            raise RuntimeError(f"install {app_id} failed: {r2.status_code} {b2}")
+        r3, b3 = client.call("PUT", f"/agents/{agent_id}/apps/{app_id}/enable")
         if r3.status_code >= 400:
             raise RuntimeError(f"enable {app_id} failed: {r3.status_code} {b3}")
     return agent_id
