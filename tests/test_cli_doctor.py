@@ -292,3 +292,31 @@ def test_admin_credential_warns_on_loose_permissions(
     assert "readable by group/others" in out
     assert "chmod 600" in out
     assert secret not in out
+
+
+def test_doctor_warns_on_missing_or_malformed_provider_base_url(monkeypatch, capsys) -> None:
+    """Q25/Q27: base_url must start with http:// or https://."""
+    class FakeProvider:
+        def __init__(self, name: str, base_url: str):
+            self.name = name
+            self.models = ["m1"]
+            self.api_key = "sk-never-printed"
+            self.base_url = base_url
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("empty-url", ""),
+                FakeProvider("no-scheme", "api.example.com/v1"),
+                FakeProvider("good-url", "https://api.example.com/v1"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: empty-url:" in out
+    assert "invalid base_url" in out
+    assert "[WARN] provider: no-scheme:" in out
+    assert "api.example.com/v1" in out
+    assert "[OK] provider: good-url:" in out
+    assert "sk-never-printed" not in out

@@ -190,13 +190,17 @@ def check_providers(tracker) -> None:
     for p in providers:
         models = getattr(p, "models", None) or []
         has_key = bool(getattr(p, "api_key", None))
-        base_url = str(getattr(p, "base_url", "") or "").lower()
+        raw_base_url = getattr(p, "base_url", None)
+        base_url = str(raw_base_url or "").strip().lower()
         hdrs = getattr(p, "headers_template", None) or {}
         has_opencode_session = isinstance(hdrs, dict) and any(
             str(k).lower() == "x-opencode-session" for k in hdrs
         )
         detail = f"{p.name}: models {len(models)}, key {'set' if has_key else 'MISSING'}"
-        if not has_key:
+        if raw_base_url is not None and not base_url.startswith(("http://", "https://")):
+            _add(WARN, "provider", detail + f" - invalid base_url {str(raw_base_url)!r}",
+                 "set an http:// or https:// base_url in cognithor -i -> Provider Management")
+        elif not has_key:
             _add(WARN, "provider", detail,
                  "cognithor -i -> Provider Management -> set the API key, then Test model")
         elif not models:
