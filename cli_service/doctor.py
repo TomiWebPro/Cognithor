@@ -141,7 +141,7 @@ def check_bootstrap_credential() -> None:
         _add(OK, "admin credential", f"{target} ({', '.join(parts)})")
     else:
         _add(WARN, "admin credential", f"no file at {BOOTSTRAP_FILE}",
-             "the server prints a one-time credential at first start; set "
+             "run cognithor --init (or start the server) to generate it; set "
              "COGNITHOR_BOOTSTRAP_FILE to keep it per-install")
 
 
@@ -179,7 +179,7 @@ def check_providers(tracker) -> None:
     providers = tracker.list_providers()
     if not providers:
         _add(WARN, "providers", "none configured",
-             "TUI: Providers -> add one (e.g. opencode-go), then test its model")
+             "cognithor -i -> Provider Management -> Add provider (e.g. opencode-go), then Test model")
         return
     for p in providers:
         models = getattr(p, "models", None) or []
@@ -187,10 +187,10 @@ def check_providers(tracker) -> None:
         detail = f"{p.name}: models {len(models)}, key {'set' if has_key else 'MISSING'}"
         if not has_key:
             _add(WARN, "provider", detail,
-                 "TUI: Providers -> set the API key, then test-model")
+                 "cognithor -i -> Provider Management -> set the API key, then Test model")
         elif not models:
             _add(WARN, "provider", detail,
-                 "register at least one model on the provider (TUI: Providers -> Models)")
+                 "register at least one model on the provider (cognithor -i -> Provider Management -> Models)")
         else:
             _add(OK, "provider", detail)
 
@@ -199,7 +199,7 @@ def check_agents(agent_mgr, agent_app_mgr) -> None:
     agents = agent_mgr.list_agents()
     if not agents:
         _add(WARN, "agents", "none created",
-             "TUI: Agents -> Create agent (the create flow now links a model and installs basic apps)")
+             "cognithor -i -> Get started (guided setup) (creates an agent, links a model, enables basic apps)")
         return
     for a in agents:
         apps = agent_app_mgr.list_enabled_agent_apps(a.agent_id) or []
@@ -215,7 +215,7 @@ def check_agents(agent_mgr, agent_app_mgr) -> None:
                   f"model {a.model_ref or '-'}")
         if problems:
             _add(WARN, "agent", detail + " - " + ", ".join(problems),
-                 "TUI: Agents -> edit the agent (model, apps, 1M context)")
+                 "cognithor -i -> Agent Management -> edit the agent (model, apps, 1M context)")
         else:
             _add(OK, "agent", detail)
 

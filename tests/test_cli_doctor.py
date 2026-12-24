@@ -133,6 +133,27 @@ def test_admin_credential_missing_file_warns_with_the_override_hint(
     out = capsys.readouterr().out
     assert "[WARN] admin credential" in out
     assert "COGNITHOR_BOOTSTRAP_FILE" in out
+    assert "cognithor --init" in out
+
+
+def test_doctor_hints_match_tui_menu_labels(monkeypatch, capsys) -> None:
+    class EmptyTracker:
+        def list_providers(self):
+            return []
+
+    class EmptyAgents:
+        def list_agents(self):
+            return []
+
+    class EmptyApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return []
+
+    doctor.check_providers(EmptyTracker())
+    doctor.check_agents(EmptyAgents(), EmptyApps())
+    out = capsys.readouterr().out
+    assert "Provider Management" in out
+    assert "Get started (guided setup)" in out
 
 
 def test_admin_credential_prefers_namespaced_per_install_file(
