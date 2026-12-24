@@ -195,17 +195,36 @@ def check_providers(tracker) -> None:
             _add(OK, "provider", detail)
 
 
-def check_agents(agent_mgr, agent_app_mgr) -> None:
+def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
     agents = agent_mgr.list_agents()
     if not agents:
         _add(WARN, "agents", "none created",
              "cognithor -i -> Get started (guided setup) (creates an agent, links a model, enables basic apps)")
         return
+    providers_by_name = None
+    if tracker is not None:
+        try:
+            providers_by_name = {p.name: p for p in tracker.list_providers()}
+        except Exception:  # noqa: BLE001 - best-effort cross-check
+            providers_by_name = None
     for a in agents:
         apps = agent_app_mgr.list_enabled_agent_apps(a.agent_id) or []
         problems = []
-        if not getattr(a, "model_ref", None):
+        model_ref = getattr(a, "model_ref", None)
+        if not model_ref:
             problems.append("no model linked")
+        elif providers_by_name is not None:
+            if "::" not in model_ref:
+                problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
+            else:
+                prov_name, model_name = model_ref.split("::", 1)
+                prov = providers_by_name.get(prov_name)
+                if prov is None:
+                    problems.append(f"provider {prov_name!r} not found")
+                else:
+                    prov_models = getattr(prov, "models", None) or []
+                    if model_name not in prov_models:
+                        problems.append(f"model {model_name!r} not registered on {prov_name!r}")
         if a.context_window < 100_000:
             problems.append(f"small context_window {a.context_window}")
         if a.max_past_actions < 64:
@@ -214,7 +233,7 @@ def check_agents(agent_mgr, agent_app_mgr) -> None:
             problems.append("no apps enabled")
         detail = (f"{a.name} ({a.agent_id}): ctx {a.context_window}, "
                   f"past {a.max_past_actions}, apps {len(apps)}, "
-                  f"model {a.model_ref or '-'}")
+                  f"model {model_ref or '-'}")
         if problems:
             _add(WARN, "agent", detail + " - " + ", ".join(problems),
                  "cognithor -i -> Agent Management -> edit the agent "
@@ -283,7 +302,7 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
             except Exception as exc:  # noqa: BLE001
                 _add(FAIL, "providers", f"cannot read providers: {exc}")
             try:
-                check_agents(agent_mgr, agent_app_mgr)
+                check_agents(agent_mgr, agent_app_mgr, tracker=tracker)
             except Exception as exc:  # noqa: BLE001
                 _add(FAIL, "agents", f"cannot read agents: {exc}")
             check_server(host, port)

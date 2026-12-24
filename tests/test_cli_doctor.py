@@ -204,3 +204,46 @@ def test_doctor_warns_on_small_max_past_actions(monkeypatch, capsys) -> None:
     assert "small max_past_actions 15" in out
     assert "128 past actions" in out
     assert "[OK] agent: good (a2):" in out
+
+
+def test_doctor_warns_on_stale_or_unregistered_model_ref(monkeypatch, capsys) -> None:
+    class FakeProvider:
+        name = "opencode-go"
+        models = ["beam-contributor"]
+        api_key = "sk-never-printed"
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref: str):
+            self.name = name
+            self.agent_id = agent_id
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+            self.model_ref = model_ref
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("bad-fmt", "a1", "just-a-model"),
+                FakeAgent("bad-prov", "a2", "missing::m1"),
+                FakeAgent("bad-model", "a3", "opencode-go::retired-model"),
+                FakeAgent("ok", "a4", "opencode-go::beam-contributor"),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] agent: bad-fmt (a1):" in out
+    assert "malformed model_ref" in out
+    assert "[WARN] agent: bad-prov (a2):" in out
+    assert "provider 'missing' not found" in out
+    assert "[WARN] agent: bad-model (a3):" in out
+    assert "model 'retired-model' not registered on 'opencode-go'" in out
+    assert "[OK] agent: ok (a4):" in out
+    assert "sk-never-printed" not in out
