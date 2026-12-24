@@ -403,9 +403,20 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                 fresh["status"] = "read"
                 fresh["read_at"] = now_str
                 store.put(mid, fresh)
+            body_preview, _, _ = truncate_text(
+                " ".join(str(fresh.get("body") or "").split()),
+                max_chars=min(max_chars, 800), marker="\u2026",
+            )
+            read_summary = (
+                f"agent_mail: read -> id={mid} from={fresh.get('sender', '')} "
+                f"thread={str(row['thread'] or '')[:8]} "
+                f"subject={str(fresh.get('subject') or '')!r} "
+                f"body={body_preview!r}"
+            )
             return done(True, id=mid, thread=str(row["thread"] or ""),
                         message=_full(fresh), task_params=_task_params(row, max_chars),
-                        reply_params=_reply_params(row))
+                        reply_params=_reply_params(row),
+                        past_action_summary=read_summary)
         if op == "ack":
             fresh = dict(row)
             fresh["status"] = "acked"

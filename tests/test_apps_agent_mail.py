@@ -361,3 +361,34 @@ def test_duplicate_unread_send_is_rejected() -> None:
             assert resend["success"] is True
         finally:
             stop_services(services)
+
+
+def test_read_past_action_summary_preserves_subject_and_body_preview() -> None:
+    """When an agent reads two messages in a row, the second overwrites the single
+    agent_mail tab; past_action_summary must keep from/subject/body preview so
+    priority-change tokens like TITAN-909D survive across turns."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {
+                    "op": "send",
+                    "to": agent_id,
+                    "subject": "PRIORITY CHANGE: Release codename TITAN-909D",
+                    "body": "Use codename TITAN-909D in launch_brief.md.",
+                },
+            }), "execute")
+            read = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "id": sent["id"]},
+            }), "execute")
+            assert read["success"] is True
+            summary = read["past_action_summary"]
+            assert f"id={sent['id']}" in summary
+            assert f"from={agent_id}" in summary
+            assert "PRIORITY CHANGE: Release codename TITAN-909D" in summary
+            assert "Use codename TITAN-909D in launch_brief.md." in summary
+        finally:
+            stop_services(services)
