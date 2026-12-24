@@ -140,7 +140,7 @@ def test_valid_ops_listed_on_open_and_unknown_op() -> None:
 
 
 def test_missing_op_with_message_fields_fails_instead_of_inbox() -> None:
-    """Omitting 'op' while passing send/read/action keys must fail loudly,
+    """Omitting 'op' while passing send/read keys must fail loudly,
     not silently succeed as op='inbox'."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
@@ -149,7 +149,6 @@ def test_missing_op_with_message_fields_fails_instead_of_inbox() -> None:
             for payload in (
                 {"to": agent_id, "subject": "Hi", "body": "Body"},
                 {"id": "abc123"},
-                {"action": "send", "to": agent_id, "body": "Body"},
             ):
                 res = result_of(dispatch(services, agent_id, {
                     "command": "execute", "app_id": APP, "action": payload,
@@ -164,6 +163,34 @@ def test_missing_op_with_message_fields_fails_instead_of_inbox() -> None:
             }), "execute")
             assert empty["success"] is True
             assert empty["op"] == "inbox"
+        finally:
+            stop_services(services)
+
+
+def test_action_alias_for_op() -> None:
+    """Agents sometimes pass 'action' instead of 'op'."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"action": "send", "to": agent_id, "subject": "Act", "body": "ok"},
+            }), "execute")
+            assert sent["success"] is True
+            assert sent["op"] == "send"
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"action": "inbox"},
+            }), "execute")
+            assert inbox["success"] is True
+            assert inbox["unread_count"] == 1
+            bad = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"action": "list_inbox"},
+            }), "execute")
+            assert bad["success"] is False
+            assert "Unknown op:" in bad["error"]
         finally:
             stop_services(services)
 

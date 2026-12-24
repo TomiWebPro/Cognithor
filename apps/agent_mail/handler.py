@@ -181,6 +181,8 @@ def _task_params(row, max_chars: int) -> str:
 
 def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     raw_op = params.get("op")
+    if raw_op in (None, "") and params.get("action") not in (None, ""):
+        raw_op = params.get("action")
     op = str(raw_op or "inbox").lower()
     max_rows = _clamp_int(params.get("max_rows", config.get("max_rows", _DEFAULT_MAX_ROWS)),
                           _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
