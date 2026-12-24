@@ -45,8 +45,8 @@ and the admin bootstrap password must be readable at
 # all tasks, model copied from the test-agent
 .venv\Scripts\python.exe tests\agentic\run_agentic_eval.py
 
-# one task, explicit model
-.venv\Scripts\python.exe tests\agentic\run_agentic_eval.py --only swe-fix-calc --model-ref opencode-go::subq-savant-1.4-free
+# one task, explicit model (subq-savant-1.4-free later returned 410 Gone)
+.venv\Scripts\python.exe tests\agentic\run_agentic_eval.py --only swe-fix-calc --model-ref opencode-go::beam-contributor
 
 # keep the per-task agents and passed work dirs for inspection
 ... --keep-agents
