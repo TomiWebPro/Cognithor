@@ -180,7 +180,8 @@ def _task_params(row, max_chars: int) -> str:
 
 
 def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
-    op = str(params.get("op") or "inbox").lower()
+    raw_op = params.get("op")
+    op = str(raw_op or "inbox").lower()
     max_rows = _clamp_int(params.get("max_rows", config.get("max_rows", _DEFAULT_MAX_ROWS)),
                           _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
     max_body = _clamp_int(config.get("max_body_chars", _DEFAULT_MAX_BODY),
@@ -222,6 +223,14 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
 
     if not agent_id:
         return done(False, "agent_id is required")
+    if not raw_op and any(
+        params.get(k) not in (None, "")
+        for k in ("to", "subject", "body", "id", "thread", "action")
+    ):
+        return done(
+            False,
+            f"Missing 'op' field. Valid ops: {', '.join(_VALID_OPS)}",
+        )
     if op not in _VALID_OPS:
         return done(False, f"Unknown op: {op!r}. Valid ops: {', '.join(_VALID_OPS)}")
     if store is None:

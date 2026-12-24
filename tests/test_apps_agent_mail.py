@@ -137,3 +137,32 @@ def test_valid_ops_listed_on_open_and_unknown_op() -> None:
             assert "inbox" in bad["error"] and "read" in bad["error"]
         finally:
             stop_services(services)
+
+
+def test_missing_op_with_message_fields_fails_instead_of_inbox() -> None:
+    """Omitting 'op' while passing send/read/action keys must fail loudly,
+    not silently succeed as op='inbox'."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            for payload in (
+                {"to": agent_id, "subject": "Hi", "body": "Body"},
+                {"id": "abc123"},
+                {"action": "send", "to": agent_id, "body": "Body"},
+            ):
+                res = result_of(dispatch(services, agent_id, {
+                    "command": "execute", "app_id": APP, "action": payload,
+                }), "execute")
+                assert res["success"] is False, payload
+                assert "Missing 'op'" in res["error"]
+                assert "Valid ops:" in res["error"]
+
+            # Bare empty action still defaults to inbox for backwards compat
+            empty = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "action": {},
+            }), "execute")
+            assert empty["success"] is True
+            assert empty["op"] == "inbox"
+        finally:
+            stop_services(services)
