@@ -24,8 +24,9 @@ python3 -m cli_service.server --host 127.0.0.1 --port 4471   # verified: 127.0.0
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4470/agents        # 401
+PW=$(grep '^password=' ~/.config/cognithor/bootstrap-admin-password | cut -d= -f2-)
 curl -s -X POST http://127.0.0.1:4470/token -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"<from the credential file>"}'          # access_token + transport_key
+  -d "$(jq -n --arg u admin --arg p "$PW" '{username:$u,password:$p}')"      # access_token + transport_key
 curl -s -H "Authorization: Bearer <access_token>" http://127.0.0.1:4470/agents # 200 (encrypted envelope)
 ```
 
@@ -52,7 +53,9 @@ not a TLS substitute.
   `password=...`, mode **0600**) - default `~/.config/cognithor/bootstrap-admin-password`,
   or `COGNITHOR_BOOTSTRAP_FILE` if set. When that shared path already belongs to
   another install, the new one goes to `bootstrap-admin-password.<8 hex>`.
-  Read it, store the password somewhere safe, then delete it.
+  Read it, store it, rotate the password (`PUT /settings/users/me/password`)
+  and only then delete it. On a keyring install, each data dir also gets its
+  own `db_key.<sha256(data dir)[:8]>` entry.
 - Provider API keys are stored in the database and **masked** in API responses;
   they never appear in `/providers` output.
 - `cognithor --doctor` checks the deployment (data dir, DBs, credential mode,
@@ -72,7 +75,7 @@ Backups and upgrades: see [UPGRADE-AND-BACKUP.md](UPGRADE-AND-BACKUP.md).
 
 ## 5. Checklist for a remote deployment
 
-1. `python -m cli_service.server --init` (or `--no-encrypt` for a plain-text DB), then delete the credential file after storing the password.
+1. `python -m cli_service.server --init` (or `--no-encrypt` for a plain-text DB); store and rotate the admin password before deleting the credential file.
 2. Decide the bind: reverse proxy or tunnel -> `--host 127.0.0.1`; trusted LAN -> leave the default.
 3. Start the server under a supervisor (systemd, tmux, …) - it runs in the foreground.
 4. Firewall: allow only the proxy / VPN port, never the API port from the internet.
