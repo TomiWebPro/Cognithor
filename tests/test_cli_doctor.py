@@ -381,6 +381,12 @@ def test_doctor_fails_on_empty_or_unreadable_database(
     assert "cognithor.db is empty (0 B)" in out
     assert "cognithor_logs.db 48 B plain-text" in out
 
+    db1.write_bytes(b"short")
+    doctor.check_databases()
+    out_trunc = capsys.readouterr().out
+    assert "[FAIL] databases" in out_trunc
+    assert "cognithor.db is truncated (5 B < 16 B header)" in out_trunc
+
     db1.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
     def _boom(_p: Path) -> bool:
         raise PermissionError("denied")

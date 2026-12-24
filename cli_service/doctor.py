@@ -97,6 +97,9 @@ def check_databases() -> None:
         if size == 0:
             problems.append(f"{p.name} is empty (0 B)")
             continue
+        if size < 16:
+            problems.append(f"{p.name} is truncated ({size} B < 16 B header)")
+            continue
         try:
             kind = "encrypted" if _is_encrypted_file(p) else "plain-text"
         except OSError as exc:
