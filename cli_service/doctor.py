@@ -127,10 +127,18 @@ def _credential_shape(path: Path) -> str:
 
 
 def check_bootstrap_credential() -> None:
-    if BOOTSTRAP_FILE.exists():
-        mode = oct(BOOTSTRAP_FILE.stat().st_mode & 0o777)
-        _add(OK, "admin credential",
-             f"{BOOTSTRAP_FILE} ({mode}, {_credential_shape(BOOTSTRAP_FILE)})")
+    import hashlib
+
+    suffix = hashlib.sha256(str(DATA_DIR).encode("utf-8")).hexdigest()[:8]
+    namespaced = BOOTSTRAP_FILE.with_name(f"{BOOTSTRAP_FILE.name}.{suffix}")
+    target = namespaced if namespaced.exists() else BOOTSTRAP_FILE
+    if target.exists():
+        mode = oct(target.stat().st_mode & 0o777)
+        note = "per-install" if target == namespaced else ""
+        parts = [mode, _credential_shape(target)]
+        if note:
+            parts.append(note)
+        _add(OK, "admin credential", f"{target} ({', '.join(parts)})")
     else:
         _add(WARN, "admin credential", f"no file at {BOOTSTRAP_FILE}",
              "the server prints a one-time credential at first start; set "

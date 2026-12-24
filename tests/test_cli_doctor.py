@@ -133,3 +133,25 @@ def test_admin_credential_missing_file_warns_with_the_override_hint(
     out = capsys.readouterr().out
     assert "[WARN] admin credential" in out
     assert "COGNITHOR_BOOTSTRAP_FILE" in out
+
+
+def test_admin_credential_prefers_namespaced_per_install_file(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import hashlib
+
+    data_dir = tmp_path / "data"
+    suffix = hashlib.sha256(str(data_dir).encode("utf-8")).hexdigest()[:8]
+    shared = tmp_path / "bootstrap-admin-password"
+    shared.write_text("username=admin\npassword=OTHER-INSTALL-SECRET\n", encoding="utf-8")
+    per_install = shared.with_name(f"{shared.name}.{suffix}")
+    per_install.write_text("username=admin\npassword=THIS-INSTALL-SECRET\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "DATA_DIR", data_dir)
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", shared)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[OK] admin credential" in out
+    assert str(per_install) in out
+    assert "per-install" in out
+    assert "OTHER-INSTALL-SECRET" not in out
+    assert "THIS-INSTALL-SECRET" not in out
