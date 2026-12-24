@@ -668,7 +668,11 @@ def render_trace_md(batch: dict) -> str:
                     rep_txt = t["reply"].replace("\n", " ")[:400]
                     lines.append(f"Reply: {rep_txt}")
                 for cmd in t["commands"]:
-                    lines.append(f"Command: `{cmd.get('app_id')}` {json.dumps(cmd.get('params'), ensure_ascii=False)[:300]}")
+                    cname = cmd.get("command") or cmd.get("cmd") or "cmd"
+                    target = cmd.get("app_id") or ""
+                    payload = cmd.get("action") if cmd.get("action") is not None else cmd.get("params")
+                    label = f"{cname} {target}".strip()
+                    lines.append(f"Command: `{label}` {json.dumps(payload, ensure_ascii=False)[:300]}")
                 for res in t["results"]:
                     lines.append(f"Result: {json.dumps(res, ensure_ascii=False)[:300]}")
                 if t["hints"]:
@@ -712,6 +716,12 @@ def write_bundle_and_csv(batch: dict) -> Path:
     all_in = sum(r["input_tokens"] for r in batch["repeats"])
     all_out = sum(r["output_tokens"] for r in batch["repeats"])
     all_wall = round(sum(r["elapsed_s"] for r in batch["repeats"]), 2)
+    status_counts: dict[str, int] = {}
+    for rep in batch["repeats"]:
+        for r in rep.get("runs", []):
+            st = str(r.get("status", "unknown"))
+            status_counts[st] = status_counts.get(st, 0) + 1
+    status_summary = ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items())) or "none"
 
     summary = "\n".join([
         f"# Summary — {batch['run_id']}",
@@ -721,6 +731,7 @@ def write_bundle_and_csv(batch: dict) -> Path:
         f"- **Model:** `{batch['model']}`",
         f"- **Knobs:** temp={batch['temperature']}, max_turns={batch['max_turns']}, timeout={batch['timeout_s']}s, mpa=128, ctx=1M",
         f"- **Pass:** {all_pass}/{len(batch['repeats'])}",
+        f"- **Run statuses:** {status_summary}",
         f"- **Totals:** {all_turns} turns, {all_in:,} in / {all_out:,} out, wall {all_wall}s",
         "- **Per arm:**",
         *arm_lines,
