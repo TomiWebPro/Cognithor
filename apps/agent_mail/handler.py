@@ -35,7 +35,7 @@ _DEFAULT_MAX_INBOX = 50
 _HARD_MAX_INBOX = 200
 _DEFAULT_MAX_TOTAL = 1000
 _HARD_MAX_TOTAL = 5000
-_DEFAULT_MAX_CHARS = 500
+_DEFAULT_MAX_CHARS = 2000
 _HARD_MAX_CHARS = 2000
 _MAX_SUBJECT = 120
 _MAX_INTERFACE_LINES = 50
@@ -408,7 +408,7 @@ def generate_agent_mail_interface(
         lines.append(f"  Read {msg.get('id', '')} [{str(msg.get('thread', ''))[:8]}] {msg.get('status', '')}")
         lines.append(f"  From: {msg.get('from', '')}  To: {msg.get('to', '')}")
         lines.append(f"  Subject: {msg.get('subject', '')}")
-        body, _, _ = truncate_text(str(msg.get("body", "")), max_chars=600, marker="\u2026")
+        body, _, _ = truncate_text(str(msg.get("body", "")), max_chars=2000, marker="\u2026")
         lines.append(f"  Body: {body}")
     elif result and result.get("success") and result.get("id"):
         lines.append(f"  {result.get('op', '')}: id={result.get('id', '')} "

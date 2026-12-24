@@ -71,16 +71,29 @@ def test_truncation_is_reported_on_send_and_list() -> None:
         services, agent_id = make_services(Path(tmp))
         try:
             install_app(services, agent_id, APP)
-            long_body = "x" * 650
+            mid_body = "m" * 650
+            sent_mid = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Mid", "body": mid_body},
+            }), "execute")
+            assert sent_mid["success"] is True
+            assert sent_mid["truncated"] is False
+            read_mid = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "id": sent_mid["id"]},
+            }), "execute")
+            assert len(read_mid["message"]["body"]) == 650
+
+            long_body = "x" * 2200
             sent_long = result_of(dispatch(services, agent_id, {
                 "command": "execute", "app_id": APP,
                 "action": {"op": "send", "to": agent_id, "subject": "Long", "body": long_body},
             }), "execute")
             assert sent_long["success"] is True
             assert sent_long["truncated"] is True
-            assert sent_long["original_body_len"] == 650
-            assert sent_long["stored_body_len"] == 500
-            assert "truncated body 650->500" in sent_long["past_action_summary"]
+            assert sent_long["original_body_len"] == 2200
+            assert sent_long["stored_body_len"] == 2000
+            assert "truncated body 2200->2000" in sent_long["past_action_summary"]
 
             sent_short = result_of(dispatch(services, agent_id, {
                 "command": "execute", "app_id": APP,
