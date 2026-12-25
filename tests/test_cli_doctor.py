@@ -489,3 +489,20 @@ def test_doctor_strips_and_defaults_whitespace_api_host(capsys) -> None:
     out = capsys.readouterr().out
     assert "[OK] api config: 0.0.0.0:4464" in out
     assert "[OK] api config: 127.0.0.1:4464" in out
+
+
+def test_doctor_warns_on_falsy_zero_api_port(capsys) -> None:
+    """Q25/Q27: integer api_port=0 must warn as invalid instead of defaulting to 4464."""
+    class FakeConfig:
+        def __init__(self, port):
+            self._port = port
+
+        def get_all_config(self):
+            return {"api_host": "127.0.0.1", "api_port": self._port}
+
+    assert doctor.check_api_config(FakeConfig(0)) == ("127.0.0.1", "0")
+    assert doctor.check_api_config(FakeConfig(None)) == ("127.0.0.1", "4464")
+    assert doctor.check_api_config(FakeConfig("   ")) == ("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert "[WARN] api config: 127.0.0.1:0 - invalid api_port" in out
+    assert out.count("[OK] api config: 127.0.0.1:4464") == 2

@@ -207,7 +207,11 @@ def _open_services(use_encryption: bool):
 def check_api_config(config_mgr) -> tuple[str, str]:
     cfg = config_mgr.get_all_config()
     host = str(cfg.get("api_host") or "").strip() or "0.0.0.0"
-    port = str(cfg.get("api_port") or "4464").strip()
+    raw_port = cfg.get("api_port")
+    if raw_port is None or (isinstance(raw_port, str) and not raw_port.strip()):
+        port = "4464"
+    else:
+        port = str(raw_port).strip()
     try:
         port_num = int(port)
         valid_port = 1 <= port_num <= 65535
