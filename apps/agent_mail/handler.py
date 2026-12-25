@@ -242,6 +242,8 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             "list_sent": '{"op":"sent"}',
             "get_message": '{"op":"read","id":"<id>"}',
             "read_message": '{"op":"read","id":"<id>"}',
+            "read_thread": '{"op":"read","id":"<id>"}',
+            "thread": '{"op":"read","id":"<id>"}',
             "send_message": '{"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
             "help": '{"op":"inbox"} or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
         }

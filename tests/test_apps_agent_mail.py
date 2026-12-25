@@ -308,6 +308,8 @@ def test_unknown_op_includes_did_you_mean_hint() -> None:
                 ("list", '{"op":"inbox"}'),
                 ("list_inbox", '{"op":"inbox"}'),
                 ("get_message", '{"op":"read","id":"<id>"}'),
+                ("read_thread", '{"op":"read","id":"<id>"}'),
+                ("thread", '{"op":"read","id":"<id>"}'),
                 ("list_sent", '{"op":"sent"}'),
                 ("help", '{"op":"inbox"} or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}'),
             ):
