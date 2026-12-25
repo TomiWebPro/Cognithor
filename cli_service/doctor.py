@@ -318,7 +318,11 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
                 if prov is None:
                     problems.append(f"provider {prov_name!r} not found")
                 else:
-                    prov_models = getattr(prov, "models", None) or []
+                    raw_models = getattr(prov, "models", None)
+                    if isinstance(raw_models, (list, tuple, set)):
+                        prov_models = [m for m in raw_models if isinstance(m, str) and m.strip()]
+                    else:
+                        prov_models = []
                     if model_name not in prov_models:
                         problems.append(f"model {model_name!r} not registered on {prov_name!r}")
         if a.context_window < 100_000:

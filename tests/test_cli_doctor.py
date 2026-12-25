@@ -1037,5 +1037,51 @@ def test_doctor_ignores_non_sequence_provider_models(capsys) -> None:
     assert "[OK] provider: list-models: models 1, key set" in out
 
 
+def test_doctor_check_agents_ignores_non_sequence_provider_models(capsys) -> None:
+    """Q25/Q27: check_agents should not crash or substring-match non-sequence provider.models."""
+    class FakeProvider:
+        def __init__(self, name: str, models):
+            self.name = name
+            self.models = models
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("str-prov", "model-alpha"),
+                FakeProvider("int-prov", 42),
+                FakeProvider("dict-prov", {"m1": True}),
+                FakeProvider("list-prov", ["m1"]),
+            ]
+
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref: str):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("a-str", "a1", "str-prov::alpha"),
+                FakeAgent("a-int", "a2", "int-prov::m1"),
+                FakeAgent("a-dict", "a3", "dict-prov::m1"),
+                FakeAgent("a-ok", "a4", "list-prov::m1"),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=FakeTracker())
+    out = capsys.readouterr().out
+    assert "model 'alpha' not registered on 'str-prov'" in out
+    assert "model 'm1' not registered on 'int-prov'" in out
+    assert "model 'm1' not registered on 'dict-prov'" in out
+    assert "[OK] agent: a-ok (a4):" in out
+
+
+
 
 
