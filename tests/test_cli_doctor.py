@@ -458,3 +458,18 @@ def test_doctor_fails_when_data_dir_is_a_file(tmp_path: Path) -> None:
     assert "[FAIL] data dir" in r.stdout
     assert "is not a directory" in r.stdout
     assert "COGNITHOR_DATA_DIR" in r.stdout
+
+
+def test_doctor_fails_when_data_dir_lacks_rwx_access(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q24/Q27: DATA_DIR needs read, write, and execute (search) permission."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setattr(doctor, "DATA_DIR", data_dir)
+    monkeypatch.setattr(doctor.os, "access", lambda _p, mode: bool(mode & doctor.os.W_OK) and mode == doctor.os.W_OK)
+    doctor.check_data_dir()
+    out = capsys.readouterr().out
+    assert "[FAIL] data dir" in out
+    assert "not readable/writable/accessible" in out
+    assert "chmod u+rwx" in out

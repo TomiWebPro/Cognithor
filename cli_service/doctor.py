@@ -76,8 +76,8 @@ def check_data_dir() -> None:
     elif not DATA_DIR.is_dir():
         _add(FAIL, "data dir", f"{DATA_DIR} is not a directory",
              "set COGNITHOR_DATA_DIR to a writable directory path")
-    elif not os.access(DATA_DIR, os.W_OK):
-        _add(FAIL, "data dir", f"{DATA_DIR} is not writable",
+    elif not os.access(DATA_DIR, os.R_OK | os.W_OK | os.X_OK):
+        _add(FAIL, "data dir", f"{DATA_DIR} is not readable/writable/accessible",
              f"fix permissions: chmod u+rwx {DATA_DIR}")
     else:
         _add(OK, "data dir", str(DATA_DIR))
