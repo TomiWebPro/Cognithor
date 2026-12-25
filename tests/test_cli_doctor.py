@@ -506,3 +506,27 @@ def test_doctor_warns_on_falsy_zero_api_port(capsys) -> None:
     out = capsys.readouterr().out
     assert "[WARN] api config: 127.0.0.1:0 - invalid api_port" in out
     assert out.count("[OK] api config: 127.0.0.1:4464") == 2
+
+
+def test_doctor_warns_when_apps_dir_is_not_a_directory_or_unreadable(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q25/Q27: non-directory or unreadable APPS_DIR must warn, not crash doctor."""
+    apps_file = tmp_path / "apps"
+    apps_file.write_text("not a dir", encoding="utf-8")
+    monkeypatch.setattr(doctor, "APPS_DIR", apps_file)
+    doctor.check_apps()
+    out = capsys.readouterr().out
+    assert "[WARN] apps: apps path is not a directory:" in out
+
+    apps_dir = tmp_path / "apps_unreadable"
+    apps_dir.mkdir()
+    monkeypatch.setattr(doctor, "APPS_DIR", apps_dir)
+
+    def _boom(_self: Path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "iterdir", _boom)
+    doctor.check_apps()
+    out2 = capsys.readouterr().out
+    assert "[WARN] apps: apps directory unreadable (PermissionError):" in out2

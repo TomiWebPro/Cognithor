@@ -336,7 +336,17 @@ def check_apps() -> None:
         _add(WARN, "apps", f"apps directory missing: {APPS_DIR}",
              "run from a checkout or reinstall the package")
         return
-    n = len([d for d in APPS_DIR.iterdir()
+    if not APPS_DIR.is_dir():
+        _add(WARN, "apps", f"apps path is not a directory: {APPS_DIR}",
+             "remove the conflicting file or reinstall the package")
+        return
+    try:
+        entries = list(APPS_DIR.iterdir())
+    except OSError as exc:
+        _add(WARN, "apps", f"apps directory unreadable ({type(exc).__name__}): {APPS_DIR}",
+             "check directory permissions (e.g. chmod u+rx)")
+        return
+    n = len([d for d in entries
              if d.is_dir() and (d / "handler.py").exists()])
     _add(OK if n else WARN, "apps", f"{n} app(s) in {APPS_DIR}")
 
