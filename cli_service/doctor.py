@@ -339,7 +339,10 @@ def check_server(host: str, port: str) -> None:
              "set a port between 1 and 65535 in cognithor -i -> Connection Info")
         return
 
-    connect_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    host_clean = str(host or "").strip()
+    connect_host = (
+        "127.0.0.1" if host_clean in ("", "0.0.0.0", "::", "[::]") else host_clean
+    )
     if ":" in connect_host and not (connect_host.startswith("[") and connect_host.endswith("]")):
         connect_host = f"[{connect_host}]"
     url = f"http://{connect_host}:{port_num}/health"

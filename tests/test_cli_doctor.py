@@ -805,3 +805,37 @@ def test_doctor_check_server_warns_on_http_error(monkeypatch, capsys) -> None:
     assert "not reachable" not in out
 
 
+def test_doctor_check_server_normalizes_empty_padded_and_wildcard_hosts(
+    monkeypatch, capsys
+) -> None:
+    """Q24/Q27: empty, whitespace, padded, and bracketed wildcard hosts normalize cleanly."""
+    seen: list[str] = []
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"status": "healthy", "version": "0.1.0"}'
+
+    def _fake_urlopen(url: str, timeout: int = 2):
+        seen.append(url)
+        return FakeResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    for host in ("", "   ", "[::]", " 127.0.0.1 ", " ::1 "):
+        doctor.check_server(host, "4464")
+    out = capsys.readouterr().out
+    assert seen == [
+        "http://127.0.0.1:4464/health",
+        "http://127.0.0.1:4464/health",
+        "http://127.0.0.1:4464/health",
+        "http://127.0.0.1:4464/health",
+        "http://[::1]:4464/health",
+    ]
+    assert out.count("[OK] server:") == 5
+
+
