@@ -530,3 +530,18 @@ def test_doctor_warns_when_apps_dir_is_not_a_directory_or_unreadable(
     doctor.check_apps()
     out2 = capsys.readouterr().out
     assert "[WARN] apps: apps directory unreadable (PermissionError):" in out2
+
+
+def test_doctor_warns_when_bootstrap_credential_is_not_a_file(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q25/Q27: directory at BOOTSTRAP_FILE must warn as not a regular file."""
+    cred_dir = tmp_path / "bootstrap-admin-password"
+    cred_dir.mkdir()
+    monkeypatch.setattr(doctor, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred_dir)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential:" in out
+    assert "is not a regular file" in out
+    assert "COGNITHOR_BOOTSTRAP_FILE" in out

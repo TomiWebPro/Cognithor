@@ -159,6 +159,11 @@ def check_bootstrap_credential() -> None:
     namespaced = BOOTSTRAP_FILE.with_name(f"{BOOTSTRAP_FILE.name}.{suffix}")
     target = namespaced if namespaced.exists() else BOOTSTRAP_FILE
     if target.exists():
+        if not target.is_file():
+            _add(WARN, "admin credential",
+                 f"{target} is not a regular file",
+                 "set COGNITHOR_BOOTSTRAP_FILE to a file path or remove the conflicting directory")
+            return
         mode_bits = target.stat().st_mode & 0o777
         mode = oct(mode_bits)
         note = "per-install" if target == namespaced else ""
