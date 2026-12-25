@@ -691,3 +691,46 @@ def test_doctor_check_server_warns_on_non_healthy_status(monkeypatch, capsys) ->
     assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
 
 
+def test_doctor_check_server_omits_missing_or_blank_version(monkeypatch, capsys) -> None:
+    """Q24/Q27: missing, null, or blank /health version omits '(vNone)' cleanly."""
+    payloads = [
+        b'{"status": "healthy"}',
+        b'{"status": "healthy", "version": null}',
+        b'{"status": "healthy", "version": "  "}',
+        b'{"status": "healthy", "version": "0.1.0"}',
+    ]
+
+    def _make_urlopen():
+        idx = 0
+
+        class FakeResp:
+            def __init__(self, data: bytes):
+                self._data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self) -> bytes:
+                return self._data
+
+        def _fake(_url: str, timeout: int = 2):
+            nonlocal idx
+            data = payloads[idx]
+            idx += 1
+            return FakeResp(data)
+
+        return _fake
+
+    monkeypatch.setattr("urllib.request.urlopen", _make_urlopen())
+    for _ in payloads:
+        doctor.check_server("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert "(vNone)" not in out
+    assert "(v  )" not in out
+    assert out.count("[OK] server: http://127.0.0.1:4464/health -> healthy\n") == 3
+    assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
+
+
