@@ -545,3 +545,34 @@ def test_doctor_warns_when_bootstrap_credential_is_not_a_file(
     assert "[WARN] admin credential:" in out
     assert "is not a regular file" in out
     assert "COGNITHOR_BOOTSTRAP_FILE" in out
+
+
+def test_doctor_check_server_brackets_ipv6_host(monkeypatch, capsys) -> None:
+    """Q24/Q27: bare IPv6 hosts like ::1 must be bracketed in the /health URL."""
+    seen: list[str] = []
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"status": "healthy", "version": "0.1.0"}'
+
+    def _fake_urlopen(url: str, timeout: int = 2):
+        seen.append(url)
+        return FakeResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    doctor.check_server("::1", "4464")
+    doctor.check_server("[::1]", "4464")
+    doctor.check_server("::", "4464")
+    out = capsys.readouterr().out
+    assert seen == [
+        "http://[::1]:4464/health",
+        "http://[::1]:4464/health",
+        "http://127.0.0.1:4464/health",
+    ]
+    assert out.count("[OK] server:") == 3

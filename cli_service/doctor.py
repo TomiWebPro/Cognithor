@@ -326,6 +326,8 @@ def check_server(host: str, port: str) -> None:
     from urllib.request import urlopen
 
     connect_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    if ":" in connect_host and not (connect_host.startswith("[") and connect_host.endswith("]")):
+        connect_host = f"[{connect_host}]"
     url = f"http://{connect_host}:{port}/health"
     try:
         with urlopen(url, timeout=2) as resp:  # noqa: S310 - local health endpoint
