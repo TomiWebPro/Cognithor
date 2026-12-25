@@ -734,3 +734,21 @@ def test_doctor_check_server_omits_missing_or_blank_version(monkeypatch, capsys)
     assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
 
 
+def test_doctor_check_server_strips_status_and_version_whitespace(monkeypatch, capsys) -> None:
+    """Q24/Q27: padded /health status and version values are stripped in [OK] output."""
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"status": "  healthy  ", "version": "  0.1.0  "}'
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda _url, timeout=2: FakeResp())
+    doctor.check_server("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
+
+
