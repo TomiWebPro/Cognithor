@@ -326,6 +326,7 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
 
 def check_server(host: str, port: str) -> None:
     import json
+    from urllib.error import HTTPError
     from urllib.request import urlopen
 
     try:
@@ -364,6 +365,9 @@ def check_server(host: str, port: str) -> None:
         ver_clean = version.strip() if isinstance(version, str) else ""
         ver_str = f" (v{ver_clean})" if ver_clean else ""
         _add(OK, "server", f"{url} -> {status.strip()}{ver_str}")
+    except HTTPError as exc:
+        _add(WARN, "server", f"{url} returned HTTP {exc.code}",
+             "check the server logs or verify another service is not bound to this port")
     except Exception as exc:  # noqa: BLE001 - any failure means not reachable
         _add(WARN, "server", f"not reachable at {url} ({type(exc).__name__})",
              "start it: cognithor (or python -m cli_service.server); not needed for offline setup")

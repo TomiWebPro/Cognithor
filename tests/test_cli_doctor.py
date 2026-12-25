@@ -790,3 +790,18 @@ def test_doctor_check_server_warns_on_non_json_health_payload(monkeypatch, capsy
     assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
 
 
+def test_doctor_check_server_warns_on_http_error(monkeypatch, capsys) -> None:
+    """Q24/Q27: HTTP 4xx/5xx from /health reports the status code, not unreachable."""
+    from urllib.error import HTTPError
+
+    def _fake(url: str, timeout: int = 2):
+        raise HTTPError(url, 503, "Service Unavailable", hdrs=None, fp=None)
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake)
+    doctor.check_server("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert "[WARN] server: http://127.0.0.1:4464/health returned HTTP 503" in out
+    assert "check the server logs" in out
+    assert "not reachable" not in out
+
+
