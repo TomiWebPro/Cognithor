@@ -752,3 +752,41 @@ def test_doctor_check_server_strips_status_and_version_whitespace(monkeypatch, c
     assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
 
 
+def test_doctor_check_server_warns_on_non_json_health_payload(monkeypatch, capsys) -> None:
+    """Q24/Q27: non-JSON or invalid UTF-8 /health body warns about another service, not unreachable."""
+    payloads = [b"<html>ok</html>", b"\xff\xfe", b'{"status": "healthy", "version": "0.1.0"}']
+
+    def _make_urlopen():
+        idx = 0
+
+        class FakeResp:
+            def __init__(self, data: bytes):
+                self._data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self) -> bytes:
+                return self._data
+
+        def _fake(_url: str, timeout: int = 2):
+            nonlocal idx
+            data = payloads[idx]
+            idx += 1
+            return FakeResp(data)
+
+        return _fake
+
+    monkeypatch.setattr("urllib.request.urlopen", _make_urlopen())
+    for _ in payloads:
+        doctor.check_server("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert out.count("returned non-JSON health payload") == 2
+    assert out.count("verify another service is not bound to this port") == 2
+    assert "not reachable" not in out
+    assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
+
+

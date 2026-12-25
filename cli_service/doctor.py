@@ -344,7 +344,13 @@ def check_server(host: str, port: str) -> None:
     url = f"http://{connect_host}:{port_num}/health"
     try:
         with urlopen(url, timeout=2) as resp:  # noqa: S310 - local health endpoint
-            body = json.loads(resp.read().decode("utf-8"))
+            raw_body = resp.read()
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            _add(WARN, "server", f"{url} returned non-JSON health payload",
+                 "verify another service is not bound to this port")
+            return
         if not isinstance(body, dict) or "status" not in body:
             _add(WARN, "server", f"{url} returned unexpected health payload",
                  "verify another service is not bound to this port")
