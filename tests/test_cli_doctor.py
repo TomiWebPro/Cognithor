@@ -839,3 +839,31 @@ def test_doctor_check_server_normalizes_empty_padded_and_wildcard_hosts(
     assert out.count("[OK] server:") == 5
 
 
+def test_cmd_doctor_clears_results_between_calls(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Q24/Q27: repeated in-process cmd_doctor() calls do not accumulate stale results."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setattr(doctor, "DATA_DIR", data_dir)
+    monkeypatch.setattr(doctor, "DB_PATH", data_dir / "cognithor.db")
+    monkeypatch.setattr(doctor, "LOG_DB_PATH", data_dir / "cognithor_logs.db")
+    monkeypatch.setattr(doctor, "DB_FILES", [doctor.DB_PATH, doctor.LOG_DB_PATH])
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", tmp_path / "missing-cred")
+    monkeypatch.setattr(doctor, "APPS_DIR", tmp_path / "missing-apps")
+
+    # Seed a stale failure before the first call.
+    doctor._results.append((doctor.FAIL, "stale", "leftover from previous run", ""))
+    rc1 = doctor.cmd_doctor()
+    out1 = capsys.readouterr().out
+    # First call fails only because databases are missing (not the stale entry).
+    assert rc1 == 1
+    first_count = len(doctor._results)
+    assert first_count == 6
+    assert "stale" not in [r[1] for r in doctor._results]
+
+    rc2 = doctor.cmd_doctor()
+    out2 = capsys.readouterr().out
+    assert rc2 == 1
+    assert len(doctor._results) == first_count
+    assert out1.splitlines()[-2] == out2.splitlines()[-2]
+
+

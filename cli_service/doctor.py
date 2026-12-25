@@ -397,6 +397,7 @@ def check_apps() -> None:
 
 
 def cmd_doctor(use_encryption: bool | None = None) -> int:
+    _results.clear()
     print("Cognithor doctor - read-only checks")
     print(f"  checkout: {PROJECT_ROOT}")
     print(f"  python:   {sys.executable}")
