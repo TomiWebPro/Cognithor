@@ -73,6 +73,9 @@ def check_data_dir() -> None:
     if not DATA_DIR.exists():
         _add(FAIL, "data dir", f"{DATA_DIR} does not exist",
              "cognithor --init (or python -m cli_service.server --init)")
+    elif not DATA_DIR.is_dir():
+        _add(FAIL, "data dir", f"{DATA_DIR} is not a directory",
+             "set COGNITHOR_DATA_DIR to a writable directory path")
     elif not os.access(DATA_DIR, os.W_OK):
         _add(FAIL, "data dir", f"{DATA_DIR} is not writable",
              f"fix permissions: chmod u+rwx {DATA_DIR}")

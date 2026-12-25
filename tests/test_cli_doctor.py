@@ -437,3 +437,24 @@ def test_doctor_warns_on_whitespace_or_placeholder_provider_api_key(capsys) -> N
     assert "[OK] provider: real-key: models 1, key set" in out
     assert "<YOUR_API_KEY>" not in out
     assert "sk-never-printed" not in out
+
+
+def test_doctor_fails_when_data_dir_is_a_file(tmp_path: Path) -> None:
+    """Q24/Q27: COGNITHOR_DATA_DIR pointing at a regular file must fail, not OK."""
+    not_a_dir = tmp_path / "data-file"
+    not_a_dir.write_text("not a directory", encoding="utf-8")
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path / "home"),
+        "COGNITHOR_DATA_DIR": str(not_a_dir),
+        "COGNITHOR_BOOTSTRAP_FILE": str(tmp_path / "cred" / "bootstrap-admin-password"),
+    }
+    r = subprocess.run(
+        [sys.executable, "-m", "cli_service.server", "--doctor"],
+        cwd=Path(doctor.PROJECT_ROOT), env=env, capture_output=True, text=True,
+        timeout=180,
+    )
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "[FAIL] data dir" in r.stdout
+    assert "is not a directory" in r.stdout
+    assert "COGNITHOR_DATA_DIR" in r.stdout
