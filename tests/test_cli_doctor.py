@@ -985,3 +985,29 @@ def test_doctor_warns_on_outer_whitespace_in_model_ref(capsys) -> None:
     assert "[OK] agent: clean (a4):" in out
 
 
+def test_doctor_warns_on_blank_only_provider_models(capsys) -> None:
+    """Q25/Q27: blank/whitespace-only entries in provider.models should not count as registered."""
+    class FakeProvider:
+        def __init__(self, name: str, models, api_key: str = "real-key"):
+            self.name = name
+            self.models = models
+            self.api_key = api_key
+            self.base_url = "https://example.invalid/v1"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("blank-models", ["", "   \t  "]),
+                FakeProvider("mixed-models", ["", "m1", "  "]),
+                FakeProvider("non-str-models", [None, 123]),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: blank-models: models 0, key set" in out
+    assert "[OK] provider: mixed-models: models 1, key set" in out
+    assert "[WARN] provider: non-str-models: models 0, key set" in out
+
+
+

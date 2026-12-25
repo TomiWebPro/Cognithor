@@ -241,6 +241,7 @@ def check_providers(tracker) -> None:
         return
     for p in providers:
         models = getattr(p, "models", None) or []
+        valid_models = [m for m in models if isinstance(m, str) and m.strip()]
         raw_key = getattr(p, "api_key", None)
         key_str = str(raw_key or "").strip()
         is_placeholder_key = bool(
@@ -259,14 +260,14 @@ def check_providers(tracker) -> None:
                     if val and not (val.startswith("<") and val.endswith(">")):
                         has_opencode_session = True
                     break
-        detail = f"{p.name}: models {len(models)}, key {key_state}"
+        detail = f"{p.name}: models {len(valid_models)}, key {key_state}"
         if raw_base_url is not None and not base_url.startswith(("http://", "https://")):
             _add(WARN, "provider", detail + f" - invalid base_url {str(raw_base_url)!r}",
                  "set an http:// or https:// base_url in cognithor -i -> Provider Management")
         elif not has_key:
             _add(WARN, "provider", detail,
                  "cognithor -i -> Provider Management -> set the API key, then Test model")
-        elif not models:
+        elif not valid_models:
             _add(WARN, "provider", detail,
                  "register at least one model on the provider (cognithor -i -> Provider Management -> Models)")
         elif "opencode.ai" in base_url and not has_opencode_session:
