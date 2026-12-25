@@ -237,6 +237,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         _hint_map = {
             "list": '{"op":"inbox"}',
             "list_inbox": '{"op":"inbox"}',
+            "read_inbox": '{"op":"inbox"}',
             "list_messages": '{"op":"inbox"}',
             "messages": '{"op":"inbox"}',
             "list_sent": '{"op":"sent"}',

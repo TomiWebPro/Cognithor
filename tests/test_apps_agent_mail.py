@@ -307,6 +307,7 @@ def test_unknown_op_includes_did_you_mean_hint() -> None:
             for guessed, expected in (
                 ("list", '{"op":"inbox"}'),
                 ("list_inbox", '{"op":"inbox"}'),
+                ("read_inbox", '{"op":"inbox"}'),
                 ("get_message", '{"op":"read","id":"<id>"}'),
                 ("read_thread", '{"op":"read","id":"<id>"}'),
                 ("thread", '{"op":"read","id":"<id>"}'),
