@@ -300,7 +300,12 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
             problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
         else:
             prov_name, model_name = model_ref_str.split("::", 1)
-            if not prov_name.strip() or not model_name.strip():
+            if (
+                not prov_name.strip()
+                or not model_name.strip()
+                or prov_name != prov_name.strip()
+                or model_name != model_name.strip()
+            ):
                 problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
             elif providers_by_name is not None:
                 prov = providers_by_name.get(prov_name)

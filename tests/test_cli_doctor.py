@@ -927,3 +927,32 @@ def test_doctor_treats_whitespace_model_ref_as_no_model_linked(capsys) -> None:
     assert "malformed model_ref" not in out
 
 
+def test_doctor_warns_on_whitespace_around_model_ref_separator(capsys) -> None:
+    """Q25/Q27: whitespace around '::' reports malformed model_ref even without tracker."""
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref: str):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("ws-prov", "a1", "opencode-go ::m1"),
+                FakeAgent("ws-model", "a2", "opencode-go:: m1"),
+                FakeAgent("ws-both", "a3", "opencode-go :: m1"),
+                FakeAgent("clean", "a4", "opencode-go::m1"),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=None)
+    out = capsys.readouterr().out
+    assert out.count("malformed model_ref") == 3
+    assert "[OK] agent: clean (a4):" in out
+
+
