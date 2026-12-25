@@ -956,3 +956,32 @@ def test_doctor_warns_on_whitespace_around_model_ref_separator(capsys) -> None:
     assert "[OK] agent: clean (a4):" in out
 
 
+def test_doctor_warns_on_outer_whitespace_in_model_ref(capsys) -> None:
+    """Q25/Q27: leading/trailing whitespace in model_ref reports malformed model_ref."""
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref: str):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("lead-ws", "a1", " opencode-go::m1"),
+                FakeAgent("trail-ws", "a2", "opencode-go::m1 "),
+                FakeAgent("both-ws", "a3", "  opencode-go::m1  "),
+                FakeAgent("clean", "a4", "opencode-go::m1"),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=None)
+    out = capsys.readouterr().out
+    assert out.count("malformed model_ref") == 3
+    assert "[OK] agent: clean (a4):" in out
+
+
