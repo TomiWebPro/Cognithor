@@ -407,7 +407,8 @@ def test_doctor_skips_db_backed_checks_when_db_header_is_truncated(tmp_path: Pat
     assert r.returncode == 1, r.stdout + r.stderr
     assert "[FAIL] databases" in r.stdout
     assert "truncated (5 B < 16 B header)" in r.stdout
-    assert "DB-backed checks skipped" in r.stdout
+    assert "DB-backed checks skipped - database failed validation" in r.stdout
+    assert "no database yet" not in r.stdout
     assert "[OK] db mode" not in r.stdout
 
 

@@ -374,8 +374,12 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
                 _add(FAIL, "agents", f"cannot read agents: {exc}")
             check_server(host, port)
     else:
-        print("  (DB-backed checks skipped - no database yet; "
-              "run: cognithor --init)")
+        if any(p.exists() for p in DB_FILES):
+            print("  (DB-backed checks skipped - database failed validation; "
+                  "fix the [FAIL] databases line above)")
+        else:
+            print("  (DB-backed checks skipped - no database yet; "
+                  "run: cognithor --init)")
 
     counts = {lvl: sum(1 for r in _results if r[0] == lvl) for lvl in (OK, WARN, FAIL)}
     print()
