@@ -293,12 +293,13 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
         apps = agent_app_mgr.list_enabled_agent_apps(a.agent_id) or []
         problems = []
         model_ref = getattr(a, "model_ref", None)
-        if not model_ref:
+        model_ref_str = model_ref.strip() if isinstance(model_ref, str) else ""
+        if not model_ref_str:
             problems.append("no model linked")
-        elif "::" not in model_ref:
+        elif "::" not in model_ref_str:
             problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
         else:
-            prov_name, model_name = model_ref.split("::", 1)
+            prov_name, model_name = model_ref_str.split("::", 1)
             if not prov_name.strip() or not model_name.strip():
                 problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
             elif providers_by_name is not None:
@@ -317,7 +318,7 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
             problems.append("no apps enabled")
         detail = (f"{a.name} ({a.agent_id}): ctx {a.context_window}, "
                   f"past {a.max_past_actions}, apps {len(apps)}, "
-                  f"model {model_ref or '-'}")
+                  f"model {model_ref_str or '-'}")
         if problems:
             _add(WARN, "agent", detail + " - " + ", ".join(problems),
                  "cognithor -i -> Agent Management -> edit the agent "

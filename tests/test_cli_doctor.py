@@ -898,3 +898,32 @@ def test_doctor_warns_on_empty_side_model_ref_even_without_tracker(capsys) -> No
     assert "not registered" not in out
 
 
+def test_doctor_treats_whitespace_model_ref_as_no_model_linked(capsys) -> None:
+    """Q25/Q27: whitespace-only model_ref should report 'no model linked' and '-'."""
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("ws-only", "a1", "   \t  "),
+                FakeAgent("empty", "a2", ""),
+                FakeAgent("none", "a3", None),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=None)
+    out = capsys.readouterr().out
+    assert out.count("no model linked") == 3
+    assert out.count("model -") == 3
+    assert "malformed model_ref" not in out
+
+
