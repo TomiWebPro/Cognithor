@@ -594,3 +594,20 @@ def test_doctor_check_server_skips_invalid_port(monkeypatch, capsys) -> None:
     assert not called
     assert out.count("skipped health check - invalid api_port") == 4
 
+
+def test_doctor_warns_when_db_path_is_not_a_regular_file(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q24/Q27: a directory at a DB path fails validation as not a regular file."""
+    db_dir = tmp_path / "cognithor.db"
+    db_dir.mkdir()
+    log_db = tmp_path / "cognithor_logs.db"
+    log_db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
+    monkeypatch.setattr(doctor, "DB_FILES", [db_dir, log_db])
+    assert doctor.check_databases() is False
+    out = capsys.readouterr().out
+    assert "[FAIL] databases:" in out
+    assert "cognithor.db is not a regular file" in out
+    assert "cognithor_logs.db" in out
+
+

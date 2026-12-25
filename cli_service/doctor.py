@@ -93,6 +93,9 @@ def check_databases() -> bool:
     parts = []
     problems = []
     for p in DB_FILES:
+        if not p.is_file():
+            problems.append(f"{p.name} is not a regular file")
+            continue
         try:
             size = p.stat().st_size
         except OSError as exc:
