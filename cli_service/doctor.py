@@ -206,7 +206,7 @@ def _open_services(use_encryption: bool):
 
 def check_api_config(config_mgr) -> tuple[str, str]:
     cfg = config_mgr.get_all_config()
-    host = cfg.get("api_host") or "0.0.0.0"
+    host = str(cfg.get("api_host") or "").strip() or "0.0.0.0"
     port = str(cfg.get("api_port") or "4464").strip()
     try:
         port_num = int(port)

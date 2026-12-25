@@ -473,3 +473,19 @@ def test_doctor_fails_when_data_dir_lacks_rwx_access(
     assert "[FAIL] data dir" in out
     assert "not readable/writable/accessible" in out
     assert "chmod u+rwx" in out
+
+
+def test_doctor_strips_and_defaults_whitespace_api_host(capsys) -> None:
+    """Q25/Q27: whitespace-only api_host falls back to 0.0.0.0 and padded hosts are stripped."""
+    class FakeConfig:
+        def __init__(self, host: str):
+            self._host = host
+
+        def get_all_config(self):
+            return {"api_host": self._host, "api_port": "4464"}
+
+    assert doctor.check_api_config(FakeConfig("   ")) == ("0.0.0.0", "4464")
+    assert doctor.check_api_config(FakeConfig(" 127.0.0.1 ")) == ("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert "[OK] api config: 0.0.0.0:4464" in out
+    assert "[OK] api config: 127.0.0.1:4464" in out
