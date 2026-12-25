@@ -649,3 +649,45 @@ def test_doctor_check_server_warns_on_unexpected_health_payload(monkeypatch, cap
     assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
 
 
+def test_doctor_check_server_warns_on_non_healthy_status(monkeypatch, capsys) -> None:
+    """Q24/Q27: empty, null, or degraded /health status warns instead of reporting [OK]."""
+    payloads = [
+        b'{"status": null, "version": "0.1.0"}',
+        b'{"status": "  ", "version": "0.1.0"}',
+        b'{"status": "degraded", "version": "0.1.0"}',
+        b'{"status": "healthy", "version": "0.1.0"}',
+    ]
+
+    def _make_urlopen():
+        idx = 0
+
+        class FakeResp:
+            def __init__(self, data: bytes):
+                self._data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self) -> bytes:
+                return self._data
+
+        def _fake(_url: str, timeout: int = 2):
+            nonlocal idx
+            data = payloads[idx]
+            idx += 1
+            return FakeResp(data)
+
+        return _fake
+
+    monkeypatch.setattr("urllib.request.urlopen", _make_urlopen())
+    for _ in payloads:
+        doctor.check_server("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert out.count("reported non-healthy status") == 3
+    assert out.count("[WARN] server:") == 3
+    assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
+
+

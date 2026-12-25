@@ -349,7 +349,12 @@ def check_server(host: str, port: str) -> None:
             _add(WARN, "server", f"{url} returned unexpected health payload",
                  "verify another service is not bound to this port")
             return
-        _add(OK, "server", f"{url} -> {body.get('status')} (v{body.get('version')})")
+        status = body.get("status")
+        if not isinstance(status, str) or status.strip().lower() != "healthy":
+            _add(WARN, "server", f"{url} reported non-healthy status {status!r}",
+                 "check the server logs or verify another service is not bound to this port")
+            return
+        _add(OK, "server", f"{url} -> {status} (v{body.get('version')})")
     except Exception as exc:  # noqa: BLE001 - any failure means not reachable
         _add(WARN, "server", f"not reachable at {url} ({type(exc).__name__})",
              "start it: cognithor (or python -m cli_service.server); not needed for offline setup")
