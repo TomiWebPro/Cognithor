@@ -345,6 +345,10 @@ def check_server(host: str, port: str) -> None:
     try:
         with urlopen(url, timeout=2) as resp:  # noqa: S310 - local health endpoint
             body = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(body, dict) or "status" not in body:
+            _add(WARN, "server", f"{url} returned unexpected health payload",
+                 "verify another service is not bound to this port")
+            return
         _add(OK, "server", f"{url} -> {body.get('status')} (v{body.get('version')})")
     except Exception as exc:  # noqa: BLE001 - any failure means not reachable
         _add(WARN, "server", f"not reachable at {url} ({type(exc).__name__})",

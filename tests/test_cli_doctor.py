@@ -611,3 +611,41 @@ def test_doctor_warns_when_db_path_is_not_a_regular_file(
     assert "cognithor_logs.db" in out
 
 
+def test_doctor_check_server_warns_on_unexpected_health_payload(monkeypatch, capsys) -> None:
+    """Q24/Q27: non-dict or status-less /health JSON warns instead of reporting [OK] -> None."""
+    payloads = [b"[]", b'{"ok": true}', b'{"status": "healthy", "version": "0.1.0"}']
+
+    def _make_urlopen():
+        idx = 0
+
+        class FakeResp:
+            def __init__(self, data: bytes):
+                self._data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self) -> bytes:
+                return self._data
+
+        def _fake(_url: str, timeout: int = 2):
+            nonlocal idx
+            data = payloads[idx]
+            idx += 1
+            return FakeResp(data)
+
+        return _fake
+
+    monkeypatch.setattr("urllib.request.urlopen", _make_urlopen())
+    doctor.check_server("127.0.0.1", "4464")
+    doctor.check_server("127.0.0.1", "4464")
+    doctor.check_server("127.0.0.1", "4464")
+    out = capsys.readouterr().out
+    assert out.count("returned unexpected health payload") == 2
+    assert out.count("[WARN] server:") == 2
+    assert "[OK] server: http://127.0.0.1:4464/health -> healthy (v0.1.0)" in out
+
+
