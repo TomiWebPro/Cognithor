@@ -325,10 +325,20 @@ def check_server(host: str, port: str) -> None:
     import json
     from urllib.request import urlopen
 
+    try:
+        port_num = int(str(port).strip())
+        valid_port = 1 <= port_num <= 65535
+    except (TypeError, ValueError):
+        valid_port = False
+    if not valid_port:
+        _add(WARN, "server", f"skipped health check - invalid api_port {port!r}",
+             "set a port between 1 and 65535 in cognithor -i -> Connection Info")
+        return
+
     connect_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     if ":" in connect_host and not (connect_host.startswith("[") and connect_host.endswith("]")):
         connect_host = f"[{connect_host}]"
-    url = f"http://{connect_host}:{port}/health"
+    url = f"http://{connect_host}:{port_num}/health"
     try:
         with urlopen(url, timeout=2) as resp:  # noqa: S310 - local health endpoint
             body = json.loads(resp.read().decode("utf-8"))

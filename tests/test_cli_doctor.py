@@ -576,3 +576,21 @@ def test_doctor_check_server_brackets_ipv6_host(monkeypatch, capsys) -> None:
         "http://127.0.0.1:4464/health",
     ]
     assert out.count("[OK] server:") == 3
+
+
+def test_doctor_check_server_skips_invalid_port(monkeypatch, capsys) -> None:
+    """Q24/Q27: invalid api_port skips urlopen instead of emitting a URL error."""
+    called = False
+
+    def _fail_urlopen(url: str, timeout: int = 2):
+        nonlocal called
+        called = True
+        raise AssertionError(f"urlopen should not be called for invalid port: {url}")
+
+    monkeypatch.setattr("urllib.request.urlopen", _fail_urlopen)
+    for bad_port in ("0", "65536", "abc", ""):
+        doctor.check_server("127.0.0.1", bad_port)
+    out = capsys.readouterr().out
+    assert not called
+    assert out.count("skipped health check - invalid api_port") == 4
+
