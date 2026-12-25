@@ -867,3 +867,34 @@ def test_cmd_doctor_clears_results_between_calls(tmp_path: Path, monkeypatch, ca
     assert out1.splitlines()[-2] == out2.splitlines()[-2]
 
 
+def test_doctor_warns_on_empty_side_model_ref_even_without_tracker(capsys) -> None:
+    """Q25/Q27: '::model', 'provider::', or '  ::  ' report malformed model_ref
+    instead of 'provider not found', even when tracker is unavailable."""
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref: str):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("empty-prov", "a1", "::m1"),
+                FakeAgent("empty-model", "a2", "opencode-go::"),
+                FakeAgent("ws-both", "a3", "  ::  "),
+                FakeAgent("no-sep", "a4", "bare-model"),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=None)
+    out = capsys.readouterr().out
+    assert out.count("malformed model_ref") == 4
+    assert "provider '' not found" not in out
+    assert "not registered" not in out
+
+

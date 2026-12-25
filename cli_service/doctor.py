@@ -295,11 +295,13 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
         model_ref = getattr(a, "model_ref", None)
         if not model_ref:
             problems.append("no model linked")
-        elif providers_by_name is not None:
-            if "::" not in model_ref:
+        elif "::" not in model_ref:
+            problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
+        else:
+            prov_name, model_name = model_ref.split("::", 1)
+            if not prov_name.strip() or not model_name.strip():
                 problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
-            else:
-                prov_name, model_name = model_ref.split("::", 1)
+            elif providers_by_name is not None:
                 prov = providers_by_name.get(prov_name)
                 if prov is None:
                     problems.append(f"provider {prov_name!r} not found")
