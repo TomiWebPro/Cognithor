@@ -240,8 +240,11 @@ def check_providers(tracker) -> None:
              "cognithor -i -> Provider Management -> Add provider (e.g. opencode-go), then Test model")
         return
     for p in providers:
-        models = getattr(p, "models", None) or []
-        valid_models = [m for m in models if isinstance(m, str) and m.strip()]
+        models = getattr(p, "models", None)
+        if isinstance(models, (list, tuple, set)):
+            valid_models = [m for m in models if isinstance(m, str) and m.strip()]
+        else:
+            valid_models = []
         raw_key = getattr(p, "api_key", None)
         key_str = str(raw_key or "").strip()
         is_placeholder_key = bool(

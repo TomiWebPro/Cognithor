@@ -1010,4 +1010,32 @@ def test_doctor_warns_on_blank_only_provider_models(capsys) -> None:
     assert "[WARN] provider: non-str-models: models 0, key set" in out
 
 
+def test_doctor_ignores_non_sequence_provider_models(capsys) -> None:
+    """Q25/Q27: bare string or non-sequence provider.models should report models 0."""
+    class FakeProvider:
+        def __init__(self, name: str, models, api_key: str = "real-key"):
+            self.name = name
+            self.models = models
+            self.api_key = api_key
+            self.base_url = "https://example.invalid/v1"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("str-models", "model-a"),
+                FakeProvider("int-models", 42),
+                FakeProvider("dict-models", {"model-a": True}),
+                FakeProvider("list-models", ["model-a"]),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: str-models: models 0, key set" in out
+    assert "[WARN] provider: int-models: models 0, key set" in out
+    assert "[WARN] provider: dict-models: models 0, key set" in out
+    assert "[OK] provider: list-models: models 1, key set" in out
+
+
+
 
