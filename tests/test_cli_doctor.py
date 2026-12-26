@@ -1116,6 +1116,40 @@ def test_doctor_check_agents_warns_on_non_int_limits(capsys) -> None:
     assert "[OK] agent: a-ok (a4): ctx 1000000, past 128, apps 1, model p::m1" in out
 
 
+def test_doctor_check_agents_warns_on_non_string_model_ref(capsys) -> None:
+    """Q25/Q27: non-string non-None model_ref reports malformed model_ref instead of no model linked."""
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, model_ref):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("a-int", "a1", 123),
+                FakeAgent("a-bool", "a2", True),
+                FakeAgent("a-list", "a3", ["p::m1"]),
+                FakeAgent("a-none", "a4", None),
+                FakeAgent("a-ok", "a5", "p::m1"),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps())
+    out = capsys.readouterr().out
+    assert "malformed model_ref 123 (expected provider::model)" in out
+    assert "malformed model_ref True (expected provider::model)" in out
+    assert "malformed model_ref ['p::m1'] (expected provider::model)" in out
+    assert "a-none (a4): ctx 1000000, past 128, apps 1, model - - no model linked" in out
+    assert "[OK] agent: a-ok (a5): ctx 1000000, past 128, apps 1, model p::m1" in out
+
+
+
 
 
 

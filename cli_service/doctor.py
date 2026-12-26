@@ -298,7 +298,9 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
         problems = []
         model_ref = getattr(a, "model_ref", None)
         model_ref_str = model_ref.strip() if isinstance(model_ref, str) else ""
-        if not model_ref_str:
+        if model_ref is not None and not isinstance(model_ref, str):
+            problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
+        elif not model_ref_str:
             problems.append("no model linked")
         elif model_ref != model_ref_str:
             problems.append(f"malformed model_ref {model_ref!r} (expected provider::model)")
