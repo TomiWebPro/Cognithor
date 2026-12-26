@@ -325,14 +325,20 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
                         prov_models = []
                     if model_name not in prov_models:
                         problems.append(f"model {model_name!r} not registered on {prov_name!r}")
-        if a.context_window < 100_000:
-            problems.append(f"small context_window {a.context_window}")
-        if a.max_past_actions < 64:
-            problems.append(f"small max_past_actions {a.max_past_actions}")
+        ctx_win = getattr(a, "context_window", None)
+        if isinstance(ctx_win, bool) or not isinstance(ctx_win, int):
+            problems.append(f"invalid context_window {ctx_win!r}")
+        elif ctx_win < 100_000:
+            problems.append(f"small context_window {ctx_win}")
+        max_past = getattr(a, "max_past_actions", None)
+        if isinstance(max_past, bool) or not isinstance(max_past, int):
+            problems.append(f"invalid max_past_actions {max_past!r}")
+        elif max_past < 64:
+            problems.append(f"small max_past_actions {max_past}")
         if not apps:
             problems.append("no apps enabled")
-        detail = (f"{a.name} ({a.agent_id}): ctx {a.context_window}, "
-                  f"past {a.max_past_actions}, apps {len(apps)}, "
+        detail = (f"{a.name} ({a.agent_id}): ctx {ctx_win}, "
+                  f"past {max_past}, apps {len(apps)}, "
                   f"model {model_ref_str or '-'}")
         if problems:
             _add(WARN, "agent", detail + " - " + ", ".join(problems),

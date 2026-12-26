@@ -1082,6 +1082,40 @@ def test_doctor_check_agents_ignores_non_sequence_provider_models(capsys) -> Non
     assert "[OK] agent: a-ok (a4):" in out
 
 
+def test_doctor_check_agents_warns_on_non_int_limits(capsys) -> None:
+    """Q25/Q27: check_agents reports non-int/bool/None context_window and max_past_actions."""
+    class FakeAgent:
+        def __init__(self, name: str, agent_id: str, ctx, past):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = "p::m1"
+            self.context_window = ctx
+            self.max_past_actions = past
+
+    class FakeAgents:
+        def list_agents(self):
+            return [
+                FakeAgent("a-none", "a1", None, None),
+                FakeAgent("a-str", "a2", "1000000", "128"),
+                FakeAgent("a-bool", "a3", True, False),
+                FakeAgent("a-ok", "a4", 1_000_000, 128),
+            ]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps())
+    out = capsys.readouterr().out
+    assert "invalid context_window None" in out
+    assert "invalid max_past_actions None" in out
+    assert "invalid context_window '1000000'" in out
+    assert "invalid max_past_actions '128'" in out
+    assert "invalid context_window True" in out
+    assert "invalid max_past_actions False" in out
+    assert "[OK] agent: a-ok (a4): ctx 1000000, past 128, apps 1, model p::m1" in out
+
+
 
 
 
