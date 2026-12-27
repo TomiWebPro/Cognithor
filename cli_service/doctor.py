@@ -153,6 +153,10 @@ def _credential_shape(path: Path) -> str:
             k, v = line.split("=", 1)
             kv[k.strip()] = bool(v.strip())
     if {"username", "password"} <= kv.keys():
+        if not kv["username"] and not kv["password"]:
+            return "empty username= + empty password= lines"
+        if not kv["username"]:
+            return "empty username= + password= lines"
         if not kv["password"]:
             return "username= + empty password= line"
         return "username= + password= lines"
@@ -184,10 +188,14 @@ def check_bootstrap_credential() -> None:
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - file is {shape}",
                  "regenerate it with cognithor --init or fix file permissions")
-        elif shape == "username= + empty password= line":
+        elif shape in (
+            "username= + empty password= line",
+            "empty username= + password= lines",
+            "empty username= + empty password= lines",
+        ):
             _add(WARN, "admin credential",
-                 f"{target} ({', '.join(parts)}) - empty password",
-                 "regenerate it with cognithor --init or set a non-empty password= line")
+                 f"{target} ({', '.join(parts)}) - incomplete credential ({shape})",
+                 "regenerate it with cognithor --init or set non-empty username= and password= lines")
         elif mode_bits & 0o077:
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - readable by group/others",

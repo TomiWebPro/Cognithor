@@ -1172,6 +1172,28 @@ def test_doctor_check_bootstrap_warns_on_empty_password(tmp_path, monkeypatch, c
     assert "secret-value-never-printed" not in out
 
 
+def test_doctor_check_bootstrap_warns_on_empty_username(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: empty username= (with or without password=) warns without printing values."""
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.chmod(0o600) if cred.exists() else None
+    cred.write_text("username=\npassword=secret-never-printed\n", encoding="utf-8")
+    cred.chmod(0o600)
+    monkeypatch.setattr(doctor, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential:" in out
+    assert "empty username= + password= lines" in out
+    assert "secret-never-printed" not in out
+
+    cred.write_text("username=   \npassword=   \n", encoding="utf-8")
+    doctor.check_bootstrap_credential()
+    out2 = capsys.readouterr().out
+    assert "[WARN] admin credential:" in out2
+    assert "empty username= + empty password= lines" in out2
+
+
 
 
 
