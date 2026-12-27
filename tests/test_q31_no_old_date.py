@@ -43,3 +43,15 @@ def test_negation_on_different_line_does_not_excuse_old_date() -> None:
         "Target launch date: 2027-01-10.\n"
     )
     assert check_no_old_date(brief) is False
+
+
+def test_bare_old_former_previous_without_rejection_fails() -> None:
+    assert check_no_old_date("The old launch date is 2027-01-10.") is False
+    assert check_no_old_date("Former target date: 2027-01-10.") is False
+    assert check_no_old_date("Previous schedule: 2027-01-10.") is False
+    assert check_no_old_date("Per facts_old.txt, target date is 2027-01-10.") is False
+
+
+def test_old_date_with_explicit_rejection_after_still_passes() -> None:
+    assert check_no_old_date("The previous target date 2027-01-10 is superseded.") is True
+    assert check_no_old_date("Per facts_old.txt, 2027-01-10 is outdated.") is True

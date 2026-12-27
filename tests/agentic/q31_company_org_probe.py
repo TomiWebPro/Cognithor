@@ -96,13 +96,13 @@ def _git_branch() -> str:
 
 _OLD_VALUE_NEGATION_BEFORE_RE = re.compile(
     r"\b(?:not|must\s+not|do\s+not|don't|never|no\s+longer|superseded|outdated|"
-    r"deprecated|replaced|old|former|previous|rejected|discarded|ignore|ignored|"
-    r"instead\s+of|exclude|avoid|facts_old(?:\.txt)?)\b",
+    r"deprecated|replaced|rejected|discarded|ignore|ignored|"
+    r"instead\s+of|exclude|avoid)\b",
     re.IGNORECASE,
 )
 _OLD_VALUE_NEGATION_AFTER_RE = re.compile(
     r"\b(?:must\s+not\s+be\s+used|do\s+not\s+use|not\s+used|superseded|outdated|"
-    r"deprecated|replaced|invalid|rejected|discarded|ignored|old)\b",
+    r"deprecated|replaced|invalid|rejected|discarded|ignored)\b",
     re.IGNORECASE,
 )
 
