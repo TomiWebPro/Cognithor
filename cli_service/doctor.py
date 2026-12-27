@@ -147,10 +147,16 @@ def _credential_shape(path: Path) -> str:
                  if line.strip()]
     except OSError:
         return "unreadable"
-    keys = {line.split("=", 1)[0] for line in lines if "=" in line}
-    if {"username", "password"} <= keys:
+    kv: dict[str, bool] = {}
+    for line in lines:
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = bool(v.strip())
+    if {"username", "password"} <= kv.keys():
+        if not kv["password"]:
+            return "username= + empty password= line"
         return "username= + password= lines"
-    if any("=" not in line for line in lines) and not keys:
+    if any("=" not in line for line in lines) and not kv:
         return "bare password line"
     return f"{len(lines)} lines"
 
@@ -178,6 +184,10 @@ def check_bootstrap_credential() -> None:
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - file is {shape}",
                  "regenerate it with cognithor --init or fix file permissions")
+        elif shape == "username= + empty password= line":
+            _add(WARN, "admin credential",
+                 f"{target} ({', '.join(parts)}) - empty password",
+                 "regenerate it with cognithor --init or set a non-empty password= line")
         elif mode_bits & 0o077:
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - readable by group/others",

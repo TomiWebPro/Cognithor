@@ -1149,6 +1149,29 @@ def test_doctor_check_agents_warns_on_non_string_model_ref(capsys) -> None:
     assert "[OK] agent: a-ok (a5): ctx 1000000, past 128, apps 1, model p::m1" in out
 
 
+def test_doctor_check_bootstrap_warns_on_empty_password(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: username= + blank password= warns instead of reporting OK (never prints values)."""
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text("username=user-secret-never-printed\npassword=\n", encoding="utf-8")
+    cred.chmod(0o600)
+    monkeypatch.setattr(doctor, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential:" in out
+    assert "empty password" in out
+    assert "user-secret-never-printed" not in out
+
+    # Non-empty password with surrounding whitespace around '=' still reports OK.
+    cred.write_text("username = admin\npassword = secret-value-never-printed\n", encoding="utf-8")
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[OK] admin credential:" in out
+    assert "username= + password= lines" in out
+    assert "secret-value-never-printed" not in out
+
+
 
 
 
