@@ -1471,6 +1471,36 @@ def test_doctor_rejects_non_digit_api_port(monkeypatch, capsys) -> None:
     assert doctor._parse_valid_port("65536") is None
 
 
+def test_doctor_check_providers_warns_on_non_string_api_key(capsys) -> None:
+    """Q25/Q27: non-string api_key warns as INVALID instead of coercing to str and reporting set."""
+    class FakeProvider:
+        def __init__(self, name: str, api_key):
+            self.name = name
+            self.api_key = api_key
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"]
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("bool-key", True),
+                FakeProvider("int-key", 12345),
+                FakeProvider("list-key", ["sk-test"]),
+                FakeProvider("ok-key", "sk-real"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bool-key: models 1, key INVALID" in out
+    assert "[WARN] provider: int-key: models 1, key INVALID" in out
+    assert "[WARN] provider: list-key: models 1, key INVALID" in out
+    assert "[OK] provider: ok-key: models 1, key set" in out
+    assert "sk-real" not in out
+    assert "sk-test" not in out
+    assert "12345" not in out
+
+
 
 
 

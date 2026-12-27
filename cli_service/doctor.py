@@ -310,12 +310,17 @@ def check_providers(tracker) -> None:
         else:
             valid_models = []
         raw_key = getattr(p, "api_key", None)
-        key_str = str(raw_key or "").strip()
+        is_invalid_key_type = raw_key is not None and not isinstance(raw_key, str)
+        key_str = raw_key.strip() if isinstance(raw_key, str) else ""
         is_placeholder_key = bool(
             key_str and key_str.startswith("<") and key_str.endswith(">")
         )
         has_key = bool(key_str) and not is_placeholder_key
-        key_state = "set" if has_key else ("PLACEHOLDER" if is_placeholder_key else "MISSING")
+        key_state = (
+            "INVALID"
+            if is_invalid_key_type
+            else ("set" if has_key else ("PLACEHOLDER" if is_placeholder_key else "MISSING"))
+        )
         raw_base_url = getattr(p, "base_url", None)
         base_url = str(raw_base_url or "").strip().lower()
         hdrs = getattr(p, "headers_template", None) or {}
