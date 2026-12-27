@@ -282,9 +282,15 @@ def check_providers(tracker) -> None:
                         has_opencode_session = True
                     break
         detail = f"{p.name}: models {len(valid_models)}, key {key_state}"
-        if raw_base_url is not None and not base_url.startswith(("http://", "https://")):
+        if raw_base_url is not None:
+            from urllib.parse import urlparse
+            parsed_url = urlparse(base_url)
+            valid_url = parsed_url.scheme in ("http", "https") and bool(parsed_url.netloc.strip())
+        else:
+            valid_url = True
+        if not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {str(raw_base_url)!r}",
-                 "set an http:// or https:// base_url in cognithor -i -> Provider Management")
+                 "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management")
         elif not has_key:
             _add(WARN, "provider", detail,
                  "cognithor -i -> Provider Management -> set the API key, then Test model")

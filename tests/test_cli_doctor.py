@@ -1194,6 +1194,34 @@ def test_doctor_check_bootstrap_warns_on_empty_username(tmp_path, monkeypatch, c
     assert "empty username= + empty password= lines" in out2
 
 
+def test_doctor_check_providers_warns_on_base_url_without_host(capsys) -> None:
+    """Q25/Q27: scheme-only or hostless base_url warns instead of reporting OK."""
+    class FakeProvider:
+        def __init__(self, name: str, base_url: str | None):
+            self.name = name
+            self.base_url = base_url
+            self.models = ["m1"]
+            self.api_key = "sk-never-printed"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("p-scheme-http", "http://"),
+                FakeProvider("p-scheme-https", "https://"),
+                FakeProvider("p-no-host", "https:///v1/chat"),
+                FakeProvider("p-ok", "https://example.invalid/v1"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "sk-never-printed" not in out
+    assert "[WARN] provider: p-scheme-http: models 1, key set - invalid base_url 'http://'" in out
+    assert "[WARN] provider: p-scheme-https: models 1, key set - invalid base_url 'https://'" in out
+    assert "[WARN] provider: p-no-host: models 1, key set - invalid base_url 'https:///v1/chat'" in out
+    assert "[OK] provider: p-ok: models 1, key set" in out
+
+
 
 
 
