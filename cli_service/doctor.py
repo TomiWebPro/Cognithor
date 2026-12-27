@@ -260,7 +260,13 @@ def _invalid_api_host_reason(host: str) -> str | None:
 
 def check_api_config(config_mgr) -> tuple[str, str]:
     cfg = config_mgr.get_all_config()
-    host = str(cfg.get("api_host") or "").strip() or "0.0.0.0"
+    raw_host = cfg.get("api_host")
+    if raw_host is not None and not isinstance(raw_host, str):
+        host = str(raw_host)
+        host_err: str | None = f"expected string host or IP, got {type(raw_host).__name__}"
+    else:
+        host = (raw_host or "").strip() or "0.0.0.0"
+        host_err = _invalid_api_host_reason(host)
     raw_port = cfg.get("api_port")
     if raw_port is None or (isinstance(raw_port, str) and not raw_port.strip()):
         port = "4464"
@@ -271,7 +277,6 @@ def check_api_config(config_mgr) -> tuple[str, str]:
         valid_port = 1 <= port_num <= 65535
     except ValueError:
         valid_port = False
-    host_err = _invalid_api_host_reason(host)
     if not valid_port and host_err:
         _add(WARN, "api config",
              f"{host!r}:{port} - invalid api_host ({host_err}) and invalid api_port",

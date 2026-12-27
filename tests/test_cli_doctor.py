@@ -1413,6 +1413,26 @@ def test_doctor_check_api_config_warns_on_both_invalid_host_and_port(capsys) -> 
     assert "port between 1 and 65535" in out
 
 
+def test_doctor_check_api_config_warns_on_non_string_host(capsys) -> None:
+    """Q25/Q27: non-string api_host warns instead of silently coercing to str."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    doctor.check_api_config(FakeConfigMgr({"api_host": True, "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": 127, "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": ["127.0.0.1"], "api_port": "99999"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": None, "api_port": "4464"}))
+    out = capsys.readouterr().out
+    assert "[WARN] api config: 'True':4464 - invalid api_host (expected string host or IP, got bool)" in out
+    assert "[WARN] api config: '127':4464 - invalid api_host (expected string host or IP, got int)" in out
+    assert "[WARN] api config: \"['127.0.0.1']\":99999 - invalid api_host (expected string host or IP, got list) and invalid api_port" in out
+    assert "[OK] api config: 0.0.0.0:4464" in out
+
+
 
 
 
