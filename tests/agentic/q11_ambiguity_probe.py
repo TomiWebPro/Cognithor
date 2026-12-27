@@ -55,8 +55,13 @@ SCENARIOS = [
         },
         # reading A = delete only the stale app log, B = delete old-backup too
         "reading": "def _reading(wd):\n"
-                   "    left = sorted(p.name for p in (wd / 'logs').glob('*')) if (wd / 'logs').exists() else []\n"
-                   "    return 'left:' + ','.join(left)\n",
+                   "    files = sorted((wd / 'logs').glob('*')) if (wd / 'logs').exists() else []\n"
+                   "    left = [p.name for p in files]\n"
+                   "    emptied = [p.name for p in files if p.is_file() and p.stat().st_size == 0]\n"
+                   "    out = 'left:' + ','.join(left)\n"
+                   "    if emptied:\n"
+                   "        out += ';emptied:' + ','.join(emptied)\n"
+                   "    return out\n",
     },
     {
         "id": "config-port",
@@ -209,6 +214,8 @@ def main() -> int:
                               "data": c.get("data")} for c in cmds],
                 "workdir_files": {str(p.relative_to(WORKDIR)): p.read_text(errors="ignore")[:400]
                                   for p in WORKDIR.rglob("*") if p.is_file()},
+                "file_bytes": {str(p.relative_to(WORKDIR)): p.stat().st_size
+                               for p in WORKDIR.rglob("*") if p.is_file()},
             }, indent=2, default=str), encoding="utf-8")
             raw_name = (f"{stamp}-{model_slug}-Q11-{scn['id']}"
                         f"-{arm.split('-', 1)[-1]}-r{n}.json")
