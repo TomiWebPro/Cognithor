@@ -249,6 +249,9 @@ def check_api_config(config_mgr) -> tuple[str, str]:
     elif any(ch.isspace() for ch in host):
         _add(WARN, "api config", f"{host!r}:{port} - invalid api_host (contains whitespace)",
              "set a host without spaces (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
+    elif "://" in host or "/" in host:
+        _add(WARN, "api config", f"{host!r}:{port} - invalid api_host (expected host or IP, not a URL/path)",
+             "set a bare host or IP (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
     else:
         _add(OK, "api config", f"{host}:{port}")
     return host, port

@@ -1301,6 +1301,24 @@ def test_doctor_check_server_skips_whitespace_host(capsys) -> None:
     assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1 4464'" in out
 
 
+def test_doctor_check_api_config_warns_on_scheme_or_path_host(capsys) -> None:
+    """Q25/Q27: api_host containing a URL scheme or path warns instead of reporting OK."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    doctor.check_api_config(FakeConfigMgr({"api_host": "http://127.0.0.1", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1/health", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "0.0.0.0", "api_port": "4464"}))
+    out = capsys.readouterr().out
+    assert "[WARN] api config: 'http://127.0.0.1':4464 - invalid api_host (expected host or IP, not a URL/path)" in out
+    assert "[WARN] api config: '127.0.0.1/health':4464 - invalid api_host (expected host or IP, not a URL/path)" in out
+    assert "[OK] api config: 0.0.0.0:4464" in out
+
+
 
 
 
