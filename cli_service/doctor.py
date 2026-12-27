@@ -272,7 +272,11 @@ def check_api_config(config_mgr) -> tuple[str, str]:
     except ValueError:
         valid_port = False
     host_err = _invalid_api_host_reason(host)
-    if not valid_port:
+    if not valid_port and host_err:
+        _add(WARN, "api config",
+             f"{host!r}:{port} - invalid api_host ({host_err}) and invalid api_port",
+             "set a bare host or IP (e.g. 127.0.0.1 or 0.0.0.0) and a port between 1 and 65535 in cognithor -i -> Connection Info")
+    elif not valid_port:
         _add(WARN, "api config", f"{host}:{port} - invalid api_port",
              "set a port between 1 and 65535 in cognithor -i -> Connection Info")
     elif host_err:

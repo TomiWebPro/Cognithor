@@ -1394,6 +1394,25 @@ def test_doctor_check_server_skips_malformed_brackets_in_host(capsys) -> None:
     assert "[WARN] server: skipped health check - invalid api_host '[127.0.0.1]' (brackets are only valid for IPv6 literals in api_host)" in out
 
 
+def test_doctor_check_api_config_warns_on_both_invalid_host_and_port(capsys) -> None:
+    """Q25/Q27: check_api_config reports both invalid api_host and invalid api_port in one pass."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    doctor.check_api_config(FakeConfigMgr({"api_host": "http://127.0.0.1", "api_port": "99999"}))
+    out = capsys.readouterr().out
+    assert (
+        "[WARN] api config: 'http://127.0.0.1':99999 - invalid api_host "
+        "(expected host or IP, not a URL/path) and invalid api_port"
+    ) in out
+    assert "bare host or IP" in out
+    assert "port between 1 and 65535" in out
+
+
 
 
 
