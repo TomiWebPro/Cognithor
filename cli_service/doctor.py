@@ -403,6 +403,10 @@ def check_server(host: str, port: str) -> None:
         return
 
     host_clean = str(host or "").strip()
+    if any(ch.isspace() for ch in host_clean):
+        _add(WARN, "server", f"skipped health check - invalid api_host {host!r}",
+             "set a host without spaces (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
+        return
     connect_host = (
         "127.0.0.1" if host_clean in ("", "0.0.0.0", "::", "[::]") else host_clean
     )
