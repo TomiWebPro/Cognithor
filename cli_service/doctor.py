@@ -285,7 +285,17 @@ def check_providers(tracker) -> None:
         if raw_base_url is not None:
             from urllib.parse import urlparse
             parsed_url = urlparse(base_url)
-            valid_url = parsed_url.scheme in ("http", "https") and bool(parsed_url.netloc.strip())
+            try:
+                _ = parsed_url.port
+                valid_port = True
+            except ValueError:
+                valid_port = False
+            valid_url = (
+                parsed_url.scheme in ("http", "https")
+                and bool(parsed_url.hostname)
+                and not any(ch.isspace() for ch in parsed_url.netloc)
+                and valid_port
+            )
         else:
             valid_url = True
         if not valid_url:

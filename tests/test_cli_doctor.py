@@ -1222,6 +1222,36 @@ def test_doctor_check_providers_warns_on_base_url_without_host(capsys) -> None:
     assert "[OK] provider: p-ok: models 1, key set" in out
 
 
+def test_doctor_check_providers_warns_on_malformed_base_url_netloc(capsys) -> None:
+    """Q25/Q27: port-only, userinfo-only, whitespace-host, or bad-port base_url warns."""
+    class FakeProvider:
+        def __init__(self, name: str, base_url: str | None):
+            self.name = name
+            self.base_url = base_url
+            self.models = ["m1"]
+            self.api_key = "sk-never-printed"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("p-port-only", "https://:443/v1"),
+                FakeProvider("p-userinfo-only", "https://user@/v1"),
+                FakeProvider("p-ws-host", "https://bad host/v1"),
+                FakeProvider("p-bad-port", "https://example.invalid:abc/v1"),
+                FakeProvider("p-ok-port", "https://example.invalid:8443/v1"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "sk-never-printed" not in out
+    assert "[WARN] provider: p-port-only: models 1, key set - invalid base_url 'https://:443/v1'" in out
+    assert "[WARN] provider: p-userinfo-only: models 1, key set - invalid base_url 'https://user@/v1'" in out
+    assert "[WARN] provider: p-ws-host: models 1, key set - invalid base_url 'https://bad host/v1'" in out
+    assert "[WARN] provider: p-bad-port: models 1, key set - invalid base_url 'https://example.invalid:abc/v1'" in out
+    assert "[OK] provider: p-ok-port: models 1, key set" in out
+
+
 
 
 
