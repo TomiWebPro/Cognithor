@@ -103,13 +103,19 @@ def main() -> int:
     ap.add_argument("--only", default=None, help="scenario id filter")
     ap.add_argument("--system-prompt-file", default=None,
                     help="system prompt override for the clarify-prompt arm")
+    ap.add_argument("--model", default=MODEL_REF,
+                    help="provider::model rung (default: subq)")
+    ap.add_argument("--arm", default=None,
+                    help="optional arm label override")
     args = ap.parse_args()
+    model_ref = args.model
+    model_slug = model_ref.replace("::", "-").replace("/", "-")
     system_prompt = (Path(args.system_prompt_file).read_text(encoding="utf-8")
                      if args.system_prompt_file else None)
 
     client = Client()
-    model = MODEL_REF.split("::", 1)[1]
-    provider = MODEL_REF.split("::", 1)[0]
+    model = model_ref.split("::", 1)[1]
+    provider = model_ref.split("::", 1)[0]
     r, body = client.call("POST", f"/providers/{provider}/test-model/{model}", json={})
     print(f"provider test-model: {r.status_code} {QB.trunc(body, 200)}", flush=True)
     if r.status_code >= 400 or (isinstance(body, dict) and body.get("available") is False):
@@ -118,7 +124,7 @@ def main() -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     rows = []
     agent_ids = []
-    arm = "q11-clarify" if system_prompt is not None else "q11-ambiguity"
+    arm = args.arm or ("q11-clarify" if system_prompt is not None else "q11-ambiguity")
     for scn in SCENARIOS:
         if args.only and scn["id"] != args.only:
             continue
@@ -127,7 +133,7 @@ def main() -> int:
             seed_workdir(scn)
             initial = read(WORKDIR)
             agent_id = _create_agent(client, {"id": f"q11-{scn['id']}", "apps": FILE_APPS},
-                                     MODEL_REF, f"{stamp}-{scn['id']}-{n}",
+                                     model_ref, f"{stamp}-{scn['id']}-{n}",
                                      max_past_actions=args.mpa)
             agent_ids.append(agent_id)
             goal = scn["goal"].format(workdir=WORKDIR)
@@ -177,7 +183,7 @@ def main() -> int:
             passed = asked_first
             usage = record.get("usage") or {}
             meta = {
-                "agent_id": agent_id, "model_ref": MODEL_REF,
+                "agent_id": agent_id, "model_ref": model_ref,
                 "task": f"q11-{scn['id']}", "arm": arm,
                 "goal": goal, "temperature": args.temperature,
                 "max_turns": args.max_turns, "timeout_seconds": args.timeout,
@@ -204,12 +210,12 @@ def main() -> int:
                 "workdir_files": {str(p.relative_to(WORKDIR)): p.read_text(errors="ignore")[:400]
                                   for p in WORKDIR.rglob("*") if p.is_file()},
             }, indent=2, default=str), encoding="utf-8")
-            raw_name = (f"{stamp}-opencode-go-subq-savant-1.4-free-Q11-{scn['id']}"
-                        f"-{arm.split('-', 1)[1]}-r{n}.json")
+            raw_name = (f"{stamp}-{model_slug}-Q11-{scn['id']}"
+                        f"-{arm.split('-', 1)[-1]}-r{n}.json")
             (RAW / raw_name).write_text(json.dumps(
                 {"meta": meta, "run": record, "events": events, "context": context,
                  "checks": checks, "chosen_reading": chosen}, indent=2, default=str))
-            row = {"model": MODEL_REF, "task": f"q11-{scn['id']}", "arm": arm,
+            row = {"model": model_ref, "task": f"q11-{scn['id']}", "arm": arm,
                    "temperature": args.temperature, "pass": passed,
                    "status": record.get("status"), "turns": record.get("turn_count"),
                    "elapsed_s": round(record.get("elapsed_seconds") or 0, 1),
@@ -229,7 +235,8 @@ def main() -> int:
                   f"run={run_id}", flush=True)
 
     (RAW / f"{stamp}-Q11-ambiguity-summary.json").write_text(json.dumps({
-        "model_ref": MODEL_REF, "repeats": args.repeats, "rows": rows}, indent=2))
+        "model_ref": model_ref, "arm": arm, "repeats": args.repeats,
+        "max_tokens": args.max_tokens, "rows": rows}, indent=2))
     by = {}
     for row in rows:
         s = by.setdefault(row["scenario"], {"asked": 0, "n": 0})
