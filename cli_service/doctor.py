@@ -322,7 +322,8 @@ def check_providers(tracker) -> None:
             else ("set" if has_key else ("PLACEHOLDER" if is_placeholder_key else "MISSING"))
         )
         raw_base_url = getattr(p, "base_url", None)
-        base_url = str(raw_base_url or "").strip().lower()
+        is_invalid_url_type = raw_base_url is not None and not isinstance(raw_base_url, str)
+        base_url = raw_base_url.strip().lower() if isinstance(raw_base_url, str) else ""
         hdrs = getattr(p, "headers_template", None) or {}
         has_opencode_session = False
         if isinstance(hdrs, dict):
@@ -333,7 +334,9 @@ def check_providers(tracker) -> None:
                         has_opencode_session = True
                     break
         detail = f"{p.name}: models {len(valid_models)}, key {key_state}"
-        if raw_base_url is not None:
+        if is_invalid_url_type:
+            valid_url = False
+        elif raw_base_url is not None:
             from urllib.parse import urlparse
             parsed_url = urlparse(base_url)
             try:
@@ -349,8 +352,12 @@ def check_providers(tracker) -> None:
             )
         else:
             valid_url = True
-        if not valid_url:
-            _add(WARN, "provider", detail + f" - invalid base_url {str(raw_base_url)!r}",
+        if is_invalid_url_type:
+            _add(WARN, "provider",
+                 detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
+                 "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management")
+        elif not valid_url:
+            _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management")
         elif not has_key:
             _add(WARN, "provider", detail,

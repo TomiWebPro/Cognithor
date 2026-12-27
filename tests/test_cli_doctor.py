@@ -1501,6 +1501,33 @@ def test_doctor_check_providers_warns_on_non_string_api_key(capsys) -> None:
     assert "12345" not in out
 
 
+def test_doctor_check_providers_warns_on_non_string_base_url(capsys) -> None:
+    """Q25/Q27: non-string base_url warns with expected string instead of coercing to str."""
+    class FakeProvider:
+        def __init__(self, name: str, base_url):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = base_url
+            self.models = ["m1"]
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("bool-url", True),
+                FakeProvider("int-url", 443),
+                FakeProvider("list-url", ["https://example.com/v1"]),
+                FakeProvider("ok-url", "https://example.com/v1"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bool-url: models 1, key set - invalid base_url True (expected string, got bool)" in out
+    assert "[WARN] provider: int-url: models 1, key set - invalid base_url 443 (expected string, got int)" in out
+    assert "[WARN] provider: list-url: models 1, key set - invalid base_url ['https://example.com/v1'] (expected string, got list)" in out
+    assert "[OK] provider: ok-url: models 1, key set" in out
+
+
 
 
 
