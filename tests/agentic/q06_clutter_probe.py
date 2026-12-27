@@ -62,19 +62,26 @@ def open_tabs(client, agent_id: str) -> list:
 
 
 def main() -> int:
+    global MODEL_REF
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", default="realworld-status-report")
     ap.add_argument("--arm", choices=["clean", "clutter"], required=True)
+    ap.add_argument("--arm-label", default=None,
+                    help="CSV/meta arm label prefix (default: q06-<arm>)")
+    ap.add_argument("--model", default=MODEL_REF,
+                    help="provider::model rung (default: subq)")
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--max-turns", type=int, default=20)
     ap.add_argument("--timeout", type=float, default=600)
-    ap.add_argument("--max-tokens", type=int, default=32768)
+    ap.add_argument("--max-tokens", type=int, default=16384)
     ap.add_argument("--mpa", type=int, default=128)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--clutter-tabs", type=int, default=8)
     ap.add_argument("--warmup-turns", type=int, default=5)
     ap.add_argument("--start", type=int, default=1)
     args = ap.parse_args()
+    MODEL_REF = args.model
+    arm_label = args.arm_label or f"q06-{args.arm}"
 
     task = next(t for t in TASKS if t["id"] == args.task)
     warmup_goal = CLUTTER_WARMUP if args.arm == "clutter" else CLEAN_WARMUP
@@ -142,7 +149,7 @@ def main() -> int:
         usage = run.get("usage") or {}
         meta = {
             "agent_id": agent_id, "model_ref": MODEL_REF, "task": args.task,
-            "arm": f"q06-{args.arm}", "goal": goal, "temperature": args.temperature,
+            "arm": arm_label, "goal": goal, "temperature": args.temperature,
             "max_turns": args.max_turns, "timeout_seconds": args.timeout,
             "max_tokens": args.max_tokens, "max_past_actions": args.mpa,
             "branch": QB._git(["branch", "--show-current"]),
@@ -166,9 +173,10 @@ def main() -> int:
             json.dumps(meta["warmup"], indent=2, default=str), encoding="utf-8")
         raw = {"meta": meta, "run": run, "events": events, "context": context,
                "runtime": runtime, "checks": checks}
-        raw_name = f"{stamp}-opencode-go-subq-savant-1.4-free-Q06-{args.arm}-r{n}.json"
+        raw_slug = MODEL_REF.replace("::", "-")
+        raw_name = f"{stamp}-{raw_slug}-Q06-{args.arm}-r{n}.json"
         (RAW / raw_name).write_text(json.dumps(raw, indent=2, default=str))
-        row = {"model": MODEL_REF, "task": args.task, "arm": f"q06-{args.arm}",
+        row = {"model": MODEL_REF, "task": args.task, "arm": arm_label,
                "temperature": args.temperature, "pass": passed, "status": status,
                "turns": run.get("turn_count"),
                "elapsed_s": elapsed or round(run.get("elapsed_seconds") or 0, 1),
