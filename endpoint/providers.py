@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     import httpx
 
 DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+DEFAULT_MAX_TOKENS = 16384
 MAX_TIMEOUT_SECONDS = 120
 MAX_CONTENT_CHARS = 200_000
 RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
@@ -298,7 +299,7 @@ class HttpProvider:
     ) -> tuple[str, UsageInfo]:
         model = model or ""
         if not max_tokens:
-            max_tokens = 4096
+            max_tokens = DEFAULT_MAX_TOKENS
 
         messages_json, system_prompt = _prepare_messages(messages, self.record.body_template)
 
