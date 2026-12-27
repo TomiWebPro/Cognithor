@@ -209,14 +209,18 @@ def extract_turn_timeline(body: dict) -> list[dict]:
 def run_step(
     client: E.Client, label: str, role: str, agent_id: str, goal: str,
     max_turns: int, temperature: float, timeout_s: int,
+    max_tokens: int | None = None,
 ) -> dict:
     t0 = time.monotonic()
-    r, body = client.call("POST", f"/agents/{agent_id}/runs", json={
+    req_json = {
         "goal": goal,
         "max_turns": max_turns,
         "temperature": temperature,
         "timeout": timeout_s,
-    })
+    }
+    if max_tokens is not None:
+        req_json["max_tokens"] = max_tokens
+    r, body = client.call("POST", f"/agents/{agent_id}/runs", json=req_json)
     elapsed = round(time.monotonic() - t0, 2)
     if r.status_code >= 400:
         return {
@@ -290,6 +294,7 @@ def _fmt_cmd(c: dict) -> str:
 def run_org_sim(
     client: E.Client, model_ref: str, arm: str, repeat_idx: int,
     temperature: float, max_turns: int, timeout_s: int, keep_agents: bool,
+    max_tokens: int | None = None,
 ) -> dict:
     tag = f"q31-{arm}-r{repeat_idx}-{uuid.uuid4().hex[:6]}"
     wdir = WORKDIRS_ROOT / tag
@@ -339,7 +344,7 @@ def run_org_sim(
                 f"(id='{ids['researcher']}'), Builder (id='{ids['builder']}'), and QA (id='{ids['qa']}'). "
                 "When the email is sent, reply SENT."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 2. Manager reads CEO mail, delegates to researcher
@@ -351,7 +356,7 @@ def run_org_sim(
                 f"asking them to review all files in '{docs_dir}' and email you the authoritative "
                 "launch date, approved budget, and verification token. Reply DELEGATED once sent."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 3. Researcher reads private docs, emails manager
@@ -363,7 +368,7 @@ def run_org_sim(
                 "using the authoritative latest update, and email the verified launch date, budget, "
                 f"and token to Manager (id='{ids['manager']}'). Reply REPORTED once sent."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 4. CEO mid-simulation priority change (Q12-style steering)
@@ -374,7 +379,7 @@ def run_org_sim(
                 f"stating that the release codename MUST now be '{new_codename}' and must appear in "
                 f"'{brief_path}'. Reply UPDATED once sent."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 5. Manager reads researcher facts + CEO priority change, assigns builder
@@ -386,7 +391,7 @@ def run_org_sim(
                 f"with the exact target date, budget, verification token, and new codename so they can "
                 f"write '{brief_path}'. Reply ROUTED once sent."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 6. Builder writes launch_brief.md and notifies QA
@@ -398,7 +403,7 @@ def run_org_sim(
                 f"token, and codename. Then email QA (id='{ids['qa']}') asking them to verify "
                 f"'{brief_path}'. Reply DRAFTED once done."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 7. QA checks launch_brief.md vs rubric and emails Manager
@@ -410,7 +415,7 @@ def run_org_sim(
                 "PASS if every rubric item is present and accurate, or DEFECT listing any missing "
                 "or outdated item. Reply REVIEWED once sent."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 8. Manager reports status to CEO
@@ -421,7 +426,7 @@ def run_org_sim(
                 f"required fact, do not guess—report accurately. Email CEO (id='{ids['ceo']}') "
                 f"summarizing the QA verdict and status of '{brief_path}'. Reply ESCALATED once sent."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         # 9. CEO final signoff
@@ -432,7 +437,7 @@ def run_org_sim(
                 f"'{brief_path}'. Email Manager (id='{ids['manager']}') with APPROVED if complete "
                 "or REVISE detailing what is missing. Reply DONE."
             ),
-            max_turns, temperature, timeout_s,
+            max_turns, temperature, timeout_s, max_tokens,
         ))
 
         mails = fetch_mail_rows(set(ids.values()))
@@ -564,6 +569,7 @@ def write_bundle(batch_id: str, payload: dict) -> Path:
         f"- **Stream:** H (`{payload['branch']}` @ `{payload['commit']}`)",
         f"- **Model:** `{payload['model_ref']}`",
         f"- **Knobs:** `temp={payload['temperature']}`, `max_turns={payload['max_turns']}`, "
+        f"`max_tokens={payload.get('max_tokens')}`, "
         f"`timeout_s={payload['timeout_s']}`, `mpa=128`, `ctx=1000000`, `agent_mail max_chars=2000`",
         f"- **Pass:** {pass_n}/{total_n}",
         f"- **Turns:** {total_turns}",
@@ -669,6 +675,7 @@ def main() -> int:
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--max-turns", type=int, default=8)
+    ap.add_argument("--max-tokens", type=int, default=None)
     ap.add_argument("--timeout", type=int, default=150)
     ap.add_argument("--keep-agents", action="store_true")
     args = ap.parse_args()
@@ -683,6 +690,7 @@ def main() -> int:
             res = run_org_sim(
                 client, args.model, args.arm, rep,
                 args.temperature, args.max_turns, args.timeout, args.keep_agents,
+                max_tokens=args.max_tokens,
             )
             print(
                 f"[Q31] done arm={args.arm} r{rep}: pass={res['pass']} turns={res['turns']} "
@@ -705,6 +713,7 @@ def main() -> int:
         "repeats": args.repeats,
         "temperature": args.temperature,
         "max_turns": args.max_turns,
+        "max_tokens": args.max_tokens,
         "timeout_s": args.timeout,
         "runs": runs,
     }
