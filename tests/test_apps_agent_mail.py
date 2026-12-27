@@ -395,3 +395,49 @@ def test_read_past_action_summary_preserves_subject_and_body_preview() -> None:
             assert "Use codename TITAN-909D in launch_brief.md." in summary
         finally:
             stop_services(services)
+
+
+def test_inbox_suppresses_read_hint_when_all_read() -> None:
+    """When unread==0, inbox must not nudge agents back into re-reading old mail."""
+    from apps.agent_mail.handler import generate_agent_mail_interface
+
+    iface_unread = generate_agent_mail_interface({
+        "last_result": {
+            "success": True,
+            "op": "inbox",
+            "unread_count": 1,
+            "messages": [{"id": "m1", "from": "a", "subject": "S", "thread": "t1", "status": "unread"}],
+        }
+    })
+    assert 'Next: read with {"op":"read","id":"m1"}' in iface_unread
+
+    iface_read = generate_agent_mail_interface({
+        "last_result": {
+            "success": True,
+            "op": "inbox",
+            "unread_count": 0,
+            "messages": [{"id": "m1", "from": "a", "subject": "S", "thread": "t1", "status": "read"}],
+        }
+    })
+    assert 'Next: read with {"op":"read"' not in iface_read
+
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": agent_id, "subject": "Ping", "body": "hello"},
+            }), "execute")
+            result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "id": sent["id"]},
+            }), "execute")
+            inbox = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP, "action": {"op": "inbox"},
+            }), "execute")
+            assert "unread=0" in inbox["past_action_summary"]
+            assert '{"op":"read"' not in inbox["past_action_summary"]
+            assert "all read" in inbox["past_action_summary"]
+        finally:
+            stop_services(services)
