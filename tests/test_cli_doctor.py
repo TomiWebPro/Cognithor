@@ -1361,6 +1361,39 @@ def test_doctor_check_server_skips_port_query_or_fragment_in_host(capsys) -> Non
     assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1#frag' (expected host or IP, not a URL query/fragment)" in out
 
 
+def test_doctor_check_api_config_warns_on_malformed_brackets_in_host(capsys) -> None:
+    """Q25/Q27: unmatched brackets or bracketed non-IPv6 api_host warns; valid IPv6 stays OK."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    doctor.check_api_config(FakeConfigMgr({"api_host": "[::1", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1]", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "[not-ipv6]", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "[127.0.0.1]", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "[2001:db8::1]", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "::1", "api_port": "4464"}))
+    out = capsys.readouterr().out
+    assert "[WARN] api config: '[::1':4464 - invalid api_host (malformed IPv6 brackets in api_host)" in out
+    assert "[WARN] api config: '127.0.0.1]':4464 - invalid api_host (malformed IPv6 brackets in api_host)" in out
+    assert "[WARN] api config: '[not-ipv6]':4464 - invalid api_host (invalid bracketed IPv6 literal in api_host)" in out
+    assert "[WARN] api config: '[127.0.0.1]':4464 - invalid api_host (brackets are only valid for IPv6 literals in api_host)" in out
+    assert "[OK] api config: [2001:db8::1]:4464" in out
+    assert "[OK] api config: ::1:4464" in out
+
+
+def test_doctor_check_server_skips_malformed_brackets_in_host(capsys) -> None:
+    """Q25/Q27: check_server skips health check for unmatched or non-IPv6 bracketed api_host."""
+    doctor.check_server("[::1", "4464")
+    doctor.check_server("[127.0.0.1]", "4464")
+    out = capsys.readouterr().out
+    assert "[WARN] server: skipped health check - invalid api_host '[::1' (malformed IPv6 brackets in api_host)" in out
+    assert "[WARN] server: skipped health check - invalid api_host '[127.0.0.1]' (brackets are only valid for IPv6 literals in api_host)" in out
+
+
 
 
 

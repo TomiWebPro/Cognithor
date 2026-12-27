@@ -238,11 +238,21 @@ def _invalid_api_host_reason(host: str) -> str | None:
         return "expected host or IP, not a URL/path"
     if "?" in host or "#" in host:
         return "expected host or IP, not a URL query/fragment"
+    if "[" in host or "]" in host:
+        import ipaddress
+        if not (host.startswith("[") and host.endswith("]")):
+            return "malformed IPv6 brackets in api_host"
+        try:
+            addr = ipaddress.ip_address(host[1:-1])
+        except ValueError:
+            return "invalid bracketed IPv6 literal in api_host"
+        if addr.version != 6:
+            return "brackets are only valid for IPv6 literals in api_host"
+        return None
     if ":" in host:
         import ipaddress
-        candidate = host[1:-1] if host.startswith("[") and host.endswith("]") else host
         try:
-            ipaddress.ip_address(candidate)
+            ipaddress.ip_address(host)
         except ValueError:
             return "expected host or IP without port; set the port in api_port"
     return None
