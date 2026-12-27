@@ -1319,6 +1319,15 @@ def test_doctor_check_api_config_warns_on_scheme_or_path_host(capsys) -> None:
     assert "[OK] api config: 0.0.0.0:4464" in out
 
 
+def test_doctor_check_server_skips_scheme_or_path_host(capsys) -> None:
+    """Q25/Q27: check_server skips health check when api_host contains a URL scheme or path."""
+    doctor.check_server("http://127.0.0.1", "4464")
+    doctor.check_server("127.0.0.1/health", "4464")
+    out = capsys.readouterr().out
+    assert "[WARN] server: skipped health check - invalid api_host 'http://127.0.0.1' (expected host or IP, not a URL/path)" in out
+    assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1/health' (expected host or IP, not a URL/path)" in out
+
+
 
 
 

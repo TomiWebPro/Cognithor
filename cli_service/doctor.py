@@ -410,6 +410,10 @@ def check_server(host: str, port: str) -> None:
         _add(WARN, "server", f"skipped health check - invalid api_host {host!r}",
              "set a host without spaces (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
         return
+    if "://" in host_clean or "/" in host_clean:
+        _add(WARN, "server", f"skipped health check - invalid api_host {host!r} (expected host or IP, not a URL/path)",
+             "set a bare host or IP (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
+        return
     connect_host = (
         "127.0.0.1" if host_clean in ("", "0.0.0.0", "::", "[::]") else host_clean
     )
