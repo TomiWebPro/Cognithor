@@ -326,12 +326,16 @@ def check_providers(tracker) -> None:
         base_url = raw_base_url.strip().lower() if isinstance(raw_base_url, str) else ""
         hdrs = getattr(p, "headers_template", None) or {}
         has_opencode_session = False
+        invalid_opencode_session_type: str | None = None
         if isinstance(hdrs, dict):
             for k, v in hdrs.items():
-                if str(k).lower() == "x-opencode-session":
-                    val = str(v or "").strip()
-                    if val and not (val.startswith("<") and val.endswith(">")):
-                        has_opencode_session = True
+                if isinstance(k, str) and k.strip().lower() == "x-opencode-session":
+                    if v is not None and not isinstance(v, str):
+                        invalid_opencode_session_type = type(v).__name__
+                    else:
+                        val = (v or "").strip()
+                        if val and not (val.startswith("<") and val.endswith(">")):
+                            has_opencode_session = True
                     break
         detail = f"{p.name}: models {len(valid_models)}, key {key_state}"
         if is_invalid_url_type:
@@ -365,6 +369,11 @@ def check_providers(tracker) -> None:
         elif not valid_models:
             _add(WARN, "provider", detail,
                  "register at least one model on the provider (cognithor -i -> Provider Management -> Models)")
+        elif "opencode.ai" in base_url and invalid_opencode_session_type is not None:
+            _add(WARN, "provider",
+                 detail + f" - invalid x-opencode-session header (expected string, got {invalid_opencode_session_type})",
+                 "opencode.ai endpoints require a string UUID in headers_template "
+                 "{'x-opencode-session': '<uuid>'}")
         elif "opencode.ai" in base_url and not has_opencode_session:
             _add(WARN, "provider", detail + " - missing x-opencode-session header",
                  "opencode.ai endpoints return HTTP 400 without headers_template "

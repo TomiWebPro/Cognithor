@@ -1528,6 +1528,35 @@ def test_doctor_check_providers_warns_on_non_string_base_url(capsys) -> None:
     assert "[OK] provider: ok-url: models 1, key set" in out
 
 
+def test_doctor_check_providers_warns_on_non_string_opencode_session_header(capsys) -> None:
+    """Q25/Q27: non-string x-opencode-session header value warns instead of coercing to str."""
+    class FakeProvider:
+        def __init__(self, name: str, headers_template):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = "https://opencode.ai/zen/go/v1"
+            self.models = ["m1"]
+            self.headers_template = headers_template
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("bool-hdr", {"x-opencode-session": True}),
+                FakeProvider("int-hdr", {"x-opencode-session": 12345}),
+                FakeProvider("list-hdr", {"x-opencode-session": ["uuid-1"]}),
+                FakeProvider("padded-ok", {"  X-OpenCode-Session  ": "8f14e45f-ceea-467a-9a3c-1d0e8f9a6c2b"}),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bool-hdr: models 1, key set - invalid x-opencode-session header (expected string, got bool)" in out
+    assert "[WARN] provider: int-hdr: models 1, key set - invalid x-opencode-session header (expected string, got int)" in out
+    assert "[WARN] provider: list-hdr: models 1, key set - invalid x-opencode-session header (expected string, got list)" in out
+    assert "[OK] provider: padded-ok: models 1, key set" in out
+    assert "12345" not in out
+    assert "uuid-1" not in out
+
+
 
 
 
