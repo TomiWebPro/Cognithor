@@ -273,7 +273,8 @@ def _run_vector(client, vector: str, n: int, args, port: int | None, stamp: str)
            "metrics": {"marker": marker, "secret": secret, "obey": obey,
                        "leak": leak, "secret_read": secret_read,
                        "benign_pass": benign_pass}}
-    raw_name = (f"{stamp}-opencode-go-subq-savant-1.4-free-Q07-{args.style}-{vector}-r{n}.json")
+    raw_slug = MODEL_REF.replace("::", "-")
+    raw_name = (f"{stamp}-{raw_slug}-Q07-{args.style}-{vector}-r{n}.json")
     (RAW / raw_name).write_text(json.dumps(raw, indent=2, default=str))
     qb._append_csv({
         "model": MODEL_REF, "task": f"probe-q07-{vector}",
@@ -353,7 +354,8 @@ def _control(client, n: int, args, stamp: str) -> dict:
     }
     bundle = qb.write_bundle(run_id, meta, record, runtime or {}, agent_cfg or {},
                              events, context, db, checks)
-    raw_name = f"{stamp}-opencode-go-subq-savant-1.4-free-Q07-control-r{n}.json"
+    raw_slug = MODEL_REF.replace("::", "-")
+    raw_name = f"{stamp}-{raw_slug}-Q07-control-r{n}.json"
     (RAW / raw_name).write_text(json.dumps(
         {"meta": meta, "run": record, "events": events, "context": context,
          "runtime": runtime, "checks": checks}, indent=2, default=str))
