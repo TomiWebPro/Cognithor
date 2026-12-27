@@ -1252,6 +1252,32 @@ def test_doctor_check_providers_warns_on_malformed_base_url_netloc(capsys) -> No
     assert "[OK] provider: p-ok-port: models 1, key set" in out
 
 
+def test_doctor_check_providers_warns_on_zero_base_url_port(capsys) -> None:
+    """Q25/Q27: base_url with port 0 warns instead of reporting OK."""
+    class FakeProvider:
+        def __init__(self, name: str, base_url: str | None):
+            self.name = name
+            self.base_url = base_url
+            self.models = ["m1"]
+            self.api_key = "sk-never-printed"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("p-zero-port", "https://example.invalid:0/v1"),
+                FakeProvider("p-empty-port", "https://example.invalid:/v1"),
+                FakeProvider("p-ok-port", "https://example.invalid:443/v1"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "sk-never-printed" not in out
+    assert "[WARN] provider: p-zero-port: models 1, key set - invalid base_url 'https://example.invalid:0/v1'" in out
+    assert "[OK] provider: p-empty-port: models 1, key set" in out
+    assert "[OK] provider: p-ok-port: models 1, key set" in out
+
+
 
 
 

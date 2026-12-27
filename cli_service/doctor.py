@@ -286,8 +286,8 @@ def check_providers(tracker) -> None:
             from urllib.parse import urlparse
             parsed_url = urlparse(base_url)
             try:
-                _ = parsed_url.port
-                valid_port = True
+                parsed_port = parsed_url.port
+                valid_port = parsed_port is None or 1 <= parsed_port <= 65535
             except ValueError:
                 valid_port = False
             valid_url = (
