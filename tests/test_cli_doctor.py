@@ -1433,6 +1433,19 @@ def test_doctor_check_api_config_warns_on_non_string_host(capsys) -> None:
     assert "[OK] api config: 0.0.0.0:4464" in out
 
 
+def test_doctor_check_server_skips_non_string_host(monkeypatch, capsys) -> None:
+    """Q25/Q27: check_server skips health check when api_host is non-string (symmetric with 5110c682)."""
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("urlopen must not be called for non-string api_host")
+
+    monkeypatch.setattr("urllib.request.urlopen", _boom)
+    doctor.check_server(True, "4464")
+    doctor.check_server(127, "4464")
+    out = capsys.readouterr().out
+    assert "[WARN] server: skipped health check - invalid api_host True (expected string host or IP, got bool)" in out
+    assert "[WARN] server: skipped health check - invalid api_host 127 (expected string host or IP, got int)" in out
+
+
 
 
 

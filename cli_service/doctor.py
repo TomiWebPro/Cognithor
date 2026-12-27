@@ -440,6 +440,12 @@ def check_server(host: str, port: str) -> None:
              "set a port between 1 and 65535 in cognithor -i -> Connection Info")
         return
 
+    if host is not None and not isinstance(host, str):
+        _add(WARN, "server",
+             f"skipped health check - invalid api_host {host!r} (expected string host or IP, got {type(host).__name__})",
+             "set a bare host or IP (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
+        return
+
     host_clean = str(host or "").strip()
     host_err = _invalid_api_host_reason(host_clean)
     if host_err:
@@ -533,6 +539,8 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
                  "check the bootstrap credential / COGNITHOR_DB_KEY / file permissions")
         else:
             host, port = check_api_config(config_mgr)
+            raw_host = config_mgr.get_all_config().get("api_host")
+            server_host = raw_host if raw_host is not None and not isinstance(raw_host, str) else host
             try:
                 check_providers(tracker)
             except Exception as exc:  # noqa: BLE001
@@ -541,7 +549,7 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
                 check_agents(agent_mgr, agent_app_mgr, tracker=tracker)
             except Exception as exc:  # noqa: BLE001
                 _add(FAIL, "agents", f"cannot read agents: {exc}")
-            check_server(host, port)
+            check_server(server_host, port)
     else:
         if any(p.exists() for p in DB_FILES):
             print("  (DB-backed checks skipped - database failed validation; "
