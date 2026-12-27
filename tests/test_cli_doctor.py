@@ -1446,6 +1446,32 @@ def test_doctor_check_server_skips_non_string_host(monkeypatch, capsys) -> None:
     assert "[WARN] server: skipped health check - invalid api_host 127 (expected string host or IP, got int)" in out
 
 
+def test_doctor_rejects_non_digit_api_port(monkeypatch, capsys) -> None:
+    """Q25/Q27: signed, underscored, or non-ASCII api_port strings are rejected in both checks."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("urlopen must not be called for malformed api_port")
+
+    monkeypatch.setattr("urllib.request.urlopen", _boom)
+    for bad_port in ("+4464", "4_464", "４４６４"):
+        doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1", "api_port": bad_port}))
+        doctor.check_server("127.0.0.1", bad_port)
+    out = capsys.readouterr().out
+    for bad_port in ("+4464", "4_464", "４４６４"):
+        assert f"[WARN] api config: 127.0.0.1:{bad_port} - invalid api_port" in out
+        assert f"[WARN] server: skipped health check - invalid api_port {bad_port!r}" in out
+    assert doctor._parse_valid_port("4464") == 4464
+    assert doctor._parse_valid_port("0") is None
+    assert doctor._parse_valid_port("65536") is None
+
+
+
 
 
 

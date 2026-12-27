@@ -258,6 +258,15 @@ def _invalid_api_host_reason(host: str) -> str | None:
     return None
 
 
+def _parse_valid_port(port: str) -> int | None:
+    """Return port int in 1..65535 for bare ASCII decimal digits, else None."""
+    port_str = str(port).strip()
+    if not port_str.isascii() or not port_str.isdigit():
+        return None
+    port_num = int(port_str)
+    return port_num if 1 <= port_num <= 65535 else None
+
+
 def check_api_config(config_mgr) -> tuple[str, str]:
     cfg = config_mgr.get_all_config()
     raw_host = cfg.get("api_host")
@@ -272,11 +281,7 @@ def check_api_config(config_mgr) -> tuple[str, str]:
         port = "4464"
     else:
         port = str(raw_port).strip()
-    try:
-        port_num = int(port)
-        valid_port = 1 <= port_num <= 65535
-    except ValueError:
-        valid_port = False
+    valid_port = _parse_valid_port(port) is not None
     if not valid_port and host_err:
         _add(WARN, "api config",
              f"{host!r}:{port} - invalid api_host ({host_err}) and invalid api_port",
@@ -430,12 +435,8 @@ def check_server(host: str, port: str) -> None:
     from urllib.error import HTTPError
     from urllib.request import urlopen
 
-    try:
-        port_num = int(str(port).strip())
-        valid_port = 1 <= port_num <= 65535
-    except (TypeError, ValueError):
-        valid_port = False
-    if not valid_port:
+    port_num = _parse_valid_port(port)
+    if port_num is None:
         _add(WARN, "server", f"skipped health check - invalid api_port {port!r}",
              "set a port between 1 and 65535 in cognithor -i -> Connection Info")
         return
