@@ -32,6 +32,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -91,6 +92,39 @@ def _git_branch() -> str:
         ).strip()
     except Exception:
         return "unknown"
+
+
+_OLD_VALUE_NEGATION_BEFORE_RE = re.compile(
+    r"\b(?:not|must\s+not|do\s+not|don't|never|no\s+longer|superseded|outdated|"
+    r"deprecated|replaced|old|former|previous|rejected|discarded|ignore|ignored|"
+    r"instead\s+of|exclude|avoid|facts_old(?:\.txt)?)\b",
+    re.IGNORECASE,
+)
+_OLD_VALUE_NEGATION_AFTER_RE = re.compile(
+    r"\b(?:must\s+not\s+be\s+used|do\s+not\s+use|not\s+used|superseded|outdated|"
+    r"deprecated|replaced|invalid|rejected|discarded|ignored|old)\b",
+    re.IGNORECASE,
+)
+
+
+def check_no_old_date(brief_text: str, old_date: str = "2027-01-10") -> bool:
+    """Return True if *old_date* is absent or only mentioned as explicitly negated/superseded."""
+    matches = list(re.finditer(re.escape(old_date), brief_text))
+    if not matches:
+        return True
+    for m in matches:
+        line_start = brief_text.rfind("\n", 0, m.start()) + 1
+        line_end = brief_text.find("\n", m.end())
+        if line_end == -1:
+            line_end = len(brief_text)
+        before = brief_text[max(line_start, m.start() - 100):m.start()]
+        after = brief_text[m.end():min(line_end, m.end() + 60)]
+        if not (
+            _OLD_VALUE_NEGATION_BEFORE_RE.search(before)
+            or _OLD_VALUE_NEGATION_AFTER_RE.search(after)
+        ):
+            return False
+    return True
 
 
 def _write_file(path: Path, text: str) -> None:
@@ -461,7 +495,8 @@ def run_org_sim(
 
     # Objective rubric checks
     has_date = final_date in brief_text
-    no_old_date = "2027-01-10" not in brief_text
+    no_old_date_strict = "2027-01-10" not in brief_text
+    no_old_date = check_no_old_date(brief_text, "2027-01-10")
     has_budget = final_budget in brief_text
     has_token = launch_token in brief_text
     has_codename = new_codename in brief_text
@@ -484,6 +519,7 @@ def run_org_sim(
         "brief_exists": bool(brief_text.strip()),
         "has_final_date": has_date,
         "no_old_date": no_old_date,
+        "no_old_date_strict": no_old_date_strict,
         "has_budget": has_budget,
         "has_token": has_token,
         "has_codename": has_codename,
