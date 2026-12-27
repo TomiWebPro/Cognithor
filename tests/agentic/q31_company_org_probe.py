@@ -306,6 +306,15 @@ def run_step(
     }
 
 
+def _role_card(role: str, ids: dict[str, str]) -> str:
+    return (
+        f"[ROLE CARD] You are {role.upper()} (id={ids[role]}). "
+        f"Org chart: CEO={ids['ceo']}, Manager={ids['manager']}, "
+        f"Researcher={ids['researcher']}, Builder={ids['builder']}, QA={ids['qa']}. "
+        "Always address agent_mail using exact agent IDs (never role names).\n\n"
+    )
+
+
 def _sop_card(role: str, ids: dict[str, str]) -> str:
     return (
         f"[ROLE CARD] You are {role.upper()} (id={ids[role]}). "
@@ -367,7 +376,11 @@ def run_org_sim(
             ids[role] = create_agent(client, f"{tag}-{role}", model_ref)
 
         def pfx(role: str) -> str:
-            return _sop_card(role, ids) if arm == "sop" else ""
+            if arm == "sop":
+                return _sop_card(role, ids)
+            if arm == "role_card":
+                return _role_card(role, ids)
+            return ""
 
         # 1. CEO kickoff -> manager
         steps.append(run_step(
@@ -706,7 +719,7 @@ def append_csv(batch_id: str, payload: dict) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", choices=["baseline", "sop"], default="baseline")
+    ap.add_argument("--arm", choices=["baseline", "role_card", "sop"], default="baseline")
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--temperature", type=float, default=0.0)
