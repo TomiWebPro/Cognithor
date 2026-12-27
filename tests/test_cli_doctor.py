@@ -1328,6 +1328,39 @@ def test_doctor_check_server_skips_scheme_or_path_host(capsys) -> None:
     assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1/health' (expected host or IP, not a URL/path)" in out
 
 
+def test_doctor_check_api_config_warns_on_port_query_or_fragment_in_host(capsys) -> None:
+    """Q25/Q27: api_host with embedded port, query, or fragment warns; IPv6 literals stay OK."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1:4464", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1?x=1", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1#frag", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "::1", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "[::1]", "api_port": "4464"}))
+    out = capsys.readouterr().out
+    assert "[WARN] api config: '127.0.0.1:4464':4464 - invalid api_host (expected host or IP without port; set the port in api_port)" in out
+    assert "[WARN] api config: '127.0.0.1?x=1':4464 - invalid api_host (expected host or IP, not a URL query/fragment)" in out
+    assert "[WARN] api config: '127.0.0.1#frag':4464 - invalid api_host (expected host or IP, not a URL query/fragment)" in out
+    assert "[OK] api config: ::1:4464" in out
+    assert "[OK] api config: [::1]:4464" in out
+
+
+def test_doctor_check_server_skips_port_query_or_fragment_in_host(capsys) -> None:
+    """Q25/Q27: check_server skips health check when api_host has embedded port, query, or fragment."""
+    doctor.check_server("127.0.0.1:4464", "4464")
+    doctor.check_server("127.0.0.1?x=1", "4464")
+    doctor.check_server("127.0.0.1#frag", "4464")
+    out = capsys.readouterr().out
+    assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1:4464' (expected host or IP without port; set the port in api_port)" in out
+    assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1?x=1' (expected host or IP, not a URL query/fragment)" in out
+    assert "[WARN] server: skipped health check - invalid api_host '127.0.0.1#frag' (expected host or IP, not a URL query/fragment)" in out
+
+
 
 
 

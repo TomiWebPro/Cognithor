@@ -230,6 +230,24 @@ def _open_services(use_encryption: bool):
     return svc, config_mgr, tracker, agent_mgr, agent_app_mgr
 
 
+def _invalid_api_host_reason(host: str) -> str | None:
+    """Return a short reason when api_host is malformed, or None when acceptable."""
+    if any(ch.isspace() for ch in host):
+        return "contains whitespace"
+    if "://" in host or "/" in host:
+        return "expected host or IP, not a URL/path"
+    if "?" in host or "#" in host:
+        return "expected host or IP, not a URL query/fragment"
+    if ":" in host:
+        import ipaddress
+        candidate = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+        try:
+            ipaddress.ip_address(candidate)
+        except ValueError:
+            return "expected host or IP without port; set the port in api_port"
+    return None
+
+
 def check_api_config(config_mgr) -> tuple[str, str]:
     cfg = config_mgr.get_all_config()
     host = str(cfg.get("api_host") or "").strip() or "0.0.0.0"
@@ -243,14 +261,12 @@ def check_api_config(config_mgr) -> tuple[str, str]:
         valid_port = 1 <= port_num <= 65535
     except ValueError:
         valid_port = False
+    host_err = _invalid_api_host_reason(host)
     if not valid_port:
         _add(WARN, "api config", f"{host}:{port} - invalid api_port",
              "set a port between 1 and 65535 in cognithor -i -> Connection Info")
-    elif any(ch.isspace() for ch in host):
-        _add(WARN, "api config", f"{host!r}:{port} - invalid api_host (contains whitespace)",
-             "set a host without spaces (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
-    elif "://" in host or "/" in host:
-        _add(WARN, "api config", f"{host!r}:{port} - invalid api_host (expected host or IP, not a URL/path)",
+    elif host_err:
+        _add(WARN, "api config", f"{host!r}:{port} - invalid api_host ({host_err})",
              "set a bare host or IP (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
     else:
         _add(OK, "api config", f"{host}:{port}")
@@ -406,12 +422,9 @@ def check_server(host: str, port: str) -> None:
         return
 
     host_clean = str(host or "").strip()
-    if any(ch.isspace() for ch in host_clean):
-        _add(WARN, "server", f"skipped health check - invalid api_host {host!r}",
-             "set a host without spaces (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
-        return
-    if "://" in host_clean or "/" in host_clean:
-        _add(WARN, "server", f"skipped health check - invalid api_host {host!r} (expected host or IP, not a URL/path)",
+    host_err = _invalid_api_host_reason(host_clean)
+    if host_err:
+        _add(WARN, "server", f"skipped health check - invalid api_host {host!r} ({host_err})",
              "set a bare host or IP (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
         return
     connect_host = (
