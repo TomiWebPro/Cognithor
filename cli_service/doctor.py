@@ -246,6 +246,9 @@ def check_api_config(config_mgr) -> tuple[str, str]:
     if not valid_port:
         _add(WARN, "api config", f"{host}:{port} - invalid api_port",
              "set a port between 1 and 65535 in cognithor -i -> Connection Info")
+    elif any(ch.isspace() for ch in host):
+        _add(WARN, "api config", f"{host!r}:{port} - invalid api_host (contains whitespace)",
+             "set a host without spaces (e.g. 127.0.0.1 or 0.0.0.0) in cognithor -i -> Connection Info")
     else:
         _add(OK, "api config", f"{host}:{port}")
     return host, port

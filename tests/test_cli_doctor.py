@@ -1278,6 +1278,23 @@ def test_doctor_check_providers_warns_on_zero_base_url_port(capsys) -> None:
     assert "[OK] provider: p-ok-port: models 1, key set" in out
 
 
+def test_doctor_check_api_config_warns_on_whitespace_host(capsys) -> None:
+    """Q25/Q27: api_host containing whitespace warns instead of reporting OK."""
+    class FakeConfigMgr:
+        def __init__(self, cfg: dict):
+            self._cfg = cfg
+
+        def get_all_config(self) -> dict:
+            return self._cfg
+
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1 4464", "api_port": "4464"}))
+    doctor.check_api_config(FakeConfigMgr({"api_host": "127.0.0.1", "api_port": "4464"}))
+    out = capsys.readouterr().out
+    assert "[WARN] api config: '127.0.0.1 4464':4464 - invalid api_host (contains whitespace)" in out
+    assert "[OK] api config: 127.0.0.1:4464" in out
+
+
+
 
 
 
