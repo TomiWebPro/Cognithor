@@ -354,6 +354,37 @@ def _valid_auth_header_name(name: str) -> bool:
     return bool(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name))
 
 
+HEADERS_ENTRY_HINT = (
+    "fix headers_template in cognithor -i -> Provider Management: every key must be an "
+    "RFC 7230 header name and every value a string without CR/LF/control characters "
+    "(endpoint/providers.py passes dict(headers_template) straight to httpx on every chat)"
+)
+
+
+def _headers_template_entry_problem(raw) -> str | None:
+    """Catch bad header names/values inside a dict headers_template.
+
+    endpoint/providers.py:289 does ``headers = dict(self.record.headers_template)``
+    and hands it to httpx on every request. httpx rejects names with spaces
+    (``LocalProtocolError: Illegal header name``), values with CR/LF
+    (``Illegal header value``), and non-str values (``TypeError``) before any
+    HTTP call — all while doctor previously reported [OK].
+    """
+    if not isinstance(raw, dict):
+        return None
+    for name, value in raw.items():
+        if not isinstance(name, str) or not _valid_auth_header_name(name):
+            return f"invalid header name {name!r} in headers_template"
+        if not isinstance(value, (str, bytes)):
+            return (f"invalid value for headers_template header {name!r} "
+                    f"(expected str, got {type(value).__name__})")
+        chars = value if isinstance(value, bytes) else (ord(ch) for ch in value)
+        if any(c < 0x20 or c == 0x7F for c in chars):
+            return (f"invalid value for headers_template header {name!r} "
+                    "(CR/LF/control character in header value)")
+    return None
+
+
 def _provider_auth_problem(record) -> str | None:
     """Catch auth_type / auth_header_name values that silently drop auth headers.
 
@@ -509,6 +540,7 @@ def check_providers(tracker) -> None:
                 target_problem = str(exc)
         session_problem: str | None = None
         headers_problem: str | None = None
+        entry_problem = _headers_template_entry_problem(hdrs)
         if "opencode.ai" in base_url:
             if invalid_headers_template_type is not None:
                 session_problem = (
@@ -529,17 +561,19 @@ def check_providers(tracker) -> None:
             )
         auth_hint_suffix = ("; " + AUTH_FIX_HINT) if auth_problem else ""
         body_hint_suffix = ("; " + BODY_TEMPLATE_HINT) if body_problem else ""
-        extra_problems = [p for p in (session_problem, headers_problem, target_problem) if p]
+        entry_hint_suffix = ("; " + HEADERS_ENTRY_HINT) if entry_problem else ""
+        extra_problems = [q for q in (session_problem, headers_problem,
+                                      target_problem, entry_problem) if q]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
         if is_invalid_url_type:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix + body_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
         elif not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix + body_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
         elif not has_key:
             hint = ("cognithor -i -> Provider Management -> set the API key"
                     + (" and headers_template {'x-opencode-session': '<uuid>'}"
@@ -547,7 +581,7 @@ def check_providers(tracker) -> None:
                     + (f" and fix {headers_problem}" if headers_problem else "")
                     + ", then Test model")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + auth_hint_suffix + body_hint_suffix)
+                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
         elif not valid_models:
             if invalid_models_type:
                 hint = ("fix the provider's models field to a dict or list of model names "
@@ -562,7 +596,7 @@ def check_providers(tracker) -> None:
                 hint += ("; set headers_template to a JSON object of header name/value "
                          "strings (endpoint/providers.py calls dict(headers_template) on every request)")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + auth_hint_suffix + body_hint_suffix)
+                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
         elif session_problem is not None:
             if session_problem.startswith("invalid headers_template"):
                 hint = ("opencode.ai endpoints require a dict headers_template "
@@ -574,22 +608,27 @@ def check_providers(tracker) -> None:
                 hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
                         "{'x-opencode-session': '<uuid>'}")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + auth_hint_suffix + body_hint_suffix)
+                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
         elif headers_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "set headers_template to a JSON object of header name/value strings "
                  "in cognithor -i -> Provider Management (endpoint/providers.py calls "
                  "dict(headers_template) on every request)"
-                 + auth_hint_suffix + body_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
         elif target_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "fix the Endpoint path in cognithor -i -> Provider Management "
                  "(endpoint/providers.py:validate_provider_target rejects it on every chat)"
-                 + auth_hint_suffix + body_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix)
+        elif entry_problem is not None:
+            _add(WARN, "provider", detail + extra_detail,
+                 HEADERS_ENTRY_HINT + auth_hint_suffix + body_hint_suffix)
         elif auth_problem is not None:
-            _add(WARN, "provider", detail, AUTH_FIX_HINT + body_hint_suffix)
+            _add(WARN, "provider", detail + extra_detail,
+                 AUTH_FIX_HINT + body_hint_suffix + entry_hint_suffix)
         elif body_problem is not None:
-            _add(WARN, "provider", detail, BODY_TEMPLATE_HINT)
+            _add(WARN, "provider", detail + extra_detail,
+                 BODY_TEMPLATE_HINT + entry_hint_suffix)
         else:
             _add(OK, "provider", detail)
 

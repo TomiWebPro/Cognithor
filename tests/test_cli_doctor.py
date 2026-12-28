@@ -1637,7 +1637,10 @@ def test_doctor_check_providers_warns_on_non_string_opencode_session_header(caps
     assert "[WARN] provider: bool-hdr: models 1, key set - invalid x-opencode-session header (expected string, got bool)" in out
     assert "[WARN] provider: int-hdr: models 1, key set - invalid x-opencode-session header (expected string, got int)" in out
     assert "[WARN] provider: list-hdr: models 1, key set - invalid x-opencode-session header (expected string, got list)" in out
-    assert "[OK] provider: padded-ok: models 1, key set" in out
+    # httpx rejects padded header names on the wire (Illegal header name), so
+    # doctor now warns instead of reporting a false [OK].
+    assert ("[WARN] provider: padded-ok: models 1, key set - "
+            "invalid header name '  X-OpenCode-Session  ' in headers_template") in out
     assert "12345" not in out
     assert "uuid-1" not in out
 
@@ -2128,3 +2131,50 @@ def test_doctor_reports_body_and_auth_problems_together(capsys) -> None:
     assert "unknown body_template placeholder 'NOPE'" in out
     assert "set auth_type to 'bearer'" in out
     assert "fix body_template" in out
+
+
+def _headers_entry_fixture(name: str, headers_template):
+    class FakeProvider:
+        def __init__(self):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"]
+            self.headers_template = headers_template
+            self.body_template = None
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+            self.endpoint_path = "/chat/completions"
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    return FakeTracker()
+
+
+@pytest.mark.parametrize("name,headers,expected", [
+    ("bad-name", {"Bad Name": "x"}, "invalid header name 'Bad Name' in headers_template"),
+    ("padded-name", {"  X-Probe  ": "x"}, "invalid header name '  X-Probe  ' in headers_template"),
+    ("crlf-value", {"X-Probe": "a\nb"},
+     "invalid value for headers_template header 'X-Probe' (CR/LF/control character in header value)"),
+    ("int-value", {"X-Probe": 123},
+     "invalid value for headers_template header 'X-Probe' (expected str, got int)"),
+    ("none-value", {"X-Probe": None},
+     "invalid value for headers_template header 'X-Probe' (expected str, got NoneType)"),
+])
+def test_doctor_warns_on_bad_headers_template_entries(capsys, name, headers, expected):
+    """Q25/Q27: httpx rejects bad header names/values before HTTP; doctor used to [OK]."""
+    doctor.check_providers(_headers_entry_fixture(name, headers))
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
+    assert "fix headers_template in cognithor -i -> Provider Management" in out
+    assert "[OK]" not in out
+
+
+def test_doctor_accepts_valid_headers_template_entries(capsys) -> None:
+    doctor.check_providers(_headers_entry_fixture(
+        "hdrs-ok", {"X-Probe": "abc", "x-opencode-session": "8f14e45f-ceea-467a-9a3c-1d0e8f9a6c2b"}))
+    out = capsys.readouterr().out
+    assert "[OK] provider: hdrs-ok: models 1, key set" in out
+    assert "[WARN]" not in out
