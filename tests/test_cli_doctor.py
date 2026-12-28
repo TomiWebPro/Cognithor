@@ -1669,7 +1669,42 @@ def test_doctor_check_providers_warns_on_non_dict_headers_template(capsys) -> No
     assert "[WARN] provider: int-hdr: models 1, key set - invalid headers_template (expected dict, got int)" in out
     assert "[WARN] provider: none-hdr: models 1, key set - missing x-opencode-session header" in out
     assert "[WARN] provider: other-non-dict: models 1, key set - missing x-opencode-session header" not in out
-    assert "[OK] provider: other-non-dict: models 1, key set" in out
+    assert "[WARN] provider: other-non-dict: models 1, key set - invalid headers_template (expected dict, got str)" in out
+    assert "dict(headers_template) on every request" in out
+    assert "[OK] provider: ok-hdr: models 1, key set" in out
+
+
+def test_doctor_check_providers_warns_on_non_dict_headers_template_custom_endpoint(capsys) -> None:
+    """Q25/Q27: non-dict headers_template breaks dict(headers_template) on ANY provider."""
+    class FakeProvider:
+        def __init__(self, name: str, headers_template, api_key: str = "sk-real", models=None):
+            self.name = name
+            self.api_key = api_key
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"] if models is None else models
+            self.headers_template = headers_template
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("str-hdr", "X-Api-Key: abc"),
+                FakeProvider("list-hdr", [{"X-Api-Key": "abc"}]),
+                FakeProvider("int-hdr", 42),
+                FakeProvider("none-hdr", None),
+                FakeProvider("no-key-bad-hdr", "X-Api-Key: abc", api_key=""),
+                FakeProvider("no-models-bad-hdr", "X-Api-Key: abc", models=[]),
+                FakeProvider("ok-hdr", {"X-Api-Key": "abc"}),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    for name, kind in (("str-hdr", "str"), ("list-hdr", "list"), ("int-hdr", "int")):
+        assert (f"[WARN] provider: {name}: models 1, key set - "
+                f"invalid headers_template (expected dict, got {kind})") in out
+    assert "[OK] provider: none-hdr: models 1, key set" in out
+    assert "[WARN] provider: no-key-bad-hdr: models 1, key MISSING - invalid headers_template (expected dict, got str)" in out
+    assert "[WARN] provider: no-models-bad-hdr: models 0, key set - invalid headers_template (expected dict, got str)" in out
+    assert "dict(headers_template) on every request" in out
     assert "[OK] provider: ok-hdr: models 1, key set" in out
 
 
