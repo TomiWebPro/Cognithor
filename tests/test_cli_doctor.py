@@ -2419,3 +2419,25 @@ def test_doctor_accepts_valid_sqlite_is_streaming_column(capsys, val):
     out = capsys.readouterr().out
     assert out == ""
 
+
+@pytest.mark.parametrize("override_field,override_val", [
+    ("api_key", ""),
+    ("response_content_path", ""),
+    ("response_usage_input_path", "usage..prompt"),
+    ("auth_type", "basic"),
+    ("body_template", "{bad json"),
+])
+def test_doctor_preserves_is_streaming_hint_with_earlier_provider_warning(
+    capsys, override_field, override_val
+):
+    """Q25/Q27: streaming_hint_suffix must not be dropped when earlier checks warn."""
+    tracker = _streaming_fixture("combo-bad", "false")
+    prov = tracker.list_providers()[0]
+    setattr(prov, override_field, override_val)
+    doctor.check_providers(tracker)
+    out = capsys.readouterr().out
+    assert "[WARN] provider: combo-bad:" in out
+    assert "bool('false') silently enables NDJSON streaming" in out
+    assert "[OK]" not in out
+
+
