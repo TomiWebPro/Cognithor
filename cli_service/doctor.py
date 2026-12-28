@@ -391,7 +391,14 @@ def check_providers(tracker) -> None:
                         if val and not (val.startswith("<") and val.endswith(">")):
                             has_opencode_session = True
                     break
+        invalid_models_type: str | None = (
+            type(models).__name__
+            if models is not None and not isinstance(models, (dict, list, tuple, set))
+            else None
+        )
         detail = f"{p.name}: models {len(valid_models)}, key {key_state}"
+        if invalid_models_type:
+            detail += f" - malformed models (expected dict or list, got {invalid_models_type})"
         if is_invalid_url_type:
             valid_url = False
         elif raw_base_url is not None:
@@ -439,8 +446,12 @@ def check_providers(tracker) -> None:
             _add(WARN, "provider", detail + extra, hint)
         elif not valid_models:
             extra = f" - {session_problem}" if session_problem else ""
-            hint = ("register at least one model on the provider "
-                    "(cognithor -i -> Provider Management -> Models)")
+            if invalid_models_type:
+                hint = ("fix the provider's models field to a dict or list of model names "
+                        "(cognithor -i -> Provider Management -> Models)")
+            else:
+                hint = ("register at least one model on the provider "
+                        "(cognithor -i -> Provider Management -> Models)")
             if session_problem:
                 hint += (" and set headers_template {'x-opencode-session': '<uuid>'} "
                          "(opencode.ai endpoints reject requests without it)")

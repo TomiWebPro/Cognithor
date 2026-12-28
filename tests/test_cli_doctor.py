@@ -1846,3 +1846,30 @@ def test_doctor_ignores_blank_or_non_string_app_ids(tmp_path, monkeypatch, capsy
     out = capsys.readouterr().out
     assert "[OK] agent: agent (a1):" in out
     assert "unknown app(s)" not in out
+
+
+def test_doctor_reports_malformed_models_shape_with_fix_hint(capsys) -> None:
+    """Q25/Q27: a bare-string or int models field is reported as corrupt, not as 'register a model'."""
+    class FakeProvider:
+        def __init__(self, name: str, models):
+            self.name = name
+            self.models = models
+            self.api_key = "real-key"
+            self.base_url = "https://example.invalid/v1"
+            self.headers_template = {}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("str-models", "model-a"),
+                FakeProvider("int-models", 42),
+                FakeProvider("empty-list", []),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: str-models: models 0, key set - malformed models (expected dict or list, got str)" in out
+    assert "[WARN] provider: int-models: models 0, key set - malformed models (expected dict or list, got int)" in out
+    assert "fix the provider's models field to a dict or list of model names" in out
+    assert "[WARN] provider: empty-list: models 0, key set" in out
+    assert "register at least one model on the provider" in out
