@@ -1,10 +1,13 @@
-"""Targeted test for endpoint.providers.DEFAULT_MAX_TOKENS (16384).
+"""Targeted test for endpoint.providers.DEFAULT_MAX_TOKENS (32768).
 
-Evidence: Q31 hy4-flash A/B (iter 232 vs 233): raising max_tokens from 4096 to
-16384 eliminated 5/6 empty_response truncations (all 6/6 at 4096 hit exact
-output_tokens=4096), raised pass rate 3/4 -> 4/4, achieved 2/4 full 7-edge org
-closure (vs 0/4), and lowered turns 219 -> 205, input 582k -> 526k, wall
-2324s -> 2214s.
+Evidence:
+- Iter 232 vs 233 (Q31 hy4-flash): 4096 -> 16384 eliminated 5/6 empty_response
+  truncations (all 6/6 at 4096 hit output_tokens=4096), pass 3/4 -> 4/4.
+- Iter 270 vs 271 (Q15 hy4-flash): 16384 -> 32768 lifted astropy-12907
+  write-only 2/3 -> 3/3 exact b154c64d (0 empty_response) and astropy-13033
+  0/3 -> 1/3 patched. Two legitimate write_to_file ok=True turns exceeded
+  16384 out: af91ca21 (12907 r3 apply Turn 2, out=16847) and af261761
+  (13033 r2 apply Turn 6, out=18755).
 """
 from __future__ import annotations
 
@@ -50,8 +53,8 @@ def _make_provider(captured: list[dict]) -> HttpProvider:
     return prov
 
 
-def test_default_max_tokens_constant_is_16384() -> None:
-    assert DEFAULT_MAX_TOKENS == 16384
+def test_default_max_tokens_constant_is_32768() -> None:
+    assert DEFAULT_MAX_TOKENS == 32768
 
 
 def test_chat_uses_default_max_tokens_when_omitted() -> None:
@@ -60,7 +63,7 @@ def test_chat_uses_default_max_tokens_when_omitted() -> None:
     content, _usage = prov.chat([Message(role="user", content="hi")], model="m1")
     assert content == "ok"
     assert len(captured) == 1
-    assert captured[0]["max_tokens"] == 16384
+    assert captured[0]["max_tokens"] == 32768
 
 
 def test_chat_respects_explicit_max_tokens() -> None:
