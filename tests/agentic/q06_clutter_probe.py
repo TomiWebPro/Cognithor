@@ -44,6 +44,16 @@ CLUTTER_WARMUP = (
     ". Do not read or write any files and do not execute anything else.")
 
 
+def task_app_ids(task: dict, clutter_tabs: int = 8) -> list[str]:
+    """Apps to install for an agent: task apps plus extra apps, deduplicated.
+
+    The API's POST /agents/{id}/apps returns 409 when an app is installed
+    twice, so any overlap between a task's own apps and EXTRA_APPS (e.g.
+    code_grep on retrieval-constant) must be collapsed before installing.
+    """
+    return list(dict.fromkeys(list(task.get("apps") or []) + EXTRA_APPS[:clutter_tabs]))
+
+
 def run_goal(client, agent_id: str, goal: str, max_turns: int, timeout: float,
              temperature: float, max_tokens: int) -> dict:
     payload = {"goal": goal, "max_turns": max_turns, "timeout_seconds": timeout,
@@ -106,7 +116,8 @@ def main() -> int:
     for n in range(args.start, args.start + args.repeats):
         workdir = REPO / task["workdir"]
         _seed_workdir(task, workdir)
-        app_task = {"id": f"{task['id']}-q06", "apps": list(task.get("apps") or []) + EXTRA_APPS}
+        app_task = {"id": f"{task['id']}-q06",
+                    "apps": task_app_ids(task, args.clutter_tabs)}
         agent_id = _create_agent(client, app_task, MODEL_REF, f"{stamp}-{args.arm}-{n}",
                                 max_past_actions=args.mpa)
         agent_ids.append(agent_id)
