@@ -299,6 +299,23 @@ def check_api_config(config_mgr) -> tuple[str, str]:
     return host, port
 
 
+def _valid_model_names(models) -> list[str]:
+    """Model names from ProviderRecord.models (dict) or the documented list form.
+
+    The console stores the canonical ``dict[str, str]`` shape
+    (``{'hy4-flash': 'hy4-flash'}``), while the API walkthrough also accepts a
+    list of names; both must read as registered models. Any other shape is
+    corrupt and reports no models.
+    """
+    if isinstance(models, dict):
+        items = models.keys()
+    elif isinstance(models, (list, tuple, set)):
+        items = models
+    else:
+        return []
+    return [m.strip() for m in items if isinstance(m, str) and m.strip()]
+
+
 def check_providers(tracker) -> None:
     providers = tracker.list_providers()
     if not providers:
@@ -307,10 +324,7 @@ def check_providers(tracker) -> None:
         return
     for p in providers:
         models = getattr(p, "models", None)
-        if isinstance(models, (list, tuple, set)):
-            valid_models = [m for m in models if isinstance(m, str) and m.strip()]
-        else:
-            valid_models = []
+        valid_models = _valid_model_names(models)
         raw_key = getattr(p, "api_key", None)
         is_invalid_key_type = raw_key is not None and not isinstance(raw_key, str)
         key_str = raw_key.strip() if isinstance(raw_key, str) else ""
@@ -435,10 +449,7 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
                     problems.append(f"provider {prov_name!r} not found")
                 else:
                     raw_models = getattr(prov, "models", None)
-                    if isinstance(raw_models, (list, tuple, set)):
-                        prov_models = [m for m in raw_models if isinstance(m, str) and m.strip()]
-                    else:
-                        prov_models = []
+                    prov_models = _valid_model_names(raw_models)
                     if model_name not in prov_models:
                         problems.append(f"model {model_name!r} not registered on {prov_name!r}")
         ctx_win = getattr(a, "context_window", None)

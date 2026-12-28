@@ -1013,7 +1013,7 @@ def test_doctor_warns_on_blank_only_provider_models(capsys) -> None:
 
 
 def test_doctor_ignores_non_sequence_provider_models(capsys) -> None:
-    """Q25/Q27: bare string or non-sequence provider.models should report models 0."""
+    """Q25/Q27: bare string or non-sequence provider.models should report models 0; dict is canonical."""
     class FakeProvider:
         def __init__(self, name: str, models, api_key: str = "real-key"):
             self.name = name
@@ -1027,6 +1027,7 @@ def test_doctor_ignores_non_sequence_provider_models(capsys) -> None:
             return [
                 FakeProvider("str-models", "model-a"),
                 FakeProvider("int-models", 42),
+                FakeProvider("bad-dict-models", {None: "x", 7: "y", "": "z"}),
                 FakeProvider("dict-models", {"model-a": True}),
                 FakeProvider("list-models", ["model-a"]),
             ]
@@ -1035,8 +1036,47 @@ def test_doctor_ignores_non_sequence_provider_models(capsys) -> None:
     out = capsys.readouterr().out
     assert "[WARN] provider: str-models: models 0, key set" in out
     assert "[WARN] provider: int-models: models 0, key set" in out
-    assert "[WARN] provider: dict-models: models 0, key set" in out
+    assert "[WARN] provider: bad-dict-models: models 0, key set" in out
+    assert "[OK] provider: dict-models: models 1, key set" in out
     assert "[OK] provider: list-models: models 1, key set" in out
+
+
+def test_doctor_accepts_canonical_dict_models_in_providers_and_agents(capsys) -> None:
+    """Q25/Q27: console-stored ProviderRecord.models is a dict; doctor must not warn."""
+    class FakeProvider:
+        def __init__(self, name: str, models):
+            self.name = name
+            self.models = models
+            self.api_key = "real-key"
+            self.base_url = "https://opencode.ai/zen/go/v1"
+            self.headers_template = {"x-opencode-session": "8f14e45f-ceea-467a-9a3c-1d0e8f9a6c2b"}
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider("opencode-go", {"hy4-flash": "hy4-flash"})]
+
+    class FakeAgent:
+        agent_id = "a1"
+        name = "console-agent"
+        model_ref = "opencode-go::hy4-flash"
+        context_window = 1_000_000
+        max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [FakeAgent()]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    tracker = FakeTracker()
+    doctor.check_providers(tracker)
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=tracker)
+    out = capsys.readouterr().out
+    assert "[OK] provider: opencode-go: models 1, key set" in out
+    assert "[OK] agent: console-agent (a1):" in out
+    assert "not registered" not in out
 
 
 def test_doctor_check_agents_ignores_non_sequence_provider_models(capsys) -> None:
@@ -1080,7 +1120,7 @@ def test_doctor_check_agents_ignores_non_sequence_provider_models(capsys) -> Non
     out = capsys.readouterr().out
     assert "model 'alpha' not registered on 'str-prov'" in out
     assert "model 'm1' not registered on 'int-prov'" in out
-    assert "model 'm1' not registered on 'dict-prov'" in out
+    assert "[OK] agent: a-dict (a3):" in out
     assert "[OK] agent: a-ok (a4):" in out
 
 

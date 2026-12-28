@@ -86,9 +86,13 @@ curl -s -X POST http://127.0.0.1:4464/providers \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d @- <<'JSON'
 {"name": "go-demo", "base_url": "https://opencode.ai/zen/go/v1",
- "api_key": "<key>", "models": ["beam-contributor"],
+ "api_key": "<key>", "models": {"beam-contributor": "beam-contributor"},
  "headers_template": {"x-opencode-session": "<uuid>"}}
 JSON
+
+`models` uses the canonical `{"<model>": "<model>"}` dict stored by the
+console (`ProviderRecord.models`); a plain list of names is also accepted,
+but doctor reads the dict keys when checking registered models.
 
 # test it before spending runs
 # (the original 2026-12-22 run used subq-savant-1.4-free, which later returned 410 Gone)
