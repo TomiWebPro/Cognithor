@@ -128,6 +128,47 @@ def test_admin_credential_bare_password_file_warns_with_shape_hint(
     assert "just-one-bare-line" not in out
 
 
+def test_admin_credential_username_plus_bare_password_line_warns(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q25/Q27: `username=` + a bare password line looks like '2 lines' but
+    cannot be read with the documented `password=` extraction."""
+    secret = "BARE-PASSWORD-NEVER-PRINTED"
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text(f"username=admin\n{secret}\n", encoding="utf-8")
+    cred.chmod(0o600)
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential" in out
+    assert "username= + bare password line" in out
+    assert "password=" in out
+    assert secret not in out
+
+
+def test_admin_credential_missing_username_or_password_line_warns(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Q25/Q27: a single `username=` or `password=` line is incomplete."""
+    secret = "PASSWORD-NEVER-PRINTED"
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.chmod(0o600) if cred.exists() else None
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+
+    cred.write_text("username=admin\n", encoding="utf-8")
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential" in out
+    assert "username= only (missing password= line)" in out
+
+    cred.write_text(f"password={secret}\n", encoding="utf-8")
+    doctor.check_bootstrap_credential()
+    out2 = capsys.readouterr().out
+    assert "[WARN] admin credential" in out2
+    assert "password= only (missing username= line)" in out2
+    assert secret not in out2
+
+
 def test_admin_credential_missing_file_warns_with_the_override_hint(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
