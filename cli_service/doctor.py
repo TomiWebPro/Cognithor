@@ -324,7 +324,13 @@ def check_providers(tracker) -> None:
         raw_base_url = getattr(p, "base_url", None)
         is_invalid_url_type = raw_base_url is not None and not isinstance(raw_base_url, str)
         base_url = raw_base_url.strip().lower() if isinstance(raw_base_url, str) else ""
-        hdrs = getattr(p, "headers_template", None) or {}
+        raw_hdrs = getattr(p, "headers_template", None)
+        invalid_headers_template_type: str | None = (
+            type(raw_hdrs).__name__
+            if raw_hdrs is not None and not isinstance(raw_hdrs, dict)
+            else None
+        )
+        hdrs = raw_hdrs if isinstance(raw_hdrs, dict) else {}
         has_opencode_session = False
         invalid_opencode_session_type: str | None = None
         if isinstance(hdrs, dict):
@@ -369,6 +375,11 @@ def check_providers(tracker) -> None:
         elif not valid_models:
             _add(WARN, "provider", detail,
                  "register at least one model on the provider (cognithor -i -> Provider Management -> Models)")
+        elif "opencode.ai" in base_url and invalid_headers_template_type is not None:
+            _add(WARN, "provider",
+                 detail + f" - invalid headers_template (expected dict, got {invalid_headers_template_type})",
+                 "opencode.ai endpoints require a dict headers_template "
+                 "{'x-opencode-session': '<uuid>'}")
         elif "opencode.ai" in base_url and invalid_opencode_session_type is not None:
             _add(WARN, "provider",
                  detail + f" - invalid x-opencode-session header (expected string, got {invalid_opencode_session_type})",

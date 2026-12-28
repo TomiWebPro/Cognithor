@@ -1557,6 +1557,39 @@ def test_doctor_check_providers_warns_on_non_string_opencode_session_header(caps
     assert "uuid-1" not in out
 
 
+def test_doctor_check_providers_warns_on_non_dict_headers_template(capsys) -> None:
+    """Q25/Q27: non-dict headers_template on opencode.ai warns instead of silently passing."""
+    class FakeProvider:
+        def __init__(self, name: str, headers_template, base_url: str):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = base_url
+            self.models = ["m1"]
+            self.headers_template = headers_template
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("str-hdr", "x-opencode-session: abc", "https://opencode.ai/zen/go/v1"),
+                FakeProvider("list-hdr", [{"x-opencode-session": "abc"}], "https://opencode.ai/zen/go/v1"),
+                FakeProvider("int-hdr", 42, "https://opencode.ai/zen/go/v1"),
+                FakeProvider("none-hdr", None, "https://opencode.ai/zen/go/v1"),
+                FakeProvider("other-non-dict", "not-a-dict", "https://example.com/v1"),
+                FakeProvider("ok-hdr", {"x-opencode-session": "8f14e45f-ceea-467a-9a3c-1d0e8f9a6c2b"},
+                             "https://opencode.ai/zen/go/v1"),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: str-hdr: models 1, key set - invalid headers_template (expected dict, got str)" in out
+    assert "[WARN] provider: list-hdr: models 1, key set - invalid headers_template (expected dict, got list)" in out
+    assert "[WARN] provider: int-hdr: models 1, key set - invalid headers_template (expected dict, got int)" in out
+    assert "[WARN] provider: none-hdr: models 1, key set - missing x-opencode-session header" in out
+    assert "[WARN] provider: other-non-dict: models 1, key set - missing x-opencode-session header" not in out
+    assert "[OK] provider: other-non-dict: models 1, key set" in out
+    assert "[OK] provider: ok-hdr: models 1, key set" in out
+
+
 
 
 
