@@ -2232,3 +2232,67 @@ def test_doctor_accepts_valid_response_content_path(capsys, path):
     out = capsys.readouterr().out
     assert "[OK] provider: rcp-ok: models 1, key set" in out
     assert "[WARN]" not in out
+
+
+def _usage_path_fixture(name: str, **paths):
+    class FakeProvider:
+        def __init__(self):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"]
+            self.headers_template = {}
+            self.body_template = None
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+            self.endpoint_path = "/chat/completions"
+            self.response_content_path = "choices.0.message.content"
+            for field in (
+                "response_usage_input_path",
+                "response_usage_output_path",
+                "response_usage_cost_path",
+            ):
+                setattr(self, field, paths.get(field, None))
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    return FakeTracker()
+
+
+@pytest.mark.parametrize("name,kwargs,expected", [
+    ("up-int", {"response_usage_input_path": 123},
+     "invalid response_usage_input_path (expected str, got int)"),
+    ("up-space", {"response_usage_output_path": "   "},
+     "empty response_usage_output_path (whitespace-only)"),
+    ("up-double-dot", {"response_usage_input_path": "usage..prompt_tokens"},
+     "malformed response_usage_input_path 'usage..prompt_tokens' (empty segment or surrounding whitespace)"),
+    ("up-padded", {"response_usage_cost_path": " usage.cost "},
+     "malformed response_usage_cost_path ' usage.cost ' (empty segment or surrounding whitespace)"),
+    ("up-leading-dot", {"response_usage_output_path": ".usage.completion_tokens"},
+     "malformed response_usage_output_path '.usage.completion_tokens' (empty segment or surrounding whitespace)"),
+])
+def test_doctor_warns_on_bad_response_usage_paths(capsys, name, kwargs, expected):
+    """Q25/Q27: bad response_usage_*_path crashes or silently records 0 tokens/cost."""
+    doctor.check_providers(_usage_path_fixture(name, **kwargs))
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
+    assert "set response_usage_input_path / response_usage_output_path" in out
+    assert "[OK]" not in out
+
+
+@pytest.mark.parametrize("kwargs", [
+    {},
+    {"response_usage_input_path": "", "response_usage_output_path": None},
+    {
+        "response_usage_input_path": "usage.prompt_tokens",
+        "response_usage_output_path": "usage.completion_tokens",
+        "response_usage_cost_path": "usage.cost",
+    },
+])
+def test_doctor_accepts_valid_or_empty_response_usage_paths(capsys, kwargs):
+    doctor.check_providers(_usage_path_fixture("up-ok", **kwargs))
+    out = capsys.readouterr().out
+    assert "[OK] provider: up-ok: models 1, key set" in out
+    assert "[WARN]" not in out

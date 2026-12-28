@@ -434,6 +434,46 @@ RESPONSE_CONTENT_PATH_HINT = (
     "returns empty content"
 )
 
+RESPONSE_USAGE_PATH_HINT = (
+    "set response_usage_input_path / response_usage_output_path / "
+    "response_usage_cost_path to valid dot-notation paths (e.g. "
+    "'usage.prompt_tokens', 'usage.completion_tokens') or leave them empty "
+    "in cognithor -i -> Provider Management; otherwise token/cost accounting "
+    "crashes or silently records 0"
+)
+
+_USAGE_PATH_FIELDS = (
+    "response_usage_input_path",
+    "response_usage_output_path",
+    "response_usage_cost_path",
+)
+
+
+def _response_usage_paths_problem(record) -> str | None:
+    """Catch invalid optional response_usage_*_path values.
+
+    endpoint/providers.py passes each configured usage path to _navigate() (and
+    _set_nested() for streaming): non-strings raise AttributeError on .split('.'),
+    and whitespace-only or empty-segment paths silently return None (0 tokens/cost).
+    None or "" is valid and simply omits that field.
+    """
+    problems: list[str] = []
+    for field in _USAGE_PATH_FIELDS:
+        raw = getattr(record, field, _MISSING)
+        if raw is _MISSING or raw is None or raw == "":
+            continue
+        if not isinstance(raw, str):
+            problems.append(f"invalid {field} (expected str, got {type(raw).__name__})")
+            continue
+        stripped = raw.strip()
+        if not stripped:
+            problems.append(f"empty {field} (whitespace-only)")
+        elif stripped != raw or any(not part for part in raw.split(".")):
+            problems.append(
+                f"malformed {field} {raw!r} (empty segment or surrounding whitespace)"
+            )
+    return "; ".join(problems) if problems else None
+
 
 def _response_content_path_problem(record) -> str | None:
     """Catch a response_content_path that silently yields empty content or crashes.
@@ -547,6 +587,9 @@ def check_providers(tracker) -> None:
         rcp_problem = _response_content_path_problem(p)
         if rcp_problem:
             detail += f" - {rcp_problem}"
+        usage_path_problem = _response_usage_paths_problem(p)
+        if usage_path_problem:
+            detail += f" - {usage_path_problem}"
         if is_invalid_url_type:
             valid_url = False
         elif raw_base_url is not None:
@@ -597,6 +640,7 @@ def check_providers(tracker) -> None:
         body_hint_suffix = ("; " + BODY_TEMPLATE_HINT) if body_problem else ""
         entry_hint_suffix = ("; " + HEADERS_ENTRY_HINT) if entry_problem else ""
         rcp_hint_suffix = ("; " + RESPONSE_CONTENT_PATH_HINT) if rcp_problem else ""
+        usage_hint_suffix = ("; " + RESPONSE_USAGE_PATH_HINT) if usage_path_problem else ""
         extra_problems = [q for q in (session_problem, headers_problem,
                                       target_problem, entry_problem) if q]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
@@ -604,11 +648,11 @@ def check_providers(tracker) -> None:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
         elif not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
         elif not has_key:
             hint = ("cognithor -i -> Provider Management -> set the API key"
                     + (" and headers_template {'x-opencode-session': '<uuid>'}"
@@ -649,12 +693,12 @@ def check_providers(tracker) -> None:
                  "set headers_template to a JSON object of header name/value strings "
                  "in cognithor -i -> Provider Management (endpoint/providers.py calls "
                  "dict(headers_template) on every request)"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
         elif target_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "fix the Endpoint path in cognithor -i -> Provider Management "
                  "(endpoint/providers.py:validate_provider_target rejects it on every chat)"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
         elif entry_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  HEADERS_ENTRY_HINT + auth_hint_suffix + body_hint_suffix + rcp_hint_suffix)
@@ -666,7 +710,10 @@ def check_providers(tracker) -> None:
                  BODY_TEMPLATE_HINT + entry_hint_suffix + rcp_hint_suffix)
         elif rcp_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 RESPONSE_CONTENT_PATH_HINT)
+                 RESPONSE_CONTENT_PATH_HINT + usage_hint_suffix)
+        elif usage_path_problem is not None:
+            _add(WARN, "provider", detail + extra_detail,
+                 RESPONSE_USAGE_PATH_HINT)
         else:
             _add(OK, "provider", detail)
 
