@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -36,7 +37,7 @@ sys.path.insert(0, str(REPO))
 import q_batch as QB  # noqa: E402
 from run_agentic_eval import Client  # noqa: E402
 
-MODEL_REF = "opencode-go::subq-savant-1.4-free"
+MODEL_REF = "opencode-go::hy4-flash"
 WORKDIR = REPO / "agentic-eval" / "q17-compaction"
 FILE_APPS = ["read_from_file", "write_to_file", "list_directory"]
 N_FILES = 6
@@ -68,10 +69,10 @@ def seed_workdir(n_files: int, chars: int) -> list[str]:
     return facts
 
 
-def create_agent(client, suffix: str, window: int, mpa: int) -> str:
+def create_agent(client, suffix: str, window: int, mpa: int, model_ref: str = MODEL_REF) -> str:
     r, body = client.call("POST", "/agents", json={
         "name": f"eval-q17-{suffix}"[:120],
-        "model_ref": MODEL_REF,
+        "model_ref": model_ref,
         "context_window": window,
         "max_past_actions": mpa,
     })
@@ -98,6 +99,21 @@ def get_run(client, agent_id: str, run_id: str) -> dict:
     return record if isinstance(record, dict) else {}
 
 
+def head_preview_facts(ctx: str, n_files: int, head_chars: int = 200) -> list[int]:
+    """FACT-k strings present in the <=head_chars compaction head preview itself.
+
+    Distinguishes the general head preview (50a51a72) inside a compacted tab
+    body from the read_from_file past-action summary preview (7e8b3b7a).
+    """
+    found = set()
+    for marker in re.finditer(r"\[compacted:", ctx):
+        head = ctx[marker.end():marker.end() + head_chars]
+        for k in range(1, n_files + 1):
+            if f"FACT-{k}:" in head:
+                found.add(k)
+    return sorted(found)
+
+
 def sample_context(client, agent_id: str, run_id: str, deadline_s: float,
                    every_s: float, n_files: int) -> list[dict]:
     samples = []
@@ -112,6 +128,7 @@ def sample_context(client, agent_id: str, run_id: str, deadline_s: float,
             "compacted": ctx.count("[compacted:"),
             "hidden_tabs_marker": ctx.count("tabs hidden by context budget"),
             "facts_visible": [k for k in range(1, n_files + 1) if f"FACT-{k}:" in ctx],
+            "head_preview_facts": head_preview_facts(ctx, n_files),
         })
         if rec.get("status") not in (None, "running"):
             break
@@ -142,12 +159,13 @@ def main() -> int:
     ap.add_argument("--mpa", type=int, default=128)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--sample-seconds", type=float, default=2.0)
+    ap.add_argument("--model", default=MODEL_REF, help="provider::model ref")
     ap.add_argument("--keep-agents", action="store_true")
     args = ap.parse_args()
 
     client = Client()
-    model = MODEL_REF.split("::", 1)[1]
-    provider = MODEL_REF.split("::", 1)[0]
+    model_ref = args.model
+    provider, model = model_ref.split("::", 1)
     r, body = client.call("POST", f"/providers/{provider}/test-model/{model}", json={})
     print(f"provider test-model: {r.status_code} {QB.trunc(body, 200)}", flush=True)
     if r.status_code >= 400 or (isinstance(body, dict) and body.get("available") is False):
@@ -162,7 +180,7 @@ def main() -> int:
         facts = seed_workdir(args.files, args.file_chars)
         goal = GOAL.format(workdir=WORKDIR, n=args.files)
         for n in range(1, repeats + 1):
-            agent_id = create_agent(client, f"{stamp}-{arm}-{n}", window, args.mpa)
+            agent_id = create_agent(client, f"{stamp}-{arm}-{n}", window, args.mpa, model_ref)
             agent_ids.append(agent_id)
             payload = {"goal": goal, "max_turns": args.max_turns,
                        "timeout_seconds": args.timeout, "max_tokens": args.max_tokens,
@@ -240,7 +258,7 @@ def main() -> int:
             passed = all(c["ok"] for c in checks) and not record.get("error")
             usage = record.get("usage") or {}
             meta = {
-                "agent_id": agent_id, "model_ref": MODEL_REF,
+                "agent_id": agent_id, "model_ref": model_ref,
                 "task": "q17-compaction", "arm": f"q17-{arm}",
                 "goal": goal, "temperature": args.temperature,
                 "max_turns": args.max_turns, "timeout_seconds": args.timeout,
@@ -255,10 +273,17 @@ def main() -> int:
             }
             bundle = QB.write_bundle(run_id, meta, record, runtime or {},
                                      agent_cfg or {}, events, context, db, checks)
+            compacted_samples = [s for s in samples if s["compacted"]]
             facts_dump = {
                 "arm": arm, "window": window, "chars_budget": window * 4,
                 "files": args.files, "file_chars": args.file_chars,
+                "model_ref": model_ref,
                 "overflow_observed": overflow,
+                "compacted_samples": len(compacted_samples),
+                "head_preview_samples": sum(1 for s in compacted_samples
+                                            if s["head_preview_facts"]),
+                "head_preview_facts_seen": sorted({k for s in compacted_samples
+                                                   for k in s["head_preview_facts"]}),
                 "facts_ever_missing": first_missing,
                 "recovered_files": recovered,
                 "missing_at_end": missing_final,
@@ -274,10 +299,10 @@ def main() -> int:
                 json.dumps(facts_dump, indent=2, default=str), encoding="utf-8")
             raw = {"meta": meta, "run": record, "events": events, "context": context,
                    "runtime": runtime, "checks": checks, "compaction": facts_dump}
-            raw_name = (f"{stamp}-opencode-go-subq-savant-1.4-free-"
+            raw_name = (f"{stamp}-{provider}-{model}-"
                         f"Q17-compaction-{arm}-r{n}.json")
             (RAW / raw_name).write_text(json.dumps(raw, indent=2, default=str))
-            row = {"model": MODEL_REF, "task": "q17-compaction", "arm": f"q17-{arm}",
+            row = {"model": model_ref, "task": "q17-compaction", "arm": f"q17-{arm}",
                    "temperature": args.temperature, "pass": passed,
                    "status": record.get("status"), "turns": record.get("turn_count"),
                    "elapsed_s": elapsed or round(record.get("elapsed_seconds") or 0, 1),
