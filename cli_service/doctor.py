@@ -515,13 +515,24 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
             problems.append(f"small max_past_actions {max_past}")
         if not apps:
             problems.append("no apps enabled")
+        installed = _installed_app_ids()
+        if installed:
+            app_ids = [getattr(item, "app_id", item) for item in apps]
+            unknown = sorted({str(app_id) for app_id in app_ids
+                              if isinstance(app_id, str) and app_id.strip()
+                              and app_id.strip() not in installed})
+            if unknown:
+                problems.append("unknown app(s) " + ", ".join(unknown)
+                                + " (not installed in apps/)")
         detail = (f"{a.name} ({a.agent_id}): ctx {ctx_win}, "
                   f"past {max_past}, apps {len(apps)}, "
                   f"model {model_ref_str or '-'}")
         if problems:
-            _add(WARN, "agent", detail + " - " + ", ".join(problems),
-                 "cognithor -i -> Agent Management -> edit the agent "
-                 "(model, apps, 1M context, 128 past actions)")
+            hint = ("cognithor -i -> Agent Management -> edit the agent "
+                    "(model, apps, 1M context, 128 past actions)")
+            if any(p.startswith("unknown app(s)") for p in problems):
+                hint += ("; disable/remove stale apps or reinstall to restore missing apps")
+            _add(WARN, "agent", detail + " - " + ", ".join(problems), hint)
         else:
             _add(OK, "agent", detail)
 
@@ -583,6 +594,16 @@ def check_server(host: str, port: str) -> None:
     except Exception as exc:  # noqa: BLE001 - any failure means not reachable
         _add(WARN, "server", f"not reachable at {url} ({type(exc).__name__})",
              "start it: cognithor (or python -m cli_service.server); not needed for offline setup")
+
+
+def _installed_app_ids() -> set[str]:
+    """App ids with a handler in APPS_DIR (empty when the directory is unusable)."""
+    try:
+        entries = list(APPS_DIR.iterdir())
+    except OSError:
+        return set()
+    return {d.name for d in entries
+            if d.is_dir() and (d / "handler.py").exists()}
 
 
 def check_apps() -> None:

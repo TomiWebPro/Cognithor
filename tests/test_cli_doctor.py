@@ -1773,3 +1773,76 @@ def test_doctor_fails_on_mixed_db_encryption_modes(tmp_path, monkeypatch, capsys
     out_ok = capsys.readouterr().out
     assert "[OK] databases" in out_ok
     assert "mixed encryption modes" not in out_ok
+
+
+def test_doctor_warns_on_enabled_app_missing_from_apps_dir(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: an enabled app with no handler.py in apps/ fails at runtime;
+    doctor must warn instead of reporting a clean [OK] agent."""
+    from types import SimpleNamespace
+
+    apps_dir = tmp_path / "apps"
+    (apps_dir / "read_from_file").mkdir(parents=True)
+    (apps_dir / "read_from_file" / "handler.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(doctor, "APPS_DIR", apps_dir)
+
+    class FakeAgent:
+        name = "agent"
+        agent_id = "a1"
+        model_ref = "opencode-go::hy4-flash"
+        context_window = 1_000_000
+        max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [FakeAgent()]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return [SimpleNamespace(app_id="read_from_file"),
+                    SimpleNamespace(app_id="stale_removed_app")]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=None)
+    out = capsys.readouterr().out
+    assert "[WARN] agent: agent (a1):" in out
+    assert "unknown app(s) stale_removed_app (not installed in apps/)" in out
+    assert "disable/remove stale apps or reinstall to restore missing apps" in out
+
+    # Only installed apps stay [OK].
+    class FakeAppsOk:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeAppsOk(), tracker=None)
+    out_ok = capsys.readouterr().out
+    assert "[OK] agent: agent (a1):" in out_ok
+    assert "unknown app(s)" not in out_ok
+
+
+def test_doctor_ignores_blank_or_non_string_app_ids(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: malformed enabled-app rows do not crash doctor or add false warnings."""
+    from types import SimpleNamespace
+
+    apps_dir = tmp_path / "apps"
+    (apps_dir / "read_from_file").mkdir(parents=True)
+    (apps_dir / "read_from_file" / "handler.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(doctor, "APPS_DIR", apps_dir)
+
+    class FakeAgent:
+        name = "agent"
+        agent_id = "a1"
+        model_ref = "opencode-go::hy4-flash"
+        context_window = 1_000_000
+        max_past_actions = 128
+
+    class FakeAgents:
+        def list_agents(self):
+            return [FakeAgent()]
+
+    class FakeApps:
+        def list_enabled_agent_apps(self, _agent_id):
+            return [SimpleNamespace(app_id="  "), None, 42, "read_from_file"]
+
+    doctor.check_agents(FakeAgents(), FakeApps(), tracker=None)
+    out = capsys.readouterr().out
+    assert "[OK] agent: agent (a1):" in out
+    assert "unknown app(s)" not in out
