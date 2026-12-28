@@ -449,6 +449,29 @@ TIMEOUT_SECONDS_HINT = (
 )
 
 
+IS_STREAMING_HINT = (
+    "set is_streaming to a boolean (true/false, or 0/1 in SQLite) in "
+    "cognithor -i -> Provider Management (endpoint/providers.py checks "
+    "`if self.record.is_streaming:`, and bool('false') silently enables NDJSON streaming)"
+)
+
+
+def _is_streaming_problem(record) -> str | None:
+    """Catch non-boolean provider is_streaming values.
+
+    endpoint/providers.py tests ``if self.record.is_streaming:`` directly, so
+    a string like ``"false"`` or non-0/1 int silently enables the NDJSON
+    streaming parser on a normal JSON endpoint. None / missing is valid (False).
+    """
+    raw = getattr(record, "is_streaming", _MISSING)
+    if raw is _MISSING or raw is None or isinstance(raw, bool):
+        return None
+    return (
+        f"invalid is_streaming {raw!r} "
+        f"(expected bool, got {type(raw).__name__}; truthy values silently enable NDJSON streaming)"
+    )
+
+
 def _timeout_seconds_problem(record) -> str | None:
     """Catch invalid or silently clamped provider timeout_seconds values.
 
@@ -626,6 +649,9 @@ def check_providers(tracker) -> None:
         timeout_problem = _timeout_seconds_problem(p)
         if timeout_problem:
             detail += f" - {timeout_problem}"
+        streaming_problem = _is_streaming_problem(p)
+        if streaming_problem:
+            detail += f" - {streaming_problem}"
         if is_invalid_url_type:
             valid_url = False
         elif raw_base_url is not None:
@@ -678,6 +704,7 @@ def check_providers(tracker) -> None:
         rcp_hint_suffix = ("; " + RESPONSE_CONTENT_PATH_HINT) if rcp_problem else ""
         usage_hint_suffix = ("; " + RESPONSE_USAGE_PATH_HINT) if usage_path_problem else ""
         timeout_hint_suffix = ("; " + TIMEOUT_SECONDS_HINT) if timeout_problem else ""
+        streaming_hint_suffix = ("; " + IS_STREAMING_HINT) if streaming_problem else ""
         extra_problems = [q for q in (session_problem, headers_problem,
                                       target_problem, entry_problem) if q]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
@@ -753,7 +780,10 @@ def check_providers(tracker) -> None:
                  RESPONSE_USAGE_PATH_HINT + timeout_hint_suffix)
         elif timeout_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 TIMEOUT_SECONDS_HINT)
+                 TIMEOUT_SECONDS_HINT + streaming_hint_suffix)
+        elif streaming_problem is not None:
+            _add(WARN, "provider", detail + extra_detail,
+                 IS_STREAMING_HINT)
         else:
             _add(OK, "provider", detail)
 
@@ -769,13 +799,17 @@ def check_provider_models_column(svc) -> None:
     import json
 
     try:
-        rows = svc.query("SELECT name, models, active_models FROM providers")
-    except Exception as exc:  # noqa: BLE001 - a broken DB must not crash doctor
-        _add(FAIL, "provider data", f"cannot inspect provider rows: {exc}",
-             "check the providers table or re-initialize with cognithor --init")
-        return
+        rows = svc.query("SELECT name, models, active_models, is_streaming FROM providers")
+    except Exception:  # noqa: BLE001 - older schemas may omit is_streaming
+        try:
+            rows = svc.query("SELECT name, models, active_models FROM providers")
+        except Exception as exc:  # noqa: BLE001 - a broken DB must not crash doctor
+            _add(FAIL, "provider data", f"cannot inspect provider rows: {exc}",
+                 "check the providers table or re-initialize with cognithor --init")
+            return
     problems = []
     active_problems = []
+    streaming_problems = []
     for row in rows:
         try:
             name = row["name"]
@@ -816,7 +850,20 @@ def check_provider_models_column(svc) -> None:
                 active_problems.append(
                     f"{name}: active_models values must be booleans "
                     f"({k!r} is {kind})")
-    all_problems = problems + active_problems
+        try:
+            raw_streaming = row["is_streaming"]
+        except (KeyError, IndexError, TypeError):
+            raw_streaming = None
+        if raw_streaming is not None and not (
+            isinstance(raw_streaming, bool)
+            or (isinstance(raw_streaming, int) and raw_streaming in (0, 1))
+        ):
+            streaming_problems.append(
+                f"{name}: invalid is_streaming {raw_streaming!r} "
+                f"(expected 0/1 or boolean, got {type(raw_streaming).__name__}; "
+                "bool() coerces non-empty strings like 'false' to True)"
+            )
+    all_problems = problems + active_problems + streaming_problems
     if all_problems:
         hints = []
         if problems:
@@ -826,6 +873,8 @@ def check_provider_models_column(svc) -> None:
             hints.append("fix the provider's active_models JSON object "
                          "(e.g. {\"model-name\": true}) in cognithor -i -> Provider Management -> Models "
                          "or reactivate the provider, otherwise get_active_provider() skips it")
+        if streaming_problems:
+            hints.append(IS_STREAMING_HINT)
         _add(WARN, "provider data", "; ".join(all_problems), "; ".join(hints))
 
 

@@ -2347,3 +2347,75 @@ def test_doctor_accepts_valid_timeout_seconds(capsys, val):
     out = capsys.readouterr().out
     assert "[OK] provider: to-ok: models 1, key set" in out
     assert "[WARN]" not in out
+
+
+def _streaming_fixture(name: str, is_streaming):
+    class FakeProvider:
+        def __init__(self):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"]
+            self.headers_template = {}
+            self.body_template = None
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+            self.endpoint_path = "/chat/completions"
+            self.response_content_path = "choices.0.message.content"
+            self.timeout_seconds = 60
+            self.is_streaming = is_streaming
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    return FakeTracker()
+
+
+@pytest.mark.parametrize("name,val,expected", [
+    ("st-false-str", "false",
+     "invalid is_streaming 'false' (expected bool, got str; truthy values silently enable NDJSON streaming)"),
+    ("st-zero-str", "0",
+     "invalid is_streaming '0' (expected bool, got str; truthy values silently enable NDJSON streaming)"),
+    ("st-int", 2,
+     "invalid is_streaming 2 (expected bool, got int; truthy values silently enable NDJSON streaming)"),
+])
+def test_doctor_warns_on_non_bool_is_streaming(capsys, name, val, expected):
+    """Q25/Q27: non-bool is_streaming silently turns NDJSON streaming on."""
+    doctor.check_providers(_streaming_fixture(name, val))
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
+    assert "bool('false') silently enables NDJSON streaming" in out
+    assert "[OK]" not in out
+
+
+@pytest.mark.parametrize("val", [None, False, True])
+def test_doctor_accepts_valid_is_streaming(capsys, val):
+    doctor.check_providers(_streaming_fixture("st-ok", val))
+    out = capsys.readouterr().out
+    assert "[OK] provider: st-ok: models 1, key set" in out
+    assert "[WARN]" not in out
+
+
+@pytest.mark.parametrize("val", ["false", "0", 2])
+def test_doctor_warns_on_corrupt_sqlite_is_streaming_column(capsys, val):
+    class FakeSvc:
+        def query(self, sql):
+            return [{"name": "db-bad", "models": '["m1"]', "active_models": "{}", "is_streaming": val}]
+
+    doctor.check_provider_models_column(FakeSvc())
+    out = capsys.readouterr().out
+    assert f"[WARN] provider data: db-bad: invalid is_streaming {val!r}" in out
+    assert "bool() coerces non-empty strings like 'false' to True" in out
+
+
+@pytest.mark.parametrize("val", [None, 0, 1, False, True])
+def test_doctor_accepts_valid_sqlite_is_streaming_column(capsys, val):
+    class FakeSvc:
+        def query(self, sql):
+            return [{"name": "db-ok", "models": '["m1"]', "active_models": "{}", "is_streaming": val}]
+
+    doctor.check_provider_models_column(FakeSvc())
+    out = capsys.readouterr().out
+    assert out == ""
+
