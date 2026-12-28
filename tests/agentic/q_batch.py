@@ -38,11 +38,17 @@ from api_service.encryption import decrypt_payload, request_aad  # noqa: E402
 
 
 # Credential shapes that must never reach a bundle even when the literal value
-# is not known to this process (Q28): auth-header tokens and sk- style keys.
+# is not known to this process (Q28): auth-header tokens, sk- style keys and
+# serialized credential fields (e.g. throwaway deployment secret_key /
+# encryption_key, which are not under ~/.config/cognithor/).
 _SECRET_PATTERNS = (
-    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}"), r"\1<REDACTED>"),
-    (re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{12,}"), r"\1<REDACTED>"),
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}", re.IGNORECASE), r"\1<REDACTED>"),
+    (re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{12,}", re.IGNORECASE), r"\1<REDACTED>"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "sk-<REDACTED>"),
+    (re.compile(r'("(?:api_key|secret_key|encryption_key|password)"\s*:\s*")[^"<]{6,}(")',
+                re.IGNORECASE), r"\1<REDACTED>\2"),
+    (re.compile(r'(\bAuthorization["\']?\s*[:=]\s*["\']?)(?:Bearer\s+|Basic\s+)?'
+                r'[A-Za-z0-9._~+/=-]{12,}', re.IGNORECASE), r"\1<REDACTED>"),
 )
 
 

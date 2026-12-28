@@ -79,3 +79,26 @@ def test_write_bundle_redacts_credentials(tmp_path, monkeypatch):
     # a bundle with nothing secret is written unchanged
     clean = q_batch.redact_secrets("plain bundle text")
     assert clean == "plain bundle text"
+
+
+def test_redact_secrets_masks_json_credential_fields_and_auth_headers(tmp_path, monkeypatch):
+    """Q28: throwaway deployment secrets and explicit Authorization headers.
+
+    secret_key / encryption_key values from a fresh install live in deployment
+    JSON, not in ~/.config/cognithor/, so shape-based redaction is required.
+    """
+    _isolate(tmp_path, monkeypatch)
+    deployment_secret = "a" * 64
+    encryption_secret = "b" * 64
+    payload = (
+        '{"secret_key": "' + deployment_secret + '", '
+        '"encryption_key": "' + encryption_secret + '", '
+        '"api_key": "<REDACTED>", '
+        '"headers": {"authorization": "bearer ' + BEARER_TOKEN + '"}}'
+    )
+    out = q_batch.redact_secrets(payload)
+    assert deployment_secret not in out and encryption_secret not in out
+    assert BEARER_TOKEN not in out
+    assert out.count("<REDACTED>") >= 4
+    # already-redacted values stay idempotent
+    assert q_batch.redact_secrets(out) == out
