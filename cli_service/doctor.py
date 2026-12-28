@@ -92,6 +92,7 @@ def check_databases() -> bool:
         return False
     parts = []
     problems = []
+    kinds: dict[str, list[str]] = {}
     for p in DB_FILES:
         if not p.is_file():
             problems.append(f"{p.name} is not a regular file")
@@ -113,6 +114,15 @@ def check_databases() -> bool:
             problems.append(f"{p.name} unreadable ({type(exc).__name__})")
             continue
         parts.append(f"{p.name} {size} B {kind}")
+        kinds.setdefault(kind, []).append(p.name)
+    if len(kinds) > 1:
+        mixed = ", ".join(f"{name} {kind}" for kind, names in kinds.items() for name in names)
+        problems.append(f"mixed encryption modes ({mixed})")
+        detail = "; ".join(parts + problems)
+        _add(FAIL, "databases", detail,
+             "both databases must use the same mode; with the server stopped, convert them "
+             "together with python -m secure_db_service.encrypt or .decrypt")
+        return False
     if problems:
         detail = "; ".join(parts + problems)
         _add(FAIL, "databases", detail,

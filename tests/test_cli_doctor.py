@@ -1743,3 +1743,33 @@ def test_doctor_check_bootstrap_warns_on_bare_line_beside_password(tmp_path, mon
     assert "unexpected bare line alongside key=value lines" in out
     assert "PASSWORD-NEVER-PRINTED" not in out
     assert "OTHER-NEVER-PRINTED" not in out
+
+
+def test_doctor_fails_on_mixed_db_encryption_modes(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: one plain-text DB and one encrypted DB cannot be opened with a
+    single mode, so doctor must fail loudly instead of reporting [OK]."""
+    plain = tmp_path / "cognithor.db"
+    cipher = tmp_path / "cognithor_logs.db"
+    plain.write_bytes(b"SQLite format 3\x00" + b"\x00" * 32)
+    cipher.write_bytes(b"encrypted-payload-not-sqlite-magic")
+    monkeypatch.setattr(doctor, "DB_FILES", [plain, cipher])
+
+    assert doctor.check_databases() is False
+    out = capsys.readouterr().out
+    assert "[FAIL] databases" in out
+    assert "mixed encryption modes" in out
+    assert "cognithor.db plain-text" in out
+    assert "cognithor_logs.db encrypted" in out
+    assert "python -m secure_db_service.encrypt" in out
+
+    # Symmetric order (main encrypted, logs plain-text) must also fail.
+    monkeypatch.setattr(doctor, "DB_FILES", [cipher, plain])
+    assert doctor.check_databases() is False
+    assert "mixed encryption modes" in capsys.readouterr().out
+
+    # Matching modes stay [OK].
+    plain.write_bytes(b"encrypted-payload-too")
+    assert doctor.check_databases() is True
+    out_ok = capsys.readouterr().out
+    assert "[OK] databases" in out_ok
+    assert "mixed encryption modes" not in out_ok
