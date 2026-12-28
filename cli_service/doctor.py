@@ -155,6 +155,8 @@ def _credential_shape(path: Path) -> str:
             kv[k.strip()] = bool(v.strip())
         else:
             bare_lines += 1
+    if bare_lines and {"username", "password"} <= kv.keys():
+        return "unexpected bare line alongside key=value lines"
     if {"username", "password"} <= kv.keys():
         if not kv["username"] and not kv["password"]:
             return "empty username= + empty password= lines"
@@ -171,6 +173,10 @@ def _credential_shape(path: Path) -> str:
         return "username= only (missing password= line)"
     if "password" in kv and "username" not in kv:
         return "password= only (missing username= line)"
+    if bare_lines and kv:
+        return "unexpected bare line alongside key=value lines"
+    if kv:
+        return "missing username= and password= lines"
     if any("=" not in line for line in lines) and not kv:
         return "bare password line"
     return f"{len(lines)} lines"
@@ -207,6 +213,8 @@ def check_bootstrap_credential() -> None:
             "bare password line",
             "username= only (missing password= line)",
             "password= only (missing username= line)",
+            "unexpected bare line alongside key=value lines",
+            "missing username= and password= lines",
         ):
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - incomplete credential ({shape})",

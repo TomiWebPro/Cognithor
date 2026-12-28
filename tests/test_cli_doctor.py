@@ -1710,3 +1710,36 @@ def test_doctor_reports_key_and_session_header_together(capsys) -> None:
 
 
 
+
+
+def test_doctor_check_bootstrap_warns_on_unknown_key_value_lines(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: `admin=...`/`secret=...` looks like '2 lines' but the documented
+    `grep '^password='` extraction returns empty (401); never print the shape's values."""
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text("admin=admin-value-never-printed\nsecret=PASSWORD-NEVER-PRINTED\n", encoding="utf-8")
+    cred.chmod(0o600)
+    monkeypatch.setattr(doctor, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential:" in out
+    assert "missing username= and password= lines" in out
+    assert "PASSWORD-NEVER-PRINTED" not in out
+    assert "admin-value-never-printed" not in out
+
+
+def test_doctor_check_bootstrap_warns_on_bare_line_beside_password(tmp_path, monkeypatch, capsys) -> None:
+    """Q25/Q27: a bare line mixed with key=value lines must not be reported [OK]."""
+    cred = tmp_path / "bootstrap-admin-password"
+    cred.write_text("username=admin\nPASSWORD-NEVER-PRINTED\npassword=OTHER-NEVER-PRINTED\n", encoding="utf-8")
+    cred.chmod(0o600)
+    monkeypatch.setattr(doctor, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
+
+    doctor.check_bootstrap_credential()
+    out = capsys.readouterr().out
+    assert "[WARN] admin credential:" in out
+    assert "unexpected bare line alongside key=value lines" in out
+    assert "PASSWORD-NEVER-PRINTED" not in out
+    assert "OTHER-NEVER-PRINTED" not in out
