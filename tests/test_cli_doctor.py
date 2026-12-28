@@ -114,7 +114,7 @@ def test_admin_credential_shape_is_named_but_never_its_value(
     assert secret not in out
 
 
-def test_admin_credential_bare_password_file_is_recognised(
+def test_admin_credential_bare_password_file_warns_with_shape_hint(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     cred = tmp_path / "bootstrap-admin-password"
@@ -122,7 +122,9 @@ def test_admin_credential_bare_password_file_is_recognised(
     monkeypatch.setattr(doctor, "BOOTSTRAP_FILE", cred)
     doctor.check_bootstrap_credential()
     out = capsys.readouterr().out
+    assert "[WARN] admin credential" in out
     assert "bare password line" in out
+    assert "username=" in out and "password=" in out
     assert "just-one-bare-line" not in out
 
 

@@ -192,10 +192,12 @@ def check_bootstrap_credential() -> None:
             "username= + empty password= line",
             "empty username= + password= lines",
             "empty username= + empty password= lines",
+            "bare password line",
         ):
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - incomplete credential ({shape})",
-                 "regenerate it with cognithor --init or set non-empty username= and password= lines")
+                 "regenerate it with cognithor --init or set non-empty username= and password= lines "
+                 "(a bare password line cannot be read with the documented password= extraction)")
         elif mode_bits & 0o077:
             _add(WARN, "admin credential",
                  f"{target} ({', '.join(parts)}) - readable by group/others",
