@@ -2178,3 +2178,57 @@ def test_doctor_accepts_valid_headers_template_entries(capsys) -> None:
     out = capsys.readouterr().out
     assert "[OK] provider: hdrs-ok: models 1, key set" in out
     assert "[WARN]" not in out
+
+
+def _rcp_fixture(name: str, response_content_path):
+    class FakeProvider:
+        def __init__(self):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"]
+            self.headers_template = {}
+            self.body_template = None
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+            self.endpoint_path = "/chat/completions"
+            self.response_content_path = response_content_path
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    return FakeTracker()
+
+
+@pytest.mark.parametrize("name,path,expected", [
+    ("rcp-none", None, "missing response_content_path (expected a dot-notation path)"),
+    ("rcp-empty", "", "empty response_content_path (expected a dot-notation path)"),
+    ("rcp-space", "   ", "empty response_content_path (expected a dot-notation path)"),
+    ("rcp-int", 123, "invalid response_content_path (expected str, got int)"),
+    ("rcp-double-dot", "choices..message.content",
+     "malformed response_content_path 'choices..message.content' (empty segment or surrounding whitespace)"),
+    ("rcp-leading-dot", ".choices.0.message.content",
+     "malformed response_content_path '.choices.0.message.content' (empty segment or surrounding whitespace)"),
+    ("rcp-padded", " choices.0.message.content ",
+     "malformed response_content_path ' choices.0.message.content ' (empty segment or surrounding whitespace)"),
+])
+def test_doctor_warns_on_bad_response_content_path(capsys, name, path, expected):
+    """Q25/Q27: bad response_content_path silently yields empty content or crashes."""
+    doctor.check_providers(_rcp_fixture(name, path))
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
+    assert "set response_content_path to a dot-notation path" in out
+    assert "[OK]" not in out
+
+
+@pytest.mark.parametrize("path", [
+    "choices.0.message.content",
+    "content.0.text",
+    "message.content",
+])
+def test_doctor_accepts_valid_response_content_path(capsys, path):
+    doctor.check_providers(_rcp_fixture("rcp-ok", path))
+    out = capsys.readouterr().out
+    assert "[OK] provider: rcp-ok: models 1, key set" in out
+    assert "[WARN]" not in out
