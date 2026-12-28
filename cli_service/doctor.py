@@ -442,6 +442,39 @@ RESPONSE_USAGE_PATH_HINT = (
     "crashes or silently records 0"
 )
 
+TIMEOUT_SECONDS_HINT = (
+    "set timeout_seconds to an integer between 1 and 120 in cognithor -i -> "
+    "Provider Management (endpoint/providers.py silently falls back to 60 on "
+    "invalid values and clamps to 1..120)"
+)
+
+
+def _timeout_seconds_problem(record) -> str | None:
+    """Catch invalid or silently clamped provider timeout_seconds values.
+
+    endpoint/providers.py:_resolved_timeout_seconds() swallows any conversion
+    error and falls back to 60, and clamps values outside 1..MAX_TIMEOUT_SECONDS
+    (120) without logging a warning. None / missing is valid (defaults to 60).
+    """
+    from endpoint.providers import MAX_TIMEOUT_SECONDS
+
+    raw = getattr(record, "timeout_seconds", _MISSING)
+    if raw is _MISSING or raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return (
+            f"invalid timeout_seconds {raw!r} "
+            f"(expected int, got {type(raw).__name__}; silently falls back to 60)"
+        )
+    if raw < 1:
+        return f"invalid timeout_seconds {raw} (must be >= 1; silently clamped to 1)"
+    if raw > MAX_TIMEOUT_SECONDS:
+        return (
+            f"timeout_seconds {raw} exceeds max {MAX_TIMEOUT_SECONDS} "
+            f"(silently clamped to {MAX_TIMEOUT_SECONDS})"
+        )
+    return None
+
 _USAGE_PATH_FIELDS = (
     "response_usage_input_path",
     "response_usage_output_path",
@@ -590,6 +623,9 @@ def check_providers(tracker) -> None:
         usage_path_problem = _response_usage_paths_problem(p)
         if usage_path_problem:
             detail += f" - {usage_path_problem}"
+        timeout_problem = _timeout_seconds_problem(p)
+        if timeout_problem:
+            detail += f" - {timeout_problem}"
         if is_invalid_url_type:
             valid_url = False
         elif raw_base_url is not None:
@@ -641,6 +677,7 @@ def check_providers(tracker) -> None:
         entry_hint_suffix = ("; " + HEADERS_ENTRY_HINT) if entry_problem else ""
         rcp_hint_suffix = ("; " + RESPONSE_CONTENT_PATH_HINT) if rcp_problem else ""
         usage_hint_suffix = ("; " + RESPONSE_USAGE_PATH_HINT) if usage_path_problem else ""
+        timeout_hint_suffix = ("; " + TIMEOUT_SECONDS_HINT) if timeout_problem else ""
         extra_problems = [q for q in (session_problem, headers_problem,
                                       target_problem, entry_problem) if q]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
@@ -648,11 +685,11 @@ def check_providers(tracker) -> None:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif not has_key:
             hint = ("cognithor -i -> Provider Management -> set the API key"
                     + (" and headers_template {'x-opencode-session': '<uuid>'}"
@@ -660,7 +697,7 @@ def check_providers(tracker) -> None:
                     + (f" and fix {headers_problem}" if headers_problem else "")
                     + ", then Test model")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif not valid_models:
             if invalid_models_type:
                 hint = ("fix the provider's models field to a dict or list of model names "
@@ -675,7 +712,7 @@ def check_providers(tracker) -> None:
                 hint += ("; set headers_template to a JSON object of header name/value "
                          "strings (endpoint/providers.py calls dict(headers_template) on every request)")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif session_problem is not None:
             if session_problem.startswith("invalid headers_template"):
                 hint = ("opencode.ai endpoints require a dict headers_template "
@@ -687,33 +724,36 @@ def check_providers(tracker) -> None:
                 hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
                         "{'x-opencode-session': '<uuid>'}")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 hint + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif headers_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "set headers_template to a JSON object of header name/value strings "
                  "in cognithor -i -> Provider Management (endpoint/providers.py calls "
                  "dict(headers_template) on every request)"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif target_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "fix the Endpoint path in cognithor -i -> Provider Management "
                  "(endpoint/providers.py:validate_provider_target rejects it on every chat)"
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif entry_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 HEADERS_ENTRY_HINT + auth_hint_suffix + body_hint_suffix + rcp_hint_suffix)
+                 HEADERS_ENTRY_HINT + auth_hint_suffix + body_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif auth_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 AUTH_FIX_HINT + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix)
+                 AUTH_FIX_HINT + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif body_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 BODY_TEMPLATE_HINT + entry_hint_suffix + rcp_hint_suffix)
+                 BODY_TEMPLATE_HINT + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix)
         elif rcp_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 RESPONSE_CONTENT_PATH_HINT + usage_hint_suffix)
+                 RESPONSE_CONTENT_PATH_HINT + usage_hint_suffix + timeout_hint_suffix)
         elif usage_path_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 RESPONSE_USAGE_PATH_HINT)
+                 RESPONSE_USAGE_PATH_HINT + timeout_hint_suffix)
+        elif timeout_problem is not None:
+            _add(WARN, "provider", detail + extra_detail,
+                 TIMEOUT_SECONDS_HINT)
         else:
             _add(OK, "provider", detail)
 

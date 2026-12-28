@@ -2296,3 +2296,54 @@ def test_doctor_accepts_valid_or_empty_response_usage_paths(capsys, kwargs):
     out = capsys.readouterr().out
     assert "[OK] provider: up-ok: models 1, key set" in out
     assert "[WARN]" not in out
+
+
+def _timeout_fixture(name: str, timeout_seconds):
+    class FakeProvider:
+        def __init__(self):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = "https://example.com/v1"
+            self.models = ["m1"]
+            self.headers_template = {}
+            self.body_template = None
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+            self.endpoint_path = "/chat/completions"
+            self.response_content_path = "choices.0.message.content"
+            self.timeout_seconds = timeout_seconds
+
+    class FakeTracker:
+        def list_providers(self):
+            return [FakeProvider()]
+
+    return FakeTracker()
+
+
+@pytest.mark.parametrize("name,val,expected", [
+    ("to-str", "abc",
+     "invalid timeout_seconds 'abc' (expected int, got str; silently falls back to 60)"),
+    ("to-bool", True,
+     "invalid timeout_seconds True (expected int, got bool; silently falls back to 60)"),
+    ("to-zero", 0,
+     "invalid timeout_seconds 0 (must be >= 1; silently clamped to 1)"),
+    ("to-neg", -5,
+     "invalid timeout_seconds -5 (must be >= 1; silently clamped to 1)"),
+    ("to-high", 300,
+     "timeout_seconds 300 exceeds max 120 (silently clamped to 120)"),
+])
+def test_doctor_warns_on_invalid_or_clamped_timeout_seconds(capsys, name, val, expected):
+    """Q25/Q27: invalid or out-of-range timeout_seconds silently falls back or clamps."""
+    doctor.check_providers(_timeout_fixture(name, val))
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
+    assert "set timeout_seconds to an integer between 1 and 120" in out
+    assert "[OK]" not in out
+
+
+@pytest.mark.parametrize("val", [None, 1, 60, 120])
+def test_doctor_accepts_valid_timeout_seconds(capsys, val):
+    doctor.check_providers(_timeout_fixture("to-ok", val))
+    out = capsys.readouterr().out
+    assert "[OK] provider: to-ok: models 1, key set" in out
+    assert "[WARN]" not in out
