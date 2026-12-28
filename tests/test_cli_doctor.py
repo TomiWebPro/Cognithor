@@ -1873,3 +1873,25 @@ def test_doctor_reports_malformed_models_shape_with_fix_hint(capsys) -> None:
     assert "fix the provider's models field to a dict or list of model names" in out
     assert "[WARN] provider: empty-list: models 0, key set" in out
     assert "register at least one model on the provider" in out
+
+
+def test_doctor_pinpoints_malformed_provider_models_json(capsys) -> None:
+    """Q25/Q27: raw providers.models corruption is attributed to the provider row."""
+    class FakeSvc:
+        def query(self, _sql):
+            return [
+                {"name": "good-dict", "models": '{"hy4-flash": "hy4-flash"}'},
+                {"name": "good-list", "models": '["hy4-flash"]'},
+                {"name": "empty", "models": ""},
+                {"name": "scalar-row", "models": "42"},
+                {"name": "bare-string-row", "models": "hy4-flash"},
+            ]
+
+    doctor.check_provider_models_column(FakeSvc())
+    out = capsys.readouterr().out
+    assert "[WARN] provider data: scalar-row: models must be a JSON dict or list, got int;" in out
+    assert "bare-string-row: malformed models JSON (expected a dict or list)" in out
+    assert "good-dict" not in out
+    assert "good-list" not in out
+    assert "empty" not in out
+    assert "fix the provider's models field" in out

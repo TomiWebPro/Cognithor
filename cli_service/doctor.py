@@ -471,6 +471,44 @@ def check_providers(tracker) -> None:
             _add(OK, "provider", detail)
 
 
+def check_provider_models_column(svc) -> None:
+    """Check raw providers.models JSON before Tracker coerces bad rows to {}.
+
+    Tracker._row_to_record() silently turns a JSON scalar into {} and raises
+    JSONDecodeError on a bare string, so doctor's provider summary alone cannot
+    tell the user which row is broken or why.
+    """
+    import json
+
+    try:
+        rows = svc.query("SELECT name, models FROM providers")
+    except Exception as exc:  # noqa: BLE001 - a broken DB must not crash doctor
+        _add(FAIL, "provider data", f"cannot inspect provider rows: {exc}",
+             "check the providers table or re-initialize with cognithor --init")
+        return
+    problems = []
+    for row in rows:
+        try:
+            name = row["name"]
+            raw_models = row["models"]
+        except (KeyError, IndexError, TypeError):
+            continue
+        if raw_models is None or (isinstance(raw_models, str) and not raw_models.strip()):
+            continue
+        try:
+            parsed = json.loads(raw_models) if isinstance(raw_models, str) else raw_models
+        except (json.JSONDecodeError, TypeError):
+            problems.append(f"{name}: malformed models JSON (expected a dict or list)")
+            continue
+        if not isinstance(parsed, (dict, list)):
+            problems.append(
+                f"{name}: models must be a JSON dict or list, got {type(parsed).__name__}")
+    if problems:
+        _add(WARN, "provider data", "; ".join(problems),
+             "fix the provider's models field in cognithor -i -> Provider Management -> Models "
+             "(or repair the JSON in the providers table)")
+
+
 def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
     agents = agent_mgr.list_agents()
     if not agents:
@@ -670,6 +708,7 @@ def cmd_doctor(use_encryption: bool | None = None) -> int:
             host, port = check_api_config(config_mgr)
             raw_host = config_mgr.get_all_config().get("api_host")
             server_host = raw_host if raw_host is not None and not isinstance(raw_host, str) else host
+            check_provider_models_column(_svc)
             try:
                 check_providers(tracker)
             except Exception as exc:  # noqa: BLE001
