@@ -100,16 +100,19 @@ def get_run(client, agent_id: str, run_id: str) -> dict:
 
 
 def head_preview_facts(ctx: str, n_files: int, head_chars: int = 200) -> list[int]:
-    """FACT-k strings present in the <=head_chars compaction head preview itself.
+    """Task facts present in the <=head_chars compaction head preview itself.
 
-    Distinguishes the general head preview (50a51a72) inside a compacted tab
-    body from the read_from_file past-action summary preview (7e8b3b7a).
+    Matches either the raw file shape ``FACT-k: <word>`` or the note shape
+    ``k: <word>`` (WORDS[k-1]), so the general head preview (50a51a72) inside a
+    compacted tab body is distinguishable from the read_from_file past-action
+    summary preview (7e8b3b7a).
     """
     found = set()
     for marker in re.finditer(r"\[compacted:", ctx):
         head = ctx[marker.end():marker.end() + head_chars]
         for k in range(1, n_files + 1):
-            if f"FACT-{k}:" in head:
+            word = WORDS[(k - 1) % len(WORDS)]
+            if f"FACT-{k}:" in head or f"{k}: {word}" in head:
                 found.add(k)
     return sorted(found)
 

@@ -21,6 +21,12 @@ def test_head_preview_facts_distinguishes_compacted_head_from_other_sections():
     assert head_preview_facts(ctx, 3) == [1]
 
 
+def test_note_shape_head_preview_counts_as_fact():
+    ctx = ("[tab 8] [Note: q17 facts]\n  [compacted: 329 chars hidden] "
+           "ID: l230p41h 1: zephyr ⏳ 995 interactions left\n")
+    assert head_preview_facts(ctx, 3) == [1]
+
+
 def test_no_compacted_marker_gives_no_head_preview():
     ctx = "[tab 2] [Past Actions]\nread_from_file -> FACT-1: zephyr\n"
     assert head_preview_facts(ctx, 3) == []
