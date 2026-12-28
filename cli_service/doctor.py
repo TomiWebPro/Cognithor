@@ -472,21 +472,23 @@ def check_providers(tracker) -> None:
 
 
 def check_provider_models_column(svc) -> None:
-    """Check raw providers.models JSON before Tracker coerces bad rows to {}.
+    """Check raw providers.models and active_models JSON before Tracker coerces bad rows.
 
     Tracker._row_to_record() silently turns a JSON scalar into {} and raises
-    JSONDecodeError on a bare string, so doctor's provider summary alone cannot
-    tell the user which row is broken or why.
+    JSONDecodeError on a bare string for ``models``; it also coerces any bad
+    ``active_models`` JSON to {}, which makes get_active_provider() skip the
+    provider even when doctor's provider summary reports [OK].
     """
     import json
 
     try:
-        rows = svc.query("SELECT name, models FROM providers")
+        rows = svc.query("SELECT name, models, active_models FROM providers")
     except Exception as exc:  # noqa: BLE001 - a broken DB must not crash doctor
         _add(FAIL, "provider data", f"cannot inspect provider rows: {exc}",
              "check the providers table or re-initialize with cognithor --init")
         return
     problems = []
+    active_problems = []
     for row in rows:
         try:
             name = row["name"]
@@ -494,19 +496,50 @@ def check_provider_models_column(svc) -> None:
         except (KeyError, IndexError, TypeError):
             continue
         if raw_models is None or (isinstance(raw_models, str) and not raw_models.strip()):
+            pass
+        else:
+            try:
+                parsed = json.loads(raw_models) if isinstance(raw_models, str) else raw_models
+            except (json.JSONDecodeError, TypeError):
+                problems.append(f"{name}: malformed models JSON (expected a dict or list)")
+            else:
+                if not isinstance(parsed, (dict, list)):
+                    problems.append(
+                        f"{name}: models must be a JSON dict or list, got {type(parsed).__name__}")
+        try:
+            raw_active = row["active_models"]
+        except (KeyError, IndexError, TypeError):
+            continue
+        if raw_active is None or (isinstance(raw_active, str) and not raw_active.strip()):
             continue
         try:
-            parsed = json.loads(raw_models) if isinstance(raw_models, str) else raw_models
+            parsed_active = json.loads(raw_active) if isinstance(raw_active, str) else raw_active
         except (json.JSONDecodeError, TypeError):
-            problems.append(f"{name}: malformed models JSON (expected a dict or list)")
+            active_problems.append(
+                f"{name}: malformed active_models JSON (expected a JSON object)")
             continue
-        if not isinstance(parsed, (dict, list)):
-            problems.append(
-                f"{name}: models must be a JSON dict or list, got {type(parsed).__name__}")
-    if problems:
-        _add(WARN, "provider data", "; ".join(problems),
-             "fix the provider's models field in cognithor -i -> Provider Management -> Models "
-             "(or repair the JSON in the providers table)")
+        if not isinstance(parsed_active, dict):
+            active_problems.append(
+                f"{name}: active_models must be a JSON object, got {type(parsed_active).__name__}")
+        else:
+            bad = [(k, type(v).__name__) for k, v in parsed_active.items()
+                   if not isinstance(v, bool)]
+            if bad:
+                k, kind = bad[0]
+                active_problems.append(
+                    f"{name}: active_models values must be booleans "
+                    f"({k!r} is {kind})")
+    all_problems = problems + active_problems
+    if all_problems:
+        hints = []
+        if problems:
+            hints.append("fix the provider's models field in cognithor -i -> Provider Management -> Models "
+                         "(or repair the JSON in the providers table)")
+        if active_problems:
+            hints.append("fix the provider's active_models JSON object "
+                         "(e.g. {\"model-name\": true}) in cognithor -i -> Provider Management -> Models "
+                         "or reactivate the provider, otherwise get_active_provider() skips it")
+        _add(WARN, "provider data", "; ".join(all_problems), "; ".join(hints))
 
 
 def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:

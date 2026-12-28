@@ -1895,3 +1895,49 @@ def test_doctor_pinpoints_malformed_provider_models_json(capsys) -> None:
     assert "good-list" not in out
     assert "empty" not in out
     assert "fix the provider's models field" in out
+
+
+def test_doctor_pinpoints_malformed_provider_active_models_json(capsys) -> None:
+    """Q25/Q27: bad active_models JSON is a false [OK] today - get_active_provider() skips it."""
+    class FakeSvc:
+        def query(self, _sql):
+            return [
+                {"name": "good", "models": '{"hy4-flash": "hy4-flash"}',
+                 "active_models": '{"hy4-flash": true}'},
+                {"name": "bare-str", "models": '{"hy4-flash": "hy4-flash"}',
+                 "active_models": "hy4-flash"},
+                {"name": "bad-json", "models": '{"hy4-flash": "hy4-flash"}',
+                 "active_models": "{oops"},
+                {"name": "int-row", "models": '{"hy4-flash": "hy4-flash"}',
+                 "active_models": "42"},
+                {"name": "non-bool", "models": '{"hy4-flash": "hy4-flash"}',
+                 "active_models": '{"hy4-flash": "yes"}'},
+                {"name": "empty", "models": '{"hy4-flash": "hy4-flash"}',
+                 "active_models": ""},
+            ]
+
+    doctor.check_provider_models_column(FakeSvc())
+    out = capsys.readouterr().out
+    assert "bare-str: malformed active_models JSON (expected a JSON object)" in out
+    assert "bad-json: malformed active_models JSON (expected a JSON object)" in out
+    assert "int-row: active_models must be a JSON object, got int" in out
+    assert "non-bool: active_models values must be booleans ('hy4-flash' is str)" in out
+    assert "fix the provider's active_models JSON object" in out
+    assert "get_active_provider() skips it" in out
+    assert "[OK]" not in out
+    assert "good" not in out
+    assert "empty" not in out
+
+
+def test_doctor_reports_both_models_and_active_models_problems(capsys) -> None:
+    """Q25/Q27: both corrupted columns on one provider are reported with both fix hints."""
+    class FakeSvc:
+        def query(self, _sql):
+            return [{"name": "both-bad", "models": "42", "active_models": "42"}]
+
+    doctor.check_provider_models_column(FakeSvc())
+    out = capsys.readouterr().out
+    assert "both-bad: models must be a JSON dict or list, got int" in out
+    assert "both-bad: active_models must be a JSON object, got int" in out
+    assert "fix the provider's models field" in out
+    assert "fix the provider's active_models JSON object" in out
