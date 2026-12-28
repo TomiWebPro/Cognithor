@@ -348,6 +348,39 @@ def _valid_model_names(models) -> list[str]:
     return [m.strip() for m in items if isinstance(m, str) and m.strip()]
 
 
+def _valid_auth_header_name(name: str) -> bool:
+    """RFC 7230 header-field token (endpoint/providers.py sets this header verbatim)."""
+    import re
+    return bool(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name))
+
+
+def _provider_auth_problem(record) -> str | None:
+    """Catch auth_type / auth_header_name values that silently drop auth headers.
+
+    endpoint/providers.py only branches on ``bearer`` and ``header``; any other
+    auth_type (e.g. ``basic`` or a non-string) sends no Authorization header at
+    all, so every chat 401s even though a key is set and doctor reports [OK].
+    """
+    raw_type = getattr(record, "auth_type", "bearer")
+    auth_type = raw_type.strip() if isinstance(raw_type, str) else raw_type
+    if auth_type not in ("bearer", "header", "none"):
+        return (f"invalid auth_type {raw_type!r} "
+                "(expected 'bearer', 'header' or 'none')")
+    if auth_type == "header":
+        raw_name = getattr(record, "auth_header_name", None)
+        if raw_name is not None and (
+            not isinstance(raw_name, str) or not _valid_auth_header_name(raw_name)
+        ):
+            return f"invalid auth_header_name {raw_name!r} (expected an HTTP header name)"
+    return None
+
+
+AUTH_FIX_HINT = (
+    "set auth_type to 'bearer' (or 'header' with a valid auth_header_name) "
+    "in cognithor -i -> Provider Management; otherwise no Authorization header is sent"
+)
+
+
 def check_providers(tracker) -> None:
     providers = tracker.list_providers()
     if not providers:
@@ -399,6 +432,9 @@ def check_providers(tracker) -> None:
         detail = f"{p.name}: models {len(valid_models)}, key {key_state}"
         if invalid_models_type:
             detail += f" - malformed models (expected dict or list, got {invalid_models_type})"
+        auth_problem = _provider_auth_problem(p)
+        if auth_problem:
+            detail += f" - {auth_problem}"
         if is_invalid_url_type:
             valid_url = False
         elif raw_base_url is not None:
@@ -430,20 +466,23 @@ def check_providers(tracker) -> None:
                 )
             elif not has_opencode_session:
                 session_problem = "missing x-opencode-session header"
+        auth_hint_suffix = ("; " + AUTH_FIX_HINT) if auth_problem else ""
         if is_invalid_url_type:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
-                 "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management")
+                 "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
+                 + auth_hint_suffix)
         elif not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
-                 "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management")
+                 "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
+                 + auth_hint_suffix)
         elif not has_key:
             extra = f" - {session_problem}" if session_problem else ""
             hint = ("cognithor -i -> Provider Management -> set the API key"
                     + (" and headers_template {'x-opencode-session': '<uuid>'}"
                        if session_problem else "")
                     + ", then Test model")
-            _add(WARN, "provider", detail + extra, hint)
+            _add(WARN, "provider", detail + extra, hint + auth_hint_suffix)
         elif not valid_models:
             extra = f" - {session_problem}" if session_problem else ""
             if invalid_models_type:
@@ -455,7 +494,7 @@ def check_providers(tracker) -> None:
             if session_problem:
                 hint += (" and set headers_template {'x-opencode-session': '<uuid>'} "
                          "(opencode.ai endpoints reject requests without it)")
-            _add(WARN, "provider", detail + extra, hint)
+            _add(WARN, "provider", detail + extra, hint + auth_hint_suffix)
         elif session_problem is not None:
             if session_problem.startswith("invalid headers_template"):
                 hint = ("opencode.ai endpoints require a dict headers_template "
@@ -466,7 +505,9 @@ def check_providers(tracker) -> None:
             else:
                 hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
                         "{'x-opencode-session': '<uuid>'}")
-            _add(WARN, "provider", detail + f" - {session_problem}", hint)
+            _add(WARN, "provider", detail + f" - {session_problem}", hint + auth_hint_suffix)
+        elif auth_problem is not None:
+            _add(WARN, "provider", detail, AUTH_FIX_HINT)
         else:
             _add(OK, "provider", detail)
 

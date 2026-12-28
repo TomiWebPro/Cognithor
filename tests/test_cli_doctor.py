@@ -1941,3 +1941,53 @@ def test_doctor_reports_both_models_and_active_models_problems(capsys) -> None:
     assert "both-bad: active_models must be a JSON object, got int" in out
     assert "fix the provider's models field" in out
     assert "fix the provider's active_models JSON object" in out
+
+
+def _provider_auth_fixture(name, auth_type, auth_header_name=None):
+    class P:
+        def __init__(self):
+            self.name = name
+            self.models = {"hy4-flash": "hy4-flash"}
+            self.api_key = "DUMMY-KEY-NEVER-PRINTED"
+            self.base_url = "https://example.invalid/v1"
+            self.headers_template = {}
+            self.auth_type = auth_type
+            self.auth_header_name = auth_header_name
+
+    class FakeTracker:
+        def list_providers(self):
+            return [P()]
+
+    return FakeTracker()
+
+
+def test_doctor_warns_on_invalid_provider_auth_type(capsys) -> None:
+    """Q25/Q27: an unsupported auth_type sends no Authorization header yet reported [OK]."""
+    doctor.check_providers(_provider_auth_fixture("basic-auth", "basic"))
+    out = capsys.readouterr().out
+    assert "[WARN] provider: basic-auth: models 1, key set - invalid auth_type 'basic'" in out
+    assert "set auth_type to 'bearer'" in out
+    assert "[OK]" not in out
+
+
+def test_doctor_warns_on_non_string_provider_auth_type(capsys) -> None:
+    doctor.check_providers(_provider_auth_fixture("int-auth", 123))
+    out = capsys.readouterr().out
+    assert "[WARN] provider: int-auth: models 1, key set - invalid auth_type 123" in out
+    assert "set auth_type to 'bearer'" in out
+
+
+def test_doctor_warns_on_invalid_auth_header_name(capsys) -> None:
+    doctor.check_providers(_provider_auth_fixture("bad-hdr", "header", "Bad Name: x"))
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-hdr: models 1, key set - invalid auth_header_name" in out
+    assert "valid auth_header_name" in out
+
+
+def test_doctor_accepts_valid_auth_types(capsys) -> None:
+    doctor.check_providers(_provider_auth_fixture("bearer-ok", "bearer"))
+    doctor.check_providers(_provider_auth_fixture("header-ok", "header", "x-api-key"))
+    doctor.check_providers(_provider_auth_fixture("none-ok", "none"))
+    out = capsys.readouterr().out
+    assert out.count("[OK] provider:") == 3
+    assert "[WARN]" not in out
