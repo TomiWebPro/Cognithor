@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from cli_service import doctor
 
 
@@ -2061,3 +2063,68 @@ def test_doctor_warns_on_blocked_endpoint_path(capsys) -> None:
     assert "fix the Endpoint path in cognithor -i -> Provider Management" in out
     assert "[OK] provider: same-host-ok: models 1, key set" in out
     assert "[OK] provider: relative-ok: models 1, key set" in out
+
+
+def _body_template_fixture(name, body_template):
+    class P:
+        def __init__(self):
+            self.name = name
+            self.models = {"hy4-flash": "hy4-flash"}
+            self.api_key = "DUMMY-KEY-NEVER-PRINTED"
+            self.base_url = "https://example.invalid/v1"
+            self.headers_template = {}
+            self.body_template = body_template
+
+    record = P()
+
+    class FakeTracker:
+        def list_providers(self):
+            return [record]
+
+    return FakeTracker()
+
+
+@pytest.mark.parametrize("name,template,expected", [
+    ("unknown-placeholder",
+     '{"model": "${model}", "messages": ${messages_json}, "x": "$UNKNOWN"}',
+     "unknown body_template placeholder 'UNKNOWN'"),
+    ("bad-syntax",
+     '{"model": "${model", "messages": ${messages_json}}',
+     "invalid body_template syntax"),
+    ("bad-json",
+     '{"model": "${model}", "messages": ${messages_json},}',
+     "body_template does not render to valid JSON"),
+    ("empty", "", "empty body_template"),
+    ("non-string", {"model": "${model}"}, "invalid body_template (expected string, got dict)"),
+])
+def test_doctor_warns_on_body_template_that_breaks_every_chat(capsys, name, template, expected):
+    """Q25/Q27: Template.substitute + json.loads failure used to report [OK]."""
+    doctor.check_providers(_body_template_fixture(name, template))
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
+    assert "fix body_template in cognithor -i -> Provider Management" in out
+    assert "[OK]" not in out
+
+
+def test_doctor_accepts_valid_body_templates(capsys) -> None:
+    doctor.check_providers(_body_template_fixture(
+        "openai-ok", '{"model": "${model}", "messages": ${messages_json}, '
+                     '"temperature": ${temperature}, "max_tokens": ${max_tokens}}'))
+    doctor.check_providers(_body_template_fixture(
+        "anthropic-ok", '{"model": "${model}", "system": "${system_prompt}", '
+                        '"messages": ${messages_json}, "max_tokens": ${max_tokens}}'))
+    out = capsys.readouterr().out
+    assert out.count("[OK] provider:") == 2
+    assert "[WARN]" not in out
+
+
+def test_doctor_reports_body_and_auth_problems_together(capsys) -> None:
+    tracker = _body_template_fixture("both-bad", '{"x": "$NOPE"}')
+    p = tracker.list_providers()[0]
+    p.auth_type = "basic"
+    doctor.check_providers(tracker)
+    out = capsys.readouterr().out
+    assert "invalid auth_type 'basic'" in out
+    assert "unknown body_template placeholder 'NOPE'" in out
+    assert "set auth_type to 'bearer'" in out
+    assert "fix body_template" in out

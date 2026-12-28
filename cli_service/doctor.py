@@ -380,6 +380,50 @@ AUTH_FIX_HINT = (
     "in cognithor -i -> Provider Management; otherwise no Authorization header is sent"
 )
 
+BODY_TEMPLATE_HINT = (
+    "fix body_template in cognithor -i -> Provider Management: it must be a JSON string "
+    "using only ${model}, ${messages_json}, ${temperature}, ${max_tokens}, ${system_prompt} "
+    "(endpoint/providers.py calls string.Template(...).substitute then json.loads on every chat)"
+)
+
+_BODY_PROBE_VALUES = {
+    "model": "probe-model",
+    "messages_json": '[{"role": "user", "content": "ping"}]',
+    "temperature": "0.0",
+    "max_tokens": "16",
+    "system_prompt": "probe",
+}
+
+
+def _body_template_problem(raw) -> str | None:
+    """Catch a body_template that raises or renders non-JSON on every chat.
+
+    endpoint/providers.py:262 always calls string.Template(body_template).substitute(...)
+    and json.loads() on the rendered body before issuing any HTTP request, so an
+    unknown placeholder, bad '$' syntax or non-JSON template fails every chat
+    even when doctor reports [OK] on key/base_url/models.
+    """
+    import json
+    from string import Template
+
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        return f"invalid body_template (expected string, got {type(raw).__name__})"
+    if not raw.strip():
+        return "empty body_template (expected a JSON template)"
+    try:
+        rendered = Template(raw).substitute(_BODY_PROBE_VALUES)
+    except KeyError as exc:
+        return f"unknown body_template placeholder {str(exc)}"
+    except ValueError as exc:
+        return f"invalid body_template syntax ({exc})"
+    try:
+        json.loads(rendered)
+    except json.JSONDecodeError:
+        return "body_template does not render to valid JSON"
+    return None
+
 
 def check_providers(tracker) -> None:
     providers = tracker.list_providers()
@@ -435,6 +479,9 @@ def check_providers(tracker) -> None:
         auth_problem = _provider_auth_problem(p)
         if auth_problem:
             detail += f" - {auth_problem}"
+        body_problem = _body_template_problem(getattr(p, "body_template", None))
+        if body_problem:
+            detail += f" - {body_problem}"
         if is_invalid_url_type:
             valid_url = False
         elif raw_base_url is not None:
@@ -481,24 +528,26 @@ def check_providers(tracker) -> None:
                 f"invalid headers_template (expected dict, got {invalid_headers_template_type})"
             )
         auth_hint_suffix = ("; " + AUTH_FIX_HINT) if auth_problem else ""
+        body_hint_suffix = ("; " + BODY_TEMPLATE_HINT) if body_problem else ""
         extra_problems = [p for p in (session_problem, headers_problem, target_problem) if p]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
         if is_invalid_url_type:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix)
         elif not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
-                 + auth_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix)
         elif not has_key:
             hint = ("cognithor -i -> Provider Management -> set the API key"
                     + (" and headers_template {'x-opencode-session': '<uuid>'}"
                        if session_problem else "")
                     + (f" and fix {headers_problem}" if headers_problem else "")
                     + ", then Test model")
-            _add(WARN, "provider", detail + extra_detail, hint + auth_hint_suffix)
+            _add(WARN, "provider", detail + extra_detail,
+                 hint + auth_hint_suffix + body_hint_suffix)
         elif not valid_models:
             if invalid_models_type:
                 hint = ("fix the provider's models field to a dict or list of model names "
@@ -512,7 +561,8 @@ def check_providers(tracker) -> None:
             if headers_problem:
                 hint += ("; set headers_template to a JSON object of header name/value "
                          "strings (endpoint/providers.py calls dict(headers_template) on every request)")
-            _add(WARN, "provider", detail + extra_detail, hint + auth_hint_suffix)
+            _add(WARN, "provider", detail + extra_detail,
+                 hint + auth_hint_suffix + body_hint_suffix)
         elif session_problem is not None:
             if session_problem.startswith("invalid headers_template"):
                 hint = ("opencode.ai endpoints require a dict headers_template "
@@ -523,19 +573,23 @@ def check_providers(tracker) -> None:
             else:
                 hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
                         "{'x-opencode-session': '<uuid>'}")
-            _add(WARN, "provider", detail + extra_detail, hint + auth_hint_suffix)
+            _add(WARN, "provider", detail + extra_detail,
+                 hint + auth_hint_suffix + body_hint_suffix)
         elif headers_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "set headers_template to a JSON object of header name/value strings "
                  "in cognithor -i -> Provider Management (endpoint/providers.py calls "
-                 "dict(headers_template) on every request)" + auth_hint_suffix)
+                 "dict(headers_template) on every request)"
+                 + auth_hint_suffix + body_hint_suffix)
         elif target_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "fix the Endpoint path in cognithor -i -> Provider Management "
                  "(endpoint/providers.py:validate_provider_target rejects it on every chat)"
-                 + auth_hint_suffix)
+                 + auth_hint_suffix + body_hint_suffix)
         elif auth_problem is not None:
-            _add(WARN, "provider", detail, AUTH_FIX_HINT)
+            _add(WARN, "provider", detail, AUTH_FIX_HINT + body_hint_suffix)
+        elif body_problem is not None:
+            _add(WARN, "provider", detail, BODY_TEMPLATE_HINT)
         else:
             _add(OK, "provider", detail)
 
