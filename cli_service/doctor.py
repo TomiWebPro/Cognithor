@@ -453,6 +453,13 @@ def check_providers(tracker) -> None:
             )
         else:
             valid_url = True
+        target_problem: str | None = None
+        if valid_url:
+            from endpoint.providers import validate_provider_target
+            try:
+                validate_provider_target(base_url, getattr(p, "endpoint_path", None))
+            except (ValueError, TypeError) as exc:
+                target_problem = str(exc)
         session_problem: str | None = None
         headers_problem: str | None = None
         if "opencode.ai" in base_url:
@@ -474,7 +481,7 @@ def check_providers(tracker) -> None:
                 f"invalid headers_template (expected dict, got {invalid_headers_template_type})"
             )
         auth_hint_suffix = ("; " + AUTH_FIX_HINT) if auth_problem else ""
-        extra_problems = [p for p in (session_problem, headers_problem) if p]
+        extra_problems = [p for p in (session_problem, headers_problem, target_problem) if p]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
         if is_invalid_url_type:
             _add(WARN, "provider",
@@ -516,12 +523,17 @@ def check_providers(tracker) -> None:
             else:
                 hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
                         "{'x-opencode-session': '<uuid>'}")
-            _add(WARN, "provider", detail + f" - {session_problem}", hint + auth_hint_suffix)
+            _add(WARN, "provider", detail + extra_detail, hint + auth_hint_suffix)
         elif headers_problem is not None:
-            _add(WARN, "provider", detail + f" - {headers_problem}",
+            _add(WARN, "provider", detail + extra_detail,
                  "set headers_template to a JSON object of header name/value strings "
                  "in cognithor -i -> Provider Management (endpoint/providers.py calls "
                  "dict(headers_template) on every request)" + auth_hint_suffix)
+        elif target_problem is not None:
+            _add(WARN, "provider", detail + extra_detail,
+                 "fix the Endpoint path in cognithor -i -> Provider Management "
+                 "(endpoint/providers.py:validate_provider_target rejects it on every chat)"
+                 + auth_hint_suffix)
         elif auth_problem is not None:
             _add(WARN, "provider", detail, AUTH_FIX_HINT)
         else:

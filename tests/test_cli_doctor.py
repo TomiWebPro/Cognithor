@@ -2026,3 +2026,38 @@ def test_doctor_accepts_valid_auth_types(capsys) -> None:
     out = capsys.readouterr().out
     assert out.count("[OK] provider:") == 3
     assert "[WARN]" not in out
+
+
+def test_doctor_warns_on_blocked_endpoint_path(capsys) -> None:
+    """Q25/Q27: off-host endpoint_path fails every chat yet used to report [OK]."""
+    class FakeProvider:
+        def __init__(self, name: str, base_url: str, endpoint_path):
+            self.name = name
+            self.api_key = "sk-real"
+            self.base_url = base_url
+            self.endpoint_path = endpoint_path
+            self.models = ["m1"]
+            self.headers_template = {}
+
+    class FakeTracker:
+        def __init__(self, providers):
+            self.providers = providers
+
+        def list_providers(self):
+            return self.providers
+
+    doctor.check_providers(FakeTracker([
+        FakeProvider("off-host", "https://example.com/v1",
+                     "https://evil.example.com/chat/completions"),
+        FakeProvider("plain-http", "https://example.com/v1",
+                     "http://example.com/chat/completions"),
+        FakeProvider("same-host-ok", "https://example.com/v1",
+                     "https://example.com/v1/chat/completions"),
+        FakeProvider("relative-ok", "https://example.com/v1", "/chat/completions"),
+    ]))
+    out = capsys.readouterr().out
+    assert "[WARN] provider: off-host: models 1, key set - Absolute endpoint_path must target the configured base_url host" in out
+    assert "[WARN] provider: plain-http: models 1, key set - Absolute endpoint_path must use https" in out
+    assert "fix the Endpoint path in cognithor -i -> Provider Management" in out
+    assert "[OK] provider: same-host-ok: models 1, key set" in out
+    assert "[OK] provider: relative-ok: models 1, key set" in out
