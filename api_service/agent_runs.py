@@ -30,7 +30,11 @@ from core.time.alarm_service import build_alarm_notification
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_TURNS = 6
+# Q03/08 defaults sweep (iter 268, hy4-flash realworld N=6/arm): 6 turns
+# truncated 4/6 legitimate runs (2/6 pass); 12 turns passed 6/6 with the
+# longest run finishing at exactly 12 turns, and 20 added no gain. Caps stay
+# high ceilings (MAX_TURNS_CAP=60) against outrageous inputs.
+DEFAULT_MAX_TURNS = 12
 MAX_TURNS_CAP = 60
 DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 1800.0
