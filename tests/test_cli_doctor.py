@@ -1632,6 +1632,37 @@ def test_doctor_check_providers_warns_on_non_dict_headers_template(capsys) -> No
     assert "[OK] provider: ok-hdr: models 1, key set" in out
 
 
+def test_doctor_reports_key_and_session_header_together(capsys) -> None:
+    """Q25/Q27: opencode.ai missing key must not hide the missing x-opencode-session header."""
+    class FakeProvider:
+        def __init__(self, name: str, models, api_key, headers_template):
+            self.name = name
+            self.models = models
+            self.api_key = api_key
+            self.base_url = "https://opencode.ai/zen/go/v1"
+            self.headers_template = headers_template
+
+    class FakeTracker:
+        def list_providers(self):
+            return [
+                FakeProvider("no-key-no-hdr", ["m1"], "", {}),
+                FakeProvider("no-models-bad-hdr", [], "sk-real", "x-opencode-session: <uuid>"),
+                FakeProvider("no-key-ok-hdr", ["m1"], "", {"x-opencode-session": "00000000-0000-4000-8000-000000000000"}),
+            ]
+
+    doctor.check_providers(FakeTracker())
+    out = capsys.readouterr().out
+    assert ("[WARN] provider: no-key-no-hdr: models 1, key MISSING - "
+            "missing x-opencode-session header") in out
+    assert "set the API key and headers_template {'x-opencode-session': '<uuid>'}" in out
+    assert ("[WARN] provider: no-models-bad-hdr: models 0, key set - "
+            "invalid headers_template (expected dict, got str)") in out
+    assert "register at least one model" in out
+    line = next(l for l in out.splitlines() if "no-key-ok-hdr:" in l)
+    assert line.strip() == "[WARN] provider: no-key-ok-hdr: models 1, key MISSING"
+    assert "sk-real" not in out
+
+
 
 
 

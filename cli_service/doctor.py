@@ -378,6 +378,19 @@ def check_providers(tracker) -> None:
             )
         else:
             valid_url = True
+        session_problem: str | None = None
+        if "opencode.ai" in base_url:
+            if invalid_headers_template_type is not None:
+                session_problem = (
+                    f"invalid headers_template (expected dict, got {invalid_headers_template_type})"
+                )
+            elif invalid_opencode_session_type is not None:
+                session_problem = (
+                    "invalid x-opencode-session header "
+                    f"(expected string, got {invalid_opencode_session_type})"
+                )
+            elif not has_opencode_session:
+                session_problem = "missing x-opencode-session header"
         if is_invalid_url_type:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
@@ -386,25 +399,31 @@ def check_providers(tracker) -> None:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management")
         elif not has_key:
-            _add(WARN, "provider", detail,
-                 "cognithor -i -> Provider Management -> set the API key, then Test model")
+            extra = f" - {session_problem}" if session_problem else ""
+            hint = ("cognithor -i -> Provider Management -> set the API key"
+                    + (" and headers_template {'x-opencode-session': '<uuid>'}"
+                       if session_problem else "")
+                    + ", then Test model")
+            _add(WARN, "provider", detail + extra, hint)
         elif not valid_models:
-            _add(WARN, "provider", detail,
-                 "register at least one model on the provider (cognithor -i -> Provider Management -> Models)")
-        elif "opencode.ai" in base_url and invalid_headers_template_type is not None:
-            _add(WARN, "provider",
-                 detail + f" - invalid headers_template (expected dict, got {invalid_headers_template_type})",
-                 "opencode.ai endpoints require a dict headers_template "
-                 "{'x-opencode-session': '<uuid>'}")
-        elif "opencode.ai" in base_url and invalid_opencode_session_type is not None:
-            _add(WARN, "provider",
-                 detail + f" - invalid x-opencode-session header (expected string, got {invalid_opencode_session_type})",
-                 "opencode.ai endpoints require a string UUID in headers_template "
-                 "{'x-opencode-session': '<uuid>'}")
-        elif "opencode.ai" in base_url and not has_opencode_session:
-            _add(WARN, "provider", detail + " - missing x-opencode-session header",
-                 "opencode.ai endpoints return HTTP 400 without headers_template "
-                 "{'x-opencode-session': '<uuid>'}")
+            extra = f" - {session_problem}" if session_problem else ""
+            hint = ("register at least one model on the provider "
+                    "(cognithor -i -> Provider Management -> Models)")
+            if session_problem:
+                hint += (" and set headers_template {'x-opencode-session': '<uuid>'} "
+                         "(opencode.ai endpoints reject requests without it)")
+            _add(WARN, "provider", detail + extra, hint)
+        elif session_problem is not None:
+            if session_problem.startswith("invalid headers_template"):
+                hint = ("opencode.ai endpoints require a dict headers_template "
+                        "{'x-opencode-session': '<uuid>'}")
+            elif session_problem.startswith("invalid x-opencode-session"):
+                hint = ("opencode.ai endpoints require a string UUID in headers_template "
+                        "{'x-opencode-session': '<uuid>'}")
+            else:
+                hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
+                        "{'x-opencode-session': '<uuid>'}")
+            _add(WARN, "provider", detail + f" - {session_problem}", hint)
         else:
             _add(OK, "provider", detail)
 
