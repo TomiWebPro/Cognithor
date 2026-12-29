@@ -83,6 +83,16 @@ _OUTLINE_RE = re.compile(
 )
 
 
+def _default_max_content_chars() -> int:
+    """Default read window; overridable via env for controlled Q33 sweeps."""
+    raw = os.environ.get("COGNITHOR_READ_DEFAULT_MAX_CHARS", "").strip()
+    if raw:
+        val = _coerce_non_negative_int(raw, _MAX_CONTENT_CHARS)
+        if val > 0:
+            return min(val, _HARD_MAX_CONTENT_CHARS)
+    return _MAX_CONTENT_CHARS
+
+
 def _coerce_non_negative_int(value, default: int = 0) -> int:
     try:
         iv = int(value)
@@ -262,9 +272,10 @@ def execute_read_file(
             }
         size = os.path.getsize(resolved)
         offset = _coerce_non_negative_int(offset, 0)
-        req_max = _MAX_CONTENT_CHARS if max_chars is None else _coerce_non_negative_int(max_chars, _MAX_CONTENT_CHARS)
+        default_max = _default_max_content_chars()
+        req_max = default_max if max_chars is None else _coerce_non_negative_int(max_chars, default_max)
         if req_max <= 0:
-            req_max = _MAX_CONTENT_CHARS
+            req_max = default_max
         req_max = min(req_max, _HARD_MAX_CONTENT_CHARS)
         start_line = _coerce_non_negative_int(start_line, 0) if start_line is not None else 0
         end_line = _coerce_non_negative_int(end_line, 0) if end_line is not None else 0

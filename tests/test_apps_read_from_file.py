@@ -332,3 +332,32 @@ def test_execute_without_open_opens_the_files_tab() -> None:
             assert any("Solo-333" in body for body in bodies), bodies
         finally:
             stop_services(services)
+
+
+def test_env_override_default_max_content_chars(monkeypatch) -> None:
+    """Q33: COGNITHOR_READ_DEFAULT_MAX_CHARS overrides the default read window without changing the hard cap."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        target = tmp / "big.txt"
+        target.write_text("A" * 500 + "MIDDLE" + "B" * 500, encoding="utf-8")
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "read_from_file")
+            monkeypatch.setenv("COGNITHOR_READ_DEFAULT_MAX_CHARS", "200")
+            res = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": "read_from_file",
+                "action": {"filePath": str(target)},
+            }), "execute")
+            assert res["success"] is True
+            assert res["truncated"] is True
+            assert "MIDDLE" not in res["content"]
+            monkeypatch.delenv("COGNITHOR_READ_DEFAULT_MAX_CHARS")
+            res_full = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": "read_from_file",
+                "action": {"filePath": str(target)},
+            }), "execute")
+            assert res_full["success"] is True
+            assert res_full["truncated"] is False
+            assert "MIDDLE" in res_full["content"]
+        finally:
+            stop_services(services)
