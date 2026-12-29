@@ -2480,4 +2480,40 @@ def test_doctor_target_only_keeps_ok_when_endpoint_path_valid(capsys):
     assert "[WARN]" not in out
 
 
+@pytest.mark.parametrize("name,base_url,headers_template,expected_detail,expected_hint", [
+    ("bad-url-opencode-session", "ftp://opencode.ai/zen/go/v1", {},
+     "missing x-opencode-session header",
+     "headers_template {'x-opencode-session': '<uuid>'}"),
+    ("bad-url-headers-list", "not-a-url", ["bad"],
+     "invalid headers_template (expected dict, got list)",
+     "set headers_template to a JSON object of header name/value strings"),
+    ("bad-url-type-headers-list", 12345, ["bad"],
+     "invalid headers_template (expected dict, got list)",
+     "set headers_template to a JSON object of header name/value strings"),
+    ("bad-url-header-entry", "opencode.ai/zen/go/v1", {"bad name": "ok"},
+     "missing x-opencode-session header",
+     "headers_template {'x-opencode-session': '<uuid>'}"),
+])
+def test_doctor_preserves_extra_detail_and_header_hints_on_invalid_base_url(
+    capsys, name, base_url, headers_template, expected_detail, expected_hint
+):
+    """Q25/Q27: invalid base_url branches must preserve extra_detail and session/headers hints."""
+    tracker = _streaming_fixture(name, False)
+    prov = tracker.list_providers()[0]
+    prov.base_url = base_url
+    prov.headers_template = headers_template
+
+    class _One:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_One())
+    out = capsys.readouterr().out
+    assert f"[WARN] provider: {name}:" in out
+    assert expected_detail in out
+    assert expected_hint in out
+    assert "[OK]" not in out
+
+
+
 

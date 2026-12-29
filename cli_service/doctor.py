@@ -711,17 +711,32 @@ def check_providers(tracker) -> None:
         timeout_hint_suffix = ("; " + TIMEOUT_SECONDS_HINT) if timeout_problem else ""
         streaming_hint_suffix = ("; " + IS_STREAMING_HINT) if streaming_problem else ""
         target_hint_suffix = ("; " + TARGET_FIX_HINT) if target_problem else ""
+        session_hint_suffix = (
+            "; set headers_template {'x-opencode-session': '<uuid>'} "
+            "(opencode.ai endpoints reject requests without it)"
+            if session_problem
+            else ""
+        )
+        headers_hint_suffix = (
+            "; set headers_template to a JSON object of header name/value "
+            "strings (endpoint/providers.py calls dict(headers_template) on every request)"
+            if headers_problem
+            else ""
+        )
         extra_problems = [q for q in (session_problem, headers_problem,
                                       target_problem, entry_problem) if q]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
         if is_invalid_url_type:
             _add(WARN, "provider",
-                 detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})",
+                 detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})"
+                 + extra_detail,
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
+                 + session_hint_suffix + headers_hint_suffix
                  + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not valid_url:
-            _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}",
+            _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}" + extra_detail,
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
+                 + session_hint_suffix + headers_hint_suffix
                  + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not has_key:
             hint = ("cognithor -i -> Provider Management -> set the API key"
