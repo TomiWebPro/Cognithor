@@ -2603,6 +2603,53 @@ def test_doctor_provider_models_column_valid_headers_template_is_quiet(capsys):
     assert out == ""
 
 
+@pytest.mark.parametrize("raw_is_active,expected_substr", [
+    ("false", "invalid is_active 'false'"),
+    ("no", "invalid is_active 'no'"),
+    (2, "invalid is_active 2"),
+    (1.5, "invalid is_active 1.5"),
+])
+def test_doctor_provider_models_column_flags_non_boolean_is_active(
+    capsys, raw_is_active, expected_substr
+):
+    """Q25/Q27: non-boolean is_active silently coerces to True via bool() in Tracker._row_to_record."""
+    class _Svc:
+        def query(self, sql):
+            return [{
+                "name": "bad-active-flag",
+                "models": '{"m": "m"}',
+                "active_models": '{}',
+                "is_streaming": 0,
+                "headers_template": '{}',
+                "is_active": raw_is_active,
+            }]
+
+    doctor.check_provider_models_column(_Svc())
+    out = capsys.readouterr().out
+    assert "[WARN] provider data:" in out
+    assert expected_substr in out
+    assert doctor.IS_ACTIVE_HINT in out
+    assert "[OK]" not in out
+
+
+@pytest.mark.parametrize("raw_is_active", [0, 1, False, True, None])
+def test_doctor_provider_models_column_valid_is_active_is_quiet(capsys, raw_is_active):
+    class _Svc:
+        def query(self, sql):
+            return [{
+                "name": "ok-active-flag",
+                "models": '{"m": "m"}',
+                "active_models": '{}',
+                "is_streaming": 0,
+                "headers_template": '{}',
+                "is_active": raw_is_active,
+            }]
+
+    doctor.check_provider_models_column(_Svc())
+    out = capsys.readouterr().out
+    assert out == ""
+
+
 
 
 

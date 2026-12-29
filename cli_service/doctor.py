@@ -455,6 +455,12 @@ IS_STREAMING_HINT = (
     "`if self.record.is_streaming:`, and bool('false') silently enables NDJSON streaming)"
 )
 
+IS_ACTIVE_HINT = (
+    "set is_active to a boolean (true/false, or 0/1 in SQLite) in "
+    "cognithor -i -> Provider Management (Tracker._row_to_record() coerces "
+    "`bool(row['is_active'])`, so non-empty strings like 'false' silently activate the provider)"
+)
+
 TARGET_FIX_HINT = (
     "fix the Endpoint path in cognithor -i -> Provider Management "
     "(endpoint/providers.py:validate_provider_target rejects it on every chat)"
@@ -821,6 +827,7 @@ def check_provider_models_column(svc) -> None:
 
     rows = None
     for sql in (
+        "SELECT name, models, active_models, is_streaming, headers_template, is_active FROM providers",
         "SELECT name, models, active_models, is_streaming, headers_template FROM providers",
         "SELECT name, models, active_models, is_streaming FROM providers",
         "SELECT name, models, active_models FROM providers",
@@ -838,6 +845,7 @@ def check_provider_models_column(svc) -> None:
     active_problems = []
     streaming_problems = []
     headers_problems = []
+    is_active_problems = []
     for row in rows:
         try:
             name = row["name"]
@@ -907,7 +915,20 @@ def check_provider_models_column(svc) -> None:
                         f"{name}: headers_template must be a JSON object, "
                         f"got {type(parsed_headers).__name__}"
                     )
-    all_problems = problems + active_problems + streaming_problems + headers_problems
+        try:
+            raw_is_active = row["is_active"]
+        except (KeyError, IndexError, TypeError):
+            raw_is_active = None
+        if raw_is_active is not None and not (
+            isinstance(raw_is_active, bool)
+            or (isinstance(raw_is_active, int) and raw_is_active in (0, 1))
+        ):
+            is_active_problems.append(
+                f"{name}: invalid is_active {raw_is_active!r} "
+                f"(expected 0/1 or boolean, got {type(raw_is_active).__name__}; "
+                "bool() coerces non-empty strings like 'false' to True)"
+            )
+    all_problems = problems + active_problems + streaming_problems + headers_problems + is_active_problems
     if all_problems:
         hints = []
         if problems:
@@ -921,6 +942,8 @@ def check_provider_models_column(svc) -> None:
             hints.append(IS_STREAMING_HINT)
         if headers_problems:
             hints.append(HEADERS_ENTRY_HINT)
+        if is_active_problems:
+            hints.append(IS_ACTIVE_HINT)
         _add(WARN, "provider data", "; ".join(all_problems), "; ".join(hints))
 
 
