@@ -361,7 +361,11 @@ HEADERS_ENTRY_HINT = (
 )
 
 
-def _headers_template_entry_problem(raw) -> str | None:
+def _headers_template_entry_problem(
+    raw,
+    auth_type: str = "bearer",
+    auth_header_name: str | None = None,
+) -> str | None:
     """Catch bad header names/values inside a dict headers_template.
 
     endpoint/providers.py:289 does ``headers = dict(self.record.headers_template)``
@@ -369,13 +373,26 @@ def _headers_template_entry_problem(raw) -> str | None:
     (``LocalProtocolError: Illegal header name``), values with CR/LF
     (``Illegal header value``), non-ASCII str values (``UnicodeEncodeError``),
     and non-str values (``TypeError``) before any HTTP call — all while doctor
-    previously reported [OK].
+    previously reported [OK]. It also sends duplicate headers on the wire if
+    headers_template contains a differently-cased ``authorization``,
+    ``content-type``, or ``auth_header_name`` key because ``dict`` assignment
+    is case-sensitive.
     """
     if not isinstance(raw, dict):
         return None
+    managed: set[str] = {"content-type"}
+    if auth_type == "bearer":
+        managed.add("authorization")
+    elif auth_type == "header":
+        managed.add((auth_header_name or "x-api-key").lower())
     for name, value in raw.items():
         if not isinstance(name, str) or not _valid_auth_header_name(name):
             return f"invalid header name {name!r} in headers_template"
+        if name.lower() in managed:
+            return (
+                f"headers_template header {name!r} conflicts with managed header "
+                f"(endpoint/providers.py sets it on every request; mixed case sends duplicates)"
+            )
         if not isinstance(value, (str, bytes)):
             return (f"invalid value for headers_template header {name!r} "
                     f"(expected str, got {type(value).__name__})")
@@ -726,7 +743,11 @@ def check_providers(tracker) -> None:
                 target_problem = str(exc)
         session_problem: str | None = None
         headers_problem: str | None = None
-        entry_problem = _headers_template_entry_problem(hdrs)
+        entry_problem = _headers_template_entry_problem(
+            hdrs,
+            auth_type=getattr(p, "auth_type", "bearer"),
+            auth_header_name=getattr(p, "auth_header_name", None),
+        )
         if "opencode.ai" in base_url:
             if invalid_headers_template_type is not None:
                 session_problem = (

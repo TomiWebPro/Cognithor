@@ -2857,6 +2857,70 @@ def test_doctor_ignores_bearer_prefix_when_auth_type_not_bearer(capsys, auth_typ
     assert doctor.API_KEY_HINT not in out
 
 
+@pytest.mark.parametrize(
+    "auth_type,auth_header_name,hdrs,expected_key",
+    [
+        ("bearer", None, {"authorization": "Bearer stale-secret"}, "authorization"),
+        ("bearer", None, {"Authorization": "Bearer stale-secret"}, "Authorization"),
+        ("bearer", None, {"content-type": "text/plain"}, "content-type"),
+        ("header", "X-API-Key", {"x-api-key": "stale-secret"}, "x-api-key"),
+    ],
+)
+def test_doctor_warns_on_headers_template_managed_header_conflict(
+    capsys, auth_type, auth_header_name, hdrs, expected_key
+) -> None:
+    """Catch case-insensitive conflicts with headers set by endpoint/providers.py."""
+    class _Prov:
+        name = "conflict-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = hdrs
+
+    prov = _Prov()
+    prov.auth_type = auth_type
+    prov.auth_header_name = auth_header_name
+
+    class _Tracker:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert f"conflicts with managed header" in out
+    assert expected_key in out
+    assert doctor.HEADERS_ENTRY_HINT in out
+    assert "[OK]" not in out
+    assert "stale-secret" not in out
+
+
+def test_doctor_allows_authorization_header_in_headers_template_when_auth_none(capsys) -> None:
+    """When auth_type='none', endpoint/providers.py does not set Authorization."""
+    class _Prov:
+        name = "custom-auth-none"
+        models = {"m": "m"}
+        api_key = "sk-unused"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {"Authorization": "Basic custom-secret"}
+        auth_header_name = None
+
+    prov = _Prov()
+    prov.auth_type = "none"
+
+    class _Tracker:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "conflicts with managed header" not in out
+    assert "[OK]" in out
+
+
+
 
 
 
