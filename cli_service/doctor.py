@@ -736,6 +736,7 @@ def check_providers(tracker) -> None:
             valid_url = False
         elif raw_base_url is not None:
             from urllib.parse import urlparse
+            has_ctrl = any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_base_url)
             try:
                 parsed_url = urlparse(base_url)
                 parsed_port = parsed_url.port
@@ -744,7 +745,8 @@ def check_providers(tracker) -> None:
                 parsed_url = None
                 valid_port = False
             valid_url = (
-                parsed_url is not None
+                not has_ctrl
+                and parsed_url is not None
                 and parsed_url.scheme in ("http", "https")
                 and bool(parsed_url.hostname)
                 and not any(ch.isspace() for ch in parsed_url.netloc)
@@ -758,6 +760,12 @@ def check_providers(tracker) -> None:
             if raw_endpoint_path is not None and not isinstance(raw_endpoint_path, str):
                 target_problem = (
                     f"invalid endpoint_path (expected str, got {type(raw_endpoint_path).__name__})"
+                )
+            elif isinstance(raw_endpoint_path, str) and any(
+                ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_endpoint_path
+            ):
+                target_problem = (
+                    "invalid endpoint_path (contains CR/LF/control character)"
                 )
             else:
                 from endpoint.providers import validate_provider_target

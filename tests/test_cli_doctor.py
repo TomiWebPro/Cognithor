@@ -3237,6 +3237,73 @@ def test_doctor_valid_ipv6_base_url_still_passes(capsys) -> None:
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize(
+    "bad_base_url",
+    [
+        "https://example.invalid/v1\r\n/x",
+        "https://example.invalid/v1\t/x",
+        "https://example.invalid/v1\n",
+    ],
+)
+def test_doctor_warns_on_control_chars_in_base_url(
+    capsys, bad_base_url
+) -> None:
+    """Q25/Q27: CR/LF/control characters in base_url raise httpx.InvalidURL."""
+    class _BadProv:
+        name = "bad-ctrl-url"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = bad_base_url
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ctrl-url:" in out
+    assert "invalid base_url" in out
+    assert "sk-valid-key" not in out
+
+
+@pytest.mark.parametrize(
+    "bad_endpoint_path",
+    [
+        "/chat\r\n/completions",
+        "/chat\n/completions",
+        "/chat\t/completions",
+        "/chat/completions\r\n",
+    ],
+)
+def test_doctor_warns_on_control_chars_in_endpoint_path(
+    capsys, bad_endpoint_path
+) -> None:
+    """Q25/Q27: CR/LF/control characters in endpoint_path raise httpx.InvalidURL."""
+    class _BadProv:
+        name = "bad-ctrl-path"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = bad_endpoint_path
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ctrl-path:" in out
+    assert "control character" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
