@@ -385,6 +385,28 @@ def _headers_template_entry_problem(raw) -> str | None:
     return None
 
 
+API_KEY_HINT = (
+    "re-enter the API key in cognithor -i -> Provider Management without "
+    "leading/trailing whitespace or CR/LF/control characters "
+    "(endpoint/providers.py sends api_key verbatim in HTTP auth headers)"
+)
+
+
+def _api_key_problem(raw_key, auth_type: str = "bearer") -> str | None:
+    """Catch api_key strings with control chars or surrounding whitespace.
+
+    Never includes the key value in the returned message.
+    """
+    if auth_type == "none" or not isinstance(raw_key, str) or not raw_key:
+        return None
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_key):
+        return "invalid api_key (contains CR/LF/control character)"
+    stripped = raw_key.strip()
+    if stripped and raw_key != stripped:
+        return "invalid api_key (contains leading/trailing whitespace)"
+    return None
+
+
 def _provider_auth_problem(record) -> str | None:
     """Catch auth_type / auth_header_name values that silently drop auth headers.
 
@@ -650,6 +672,9 @@ def check_providers(tracker) -> None:
         auth_problem = _provider_auth_problem(p)
         if auth_problem:
             detail += f" - {auth_problem}"
+        api_key_problem = _api_key_problem(raw_key, getattr(p, "auth_type", "bearer"))
+        if api_key_problem:
+            detail += f" - {api_key_problem}"
         body_problem = _body_template_problem(getattr(p, "body_template", None))
         if body_problem:
             detail += f" - {body_problem}"
@@ -712,6 +737,7 @@ def check_providers(tracker) -> None:
                 f"invalid headers_template (expected dict, got {invalid_headers_template_type})"
             )
         auth_hint_suffix = ("; " + AUTH_FIX_HINT) if auth_problem else ""
+        api_key_hint_suffix = ("; " + API_KEY_HINT) if api_key_problem else ""
         body_hint_suffix = ("; " + BODY_TEMPLATE_HINT) if body_problem else ""
         entry_hint_suffix = ("; " + HEADERS_ENTRY_HINT) if entry_problem else ""
         rcp_hint_suffix = ("; " + RESPONSE_CONTENT_PATH_HINT) if rcp_problem else ""
@@ -740,12 +766,12 @@ def check_providers(tracker) -> None:
                  + extra_detail,
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
                  + session_hint_suffix + headers_hint_suffix
-                 + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not valid_url:
             _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}" + extra_detail,
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
                  + session_hint_suffix + headers_hint_suffix
-                 + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not has_key:
             hint = ("cognithor -i -> Provider Management -> set the API key"
                     + (" and headers_template {'x-opencode-session': '<uuid>'}"
@@ -753,7 +779,7 @@ def check_providers(tracker) -> None:
                     + (f" and fix {headers_problem}" if headers_problem else "")
                     + ", then Test model")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 hint + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not valid_models:
             if invalid_models_type:
                 hint = ("fix the provider's models field to a dict or list of model names "
@@ -768,7 +794,7 @@ def check_providers(tracker) -> None:
                 hint += ("; set headers_template to a JSON object of header name/value "
                          "strings (endpoint/providers.py calls dict(headers_template) on every request)")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 hint + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif session_problem is not None:
             if session_problem.startswith("invalid headers_template"):
                 hint = ("opencode.ai endpoints require a dict headers_template "
@@ -780,23 +806,26 @@ def check_providers(tracker) -> None:
                 hint = ("opencode.ai endpoints return HTTP 400 without headers_template "
                         "{'x-opencode-session': '<uuid>'}")
             _add(WARN, "provider", detail + extra_detail,
-                 hint + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 hint + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif headers_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  "set headers_template to a JSON object of header name/value strings "
                  "in cognithor -i -> Provider Management (endpoint/providers.py calls "
                  "dict(headers_template) on every request)"
-                 + target_hint_suffix + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif target_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  TARGET_FIX_HINT
-                 + auth_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif entry_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 HEADERS_ENTRY_HINT + auth_hint_suffix + body_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 HEADERS_ENTRY_HINT + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif auth_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
-                 AUTH_FIX_HINT + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+                 AUTH_FIX_HINT + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
+        elif api_key_problem is not None:
+            _add(WARN, "provider", detail + extra_detail,
+                 API_KEY_HINT + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif body_problem is not None:
             _add(WARN, "provider", detail + extra_detail,
                  BODY_TEMPLATE_HINT + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)

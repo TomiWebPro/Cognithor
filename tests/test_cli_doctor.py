@@ -2674,6 +2674,64 @@ def test_doctor_warns_on_padded_auth_type(capsys, auth_type) -> None:
     assert "[OK]" not in out
 
 
+@pytest.mark.parametrize("api_key,expected_substr", [
+    ("sk-sentinel-nl\n", "CR/LF/control character"),
+    ("sk-sentinel-crlf\r\n", "CR/LF/control character"),
+    ("sk-sentinel-nul\x00", "CR/LF/control character"),
+    (" sk-sentinel-pad ", "leading/trailing whitespace"),
+])
+def test_doctor_warns_on_api_key_whitespace_or_control_chars_without_leaking(
+    capsys, api_key, expected_substr
+) -> None:
+    """Q25/Q27: endpoint/providers.py sends api_key verbatim in HTTP auth headers."""
+    class _Prov:
+        name = "bad-key-prov"
+        models = {"m": "m"}
+        api_key = None
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    prov = _Prov()
+    prov.api_key = api_key
+
+    class _Tracker:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-key-prov:" in out
+    assert expected_substr in out
+    assert doctor.API_KEY_HINT in out
+    assert "[OK]" not in out
+    assert api_key.strip() not in out
+
+
+def test_doctor_ignores_control_chars_in_api_key_when_auth_type_none(capsys) -> None:
+    """When auth_type is 'none', api_key is not sent in auth headers."""
+    class _Prov:
+        name = "no-auth-prov"
+        models = {"m": "m"}
+        api_key = "sk-unused\n"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "none"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "CR/LF/control character" not in out
+    assert doctor.API_KEY_HINT not in out
+
+
 
 
 
