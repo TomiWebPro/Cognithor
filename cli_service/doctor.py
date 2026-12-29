@@ -384,7 +384,10 @@ def _headers_template_entry_problem(
     if auth_type == "bearer":
         managed.add("authorization")
     elif auth_type == "header":
-        managed.add((auth_header_name or "x-api-key").lower())
+        if isinstance(auth_header_name, str) and auth_header_name:
+            managed.add(auth_header_name.lower())
+        elif auth_header_name is None or auth_header_name == "":
+            managed.add("x-api-key")
     seen_lower: dict[str, str] = {}
     for name, value in raw.items():
         if not isinstance(name, str) or not _valid_auth_header_name(name):

@@ -3044,6 +3044,69 @@ def test_doctor_allows_headers_template_trimmed_value(capsys) -> None:
     assert "[OK]" in out
 
 
+@pytest.mark.parametrize(
+    "bad_header_name",
+    [123, ["X-API-Key"], True, {"name": "X-API-Key"}],
+)
+def test_doctor_does_not_crash_on_non_string_auth_header_name_with_headers_template(
+    capsys, bad_header_name
+) -> None:
+    """Q25/Q27: non-string auth_header_name must warn via _provider_auth_problem, not crash."""
+    class _BadProv:
+        name = "bad-auth-hdr"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {"X-Trace": "val-1"}
+        auth_type = "header"
+        auth_header_name = bad_header_name
+
+    class _GoodProv:
+        name = "later-ok-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {"X-Trace": "val-2"}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv(), _GoodProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-auth-hdr:" in out
+    assert "invalid auth_header_name" in out
+    assert "[OK] provider: later-ok-prov:" in out
+    assert "sk-valid-key" not in out
+
+
+def test_doctor_header_auth_default_managed_conflict_still_warns(capsys) -> None:
+    """Q25/Q27: None/empty auth_header_name still guards default managed header x-api-key."""
+    class _Prov:
+        name = "hdr-default-conflict"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {"X-Api-Key": "dup"}
+        auth_type = "header"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "conflicts with managed header" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
