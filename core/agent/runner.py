@@ -86,6 +86,13 @@ _UNEXECUTED_TOOL_CALL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Per-turn command batch guard (Q38/Q40 2026-12-29): runaway reasoning turns
+# emitted JSON arrays with 468-578 duplicate execute calls in one turn,
+# spiking subsequent turn inputs by +27k-68k tokens. Keep both ceilings high
+# enough for legitimate multi-file batches while stopping runaway loops.
+MAX_COMMANDS_PER_TURN = 32
+MAX_IDENTICAL_COMMANDS_PER_TURN = 2
+
 _PROTOCOL_REPAIR_HINT = (
     'Invalid tool-call format. Use JSON instead: '
     '{"command":"open_app","app_id":"<id>"}'
@@ -1017,6 +1024,7 @@ class AgentRunner:
 
     def _handle_commands_in_order(
         self, response: str, agent, agent_id: str,
+        *, _batch_state: Optional[dict] = None,
     ) -> tuple[str, Optional[float], list[dict], bool]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -1087,6 +1095,36 @@ class AgentRunner:
         # non-object elements are consumed with the shared bounded error
         # the simulator records, and the whole array counts as consumed so
         # no punctuation or scalar text survives in the residual.
+        _is_top_level = _batch_state is None
+        if _batch_state is None:
+            _batch_state = {
+                "dispatched": 0,
+                "seen": {},
+                "skipped_cap": 0,
+                "skipped_dup": 0,
+            }
+
+        def _emit_batch_guard_if_needed() -> None:
+            if not _is_top_level:
+                return
+            if _batch_state["skipped_dup"] or _batch_state["skipped_cap"]:
+                err = {
+                    "type": "error",
+                    "error": "command_batch_guard",
+                    "dispatched": _batch_state["dispatched"],
+                    "skipped_duplicates": _batch_state["skipped_dup"],
+                    "skipped_over_cap": _batch_state["skipped_cap"],
+                    "max_commands_per_turn": MAX_COMMANDS_PER_TURN,
+                    "max_identical_per_turn": MAX_IDENTICAL_COMMANDS_PER_TURN,
+                    "hint": (
+                        "Stopped repeated or oversized command batch in this turn. "
+                        f"Send only distinct commands needed (max {MAX_COMMANDS_PER_TURN} "
+                        f"per turn, max {MAX_IDENTICAL_COMMANDS_PER_TURN} identical)."
+                    ),
+                }
+                self._record_command_outcome(agent_id, err)
+                visible_results.append({"command": "error", "data": err})
+
         stripped = response.strip() if isinstance(response, str) else ""
         if stripped.startswith("["):
             try:
@@ -1098,7 +1136,8 @@ class AgentRunner:
                     if isinstance(_element, dict):
                         (_sub_response, _sub_wait, _sub_visible,
                          _sub_only) = self._handle_commands_in_order(
-                            _json.dumps(_element), agent, agent_id)
+                            _json.dumps(_element), agent, agent_id,
+                            _batch_state=_batch_state)
                         if _sub_wait is not None:
                             wait_seconds = _sub_wait
                         visible_results.extend(_sub_visible)
@@ -1110,6 +1149,7 @@ class AgentRunner:
                         # array still counts as consumed with no residual.
                         _err = array_element_error(_element)
                         self._record_command_outcome(agent_id, _err)
+                _emit_batch_guard_if_needed()
                 consumed_any = True
                 self._last_commands_mutated = True
                 return "", wait_seconds, visible_results, False
@@ -1169,6 +1209,22 @@ class AgentRunner:
                 response, i = self._drop_command_block(response, brace_pos, end)
                 continue
 
+            if _batch_state["dispatched"] >= MAX_COMMANDS_PER_TURN:
+                _batch_state["skipped_cap"] += 1
+                consumed_any = True
+                response, i = self._drop_command_block(response, brace_pos, end)
+                continue
+
+            _sig = _json.dumps(cmd_obj, sort_keys=True, default=str)
+            _sig_count = _batch_state["seen"].get(_sig, 0) + 1
+            if _sig_count > MAX_IDENTICAL_COMMANDS_PER_TURN:
+                _batch_state["skipped_dup"] += 1
+                consumed_any = True
+                response, i = self._drop_command_block(response, brace_pos, end)
+                continue
+            _batch_state["seen"][_sig] = _sig_count
+            _batch_state["dispatched"] += 1
+
             handler = self._COMMAND_HANDLERS[command]
             effect = handler(self, cmd_obj, agent, agent_id, visible_results)
             if effect is not None and effect.drop_block:
@@ -1204,6 +1260,7 @@ class AgentRunner:
         # extracted command objects and never writes the prose as an assistant
         # row; keeping it here made production persist a runner-only
         # `summary="response"` row (and return it to API callers).
+        _emit_batch_guard_if_needed()
         cleaned = "" if consumed_any else response
         for marker in injected_markers:
             cleaned = cleaned.replace(marker, "", 1)
