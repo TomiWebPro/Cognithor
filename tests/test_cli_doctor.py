@@ -3458,6 +3458,53 @@ def test_doctor_allows_query_in_endpoint_path(capsys) -> None:
     assert "sk-valid-key" not in out
 
 
+def test_doctor_warns_on_inactive_provider_or_disabled_model_for_agent(capsys) -> None:
+    """check_agents() warns when an agent's provider is inactive or model is disabled."""
+    class _Agent:
+        def __init__(self, name, agent_id, model_ref):
+            self.name = name
+            self.agent_id = agent_id
+            self.model_ref = model_ref
+            self.context_window = 1_000_000
+            self.max_past_actions = 128
+
+    class _Prov:
+        def __init__(self, name, is_active=True, active_models=None):
+            self.name = name
+            self.models = {"m1": "m1"}
+            self.is_active = is_active
+            self.active_models = active_models if active_models is not None else {"m1": True}
+
+    class _AgentMgr:
+        def list_agents(self):
+            return [
+                _Agent("a-inactive", "id1", "p-off::m1"),
+                _Agent("a-disabled", "id2", "p-dis::m1"),
+                _Agent("a-ok", "id3", "p-ok::m1"),
+            ]
+
+    class _AppMgr:
+        def list_enabled_agent_apps(self, _agent_id):
+            return ["read_from_file"]
+
+    class _Tracker:
+        def list_providers(self):
+            return [
+                _Prov("p-off", is_active=False, active_models={"m1": True}),
+                _Prov("p-dis", is_active=True, active_models={"m1": False}),
+                _Prov("p-ok", is_active=True, active_models={"m1": True}),
+            ]
+
+    doctor.check_agents(_AgentMgr(), _AppMgr(), tracker=_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] agent: a-inactive (id1):" in out
+    assert "provider 'p-off' is inactive" in out
+    assert "[WARN] agent: a-disabled (id2):" in out
+    assert "model 'm1' is disabled on 'p-dis'" in out
+    assert "[OK] agent: a-ok (id3):" in out
+
+
+
 
 
 

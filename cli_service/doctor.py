@@ -1096,10 +1096,16 @@ def check_agents(agent_mgr, agent_app_mgr, tracker=None) -> None:
                 if prov is None:
                     problems.append(f"provider {prov_name!r} not found")
                 else:
+                    if getattr(prov, "is_active", True) is False:
+                        problems.append(f"provider {prov_name!r} is inactive")
                     raw_models = getattr(prov, "models", None)
                     prov_models = _valid_model_names(raw_models)
                     if model_name not in prov_models:
                         problems.append(f"model {model_name!r} not registered on {prov_name!r}")
+                    else:
+                        active_models = getattr(prov, "active_models", None)
+                        if isinstance(active_models, dict) and active_models.get(model_name) is False:
+                            problems.append(f"model {model_name!r} is disabled on {prov_name!r}")
         ctx_win = getattr(a, "context_window", None)
         if isinstance(ctx_win, bool) or not isinstance(ctx_win, int):
             problems.append(f"invalid context_window {ctx_win!r}")
