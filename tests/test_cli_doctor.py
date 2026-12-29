@@ -3678,6 +3678,44 @@ def test_doctor_warns_on_non_http_scheme_or_bad_port_endpoint_path(
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize("bad_path", [
+    "/../admin/secret",
+    "/v1/../chat/completions",
+    "../chat/completions",
+    "https://api.example.invalid/v1/../admin",
+])
+def test_doctor_warns_on_dotdot_segment_in_endpoint_path(capsys, bad_path) -> None:
+    """Q25/Q27: '..' path-traversal segment in endpoint_path warns; '..hidden' and query stay OK."""
+    class _Prov:
+        def __init__(self, name: str, ep: str):
+            self.name = name
+            self.models = {"m1": "m1"}
+            self.api_key = "sk-valid-key"
+            self.base_url = "https://api.example.invalid/v1"
+            self.endpoint_path = ep
+            self.headers_template = {}
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [
+                _Prov("bad-dotdot", bad_path),
+                _Prov("ok-hidden-name", "/chat/..hidden"),
+                _Prov("ok-query-dotdot", "/chat/completions?note=a/../b"),
+                _Prov("ok-plain", "/chat/completions"),
+            ]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-dotdot:" in out
+    assert "path-traversal segment" in out
+    assert "[OK] provider: ok-hidden-name:" in out
+    assert "[OK] provider: ok-query-dotdot:" in out
+    assert "[OK] provider: ok-plain:" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
