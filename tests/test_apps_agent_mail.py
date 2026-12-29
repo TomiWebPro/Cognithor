@@ -441,3 +441,33 @@ def test_inbox_suppresses_read_hint_when_all_read() -> None:
             assert "all read" in inbox["past_action_summary"]
         finally:
             stop_services(services)
+
+
+def test_read_sent_by_you_vs_unknown_id_hints() -> None:
+    """Distinguish reading one's own sent message from an unknown message id."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, agent_id = make_services(Path(tmp))
+        try:
+            install_app(services, agent_id, APP)
+            sent = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "send", "to": "other_agent", "subject": "Hi", "body": "check"},
+            }), "execute")
+            self_read = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "id": sent["id"]},
+            }), "execute")
+            assert self_read["success"] is False
+            assert "sent by you" in self_read["error"]
+            assert '{"op":"sent"}' in self_read["error"]
+
+            unknown = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": APP,
+                "action": {"op": "read", "id": "nonexistent-id-123"},
+            }), "execute")
+            assert unknown["success"] is False
+            assert "Unknown message id" in unknown["error"]
+            assert '{"op":"inbox"}' in unknown["error"]
+        finally:
+            stop_services(services)
+

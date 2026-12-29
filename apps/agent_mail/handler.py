@@ -405,7 +405,18 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         found = _matching(rows, message_id=mid, recipient=agent_id)
         row = found[0] if found else None
         if row is None:
-            return done(False, "Unknown message id (or not addressed to you)")
+            sent_by_me = _matching(rows, message_id=mid, sender=agent_id)
+            if sent_by_me:
+                return done(
+                    False,
+                    f"Message {mid!r} was sent by you (not addressed to you). "
+                    'Use {"op":"sent"} to inspect sent messages.',
+                )
+            return done(
+                False,
+                f"Unknown message id {mid!r} (or not addressed to you). "
+                'Run {"op":"inbox"} to list valid incoming ids.',
+            )
         if op == "read":
             fresh = dict(row)
             if str(row["status"]) == "unread":
