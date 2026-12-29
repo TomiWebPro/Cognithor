@@ -792,6 +792,17 @@ def check_providers(tracker) -> None:
                     "invalid endpoint_path (contains '#' fragment or '\\' backslash; "
                     "fragments are stripped from HTTP requests)"
                 )
+            elif isinstance(raw_endpoint_path, str) and raw_endpoint_path.startswith("//"):
+                target_problem = (
+                    "invalid endpoint_path (protocol-relative '//' overrides base_url host)"
+                )
+            elif isinstance(raw_endpoint_path, str) and (
+                raw_endpoint_path.lower().startswith(("http://", "https://"))
+                and "@" in raw_endpoint_path.split("://", 1)[1].split("/", 1)[0]
+            ):
+                target_problem = (
+                    "invalid endpoint_path (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
+                )
             else:
                 from endpoint.providers import validate_provider_target
                 try:

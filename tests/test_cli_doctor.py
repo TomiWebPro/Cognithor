@@ -3593,6 +3593,49 @@ def test_doctor_warns_on_userinfo_in_base_url_without_leaking(capsys, bad_url) -
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize("bad_path,expected_substr", [
+    ("//evil.example.invalid/v1/chat", "protocol-relative '//'"),
+    ("https://alice:topsecret123@api.example.invalid/v1/chat", "embedded userinfo"),
+    ("HTTPS://tokonly@api.example.invalid/v1/chat", "embedded userinfo"),
+])
+def test_doctor_warns_on_protocol_relative_or_userinfo_endpoint_path(
+    capsys, bad_path, expected_substr
+) -> None:
+    """Q25/Q27: protocol-relative '//' or embedded userinfo in endpoint_path must WARN without leaking."""
+    class _BadProv:
+        name = "bad-ep-prov"
+        models = {"m1": "m1"}
+        api_key = "sk-valid-key"
+        base_url = "https://api.example.invalid/v1"
+        endpoint_path = bad_path
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _OkProv:
+        name = "plain-ep-prov"
+        models = {"m1": "m1"}
+        api_key = "sk-valid-key"
+        base_url = "https://api.example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv(), _OkProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ep-prov:" in out
+    assert expected_substr in out
+    assert "topsecret123" not in out
+    assert "tokonly" not in out
+    assert "[OK] provider: plain-ep-prov:" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
