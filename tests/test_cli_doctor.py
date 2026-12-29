@@ -3107,6 +3107,69 @@ def test_doctor_header_auth_default_managed_conflict_still_warns(capsys) -> None
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize(
+    "bad_endpoint_path",
+    [123, ["/chat/completions"], True, {"path": "/chat/completions"}],
+)
+def test_doctor_does_not_crash_on_non_string_endpoint_path(
+    capsys, bad_endpoint_path
+) -> None:
+    """Q25/Q27: non-string endpoint_path must warn instead of raising AttributeError."""
+    class _BadProv:
+        name = "bad-ep-path"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = bad_endpoint_path
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _GoodProv:
+        name = "later-ok-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv(), _GoodProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ep-path:" in out
+    assert "invalid endpoint_path" in out
+    assert f"got {type(bad_endpoint_path).__name__}" in out
+    assert "[OK] provider: later-ok-prov:" in out
+    assert "sk-valid-key" not in out
+
+
+def test_doctor_valid_endpoint_path_still_passes(capsys) -> None:
+    """Q25/Q27: valid string endpoint_path remains [OK]."""
+    class _Prov:
+        name = "good-ep-path"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[OK] provider: good-ep-path:" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 

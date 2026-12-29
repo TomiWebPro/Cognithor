@@ -752,11 +752,17 @@ def check_providers(tracker) -> None:
             valid_url = True
         target_problem: str | None = None
         if valid_url:
-            from endpoint.providers import validate_provider_target
-            try:
-                validate_provider_target(base_url, getattr(p, "endpoint_path", None))
-            except (ValueError, TypeError) as exc:
-                target_problem = str(exc)
+            raw_endpoint_path = getattr(p, "endpoint_path", None)
+            if raw_endpoint_path is not None and not isinstance(raw_endpoint_path, str):
+                target_problem = (
+                    f"invalid endpoint_path (expected str, got {type(raw_endpoint_path).__name__})"
+                )
+            else:
+                from endpoint.providers import validate_provider_target
+                try:
+                    validate_provider_target(base_url, raw_endpoint_path)
+                except (ValueError, TypeError) as exc:
+                    target_problem = str(exc)
         session_problem: str | None = None
         headers_problem: str | None = None
         entry_problem = _headers_template_entry_problem(
