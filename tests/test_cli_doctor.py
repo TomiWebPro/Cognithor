@@ -3504,6 +3504,46 @@ def test_doctor_warns_on_inactive_provider_or_disabled_model_for_agent(capsys) -
     assert "[OK] agent: a-ok (id3):" in out
 
 
+@pytest.mark.parametrize("bad_url", [
+    "https://api.example.invalid\\v1",
+    "https://api.example.invalid/v1\\chat",
+    "http://127.0.0.1:8080\\api",
+])
+def test_doctor_warns_on_backslash_in_base_url(capsys, bad_url) -> None:
+    """Q25/Q27: backslash in base_url is rejected or misrouted by HTTP clients."""
+    class _BadProv:
+        name = "bs-base-url"
+        models = {"m1": "m1"}
+        api_key = "sk-valid-key"
+        base_url = bad_url
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _OkProv:
+        name = "plain-base-url"
+        models = {"m1": "m1"}
+        api_key = "sk-valid-key"
+        base_url = "https://api.example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv(), _OkProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bs-base-url:" in out
+    assert "invalid base_url" in out
+    assert "[OK] provider: plain-base-url:" in out
+    assert "sk-valid-key" not in out
+
+
+
 
 
 
