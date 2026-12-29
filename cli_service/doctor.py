@@ -803,6 +803,32 @@ def check_providers(tracker) -> None:
                 target_problem = (
                     "invalid endpoint_path (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
                 )
+            elif isinstance(raw_endpoint_path, str) and (
+                "://" in raw_endpoint_path
+                and not raw_endpoint_path.lower().startswith(("http://", "https://"))
+            ):
+                target_problem = (
+                    "invalid endpoint_path (unsupported URL scheme; use a relative path or http(s):// matching base_url)"
+                )
+            elif isinstance(raw_endpoint_path, str) and raw_endpoint_path.lower().startswith(
+                ("http://", "https://")
+            ):
+                from urllib.parse import urlparse as _ep_urlparse
+                try:
+                    _ep_port = _ep_urlparse(raw_endpoint_path).port
+                    _ep_port_ok = _ep_port is None or 1 <= _ep_port <= 65535
+                except ValueError:
+                    _ep_port_ok = False
+                if not _ep_port_ok:
+                    target_problem = (
+                        "invalid endpoint_path (invalid port in absolute URL; expected 1-65535)"
+                    )
+                else:
+                    from endpoint.providers import validate_provider_target
+                    try:
+                        validate_provider_target(base_url, raw_endpoint_path)
+                    except (ValueError, TypeError) as exc:
+                        target_problem = str(exc)
             else:
                 from endpoint.providers import validate_provider_target
                 try:
