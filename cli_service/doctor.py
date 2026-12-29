@@ -737,6 +737,7 @@ def check_providers(tracker) -> None:
         elif raw_base_url is not None:
             from urllib.parse import urlparse
             has_ctrl = any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_base_url)
+            has_ws = any(ch.isspace() for ch in raw_base_url)
             try:
                 parsed_url = urlparse(base_url)
                 parsed_port = parsed_url.port
@@ -746,6 +747,7 @@ def check_providers(tracker) -> None:
                 valid_port = False
             valid_url = (
                 not has_ctrl
+                and not has_ws
                 and parsed_url is not None
                 and parsed_url.scheme in ("http", "https")
                 and bool(parsed_url.hostname)
@@ -766,6 +768,12 @@ def check_providers(tracker) -> None:
             ):
                 target_problem = (
                     "invalid endpoint_path (contains CR/LF/control character)"
+                )
+            elif isinstance(raw_endpoint_path, str) and any(
+                ch.isspace() for ch in raw_endpoint_path
+            ):
+                target_problem = (
+                    "invalid endpoint_path (contains whitespace; httpx percent-encodes it to %20)"
                 )
             else:
                 from endpoint.providers import validate_provider_target

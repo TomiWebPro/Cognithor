@@ -3304,6 +3304,70 @@ def test_doctor_warns_on_control_chars_in_endpoint_path(
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize(
+    "bad_base_url",
+    [
+        " https://example.invalid/v1",
+        "https://example.invalid/v1 ",
+        "https://example.invalid/v 1",
+    ],
+)
+def test_doctor_warns_on_whitespace_in_base_url(capsys, bad_base_url) -> None:
+    """Q25/Q27: endpoint/providers.py passes base_url unstripped to httpx.Client."""
+    class _BadProv:
+        name = "bad-ws-url"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = bad_base_url
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ws-url:" in out
+    assert "invalid base_url" in out
+    assert "sk-valid-key" not in out
+
+
+@pytest.mark.parametrize(
+    "bad_endpoint_path",
+    [
+        " /chat/completions",
+        "/chat/completions ",
+        "/chat /completions",
+    ],
+)
+def test_doctor_warns_on_whitespace_in_endpoint_path(
+    capsys, bad_endpoint_path
+) -> None:
+    """Q25/Q27: whitespace in endpoint_path is percent-encoded to %20 by httpx."""
+    class _BadProv:
+        name = "bad-ws-path"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = bad_endpoint_path
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ws-path:" in out
+    assert "whitespace" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
