@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -61,6 +62,22 @@ _TRUNC_MARKER = "\n... [truncated]"
 # whole decoded file. Text mode preserves decoding + universal-newline
 # semantics, so char/line counts and offsets stay exact.
 _READ_CHUNK_CHARS = 8192
+# Huge-file gate: past this size a blind default-window read puts a slice of
+# a giant file on screen without the agent having chosen that part. The
+# execute is refused with size/line counts and a bounded code outline so
+# the agent can decide: re-run with start_line/end_line (view a section)
+# or confirm_large=true (load the default window anyway). An explicit
+# window (offset/max_chars/start_line) already expresses that choice and
+# bypasses the gate.
+_HUGE_FILE_BYTES = 256 * 1024
+_HUGE_SCAN_MAX_LINES = 300_000
+_HUGE_SCAN_MAX_CHARS = 64 * 1024 * 1024
+_HUGE_OUTLINE_MAX = 40
+
+_OUTLINE_RE = re.compile(
+    r"^\s*(?:async\s+)?(?:def|class|function|interface|struct|enum|impl|fn|pub|"
+    r"export|public|private|protected|static|final|abstract|module|package|type)\b"
+)
 
 
 def _coerce_non_negative_int(value, default: int = 0) -> int:
@@ -69,6 +86,62 @@ def _coerce_non_negative_int(value, default: int = 0) -> int:
     except (TypeError, ValueError):
         return default
     return iv if iv >= 0 else default
+
+
+def _truthy(value) -> bool:
+    return value is True or value == 1 or (
+        isinstance(value, str) and value.strip().lower() in ("true", "yes", "1")
+    )
+
+
+def _line_start_offset(resolved: str, line_no: int) -> int:
+    """Char offset where 1-based ``line_no`` begins (EOF offset if past end).
+
+    Chunked scan counting newlines (C-speed ``str.count``); never holds
+    more than one chunk, preserving the issue #086 memory bound.
+    """
+    remaining = max(0, line_no - 1)
+    offset = 0
+    with open(resolved, "r", encoding="utf-8", errors="replace") as f:
+        while remaining > 0:
+            chunk = f.read(_READ_CHUNK_CHARS)
+            if not chunk:
+                break
+            nl = chunk.count("\n")
+            if nl < remaining:
+                remaining -= nl
+                offset += len(chunk)
+                continue
+            idx = -1
+            for _ in range(remaining):
+                idx = chunk.index("\n", idx + 1)
+            offset += idx + 1
+            remaining = 0
+    return offset
+
+
+def _scan_huge_preview(resolved: str) -> dict:
+    """Bounded scan for the huge-file gate: exact counts (within the scan
+    cap) plus a code outline so the agent can decide what part to view."""
+    outline = []
+    line_count = 0
+    char_count = 0
+    scan_truncated = False
+    with open(resolved, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line_count += 1
+            char_count += len(line)
+            if len(outline) < _HUGE_OUTLINE_MAX and _OUTLINE_RE.match(line):
+                outline.append({"line": line_count, "text": line.strip()[:80]})
+            if line_count >= _HUGE_SCAN_MAX_LINES or char_count >= _HUGE_SCAN_MAX_CHARS:
+                scan_truncated = True
+                break
+    return {
+        "line_count": line_count,
+        "char_count": char_count,
+        "scan_truncated": scan_truncated,
+        "outline": outline,
+    }
 
 
 def _requested_file_path(params: dict) -> str:
@@ -100,7 +173,7 @@ def _tab_params_for_result(params: dict, stored: dict) -> dict:
     file_path = _requested_file_path(params)
     if file_path not in (None, ""):
         tab_params["filePath"] = file_path
-    for key in ("offset", "max_chars"):
+    for key in ("offset", "max_chars", "start_line", "end_line", "confirm_large"):
         if key in params and params[key] not in (None, ""):
             tab_params[key] = params[key]
     return tab_params
@@ -154,6 +227,9 @@ def execute_read_file(
     app_config: Optional[dict] = None,
     offset: int = 0,
     max_chars: Optional[int] = None,
+    start_line: Optional[int] = None,
+    end_line: Optional[int] = None,
+    confirm_large: bool = False,
 ) -> dict:
     if file_path in (None, ""):
         # E4d: an absent path used to resolve to the process cwd and surface
@@ -187,6 +263,54 @@ def execute_read_file(
         if req_max <= 0:
             req_max = _MAX_CONTENT_CHARS
         req_max = min(req_max, _HARD_MAX_CONTENT_CHARS)
+        start_line = _coerce_non_negative_int(start_line, 0) if start_line is not None else 0
+        end_line = _coerce_non_negative_int(end_line, 0) if end_line is not None else 0
+        if start_line and end_line and end_line < start_line:
+            return {
+                "success": False,
+                "error": f"end_line ({end_line}) must be >= start_line ({start_line})",
+                "path": resolved,
+                "past_action_summary": f"read_from_file denied: end_line < start_line for {resolved}",
+            }
+        explicit_window = bool(offset or max_chars is not None or start_line or end_line)
+        if size > _HUGE_FILE_BYTES and not _truthy(confirm_large) and not explicit_window:
+            preview = _scan_huge_preview(resolved)
+            outline_txt = "; ".join(
+                f"L{e['line']}: {e['text']}" for e in preview["outline"]
+            ) or "(no defs/classes found)"
+            counts = (
+                f"{preview['line_count']} lines, {preview['char_count']} chars"
+                + (" (scan capped)" if preview["scan_truncated"] else "")
+            )
+            return {
+                "success": False,
+                "error": (
+                    f"File is huge ({format_size(size)}, {counts}). Not loaded onto "
+                    f"the screen blind. Outline: {outline_txt}. Re-run with "
+                    f"start_line/end_line to view a section, or confirm_large=true "
+                    f"to load the first {req_max} chars anyway."
+                ),
+                "path": resolved,
+                "size": size,
+                "size_formatted": format_size(size),
+                "line_count": preview["line_count"],
+                "char_count": preview["char_count"],
+                "scan_truncated": preview["scan_truncated"],
+                "outline": preview["outline"],
+                "requires_confirmation": True,
+                "past_action_summary": (
+                    f"read_from_file gated huge file {resolved} "
+                    f"({format_size(size)}, {preview['line_count']} lines): "
+                    f"confirm_large or a line range required"
+                ),
+            }
+        # Agent-selected line range resolves to a char window; end_line
+        # caps the window at that line's end.
+        line_window_end = None
+        if start_line:
+            offset = _line_start_offset(resolved, start_line)
+        if end_line:
+            line_window_end = _line_start_offset(resolved, end_line + 1)
 
         # Issue #086: stream the file in bounded chunks so a small windowed read
         # never allocates the full decoded string. Totals are counted
@@ -197,6 +321,9 @@ def execute_read_file(
         line_count = 0
         last_char = ""
         window_end = offset + req_max
+        if line_window_end is not None:
+            window_end = min(window_end, line_window_end)
+        window_start_line = None
         with open(resolved, "r", encoding="utf-8", errors="replace") as f:
             while True:
                 chunk = f.read(_READ_CHUNK_CHARS)
@@ -204,12 +331,19 @@ def execute_read_file(
                     break
                 chunk_start = total_chars
                 total_chars += len(chunk)
+                chunk_newlines_before = line_count
                 line_count += chunk.count("\n")
                 last_char = chunk[-1]
                 if chunk_start < window_end:
                     take_start = max(offset, chunk_start)
                     take_end = min(window_end, chunk_start + len(chunk))
                     if take_start < take_end:
+                        if window_start_line is None:
+                            window_start_line = (
+                                chunk_newlines_before
+                                + chunk[:take_start - chunk_start].count("\n")
+                                + 1
+                            )
                         window_parts.append(chunk[take_start - chunk_start:take_end - chunk_start])
         if last_char and last_char != "\n":
             line_count += 1
@@ -217,7 +351,13 @@ def execute_read_file(
         window_truncated = (offset + len(window)) < total_chars
 
         content = window
-        if window_truncated:
+        # The truncation marker means "the char cap cut this window". An
+        # agent-chosen end_line ending the section is intentional, not a
+        # truncation of the requested view.
+        cap_truncated = window_truncated and not (
+            line_window_end is not None and offset + len(window) >= line_window_end
+        )
+        if cap_truncated:
             marker = _TRUNC_MARKER
             remaining = max(0, total_chars - (offset + len(window)))
             if remaining:
@@ -225,6 +365,11 @@ def execute_read_file(
             content = window + marker
 
         returned_chars = len(window)
+        if window_start_line is None:
+            window_start_line = line_count + 1 if window else 1
+        window_end_line = window_start_line + window.count("\n")
+        if window.endswith("\n") and window_end_line > window_start_line:
+            window_end_line -= 1
         result = {
             "success": True,
             "path": resolved,
@@ -236,6 +381,8 @@ def execute_read_file(
             "offset": offset,
             "returned_chars": returned_chars,
             "max_chars": req_max,
+            "window_start_line": window_start_line,
+            "window_end_line": window_end_line,
             "truncated": window_truncated,
             "content_truncated": window_truncated,
         }
@@ -312,6 +459,11 @@ def generate_read_file_interface(
         if res.get("truncated") or res.get("content_truncated"):
             meta += " (truncated)"
         out.append(meta)
+        if res.get("window_start_line") is not None and line_count is not None:
+            out.append(
+                f"  Lines: {res.get('window_start_line')}-{res.get('window_end_line')} "
+                f"of {line_count} (execute with start_line/end_line to view another section)"
+            )
         if res.get("content_preview_persist_truncated"):
             out.append(
                 f"  (preview capped to {_MAX_PERSISTED_PREVIEW_CHARS} chars for storage; "
@@ -339,7 +491,7 @@ def generate_read_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "offset": 0, "max_chars": 16000} to read.',
+        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "start_line": 1, "end_line": 200, "max_chars": 16000} to read. Huge files ask for confirm_large or a line range first.',
     )
 
 
@@ -408,6 +560,9 @@ class ReadFileHandler(AppHandler):
             app_config=params.get("_app_config"),
             offset=params.get("offset", 0),
             max_chars=params.get("max_chars"),
+            start_line=params.get("start_line"),
+            end_line=params.get("end_line"),
+            confirm_large=_truthy(params.get("confirm_large")),
         )
         tab_op = None
         if result.get("success"):

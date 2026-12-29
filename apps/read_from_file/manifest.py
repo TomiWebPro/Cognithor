@@ -24,9 +24,28 @@ MANIFEST = {
         {
             "name": "max_chars",
             "type": "integer",
-            "description": "Maximum characters to return in this window (default 4000, capped).",
+            "description": "Maximum characters to return in this window (default 16000, capped at 128000).",
             "required": False,
-            "default": 4000,
+            "default": 16000,
+        },
+        {
+            "name": "start_line",
+            "type": "integer",
+            "description": "1-based first line to show: you choose which section of the file to view instead of paging blind by chars.",
+            "required": False,
+        },
+        {
+            "name": "end_line",
+            "type": "integer",
+            "description": "1-based last line to show (inclusive); caps the window at that line's end.",
+            "required": False,
+        },
+        {
+            "name": "confirm_large",
+            "type": "boolean",
+            "description": "Set true to load a huge file's default window after the gate prompt (files over 256KB otherwise require a line range or this confirmation).",
+            "required": False,
+            "default": False,
         },
     ],
     "outputs": [

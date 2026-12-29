@@ -221,6 +221,95 @@ def test_two_executes_in_one_turn_keep_both_files() -> None:
             stop_services(services)
 
 
+def test_line_range_selects_section() -> None:
+    """Agent chooses the section by lines (code navigation), not blind paging."""
+    from apps.read_from_file.handler import execute_read_file
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        target = tmp / "code.py"
+        target.write_text("".join(f"line {i}\n" for i in range(1, 11)), encoding="utf-8")
+        config = {"fs_allow_roots": [str(tmp)]}
+
+        result = execute_read_file(
+            str(target), app_config=config, start_line=3, end_line=4,
+        )
+        assert result["success"] is True
+        assert result["content"] == "line 3\nline 4\n"
+        assert result["window_start_line"] == 3
+        assert result["window_end_line"] == 4
+        assert result["line_count"] == 10
+
+        bad = execute_read_file(
+            str(target), app_config=config, start_line=5, end_line=2,
+        )
+        assert bad["success"] is False
+        assert "end_line" in bad["error"]
+
+
+def test_huge_file_gate_outline_and_bypasses() -> None:
+    """A huge file is not loaded blind: the gate returns counts + outline
+    and asks for a line range or confirm_large; either bypass then works."""
+    from apps.read_from_file.handler import execute_read_file
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        target = tmp / "huge.py"
+        lines = ["filler line of code here\n"] * 20_000
+        lines[14_999] = "def important_thing():\n"
+        target.write_text("".join(lines), encoding="utf-8")
+        assert target.stat().st_size > 256 * 1024
+        config = {"fs_allow_roots": [str(tmp)]}
+
+        gated = execute_read_file(str(target), app_config=config)
+        assert gated["success"] is False
+        assert gated["requires_confirmation"] is True
+        assert gated["line_count"] == 20_000
+        assert gated["outline"] == [{"line": 15_000, "text": "def important_thing():"}]
+        assert "confirm_large" in gated["error"]
+        assert "start_line" in gated["error"]
+
+        ranged = execute_read_file(
+            str(target), app_config=config, start_line=15_000, end_line=15_000,
+        )
+        assert ranged["success"] is True
+        assert ranged["content"] == "def important_thing():\n"
+        assert ranged["window_start_line"] == 15_000
+
+        confirmed = execute_read_file(str(target), app_config=config, confirm_large=True)
+        assert confirmed["success"] is True
+        assert confirmed["truncated"] is True
+        assert confirmed["content"].startswith("filler line")
+
+
+def test_huge_file_gate_through_dispatch() -> None:
+    """End-to-end: simulator execute is gated, confirm_large=true then loads
+    the file into its tab."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        target = tmp / "huge.txt"
+        target.write_text("x" * 100 + "\n" + "y" * 300_000, encoding="utf-8")
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "read_from_file")
+            gated = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": "read_from_file",
+                "action": {"filePath": str(target)},
+            }), "execute")
+            assert gated["success"] is False
+            assert gated["requires_confirmation"] is True
+
+            loaded = result_of(dispatch(services, agent_id, {
+                "command": "execute", "app_id": "read_from_file",
+                "action": {"filePath": str(target), "confirm_large": True},
+            }), "execute")
+            assert loaded["success"] is True
+            bodies = _tab_bodies(_read_tabs(services, agent_id))
+            assert any("xxx" in body for body in bodies), bodies
+        finally:
+            stop_services(services)
+
+
 def test_execute_without_open_opens_the_files_tab() -> None:
     """Execute with no prior open still lands the content in a persisted
     tab (the documented _open_tabs contract), not only in-turn."""
