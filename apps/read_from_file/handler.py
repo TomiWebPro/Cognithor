@@ -505,7 +505,7 @@ def generate_read_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "start_line": 1, "end_line": 200, "max_chars": 512000} to read. Huge files ask for confirm_large or a line range first.',
+        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "..."} to read the whole file (optional: start_line/end_line or offset/max_chars for a section). Huge files ask for confirm_large or a line range first.',
     )
 
 
