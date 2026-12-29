@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Optional
@@ -103,6 +104,49 @@ def _tab_params_for_result(params: dict, stored: dict) -> dict:
         if key in params and params[key] not in (None, ""):
             tab_params[key] = params[key]
     return tab_params
+
+
+def _derived_tab_label(resolved_path: str) -> str:
+    """Stable, per-file tab label: workspace-relative path when possible."""
+    p = Path(resolved_path)
+    try:
+        label = str(p.relative_to(Path.cwd().resolve()))
+    except ValueError:
+        label = p.name
+    return label[:120] or p.name[:120]
+
+
+def _coerce_tab_params(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, TypeError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _row_field(row, key: str):
+    if isinstance(row, dict):
+        return row.get(key)
+    return getattr(row, key, None)
+
+
+def _tab_shown_file(raw_params) -> Optional[str]:
+    """Resolved path a read tab currently shows, or None if it shows nothing."""
+    params = _coerce_tab_params(raw_params)
+    fp = _requested_file_path(params)
+    if not fp:
+        stored = params.get("result")
+        if isinstance(stored, dict):
+            fp = stored.get("path") or ""
+    return os.path.realpath(fp) if fp else None
+
+
+def _tab_has_result(raw_params) -> bool:
+    return bool(_coerce_tab_params(raw_params).get("result"))
 
 
 def execute_read_file(
@@ -307,6 +351,56 @@ class ReadFileHandler(AppHandler):
     ) -> str:
         return generate_read_file_interface(params, tab_label=tab_label)
 
+    def _tab_op_for_execute(self, params: dict, result: dict):
+        """Decide open-vs-update for a successful read, per the documented
+        contract (core_explanation.md:167-173): one file = one tab.
+
+        - A tab already showing this file is refreshed (paging / re-read).
+        - An explicitly model-named tab is honoured (update if open, else open).
+        - A pristine opened tab (never executed) receives its first execute.
+        - Otherwise a NEW tab is opened for this file. The runner's
+          latest-tab label reuse must never silently overwrite a different
+          file's tab (the realworld re-read loop: two executes into one
+          labelled tab, each erasing the previous file from the world).
+        """
+        resolved = os.path.realpath(result.get("path") or _requested_file_path(params))
+        derived = _derived_tab_label(resolved)
+        explicit = params.get("tab_label") or (
+            params.get("_tab_label") if params.get("_tab_label_explicit") else None
+        )
+        agent_id = params.get("agent_id")
+        tabs = []
+        if agent_id:
+            try:
+                tabs = self.ctx.list_open_tabs(agent_id) or []
+            except Exception:
+                tabs = []
+        read_tabs = [t for t in tabs if _row_field(t, "app_id") == "read_from_file"]
+        if not read_tabs and not agent_id:
+            # Direct handler call without dispatch context: keep the legacy
+            # labelled-refresh, else open the file's own tab.
+            legacy = explicit or params.get("_tab_label")
+            if legacy:
+                return ("_update_tabs", legacy)
+            return ("_open_tabs", derived)
+        labels = {_row_field(t, "tab_label") for t in read_tabs}
+        for tab in read_tabs:
+            if _tab_shown_file(_row_field(tab, "params")) == resolved:
+                return ("_update_tabs", _row_field(tab, "tab_label"))
+        if explicit:
+            return (("_update_tabs", explicit) if explicit in labels
+                    else ("_open_tabs", explicit))
+        candidate = params.get("_tab_label")
+        if candidate:
+            for tab in read_tabs:
+                if _row_field(tab, "tab_label") == candidate and not _tab_has_result(
+                    _row_field(tab, "params")
+                ):
+                    return ("_update_tabs", candidate)
+        if derived in labels:
+            return ("_update_tabs", derived)
+        return ("_open_tabs", derived)
+
     def execute(self, params: dict) -> dict:
         file_path = _requested_file_path(params)
         result = execute_read_file(
@@ -315,8 +409,17 @@ class ReadFileHandler(AppHandler):
             offset=params.get("offset", 0),
             max_chars=params.get("max_chars"),
         )
-        tab_label = params.get("_tab_label") or params.get("tab_label")
-        if tab_label:
+        tab_op = None
+        if result.get("success"):
+            tab_op = self._tab_op_for_execute(params, result)
+        else:
+            # Failure: keep the legacy refresh of an explicitly targeted tab
+            # only; never open a new tab for a file that could not be read.
+            legacy = params.get("_tab_label") or params.get("tab_label")
+            if legacy:
+                tab_op = ("_update_tabs", legacy)
+        if tab_op:
+            op_key, tab_label = tab_op
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
             # Persist only a compact excerpt of the preview; the full window is
             # still returned by execute() and shown in this turn's result.
@@ -324,11 +427,18 @@ class ReadFileHandler(AppHandler):
             if isinstance(preview, str) and len(preview) > _MAX_PERSISTED_PREVIEW_CHARS:
                 stored["content"] = preview[:_MAX_PERSISTED_PREVIEW_CHARS]
                 stored["content_preview_persist_truncated"] = True
-            result["_update_tabs"] = [
-                {
-                    "app_id": "read_from_file",
-                    "tab_label": tab_label,
-                    "params": _tab_params_for_result(params, stored),
-                }
-            ]
+            tab_spec = {
+                "app_id": "read_from_file",
+                "tab_label": tab_label,
+                "params": _tab_params_for_result(params, stored),
+            }
+            result[op_key] = [tab_spec]
+            if op_key == "_open_tabs":
+                # The open funnel strips ``result`` from params as
+                # forged-seeding protection (strip_open_forged_params), so a
+                # bare _open_tabs would create an empty tab. The funnel
+                # processes _open_tabs before _update_tabs in the same call,
+                # so emitting both lands the content via the sanctioned
+                # update channel immediately after opening.
+                result["_update_tabs"] = [dict(tab_spec)]
         return result

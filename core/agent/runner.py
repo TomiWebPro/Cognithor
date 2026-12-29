@@ -1807,6 +1807,11 @@ class AgentRunner:
 
         action["agent_id"] = agent_id
         tab_label = cmd.get("tab_label")
+        # Stamp whether the label was model-explicit: the latest-tab reuse
+        # below is a convenience candidate, not a routing decision. Handlers
+        # that own per-file tabs (read_from_file) use this to avoid silently
+        # overwriting a different file's tab with an auto-reused label.
+        action["_tab_label_explicit"] = bool(tab_label)
         if not tab_label:
             # Reuse the open tab's label so the handler's normal _update_tabs
             # path refreshes it with this result (unlabeled executes left tabs

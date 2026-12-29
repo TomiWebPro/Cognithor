@@ -548,6 +548,7 @@ class _SimulationCommands:
 
         action["agent_id"] = self.agent_id
         tab_label = item.get("tab_label")
+        action["_tab_label_explicit"] = bool(tab_label)
         if tab_label:
             action["_tab_label"] = tab_label
 
