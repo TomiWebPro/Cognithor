@@ -180,9 +180,9 @@ def main() -> int:
     rows = []
     agent_ids = []
     for arm, window, repeats in arms:
-        facts = seed_workdir(args.files, args.file_chars)
         goal = GOAL.format(workdir=WORKDIR, n=args.files)
         for n in range(1, repeats + 1):
+            facts = seed_workdir(args.files, args.file_chars)
             agent_id = create_agent(client, f"{stamp}-{arm}-{n}", window, args.mpa, model_ref)
             agent_ids.append(agent_id)
             payload = {"goal": goal, "max_turns": args.max_turns,
@@ -213,6 +213,10 @@ def main() -> int:
                      and c.get("app_id") == "read_from_file"]
             reads_ok = [c for c in reads if isinstance(c.get("data"), dict)
                         and c["data"].get("success")]
+            writes = [c for c in cmds if c.get("command") == "execute"
+                      and c.get("app_id") == "write_to_file"]
+            writes_ok = [c for c in writes if isinstance(c.get("data"), dict)
+                         and c["data"].get("success")]
 
             # first sample where each fact disappeared while its file had been read
             first_seen = {}
@@ -294,6 +298,7 @@ def main() -> int:
                 "answer": answer,
                 "answer_complete": answer_complete,
                 "reads_ok": len(reads_ok),
+                "writes_ok": len(writes_ok),
                 "samples": samples,
                 "final_ctx_chars": len(context),
                 "final_reply": record.get("final_response"),
