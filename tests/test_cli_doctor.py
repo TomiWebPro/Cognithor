@@ -2559,6 +2559,51 @@ def test_doctor_provider_models_column_valid_row_with_null_active_models_is_quie
     assert out == ""
 
 
+@pytest.mark.parametrize("raw_headers,expected_substr", [
+    ("{not-json", "malformed headers_template JSON (expected a JSON object)"),
+    ("[\"x-foo\"]", "headers_template must be a JSON object, got list"),
+    ("\"x-foo\"", "headers_template must be a JSON object, got str"),
+    ("123", "headers_template must be a JSON object, got int"),
+])
+def test_doctor_provider_models_column_flags_bad_headers_template_json(
+    capsys, raw_headers, expected_substr
+):
+    """Q25/Q27: malformed or non-object headers_template JSON crashes Tracker._row_to_record."""
+    class _Svc:
+        def query(self, sql):
+            return [{
+                "name": "bad-hdr",
+                "models": '{"m": "m"}',
+                "active_models": '{}',
+                "is_streaming": 0,
+                "headers_template": raw_headers,
+            }]
+
+    doctor.check_provider_models_column(_Svc())
+    out = capsys.readouterr().out
+    assert "[WARN] provider data:" in out
+    assert expected_substr in out
+    assert doctor.HEADERS_ENTRY_HINT in out
+    assert "[OK]" not in out
+
+
+def test_doctor_provider_models_column_valid_headers_template_is_quiet(capsys):
+    class _Svc:
+        def query(self, sql):
+            return [{
+                "name": "ok-hdr",
+                "models": '{"m": "m"}',
+                "active_models": '{}',
+                "is_streaming": 0,
+                "headers_template": '{"x-opencode-session": "abc-123"}',
+            }]
+
+    doctor.check_provider_models_column(_Svc())
+    out = capsys.readouterr().out
+    assert out == ""
+
+
+
 
 
 

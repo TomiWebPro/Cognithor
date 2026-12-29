@@ -809,27 +809,35 @@ def check_providers(tracker) -> None:
 
 
 def check_provider_models_column(svc) -> None:
-    """Check raw providers.models and active_models JSON before Tracker coerces bad rows.
+    """Check raw providers JSON columns before Tracker coerces or crashes on bad rows.
 
     Tracker._row_to_record() silently turns a JSON scalar into {} and raises
-    JSONDecodeError on a bare string for ``models``; it also coerces any bad
-    ``active_models`` JSON to {}, which makes get_active_provider() skip the
-    provider even when doctor's provider summary reports [OK].
+    JSONDecodeError on a bare string for ``models`` or ``headers_template``; it
+    also coerces any bad ``active_models`` JSON to {}, which makes
+    get_active_provider() skip the provider even when doctor's provider summary
+    reports [OK].
     """
     import json
 
-    try:
-        rows = svc.query("SELECT name, models, active_models, is_streaming FROM providers")
-    except Exception:  # noqa: BLE001 - older schemas may omit is_streaming
+    rows = None
+    for sql in (
+        "SELECT name, models, active_models, is_streaming, headers_template FROM providers",
+        "SELECT name, models, active_models, is_streaming FROM providers",
+        "SELECT name, models, active_models FROM providers",
+    ):
         try:
-            rows = svc.query("SELECT name, models, active_models FROM providers")
-        except Exception as exc:  # noqa: BLE001 - a broken DB must not crash doctor
-            _add(FAIL, "provider data", f"cannot inspect provider rows: {exc}",
-                 "check the providers table or re-initialize with cognithor --init")
-            return
+            rows = svc.query(sql)
+            break
+        except Exception:  # noqa: BLE001 - older schemas may omit newer columns
+            continue
+    if rows is None:
+        _add(FAIL, "provider data", "cannot inspect provider rows",
+             "check the providers table or re-initialize with cognithor --init")
+        return
     problems = []
     active_problems = []
     streaming_problems = []
+    headers_problems = []
     for row in rows:
         try:
             name = row["name"]
@@ -882,7 +890,24 @@ def check_provider_models_column(svc) -> None:
                 f"(expected 0/1 or boolean, got {type(raw_streaming).__name__}; "
                 "bool() coerces non-empty strings like 'false' to True)"
             )
-    all_problems = problems + active_problems + streaming_problems
+        try:
+            raw_headers = row["headers_template"]
+        except (KeyError, IndexError, TypeError):
+            raw_headers = None
+        if raw_headers is not None and not (isinstance(raw_headers, str) and not raw_headers.strip()):
+            try:
+                parsed_headers = json.loads(raw_headers) if isinstance(raw_headers, str) else raw_headers
+            except (json.JSONDecodeError, TypeError):
+                headers_problems.append(
+                    f"{name}: malformed headers_template JSON (expected a JSON object)"
+                )
+            else:
+                if not isinstance(parsed_headers, dict):
+                    headers_problems.append(
+                        f"{name}: headers_template must be a JSON object, "
+                        f"got {type(parsed_headers).__name__}"
+                    )
+    all_problems = problems + active_problems + streaming_problems + headers_problems
     if all_problems:
         hints = []
         if problems:
@@ -894,6 +919,8 @@ def check_provider_models_column(svc) -> None:
                          "or reactivate the provider, otherwise get_active_provider() skips it")
         if streaming_problems:
             hints.append(IS_STREAMING_HINT)
+        if headers_problems:
+            hints.append(HEADERS_ENTRY_HINT)
         _add(WARN, "provider data", "; ".join(all_problems), "; ".join(hints))
 
 
