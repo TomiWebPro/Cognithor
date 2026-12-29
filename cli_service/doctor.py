@@ -385,14 +385,22 @@ def _headers_template_entry_problem(
         managed.add("authorization")
     elif auth_type == "header":
         managed.add((auth_header_name or "x-api-key").lower())
+    seen_lower: dict[str, str] = {}
     for name, value in raw.items():
         if not isinstance(name, str) or not _valid_auth_header_name(name):
             return f"invalid header name {name!r} in headers_template"
-        if name.lower() in managed:
+        low = name.lower()
+        if low in managed:
             return (
                 f"headers_template header {name!r} conflicts with managed header "
                 f"(endpoint/providers.py sets it on every request; mixed case sends duplicates)"
             )
+        if low in seen_lower:
+            return (
+                f"duplicate headers_template header {name!r} conflicts with {seen_lower[low]!r} "
+                f"(case-insensitive; httpx sends both headers on the wire)"
+            )
+        seen_lower[low] = name
         if not isinstance(value, (str, bytes)):
             return (f"invalid value for headers_template header {name!r} "
                     f"(expected str, got {type(value).__name__})")

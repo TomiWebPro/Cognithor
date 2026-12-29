@@ -2920,6 +2920,69 @@ def test_doctor_allows_authorization_header_in_headers_template_when_auth_none(c
     assert "[OK]" in out
 
 
+@pytest.mark.parametrize(
+    "hdrs,expected_a,expected_b",
+    [
+        ({"X-Trace": "secret-a", "x-trace": "secret-b"}, "X-Trace", "x-trace"),
+        ({"x-opencode-session": "uuid-a", "X-OpenCode-Session": "uuid-b"}, "x-opencode-session", "X-OpenCode-Session"),
+        ({"X-Custom": "1", "X-CUSTOM": "2"}, "X-Custom", "X-CUSTOM"),
+    ],
+)
+def test_doctor_warns_on_duplicate_case_insensitive_headers_template_keys(
+    capsys, hdrs, expected_a, expected_b
+) -> None:
+    """Catch duplicate headers_template keys differing only in case (httpx sends both)."""
+    class _Prov:
+        name = "dup-hdr-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = hdrs
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "duplicate headers_template header" in out
+    assert expected_a in out
+    assert expected_b in out
+    assert doctor.HEADERS_ENTRY_HINT in out
+    assert "[OK]" not in out
+    assert "secret-a" not in out
+    assert "secret-b" not in out
+    assert "uuid-a" not in out
+    assert "uuid-b" not in out
+
+
+def test_doctor_allows_distinct_headers_template_keys(capsys) -> None:
+    """Distinct header names pass cleanly."""
+    class _Prov:
+        name = "distinct-hdr-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {"X-Trace": "val-1", "X-Region": "eu"}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "duplicate headers_template header" not in out
+    assert "[OK]" in out
+
+
+
 
 
 
