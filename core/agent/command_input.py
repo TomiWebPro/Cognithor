@@ -586,7 +586,16 @@ def unknown_command_error(command: str) -> dict:
     both paths, including slash-prefixed names (which ``normalize_command``
     deliberately leaves inert on both).
     """
-    return {"error": f"Unknown command: {command}", "type": "error"}
+    return {
+        "error": f"Unknown command: {command}",
+        "type": "error",
+        "hint": (
+            f"Use a valid top-level command (open_app, execute, input, close_tab, "
+            f"hide_tab, unhide_tab, notes, diary, wait_duration, wait_until, set_alarm). "
+            f'To run an app use {{"command": "execute", "app_id": "{command}", "action": {{...}}}}; '
+            f'to run a shell command use execute with app_id="terminal".'
+        ),
+    }
 
 
 def array_element_error(element) -> dict:
