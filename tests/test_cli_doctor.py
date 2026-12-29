@@ -2732,6 +2732,62 @@ def test_doctor_ignores_control_chars_in_api_key_when_auth_type_none(capsys) -> 
     assert doctor.API_KEY_HINT not in out
 
 
+@pytest.mark.parametrize("api_key", [
+    "sk-sentinel\u2013endash",
+    "sk-sentinel\u200bzwsp",
+    "sk-sentinel\u00a0nbsp",
+    "sk-sentinel\xe9latin1",
+])
+def test_doctor_warns_on_non_ascii_api_key_without_leaking(capsys, api_key) -> None:
+    """Q25/Q27: httpx.Headers raises UnicodeEncodeError on non-ASCII api_key values."""
+    class _Prov:
+        name = "nonascii-key-prov"
+        models = {"m": "m"}
+        api_key = None
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    prov = _Prov()
+    prov.api_key = api_key
+
+    class _Tracker:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: nonascii-key-prov:" in out
+    assert "non-ASCII character" in out
+    assert doctor.API_KEY_HINT in out
+    assert "[OK]" not in out
+    assert api_key not in out
+
+
+def test_doctor_ignores_non_ascii_api_key_when_auth_type_none(capsys) -> None:
+    """When auth_type is 'none', api_key is not sent in auth headers."""
+    class _Prov:
+        name = "no-auth-nonascii"
+        models = {"m": "m"}
+        api_key = "sk-unused\u2013val"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "none"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "non-ASCII" not in out
+    assert doctor.API_KEY_HINT not in out
+
+
 
 
 
