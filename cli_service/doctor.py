@@ -588,9 +588,11 @@ def _body_template_problem(raw) -> str | None:
     except ValueError as exc:
         return f"invalid body_template syntax ({exc})"
     try:
-        json.loads(rendered)
+        parsed = json.loads(rendered)
     except json.JSONDecodeError:
         return "body_template does not render to valid JSON"
+    if not isinstance(parsed, dict):
+        return f"body_template must render to a JSON object, got {type(parsed).__name__}"
     return None
 
 
