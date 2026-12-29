@@ -3170,6 +3170,73 @@ def test_doctor_valid_endpoint_path_still_passes(capsys) -> None:
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize(
+    "bad_base_url",
+    [
+        "http://[bad",
+        "https://[::1",
+        "http://example.com]80",
+        "http://[:::1]:80/v1",
+    ],
+)
+def test_doctor_does_not_crash_on_malformed_ipv6_base_url(
+    capsys, bad_base_url
+) -> None:
+    """Q25/Q27: malformed IPv6 base_url must warn instead of raising ValueError."""
+    class _BadProv:
+        name = "bad-ipv6-url"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = bad_base_url
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _GoodProv:
+        name = "later-ok-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv(), _GoodProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ipv6-url:" in out
+    assert "invalid base_url" in out
+    assert "[OK] provider: later-ok-prov:" in out
+    assert "sk-valid-key" not in out
+
+
+def test_doctor_valid_ipv6_base_url_still_passes(capsys) -> None:
+    """Q25/Q27: valid bracketed IPv6 base_url remains [OK]."""
+    class _Prov:
+        name = "good-ipv6-url"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://[2606:2800:220:1:248:1893:25c8:1946]/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[OK] provider: good-ipv6-url:" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
