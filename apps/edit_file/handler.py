@@ -43,6 +43,25 @@ def _requested_file_path(params: dict) -> str:
     return ""
 
 
+def _first_present_str(params: dict, keys: tuple[str, ...], default: Optional[str]) -> Optional[str]:
+    """Return the first non-None value among alias keys (preserving empty string '')."""
+    if not isinstance(params, dict):
+        return default
+    for key in keys:
+        if key in params and params[key] is not None:
+            return params[key]
+    return default
+
+
+def _first_present_bool(params: dict, keys: tuple[str, ...], default: bool = False) -> bool:
+    if not isinstance(params, dict):
+        return default
+    for key in keys:
+        if key in params and params[key] is not None:
+            return bool(params[key])
+    return default
+
+
 def _tab_params_for_result(params: dict, result: dict) -> dict:
     """Keep the target path alongside a compact result (issue #072).
 
@@ -73,10 +92,16 @@ def execute_edit_file(
             "error": "filePath is required (path, file_path, filename, and file are accepted as aliases)",
         }
     if old_string is None or old_string == "":
-        return {"success": False, "error": "oldString is required and must be non-empty"}
+        return {
+            "success": False,
+            "error": "oldString is required and must be non-empty (old_string, oldText, and old_text are accepted as aliases)",
+        }
     # Issue #413: a missing newString must fail loudly, never delete silently.
     if new_string is None:
-        return {"success": False, "error": "newString is required"}
+        return {
+            "success": False,
+            "error": "newString is required (new_string, newText, and new_text are accepted as aliases)",
+        }
     if old_string == new_string:
         return {"success": False, "error": "newString must differ from oldString"}
 
@@ -266,9 +291,9 @@ class EditFileHandler(AppHandler):
     def execute(self, params: dict) -> dict:
         result = execute_edit_file(
             _requested_file_path(params),
-            params.get("oldString", ""),
-            params.get("newString"),
-            replace_all=bool(params.get("replaceAll", False)),
+            _first_present_str(params, ("oldString", "old_string", "oldText", "old_text"), ""),
+            _first_present_str(params, ("newString", "new_string", "newText", "new_text"), None),
+            replace_all=_first_present_bool(params, ("replaceAll", "replace_all"), False),
             app_config=params.get("_app_config"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
