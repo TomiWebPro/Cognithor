@@ -2174,6 +2174,14 @@ def _headers_entry_fixture(name: str, headers_template):
      "invalid value for headers_template header 'X-Probe' (expected str, got int)"),
     ("none-value", {"X-Probe": None},
      "invalid value for headers_template header 'X-Probe' (expected str, got NoneType)"),
+    ("zwsp-value", {"X-Probe": "abc\u200bdef"},
+     "invalid value for headers_template header 'X-Probe' (non-ASCII character in header value)"),
+    ("endash-value", {"X-Probe": "a\u2013b"},
+     "invalid value for headers_template header 'X-Probe' (non-ASCII character in header value)"),
+    ("nbsp-value", {"X-Probe": "a\u00a0b"},
+     "invalid value for headers_template header 'X-Probe' (non-ASCII character in header value)"),
+    ("latin1-value", {"X-Probe": "caf\xe9"},
+     "invalid value for headers_template header 'X-Probe' (non-ASCII character in header value)"),
 ])
 def test_doctor_warns_on_bad_headers_template_entries(capsys, name, headers, expected):
     """Q25/Q27: httpx rejects bad header names/values before HTTP; doctor used to [OK]."""
@@ -2182,11 +2190,15 @@ def test_doctor_warns_on_bad_headers_template_entries(capsys, name, headers, exp
     assert f"[WARN] provider: {name}: models 1, key set - {expected}" in out
     assert "fix headers_template in cognithor -i -> Provider Management" in out
     assert "[OK]" not in out
+    for val in headers.values():
+        if isinstance(val, str) and len(val) > 1:
+            assert val not in out
 
 
 def test_doctor_accepts_valid_headers_template_entries(capsys) -> None:
     doctor.check_providers(_headers_entry_fixture(
-        "hdrs-ok", {"X-Probe": "abc", "x-opencode-session": "8f14e45f-ceea-467a-9a3c-1d0e8f9a6c2b"}))
+        "hdrs-ok", {"X-Probe": "abc", "x-opencode-session": "8f14e45f-ceea-467a-9a3c-1d0e8f9a6c2b",
+                    "X-Bytes": b"abc\x80def"}))
     out = capsys.readouterr().out
     assert "[OK] provider: hdrs-ok: models 1, key set" in out
     assert "[WARN]" not in out

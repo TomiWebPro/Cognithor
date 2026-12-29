@@ -356,7 +356,7 @@ def _valid_auth_header_name(name: str) -> bool:
 
 HEADERS_ENTRY_HINT = (
     "fix headers_template in cognithor -i -> Provider Management: every key must be an "
-    "RFC 7230 header name and every value a string without CR/LF/control characters "
+    "RFC 7230 header name and every value an ASCII string without CR/LF/control characters "
     "(endpoint/providers.py passes dict(headers_template) straight to httpx on every chat)"
 )
 
@@ -367,8 +367,9 @@ def _headers_template_entry_problem(raw) -> str | None:
     endpoint/providers.py:289 does ``headers = dict(self.record.headers_template)``
     and hands it to httpx on every request. httpx rejects names with spaces
     (``LocalProtocolError: Illegal header name``), values with CR/LF
-    (``Illegal header value``), and non-str values (``TypeError``) before any
-    HTTP call — all while doctor previously reported [OK].
+    (``Illegal header value``), non-ASCII str values (``UnicodeEncodeError``),
+    and non-str values (``TypeError``) before any HTTP call — all while doctor
+    previously reported [OK].
     """
     if not isinstance(raw, dict):
         return None
@@ -382,6 +383,9 @@ def _headers_template_entry_problem(raw) -> str | None:
         if any(c < 0x20 or c == 0x7F for c in chars):
             return (f"invalid value for headers_template header {name!r} "
                     "(CR/LF/control character in header value)")
+        if isinstance(value, str) and any(ord(ch) > 0x7F for ch in value):
+            return (f"invalid value for headers_template header {name!r} "
+                    "(non-ASCII character in header value)")
     return None
 
 
