@@ -804,7 +804,9 @@ def check_providers(tracker) -> None:
                     "invalid endpoint_path (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
                 )
             elif isinstance(raw_endpoint_path, str) and (
-                ".." in raw_endpoint_path.split("?", 1)[0].split("#", 1)[0].split("/")
+                ".." in __import__("urllib.parse", fromlist=["unquote"]).unquote(
+                    raw_endpoint_path.split("?", 1)[0].split("#", 1)[0]
+                ).split("/")
             ):
                 target_problem = (
                     "invalid endpoint_path (contains '..' path-traversal segment; "

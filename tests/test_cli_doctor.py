@@ -3716,6 +3716,43 @@ def test_doctor_warns_on_dotdot_segment_in_endpoint_path(capsys, bad_path) -> No
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize("bad_path", [
+    "/v1/%2e%2e/admin",
+    "/v1/%2E./admin",
+    "/v1/.%2e/admin",
+    "/v1/..%2fadmin",
+    "https://api.example.invalid/v1/%2e%2e/admin",
+])
+def test_doctor_warns_on_percent_encoded_dotdot_in_endpoint_path(capsys, bad_path) -> None:
+    """Q25/Q27: percent-encoded '..' path-traversal segments in endpoint_path warn; query stays OK."""
+    class _Prov:
+        def __init__(self, name: str, ep: str):
+            self.name = name
+            self.models = {"m1": "m1"}
+            self.api_key = "sk-valid-key"
+            self.base_url = "https://api.example.invalid/v1"
+            self.endpoint_path = ep
+            self.headers_template = {}
+            self.auth_type = "bearer"
+            self.auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [
+                _Prov("bad-pct-dotdot", bad_path),
+                _Prov("ok-query-pct", "/chat/completions?q=%2e%2e"),
+                _Prov("ok-plain", "/chat/completions"),
+            ]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-pct-dotdot:" in out
+    assert "path-traversal segment" in out
+    assert "[OK] provider: ok-query-pct:" in out
+    assert "[OK] provider: ok-plain:" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 
