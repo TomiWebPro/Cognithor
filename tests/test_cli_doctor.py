@@ -3402,6 +3402,62 @@ def test_doctor_warns_on_query_or_fragment_in_base_url(
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize(
+    "bad_endpoint_path",
+    [
+        "/chat/completions#frag",
+        "/chat/completions#",
+        "/chat\\completions",
+        "\\v1\\chat",
+    ],
+)
+def test_doctor_warns_on_fragment_or_backslash_in_endpoint_path(
+    capsys, bad_endpoint_path
+) -> None:
+    """Q25/Q27: '#' fragments are stripped by httpx and '\\\\' is invalid in paths."""
+    class _BadProv:
+        name = "bad-ep-frag"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = bad_endpoint_path
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-ep-frag:" in out
+    assert "invalid endpoint_path" in out
+    assert "sk-valid-key" not in out
+
+
+def test_doctor_allows_query_in_endpoint_path(capsys) -> None:
+    """Azure-style query params on endpoint_path stay [OK]."""
+    class _OkProv:
+        name = "ok-ep-query"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions?api-version=2024-02-01"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_OkProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[OK] provider: ok-ep-query:" in out
+    assert "sk-valid-key" not in out
+
+
 
 
 

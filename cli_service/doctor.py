@@ -777,6 +777,13 @@ def check_providers(tracker) -> None:
                 target_problem = (
                     "invalid endpoint_path (contains whitespace; httpx percent-encodes it to %20)"
                 )
+            elif isinstance(raw_endpoint_path, str) and (
+                "#" in raw_endpoint_path or "\\" in raw_endpoint_path
+            ):
+                target_problem = (
+                    "invalid endpoint_path (contains '#' fragment or '\\' backslash; "
+                    "fragments are stripped from HTTP requests)"
+                )
             else:
                 from endpoint.providers import validate_provider_target
                 try:
