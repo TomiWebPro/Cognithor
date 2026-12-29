@@ -850,26 +850,25 @@ def check_provider_models_column(svc) -> None:
         try:
             raw_active = row["active_models"]
         except (KeyError, IndexError, TypeError):
-            continue
-        if raw_active is None or (isinstance(raw_active, str) and not raw_active.strip()):
-            continue
-        try:
-            parsed_active = json.loads(raw_active) if isinstance(raw_active, str) else raw_active
-        except (json.JSONDecodeError, TypeError):
-            active_problems.append(
-                f"{name}: malformed active_models JSON (expected a JSON object)")
-            continue
-        if not isinstance(parsed_active, dict):
-            active_problems.append(
-                f"{name}: active_models must be a JSON object, got {type(parsed_active).__name__}")
-        else:
-            bad = [(k, type(v).__name__) for k, v in parsed_active.items()
-                   if not isinstance(v, bool)]
-            if bad:
-                k, kind = bad[0]
+            raw_active = None
+        if raw_active is not None and not (isinstance(raw_active, str) and not raw_active.strip()):
+            try:
+                parsed_active = json.loads(raw_active) if isinstance(raw_active, str) else raw_active
+            except (json.JSONDecodeError, TypeError):
                 active_problems.append(
-                    f"{name}: active_models values must be booleans "
-                    f"({k!r} is {kind})")
+                    f"{name}: malformed active_models JSON (expected a JSON object)")
+            else:
+                if not isinstance(parsed_active, dict):
+                    active_problems.append(
+                        f"{name}: active_models must be a JSON object, got {type(parsed_active).__name__}")
+                else:
+                    bad = [(k, type(v).__name__) for k, v in parsed_active.items()
+                           if not isinstance(v, bool)]
+                    if bad:
+                        k, kind = bad[0]
+                        active_problems.append(
+                            f"{name}: active_models values must be booleans "
+                            f"({k!r} is {kind})")
         try:
             raw_streaming = row["is_streaming"]
         except (KeyError, IndexError, TypeError):

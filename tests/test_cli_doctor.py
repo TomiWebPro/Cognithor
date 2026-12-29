@@ -2515,5 +2515,50 @@ def test_doctor_preserves_extra_detail_and_header_hints_on_invalid_base_url(
     assert "[OK]" not in out
 
 
+@pytest.mark.parametrize("row,expected_substr", [
+    (
+        {"name": "null-active-bad-stream", "models": '{"m": "m"}', "active_models": None, "is_streaming": "false"},
+        "invalid is_streaming 'false'",
+    ),
+    (
+        {"name": "empty-active-bad-stream", "models": '{"m": "m"}', "active_models": "   ", "is_streaming": "yes"},
+        "invalid is_streaming 'yes'",
+    ),
+    (
+        {"name": "bad-active-bad-stream", "models": '{"m": "m"}', "active_models": "{not-json", "is_streaming": 2},
+        "invalid is_streaming 2",
+    ),
+    (
+        {"name": "missing-active-bad-stream", "models": '{"m": "m"}', "is_streaming": "false"},
+        "invalid is_streaming 'false'",
+    ),
+])
+def test_doctor_provider_models_column_still_checks_is_streaming_without_active_models(
+    capsys, row, expected_substr
+):
+    """Q25/Q27: null/empty/malformed/missing active_models must not skip is_streaming check."""
+    class _Svc:
+        def query(self, sql):
+            return [row]
+
+    doctor.check_provider_models_column(_Svc())
+    out = capsys.readouterr().out
+    assert "[WARN] provider data:" in out
+    assert expected_substr in out
+    assert doctor.IS_STREAMING_HINT in out
+    assert "[OK]" not in out
+
+
+def test_doctor_provider_models_column_valid_row_with_null_active_models_is_quiet(capsys):
+    class _Svc:
+        def query(self, sql):
+            return [{"name": "ok-row", "models": '{"m": "m"}', "active_models": None, "is_streaming": 0}]
+
+    doctor.check_provider_models_column(_Svc())
+    out = capsys.readouterr().out
+    assert out == ""
+
+
+
 
 
