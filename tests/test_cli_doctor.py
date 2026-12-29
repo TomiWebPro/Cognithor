@@ -3543,6 +3543,49 @@ def test_doctor_warns_on_backslash_in_base_url(capsys, bad_url) -> None:
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize("bad_url", [
+    "https://alice:topsecret123@api.example.invalid/v1",
+    "https://tokenonly@api.example.invalid/v1",
+    "https://svcacct:s3cr3tpw@127.0.0.1:4464/v1",
+])
+def test_doctor_warns_on_userinfo_in_base_url_without_leaking(capsys, bad_url) -> None:
+    """Q25/Q27: embedded userinfo in base_url bypasses redaction and must WARN."""
+    class _BadProv:
+        name = "userinfo-base-url"
+        models = {"m1": "m1"}
+        api_key = "sk-valid-key"
+        base_url = bad_url
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _OkProv:
+        name = "plain-base-url"
+        models = {"m1": "m1"}
+        api_key = "sk-valid-key"
+        base_url = "https://api.example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv(), _OkProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: userinfo-base-url:" in out
+    assert "embedded userinfo" in out
+    assert "topsecret123" not in out
+    assert "tokenonly" not in out
+    assert "s3cr3tpw" not in out
+    assert "[OK] provider: plain-base-url:" in out
+    assert "sk-valid-key" not in out
+
+
+
 
 
 

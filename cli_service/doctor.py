@@ -747,11 +747,17 @@ def check_providers(tracker) -> None:
                 valid_port = False
             has_query_or_frag = "?" in raw_base_url or "#" in raw_base_url
             has_backslash = "\\" in raw_base_url
+            has_userinfo = parsed_url is not None and (
+                parsed_url.username is not None
+                or parsed_url.password is not None
+                or "@" in parsed_url.netloc
+            )
             valid_url = (
                 not has_ctrl
                 and not has_ws
                 and not has_query_or_frag
                 and not has_backslash
+                and not has_userinfo
                 and parsed_url is not None
                 and parsed_url.scheme in ("http", "https")
                 and bool(parsed_url.hostname)
@@ -842,6 +848,10 @@ def check_providers(tracker) -> None:
                                       target_problem, entry_problem) if q]
         extra_detail = (" - " + "; ".join(extra_problems)) if extra_problems else ""
         if is_invalid_url_type:
+            has_userinfo = False
+        elif raw_base_url is None:
+            has_userinfo = False
+        if is_invalid_url_type:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})"
                  + extra_detail,
@@ -849,7 +859,12 @@ def check_providers(tracker) -> None:
                  + session_hint_suffix + headers_hint_suffix
                  + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not valid_url:
-            _add(WARN, "provider", detail + f" - invalid base_url {raw_base_url!r}" + extra_detail,
+            bad_url_desc = (
+                "invalid base_url (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
+                if (has_userinfo and parsed_url is not None and bool(parsed_url.hostname))
+                else f"invalid base_url {raw_base_url!r}"
+            )
+            _add(WARN, "provider", detail + f" - {bad_url_desc}" + extra_detail,
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
                  + session_hint_suffix + headers_hint_suffix
                  + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
