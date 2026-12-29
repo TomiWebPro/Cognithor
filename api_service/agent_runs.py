@@ -58,7 +58,7 @@ def max_goal_chars() -> int:
                                           MAX_GOAL_CHARS)))
     except ValueError:
         return MAX_GOAL_CHARS
-MAX_TOKENS_CAP = 32768
+MAX_TOKENS_CAP = 131072
 MAX_STORED_RUNS = 100
 
 # Default instruction set for API runs: the JSON command protocol the runner
