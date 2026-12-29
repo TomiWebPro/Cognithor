@@ -32,6 +32,17 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
+def _requested_file_path(params: dict) -> str:
+    """Accept canonical filePath plus common aliases (path, file_path, filename, file)."""
+    if not isinstance(params, dict):
+        return ""
+    for key in ("filePath", "path", "file_path", "filename", "file"):
+        val = params.get(key)
+        if val not in (None, "") and str(val).strip() != "":
+            return str(val)
+    return ""
+
+
 def _tab_params_for_result(params: dict, result: dict) -> dict:
     """Keep the target path alongside a compact result (issue #072).
 
@@ -43,8 +54,8 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
     tab_params = {"result": stored}
-    file_path = params.get("filePath")
-    if file_path not in (None, ""):
+    file_path = _requested_file_path(params)
+    if file_path:
         tab_params["filePath"] = file_path
     return tab_params
 
@@ -57,7 +68,10 @@ def execute_edit_file(
     app_config: Optional[dict] = None,
 ) -> dict:
     if file_path is None or str(file_path).strip() == "":
-        return {"success": False, "error": "filePath is required"}
+        return {
+            "success": False,
+            "error": "filePath is required (path, file_path, filename, and file are accepted as aliases)",
+        }
     if old_string is None or old_string == "":
         return {"success": False, "error": "oldString is required and must be non-empty"}
     # Issue #413: a missing newString must fail loudly, never delete silently.
@@ -221,7 +235,7 @@ def generate_edit_file_interface(
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
-    file_path = params.get("filePath") or (result or {}).get("path", "")
+    file_path = _requested_file_path(params) or (result or {}).get("path", "")
     if file_path:
         lines.append(f"  Target file: {_cap_path(file_path)}")
 
@@ -234,7 +248,7 @@ def generate_edit_file_interface(
     else:
         lines.append(
             not_executed(
-                "Not executed yet. Run execute with filePath, oldString, and newString to edit."
+                'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "oldString": "...", "newString": "..."} to edit.'
             )
         )
 
@@ -251,7 +265,7 @@ class EditFileHandler(AppHandler):
 
     def execute(self, params: dict) -> dict:
         result = execute_edit_file(
-            params.get("filePath", ""),
+            _requested_file_path(params),
             params.get("oldString", ""),
             params.get("newString"),
             replace_all=bool(params.get("replaceAll", False)),
