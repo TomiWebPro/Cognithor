@@ -2982,6 +2982,68 @@ def test_doctor_allows_distinct_headers_template_keys(capsys) -> None:
     assert "[OK]" in out
 
 
+@pytest.mark.parametrize(
+    "hdrs,expected_name",
+    [
+        ({"X-Trace": " secret-lead"}, "X-Trace"),
+        ({"X-Trace": "secret-trail "}, "X-Trace"),
+        ({"x-opencode-session": " uuid-both "}, "x-opencode-session"),
+        ({"X-Custom": b" secret-bytes"}, "X-Custom"),
+    ],
+)
+def test_doctor_warns_on_headers_template_value_whitespace(
+    capsys, hdrs, expected_name
+) -> None:
+    """Catch leading/trailing whitespace in headers_template values (h11 LocalProtocolError)."""
+    class _Prov:
+        name = "ws-hdr-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = hdrs
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN]" in out
+    assert "leading/trailing whitespace in header value" in out
+    assert expected_name in out
+    assert doctor.HEADERS_ENTRY_HINT in out
+    assert "[OK]" not in out
+    assert "secret-lead" not in out
+    assert "secret-trail" not in out
+    assert "uuid-both" not in out
+    assert "secret-bytes" not in out
+
+
+def test_doctor_allows_headers_template_trimmed_value(capsys) -> None:
+    """Trimmed header values with internal spaces pass cleanly."""
+    class _Prov:
+        name = "ok-hdr-prov"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {"X-Trace": "val-1", "User-Agent": "cognithor/1.0 demo"}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_Prov()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "leading/trailing whitespace in header value" not in out
+    assert "[OK]" in out
+
+
 
 
 

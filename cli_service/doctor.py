@@ -411,6 +411,11 @@ def _headers_template_entry_problem(
         if isinstance(value, str) and any(ord(ch) > 0x7F for ch in value):
             return (f"invalid value for headers_template header {name!r} "
                     "(non-ASCII character in header value)")
+        if (isinstance(value, str) and value != value.strip()) or (
+            isinstance(value, bytes) and value != value.strip()
+        ):
+            return (f"invalid value for headers_template header {name!r} "
+                    "(leading/trailing whitespace in header value)")
     return None
 
 
