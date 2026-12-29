@@ -2441,3 +2441,43 @@ def test_doctor_preserves_is_streaming_hint_with_earlier_provider_warning(
     assert "[OK]" not in out
 
 
+@pytest.mark.parametrize("override_field,override_val", [
+    ("api_key", ""),
+    ("models", []),
+    ("headers_template", ["not-a-dict"]),
+    ("base_url", "https://opencode.ai/zen/go/v1"),
+])
+def test_doctor_preserves_target_fix_hint_with_earlier_provider_warning(
+    capsys, override_field, override_val
+):
+    """Q25/Q27: TARGET_FIX_HINT must not be dropped when earlier checks warn."""
+    tracker = _streaming_fixture("target-combo-bad", False)
+    prov = tracker.list_providers()[0]
+    prov.endpoint_path = "https://other.example.com/v1/chat"
+    setattr(prov, override_field, override_val)
+    if override_field == "base_url":
+        prov.headers_template = {}
+    class _One:
+        def list_providers(self):
+            return [prov]
+    doctor.check_providers(_One())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: target-combo-bad:" in out
+    assert "validate_provider_target rejects it on every chat" in out
+    assert "[OK]" not in out
+
+
+def test_doctor_target_only_keeps_ok_when_endpoint_path_valid(capsys):
+    tracker = _streaming_fixture("target-ok", False)
+    prov = tracker.list_providers()[0]
+    prov.endpoint_path = "/chat/completions"
+    class _One:
+        def list_providers(self):
+            return [prov]
+    doctor.check_providers(_One())
+    out = capsys.readouterr().out
+    assert "[OK] provider: target-ok: models 1, key set" in out
+    assert "[WARN]" not in out
+
+
+
