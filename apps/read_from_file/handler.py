@@ -43,13 +43,16 @@ def _service_path_error(resolved: str) -> Optional[str]:
     return "Service configuration paths are not accessible to apps (issue #182)"
 
 
-_MAX_CONTENT_CHARS = 16000
-_HARD_MAX_CONTENT_CHARS = 128000
+# Default window = whole file up to the hard cap (editor semantics:
+# opening a file loads it). The 256KB huge-file gate still asks first
+# for very large files; start_line/end_line select sections on purpose.
+_MAX_CONTENT_CHARS = 512_000
+_HARD_MAX_CONTENT_CHARS = 512_000
 # The past-action row is the only channel a read result reaches the model on
 # later turns (compact_for_past_action keeps past_action_summary but drops
-# `content`, capped at 300 chars). Keep the summary under that cap while
+# `content`, capped at 1000 chars). Keep the summary under that cap while
 # carrying a single-line preview of the text that was just read.
-_SUMMARY_MAX_CHARS = 280
+_SUMMARY_MAX_CHARS = 1000
 _SUMMARY_PREVIEW_MIN = 20
 # The execute result may carry the full windowed preview, and the copy
 # persisted into tab params is what the agent sees on later turns - so it gets
@@ -491,7 +494,7 @@ def generate_read_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "start_line": 1, "end_line": 200, "max_chars": 16000} to read. Huge files ask for confirm_large or a line range first.',
+        'Not executed yet. Run execute with {"filePath" (or "path" / "file_path"): "...", "start_line": 1, "end_line": 200, "max_chars": 512000} to read. Huge files ask for confirm_large or a line range first.',
     )
 
 

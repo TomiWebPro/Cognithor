@@ -65,7 +65,9 @@ _CIRCULAR_REF_MARKER = "<circular reference>"
 # the agent reasons from, so the default is deliberately far beyond normal
 # sessions (the agent's own context_window is the real limit); this exists only
 # to keep one pathological turn from re-paying megabytes every turn.
-_DEFAULT_CONTEXT_CHAR_BUDGET = 1_000_000
+# Matches a 1M-token model window at ~4 chars/token: the char budget
+# must not bind before the token window the agent was configured with.
+_DEFAULT_CONTEXT_CHAR_BUDGET = 4_000_000
 
 
 # Issue #242: ``tab_label`` is model-controlled via the brace-parsed open
@@ -75,7 +77,7 @@ _DEFAULT_CONTEXT_CHAR_BUDGET = 1_000_000
 # cost. Bound it at the shared open_app choke point (before persisting) and
 # again at render time, so labels already stored in agent_open_apps cannot
 # bypass the cap. apps/_lib/ is gate-owned, so this lives in frozen core.
-_MAX_TAB_LABEL_CHARS = 120
+_MAX_TAB_LABEL_CHARS = 512
 _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 
 
@@ -87,13 +89,13 @@ _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 # an observable error). System tabs (__note__, persistent tiers) are exempt:
 # notes are bounded by lifetime + render cap (#258), persistent tiers are
 # singletons.
-_MAX_EPHEMERAL_TABS_PER_AGENT = 200
+_MAX_EPHEMERAL_TABS_PER_AGENT = 2000
 # Hard ceiling on serialized open params. Handlers render params["result"]
 # bodies, so an uncapped forged body would persist past every execute-time cap
 # and be re-sent every turn. Sized for the agent's real working set: a full
 # 128k-char file read must fit, so 1 MB - the per-turn context budget (from
 # context_window) is what bounds the total, not this.
-_MAX_OPEN_PARAMS_BYTES = 1024 * 1024
+_MAX_OPEN_PARAMS_BYTES = 16 * 1024 * 1024
 
 
 def _cap_tab_label(tab_label):

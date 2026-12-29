@@ -63,11 +63,12 @@ def test_ten_file_listing_keeps_every_name(tmp_path) -> None:
 
 
 def test_outrageous_listing_stays_bounded(tmp_path) -> None:
-    # The listing itself is the ceiling: MAX_LIMIT=200 entries of <=40-char
+    # The listing itself is the ceiling: MAX_LIMIT=5000 entries of <=40-char
     # names, so the summary is bounded by the app's own slice, not a count cap.
-    path = _mkdir_with(tmp_path, [f"{'n' * 36}-{i:03d}.txt" for i in range(300)])
-    summary = execute_list_directory(path, app_config=_config(tmp_path))["past_action_summary"]
-    assert len(summary) < 9000
+    path = _mkdir_with(tmp_path, [f"{'n' * 36}-{i:04d}.txt" for i in range(5100)])
+    result = execute_list_directory(path, app_config=_config(tmp_path))
+    summary = result["past_action_summary"]
+    assert result["returned_count"] == 5000
     assert "+100 more" in summary and summary.endswith(" (truncated)")
 
 

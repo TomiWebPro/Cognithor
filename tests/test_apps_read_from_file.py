@@ -278,8 +278,11 @@ def test_huge_file_gate_outline_and_bypasses() -> None:
 
         confirmed = execute_read_file(str(target), app_config=config, confirm_large=True)
         assert confirmed["success"] is True
-        assert confirmed["truncated"] is True
+        # Default window is now the whole file up to the 512k cap: this
+        # ~500KB file loads entirely once confirmed.
+        assert confirmed["truncated"] is False
         assert confirmed["content"].startswith("filler line")
+        assert "def important_thing():" in confirmed["content"]
 
 
 def test_huge_file_gate_through_dispatch() -> None:

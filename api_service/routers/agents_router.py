@@ -550,7 +550,7 @@ async def create_agent(
         context_window = int(context_window)
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="'context_window' must be an integer")
-    max_past_actions = payload.get("max_past_actions", 500)
+    max_past_actions = payload.get("max_past_actions", 2000)
     try:
         max_past_actions = int(max_past_actions)
     except (TypeError, ValueError):

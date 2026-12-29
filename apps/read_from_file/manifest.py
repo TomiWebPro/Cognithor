@@ -24,9 +24,9 @@ MANIFEST = {
         {
             "name": "max_chars",
             "type": "integer",
-            "description": "Maximum characters to return in this window (default 16000, capped at 128000).",
+            "description": "Maximum characters to return in this window (default: whole file, capped at 512000).",
             "required": False,
-            "default": 16000,
+            "default": 512000,
         },
         {
             "name": "start_line",

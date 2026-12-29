@@ -103,17 +103,17 @@ def _name_matches(name: str, query: str, case_sensitive: bool) -> bool:
 def execute_file_search(
     query: str,
     path: str = ".",
-    max_results: int = 50,
+    max_results: int = 1000,
     case_sensitive: bool = False,
-    max_scanned_entries: int = 20000,
+    max_scanned_entries: int = 200000,
     app_config: Optional[dict] = None,
 ) -> dict:
     query = (query or "").strip()
     if not query:
         return {"success": False, "error": "query is required"}
 
-    max_results = _coerce_int(max_results, 50, min_value=1)
-    max_scanned_entries = _coerce_int(max_scanned_entries, 20000, min_value=1)
+    max_results = _coerce_int(max_results, 1000, min_value=1)
+    max_scanned_entries = _coerce_int(max_scanned_entries, 200000, min_value=1)
 
     try:
         root = resolve_fs_path(

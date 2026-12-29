@@ -55,7 +55,7 @@ LIST_NOTES_CONTENT_CAP = 8000
 # storage written before the dispatch-path caps cannot bypass them.
 _NOTE_TITLE_MAX_CHARS = 120
 _NOTE_TITLE_SUFFIX = "... [truncated]"
-_NOTE_LIFETIME_CAP = 1000
+_NOTE_LIFETIME_CAP = 100000
 
 
 def _truncate_note_title(title) -> str:
@@ -105,7 +105,7 @@ class NotesManager:
         agent_id: str,
         title: str = "",
         content: str = "",
-        max_interactions: int = 1000,
+        max_interactions: int = _NOTE_LIFETIME_CAP,
     ) -> str:
         # Issues #251/#258: clamp at the storage choke point too, so rows
         # written via the API router or older sessions cannot bypass the

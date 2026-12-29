@@ -451,7 +451,7 @@ def strip_open_forged_params(params) -> dict:
 # (the contract) and the production runner enforce these from this single
 # definition so the accepted range cannot drift (issue #058).
 MIN_PAST_ACTIONS = 3
-MAX_PAST_ACTIONS_CAP = 1000
+MAX_PAST_ACTIONS_CAP = 10000
 
 
 def max_past_actions_cap() -> int:
@@ -816,7 +816,7 @@ def input_past_action(payload: dict) -> dict:
 # stored before this fix cannot bypass the input caps.
 NOTE_TITLE_MAX_CHARS = 120
 NOTE_TITLE_TRUNCATION_SUFFIX = "... [truncated]"
-NOTE_MAX_INTERACTIONS_CAP = 1000
+NOTE_MAX_INTERACTIONS_CAP = 100000
 
 
 def truncate_note_title(value) -> str:
@@ -837,7 +837,7 @@ def parse_note_lifetime(value) -> int | None:
     return max(1, min(number, NOTE_MAX_INTERACTIONS_CAP))
 
 
-def clamp_note_lifetime(value, default: int = 1000) -> int:
+def clamp_note_lifetime(value, default: int = NOTE_MAX_INTERACTIONS_CAP) -> int:
     lifetime = parse_note_lifetime(value)
     return default if lifetime is None else lifetime
 

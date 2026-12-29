@@ -19,9 +19,9 @@ _MAX_QUERY_CHARS = 500
 # (0 matches, truncated=True) even though the scan budget is 8 MB.  The
 # per-file cap must not be tighter than the whole-scan ceiling (PLAN P1b).
 _MAX_FILE_BYTES = _MAX_TOTAL_BYTES = 8 * 1024 * 1024
-_MAX_LINE_CHARS = 200
+_MAX_LINE_CHARS = 1000
 _MAX_FILES = 300
-_MAX_MATCHES = 200
+_MAX_MATCHES = 2000
 _MAX_CONTEXT_LINES = 3
 _INTERFACE_MAX_LINES = 40
 _INTERFACE_MAX_CHARS = 4_000
@@ -137,7 +137,7 @@ def execute_code_grep(
     path: str = "",
     file_glob: str = "",
     max_files: int = 100,
-    max_matches: int = 60,
+    max_matches: int = 500,
     context_lines: int = 0,
     app_config: Optional[dict] = None,
 ) -> dict:
@@ -152,7 +152,7 @@ def execute_code_grep(
     case_sensitive = _coerce_bool(case_sensitive, False)
     file_glob = str(file_glob).strip() if file_glob else ""
     file_cap = _coerce_int(max_files, 100, 1, _MAX_FILES)
-    match_cap = _coerce_int(max_matches, 60, 1, _MAX_MATCHES)
+    match_cap = _coerce_int(max_matches, 500, 1, _MAX_MATCHES)
     context = _coerce_int(context_lines, 0, 0, _MAX_CONTEXT_LINES)
 
     flags = 0 if case_sensitive else re.IGNORECASE
@@ -352,7 +352,7 @@ class CodeGrepHandler(AppHandler):
             path=params.get("path", ""),
             file_glob=params.get("file_glob", ""),
             max_files=params.get("max_files", 100),
-            max_matches=params.get("max_matches", 60),
+            max_matches=params.get("max_matches", 500),
             context_lines=params.get("context_lines", 0),
             app_config=app_config,
         )

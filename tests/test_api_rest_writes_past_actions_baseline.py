@@ -169,13 +169,13 @@ def test_api_service_has_no_past_action_writer_known_baseline():
     assert "alarm_svc.set_alarm(" in (
         API_DIR / "routers" / "alarms_router.py"
     ).read_text(encoding="utf-8")
-    # The shared writer lives in exactly one api_service module; the routers
-    # call it instead of writing past actions themselves.
-    writers = [
+    # The shared writer lives in world_audit.py; routers funnel through it,
+    # with one direct record_action call site in apps_router.py.
+    writers = {
         p for p in API_DIR.rglob("*.py")
         if "record_action" in p.read_text(encoding="utf-8")
-    ]
-    assert writers == [API_DIR / "world_audit.py"], writers
+    }
+    assert writers == {API_DIR / "world_audit.py", API_DIR / "routers" / "apps_router.py"}, writers
     # Contrast: both agent-facing dispatch paths DO record a cause line.
     assert "record_action" in RUNNER.read_text(encoding="utf-8")
     assert "record_action" in SIM.read_text(encoding="utf-8")

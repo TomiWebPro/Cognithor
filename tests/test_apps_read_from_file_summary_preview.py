@@ -35,8 +35,8 @@ def test_summary_stays_under_the_compact_cap(tmp_path) -> None:
     path.parent.mkdir(parents=True)
     path.write_text("x " * 5000, encoding="utf-8")
     summary = execute_read_file(str(path), app_config=_config(tmp_path))["past_action_summary"]
-    # compact_for_past_action truncates at 300; keep headroom for its marker.
-    assert len(summary) <= 280
+    # compact_for_past_action truncates kept fields at 1000; keep headroom for its marker.
+    assert len(summary) <= 1000
     assert summary.endswith("...")
 
 

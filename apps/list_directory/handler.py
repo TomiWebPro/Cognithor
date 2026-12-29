@@ -9,8 +9,8 @@ from apps._lib.path_guard import (PathAccessError, path_error_result, resolve_fs
 from core.app.app_manager import AppHandler
 from apps._lib.output import mark_truncated
 
-DEFAULT_LIMIT = 200
-MAX_LIMIT = 200
+DEFAULT_LIMIT = 5000
+MAX_LIMIT = 5000
 
 # Issue #274: the model-supplied path is re-rendered verbatim on every
 # rebuild. Cap the echoed line; the full value stays in params/result.
