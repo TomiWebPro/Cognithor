@@ -12,7 +12,7 @@ def test_api_default_max_turns_allows_legitimate_work():
     assert 1 < DEFAULT_MAX_TURNS < MAX_TURNS_CAP
     opts = _run_options({"goal": "write a report"})
     assert opts["max_turns"] == 12
-    assert opts["max_seconds"] == 120.0
+    assert opts["max_seconds"] == 300.0
     assert opts["temperature"] == 0.7
 
 

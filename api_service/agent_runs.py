@@ -36,7 +36,11 @@ logger = logging.getLogger(__name__)
 # high ceilings (MAX_TURNS_CAP=60) against outrageous inputs.
 DEFAULT_MAX_TURNS = 12
 MAX_TURNS_CAP = 60
-DEFAULT_TIMEOUT_SECONDS = 120.0
+# Q03/08 defaults sweep (iter 273, hy4-flash realworld): 12/26 passing runs
+# exceeded 120 s (range 78.4-157.0 s, mean 116.0 s), leaving 120 s on a
+# knife-edge against the raised DEFAULT_MAX_TURNS=12 and DEFAULT_MAX_TOKENS=32768.
+# MAX_TIMEOUT_SECONDS=1800.0 stays unchanged as the high ceiling.
+DEFAULT_TIMEOUT_SECONDS = 300.0
 MAX_TIMEOUT_SECONDS = 1800.0
 MAX_GOAL_CHARS = 16000
 MAX_SYSTEM_PROMPT_CHARS = 2000
