@@ -745,9 +745,11 @@ def check_providers(tracker) -> None:
             except ValueError:
                 parsed_url = None
                 valid_port = False
+            has_query_or_frag = "?" in raw_base_url or "#" in raw_base_url
             valid_url = (
                 not has_ctrl
                 and not has_ws
+                and not has_query_or_frag
                 and parsed_url is not None
                 and parsed_url.scheme in ("http", "https")
                 and bool(parsed_url.hostname)

@@ -3368,6 +3368,41 @@ def test_doctor_warns_on_whitespace_in_endpoint_path(
     assert "sk-valid-key" not in out
 
 
+@pytest.mark.parametrize(
+    "bad_base_url",
+    [
+        "https://example.invalid/v1?api-version=2024",
+        "https://example.invalid/v1?",
+        "https://example.invalid/v1#section",
+        "https://example.invalid/v1#",
+    ],
+)
+def test_doctor_warns_on_query_or_fragment_in_base_url(
+    capsys, bad_base_url
+) -> None:
+    """Q25/Q27: base_url query/fragment breaks base.rstrip('/') + endpoint_path."""
+    class _BadProv:
+        name = "bad-qf-url"
+        models = {"m": "m"}
+        api_key = "sk-valid-key"
+        base_url = bad_base_url
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    class _Tracker:
+        def list_providers(self):
+            return [_BadProv()]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: bad-qf-url:" in out
+    assert "invalid base_url" in out
+    assert "sk-valid-key" not in out
+
+
+
 
 
 
