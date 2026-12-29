@@ -71,7 +71,11 @@ DEFAULT_RUN_PROMPT = (
     '{"command": "open_app", "app_id": "<app id>"} opens an app and returns '
     'its tab_id and interface; {"command": "execute", "app_id": "<app id>", '
     '"params": {<arguments as the interface describes>}} runs it; '
-    '{"command": "close_tab", "tab_id": "<id>"} closes a tab. You may emit '
+    '{"command": "close_tab", "tab_id": "<id>"} closes a tab; '
+    '{"command": "hide_tab", "tab_id": "<id>"} hides a tab from your '
+    'context without closing it (unhide_tab restores it) - the Context '
+    'Window tab itemises per-tab usage so you can clean up the screen '
+    'yourself. You may emit '
     'several JSON objects in one reply. Only objects with a "command" field '
     "are executed; anything else is ignored. After each reply you will see "
     "the results. Never repeat a command that already succeeded - its result "

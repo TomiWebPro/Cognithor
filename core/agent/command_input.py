@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 SHORTCUTS = {
     "open_app": ("open", "app_id"),
     "close_tab": ("close", "tab_id"),
+    "hide_tab": ("hide", "tab_id"),
+    "unhide_tab": ("unhide", "tab_id"),
     "list_apps": ("apps", None),
     "list_tabs": ("tabs", None),
     "context": ("context", None),
@@ -53,7 +55,7 @@ SHORTCUTS = {
 }
 
 # ``command`` field aliases (mirrors the simulator's command_aliases map).
-COMMAND_ALIASES = {"open_app": "open", "close_tab": "close"}
+COMMAND_ALIASES = {"open_app": "open", "close_tab": "close", "hide_tab": "hide", "unhide_tab": "unhide"}
 
 # Canonical command names accepted on both dispatch paths (issues #579/#580).
 #
@@ -69,6 +71,7 @@ RECOGNIZED_COMMANDS = frozenset({
     "write_diary", "list_diary",
     "set_alarm", "acknowledge_alarm", "wait", "wait_until",
     "execute", "run", "open_app", "close_tab", "open", "close",
+    "hide_tab", "unhide_tab", "hide", "unhide",
     # Issue #280: shared SHORTCUTS keys the runner executes (observation/REPL
     # commands). The simulator's embedded extractor must accept them too
     # (issue #579); whole-input dispatch handles quit/exit separately.
@@ -648,6 +651,11 @@ def close_result(tab_id: str) -> dict:
     return {"tab_id": tab_id, "status": "closed"}
 
 
+def hide_result(tab_id: str, hidden: bool) -> dict:
+    """Bounded ``data`` payload for hide/unhide: reversible screen cleanup."""
+    return {"tab_id": tab_id, "status": "hidden" if hidden else "visible"}
+
+
 def command_result(command: str, data: dict, app_id=None) -> dict:
     """In-turn result entry shared by the runner and simulator (issue #229).
 
@@ -679,6 +687,8 @@ def help_catalog() -> dict:
     return {
         "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
         "close": {"usage": '{"command": "close", "tab_id": "..."}', "description": "Close a non-persistent tab"},
+        "hide": {"usage": '{"command": "hide", "tab_id": "..."}', "description": "Hide a tab from the screen without closing it (reversible)"},
+        "unhide": {"usage": '{"command": "unhide", "tab_id": "..."}', "description": "Restore a tab hidden with hide"},
         "context": {"usage": '{"command": "context"}', "description": "Show current context window"},
         "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
         "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},

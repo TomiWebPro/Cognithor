@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 _MAX_NOTE_TABS_PER_CONTEXT = 50
 _NOTE_TABS_HIDDEN_MARKER = "[+{n} more notes — execute list_notes to view]"
 _HIDDEN_TABS_MARKER = "[+{n} tabs hidden by context budget — reopen to view]"
+_HIDDEN_BY_OPERATOR_MARKER = "[+{n} tabs hidden by you — unhide_tab to restore]"
+_HIDDEN_BY_OPERATOR_MAX_LISTED = 10
 _CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"
 # A compacted body keeps a bounded head preview: the first lines of a file are
 # usually the most informative, and dropping the whole body silently is exactly
@@ -52,9 +54,15 @@ def render_context_sections(
     """Render ordinary tabs and return their count for the context-window tab index."""
     visible = []
     hidden_notes = 0
+    hidden_by_operator = []
     note_count = 0
     for record in records:
         if not record.interface_text:
+            continue
+        # Operator-hidden tabs stay stored but off the screen; the marker
+        # below names them (bounded) so unhide_tab is always discoverable.
+        if getattr(record, "is_hidden", False):
+            hidden_by_operator.append(record)
             continue
         if record.app_id == "__note__":
             note_count += 1
@@ -72,6 +80,17 @@ def render_context_sections(
     _apply_context_budget(sections, visible, budget, is_system_app)
     if hidden_notes:
         sections.extend(("", _NOTE_TABS_HIDDEN_MARKER.format(n=hidden_notes)))
+    if hidden_by_operator:
+        sections.extend(("", _HIDDEN_BY_OPERATOR_MARKER.format(n=len(hidden_by_operator))))
+        for record in hidden_by_operator[:_HIDDEN_BY_OPERATOR_MAX_LISTED]:
+            label = str(record.tab_label or record.app_id)[:60]
+            sections.append(
+                f'  hidden: {record.app_id} ({label}) id={record.id}'
+                f' — {{"command": "unhide_tab", "tab_id": "{record.id}"}}'
+            )
+        overflow = len(hidden_by_operator) - _HIDDEN_BY_OPERATOR_MAX_LISTED
+        if overflow > 0:
+            sections.append(f"  +{overflow} more hidden tabs (unhide_tab by tab_id)")
     return sections, len(visible)
 
 

@@ -19,6 +19,7 @@ from core.agent.command_input import (
     array_element_error,
     clamp_max_past_actions,
     close_result,
+    hide_result,
     command_result,
     coerce_tab_label,
     context_observation,
@@ -1684,6 +1685,16 @@ class AgentRunner:
         if result_data is not None:
             visible_results.append(command_result("close", result_data))
 
+    def _command_hide_tab(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
+        result_data = self._do_hide_tab(cmd_obj, agent_id, hidden=True)
+        if result_data is not None:
+            visible_results.append(command_result("hide", result_data))
+
+    def _command_unhide_tab(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
+        result_data = self._do_hide_tab(cmd_obj, agent_id, hidden=False)
+        if result_data is not None:
+            visible_results.append(command_result("unhide", result_data))
+
     def _command_context(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
         # Issue #280: mirror the simulator's observation command. The
         # full context is returned in-turn; only the compact #087 marker
@@ -1698,7 +1709,8 @@ class AgentRunner:
     def _command_tabs(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
         tabs = [
             {"tab_id": t.id, "app_id": t.app_id, "tab_label": t.tab_label,
-             "is_persistent": t.is_persistent}
+             "is_persistent": t.is_persistent,
+             "is_hidden": bool(getattr(t, "is_hidden", False))}
             for t in self.app_tab_mgr.list_open_apps(agent_id)
         ]
         visible_results.append({"command": "tabs", "data": tabs})
@@ -1747,6 +1759,10 @@ class AgentRunner:
         "open": _command_open_app,
         "close_tab": _command_close_tab,
         "close": _command_close_tab,
+        "hide_tab": _command_hide_tab,
+        "hide": _command_hide_tab,
+        "unhide_tab": _command_unhide_tab,
+        "unhide": _command_unhide_tab,
         "context": _command_context,
         "tabs": _command_tabs,
         "apps": _command_apps,
@@ -2048,6 +2064,35 @@ class AgentRunner:
             # this failure, which dispatch surfaces as a normal result. Return
             # it here too so the production in-turn channel is not silent.
             return err
+
+    def _do_hide_tab(self, cmd: dict, agent_id: str, hidden: bool) -> Optional[dict]:
+        """Operator screen cleanup: hide/unhide a tab without closing it."""
+        tab_id = target_from_raw(cmd, "tab_id")
+        verb = "hide" if hidden else "unhide"
+        if not tab_id:
+            logger.warning("Agent %s sent %s_tab without tab_id", agent_id, verb)
+            err = error_result("tab_id required")
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(err), time_svc=self.time_svc,
+                )
+            return err
+        if self.app_tab_mgr.set_tab_hidden(tab_id, hidden, agent_id=agent_id):
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant",
+                    json.dumps(hide_result(tab_id, hidden)),
+                    time_svc=self.time_svc,
+                )
+            logger.info("Agent %s %sd tab %s", agent_id, verb, tab_id)
+            return hide_result(tab_id, hidden)
+        logger.warning("Agent %s failed to %s tab %s: not found", agent_id, verb, tab_id)
+        err = error_result(f"Tab '{tab_id}' not found")
+        if self.past_actions_svc is not None:
+            self.past_actions_svc.record_action(
+                agent_id, "assistant", json.dumps(err), time_svc=self.time_svc,
+            )
+        return err
 
     def _do_close_tab(self, cmd: dict, agent_id: str) -> Optional[dict]:
         # Issue #211: mirror the simulator's `_raw` fallback for the tab id.
