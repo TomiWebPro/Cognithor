@@ -752,12 +752,18 @@ def check_providers(tracker) -> None:
                 or parsed_url.password is not None
                 or "@" in parsed_url.netloc
             )
+            from urllib.parse import unquote as _base_unquote
+            has_dotdot = (
+                parsed_url is not None
+                and ".." in _base_unquote(parsed_url.path).split("/")
+            )
             valid_url = (
                 not has_ctrl
                 and not has_ws
                 and not has_query_or_frag
                 and not has_backslash
                 and not has_userinfo
+                and not has_dotdot
                 and parsed_url is not None
                 and parsed_url.scheme in ("http", "https")
                 and bool(parsed_url.hostname)
@@ -765,6 +771,7 @@ def check_providers(tracker) -> None:
                 and valid_port
             )
         else:
+            has_dotdot = False
             valid_url = True
         target_problem: str | None = None
         if valid_url:
@@ -915,6 +922,11 @@ def check_providers(tracker) -> None:
             elif has_query_or_frag:
                 bad_url_desc = (
                     "invalid base_url (contains '?' query or '#' fragment; remove query/fragment from base_url)"
+                )
+            elif has_dotdot:
+                bad_url_desc = (
+                    "invalid base_url (contains '..' path-traversal segment; "
+                    "HTTP clients normalize it past the base_url path prefix)"
                 )
             else:
                 bad_url_desc = f"invalid base_url {raw_base_url!r}"
