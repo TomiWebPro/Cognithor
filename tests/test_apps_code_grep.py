@@ -121,3 +121,16 @@ def test_over_cap_file_is_skipped_and_flagged(tmp_path: Path) -> None:
         assert executed["truncated"] is True
     finally:
         stop_services(services)
+
+
+def test_interface_shows_up_to_200_matches_and_accurate_cap_hint() -> None:
+    """Q36: code_grep tab must not hide matches #9..#200 behind an 8-row slice."""
+    from apps.code_grep.handler import generate_code_grep_interface
+    matches = [{"path": "events.log", "line": i, "text": f"TARGET_EVENT seq={i:03d}"} for i in range(1, 206)]
+    matches[198]["text"] = "TARGET_EVENT seq=199 CODE=COBALT-303"
+    rendered = generate_code_grep_interface({"result": {
+        "success": True, "query": "TARGET_EVENT", "match_count": 205, "files_scanned": 1, "matches": matches,
+    }})
+    assert "CODE=COBALT-303" in rendered
+    assert "5 more matches hidden by tab display cap" in rendered
+    assert "raise max_matches" not in rendered

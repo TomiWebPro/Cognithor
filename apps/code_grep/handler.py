@@ -23,8 +23,8 @@ _MAX_LINE_CHARS = 1000
 _MAX_FILES = 300
 _MAX_MATCHES = 2000
 _MAX_CONTEXT_LINES = 3
-_INTERFACE_MAX_LINES = 40
-_INTERFACE_MAX_CHARS = 4_000
+_INTERFACE_MAX_LINES = 200
+_INTERFACE_MAX_CHARS = 32_000
 _BINARY_SNIFF_BYTES = 8192
 # Bounded-regex guards (issue #109): cap the text handed to the regex engine,
 # enforce a wall-clock budget over the scan, and reject the classic
@@ -320,13 +320,18 @@ def generate_code_grep_interface(
             lines.append("  (no matches)")
             return lines
         preview, pre_trunc, _, _ = truncate_lines(
-            "\n".join(all_rows[:8]),
-            max_lines=8,
+            "\n".join(all_rows[:_INTERFACE_MAX_LINES]),
+            max_lines=_INTERFACE_MAX_LINES,
             max_chars=_INTERFACE_MAX_CHARS,
         )
         lines.extend("  " + line for line in preview.splitlines())
-        if len(all_rows) > 8 or pre_trunc:
-            lines.append(f"  ... ({len(all_rows) - 8 if len(all_rows) > 8 else 0} more matches in execute result — raise max_matches or narrow file_glob)")
+        if len(all_rows) > _INTERFACE_MAX_LINES or pre_trunc:
+            rem = max(0, len(all_rows) - _INTERFACE_MAX_LINES)
+            lines.append(
+                f"  ... ({rem} more matches hidden by tab display cap "
+                f"{_INTERFACE_MAX_LINES} lines / {_INTERFACE_MAX_CHARS} chars — "
+                f"narrow file_glob or query)"
+            )
         return lines
 
     return build_interface(
