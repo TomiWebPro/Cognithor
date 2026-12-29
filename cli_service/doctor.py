@@ -851,6 +851,9 @@ def check_providers(tracker) -> None:
             has_userinfo = False
         elif raw_base_url is None:
             has_userinfo = False
+        elif parsed_url is None and "@" in raw_base_url:
+            authority = raw_base_url.split("://", 1)[-1].split("/", 1)[0]
+            has_userinfo = "@" in authority
         if is_invalid_url_type:
             _add(WARN, "provider",
                  detail + f" - invalid base_url {raw_base_url!r} (expected string, got {type(raw_base_url).__name__})"
@@ -861,7 +864,7 @@ def check_providers(tracker) -> None:
         elif not valid_url:
             bad_url_desc = (
                 "invalid base_url (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
-                if (has_userinfo and parsed_url is not None and bool(parsed_url.hostname))
+                if has_userinfo
                 else f"invalid base_url {raw_base_url!r}"
             )
             _add(WARN, "provider", detail + f" - {bad_url_desc}" + extra_detail,

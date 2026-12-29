@@ -1331,7 +1331,8 @@ def test_doctor_check_providers_warns_on_malformed_base_url_netloc(capsys) -> No
     out = capsys.readouterr().out
     assert "sk-never-printed" not in out
     assert "[WARN] provider: p-port-only: models 1, key set - invalid base_url 'https://:443/v1'" in out
-    assert "[WARN] provider: p-userinfo-only: models 1, key set - invalid base_url 'https://user@/v1'" in out
+    assert "[WARN] provider: p-userinfo-only: models 1, key set - invalid base_url (contains embedded userinfo;" in out
+    assert "user@" not in out
     assert "[WARN] provider: p-ws-host: models 1, key set - invalid base_url 'https://bad host/v1'" in out
     assert "[WARN] provider: p-bad-port: models 1, key set - invalid base_url 'https://example.invalid:abc/v1'" in out
     assert "[OK] provider: p-ok-port: models 1, key set" in out
@@ -3547,6 +3548,9 @@ def test_doctor_warns_on_backslash_in_base_url(capsys, bad_url) -> None:
     "https://alice:topsecret123@api.example.invalid/v1",
     "https://tokenonly@api.example.invalid/v1",
     "https://svcacct:s3cr3tpw@127.0.0.1:4464/v1",
+    "https://alice:topsecret123@",
+    "https://alice:topsecret123@:8080/v1",
+    "https://alice:topsecret123@[::1/v1",
 ])
 def test_doctor_warns_on_userinfo_in_base_url_without_leaking(capsys, bad_url) -> None:
     """Q25/Q27: embedded userinfo in base_url bypasses redaction and must WARN."""
