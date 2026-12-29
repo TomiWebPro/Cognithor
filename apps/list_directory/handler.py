@@ -24,7 +24,7 @@ _MAX_REQUEST_LINE = 200
 # The listing is already bounded (MAX_LIMIT entries, 40-char names), so the
 # summary carries every returned name and the tab renders everything the
 # tab params persist (50 entries).
-_TAB_DISPLAY_ENTRIES = 50      # = the tab-params persist cap (_tab_params_for_result)
+_TAB_DISPLAY_ENTRIES = 200     # = the tab-params persist cap (_tab_params_for_result)
 
 
 def _req_line(value) -> str:
@@ -43,9 +43,9 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
     entries = stored.get("entries")
-    if isinstance(entries, list) and len(entries) > 50:
-        stored["entries"] = entries[:50]
-        stored["entries_omitted"] = len(entries) - 50
+    if isinstance(entries, list) and len(entries) > _TAB_DISPLAY_ENTRIES:
+        stored["entries"] = entries[:_TAB_DISPLAY_ENTRIES]
+        stored["entries_omitted"] = len(entries) - _TAB_DISPLAY_ENTRIES
         stored["params_compacted"] = True
     tab_params = {"result": stored}
     path = params.get("path")
