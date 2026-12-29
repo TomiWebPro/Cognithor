@@ -2662,6 +2662,18 @@ def test_doctor_provider_models_column_valid_is_active_is_quiet(capsys, raw_is_a
     assert out == ""
 
 
+@pytest.mark.parametrize("auth_type", ["bearer ", " bearer", "header\n", "none "])
+def test_doctor_warns_on_padded_auth_type(capsys, auth_type) -> None:
+    """Q25/Q27: endpoint/providers.py compares auth_type verbatim without .strip()."""
+    tracker = _provider_auth_fixture("padded-auth", auth_type, "x-api-key")
+    doctor.check_providers(tracker)
+    out = capsys.readouterr().out
+    assert "[WARN] provider: padded-auth:" in out
+    assert f"invalid auth_type {auth_type!r}" in out
+    assert doctor.AUTH_FIX_HINT in out
+    assert "[OK]" not in out
+
+
 
 
 

@@ -388,16 +388,16 @@ def _headers_template_entry_problem(raw) -> str | None:
 def _provider_auth_problem(record) -> str | None:
     """Catch auth_type / auth_header_name values that silently drop auth headers.
 
-    endpoint/providers.py only branches on ``bearer`` and ``header``; any other
-    auth_type (e.g. ``basic`` or a non-string) sends no Authorization header at
-    all, so every chat 401s even though a key is set and doctor reports [OK].
+    endpoint/providers.py only branches on exact ``bearer`` and ``header``
+    without stripping whitespace; any other auth_type (e.g. ``basic``,
+    ``'bearer '``, or a non-string) sends no Authorization header at all, so
+    every chat 401s even though a key is set and doctor reports [OK].
     """
     raw_type = getattr(record, "auth_type", "bearer")
-    auth_type = raw_type.strip() if isinstance(raw_type, str) else raw_type
-    if auth_type not in ("bearer", "header", "none"):
+    if raw_type not in ("bearer", "header", "none"):
         return (f"invalid auth_type {raw_type!r} "
                 "(expected 'bearer', 'header' or 'none')")
-    if auth_type == "header":
+    if raw_type == "header":
         raw_name = getattr(record, "auth_header_name", None)
         if raw_name is not None and (
             not isinstance(raw_name, str) or not _valid_auth_header_name(raw_name)
