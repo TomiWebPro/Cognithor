@@ -387,8 +387,9 @@ def _headers_template_entry_problem(raw) -> str | None:
 
 API_KEY_HINT = (
     "re-enter the API key in cognithor -i -> Provider Management without "
-    "leading/trailing whitespace, CR/LF/control characters, or non-ASCII characters "
-    "(endpoint/providers.py sends api_key verbatim in HTTP auth headers)"
+    "leading/trailing whitespace, CR/LF/control characters, non-ASCII characters, "
+    "or a redundant 'Bearer ' prefix "
+    "(endpoint/providers.py sends api_key verbatim in HTTP auth headers and prepends 'Bearer ')"
 )
 
 
@@ -406,6 +407,8 @@ def _api_key_problem(raw_key, auth_type: str = "bearer") -> str | None:
     stripped = raw_key.strip()
     if stripped and raw_key != stripped:
         return "invalid api_key (contains leading/trailing whitespace)"
+    if auth_type == "bearer" and stripped.lower().startswith("bearer "):
+        return "invalid api_key (includes redundant 'Bearer ' prefix; endpoint/providers.py adds it)"
     return None
 
 

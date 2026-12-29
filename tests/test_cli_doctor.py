@@ -2788,6 +2788,63 @@ def test_doctor_ignores_non_ascii_api_key_when_auth_type_none(capsys) -> None:
     assert doctor.API_KEY_HINT not in out
 
 
+@pytest.mark.parametrize("api_key", [
+    "Bearer sk-sentinel-123",
+    "bearer sk-sentinel-456",
+    "BEARER sk-sentinel-789",
+])
+def test_doctor_warns_on_redundant_bearer_prefix_without_leaking(capsys, api_key) -> None:
+    """Q25/Q27: endpoint/providers.py prepends 'Bearer ' for auth_type='bearer'."""
+    class _Prov:
+        name = "double-bearer-prov"
+        models = {"m": "m"}
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_type = "bearer"
+        auth_header_name = None
+
+    prov = _Prov()
+    prov.api_key = api_key
+
+    class _Tracker:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "[WARN] provider: double-bearer-prov:" in out
+    assert "redundant 'Bearer ' prefix" in out
+    assert doctor.API_KEY_HINT in out
+    assert "[OK]" not in out
+    assert api_key not in out
+
+
+@pytest.mark.parametrize("auth_type", ["header", "none"])
+def test_doctor_ignores_bearer_prefix_when_auth_type_not_bearer(capsys, auth_type) -> None:
+    """Only auth_type='bearer' prepends 'Bearer ' automatically."""
+    class _Prov:
+        name = f"non-bearer-{auth_type}"
+        models = {"m": "m"}
+        api_key = "Bearer sk-intentional-value"
+        base_url = "https://example.invalid/v1"
+        endpoint_path = "/chat/completions"
+        headers_template = {}
+        auth_header_name = "Authorization" if auth_type == "header" else None
+
+    prov = _Prov()
+    prov.auth_type = auth_type
+
+    class _Tracker:
+        def list_providers(self):
+            return [prov]
+
+    doctor.check_providers(_Tracker())
+    out = capsys.readouterr().out
+    assert "redundant 'Bearer ' prefix" not in out
+    assert doctor.API_KEY_HINT not in out
+
+
 
 
 
