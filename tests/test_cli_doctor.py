@@ -3373,15 +3373,16 @@ def test_doctor_warns_on_whitespace_in_endpoint_path(
     "bad_base_url",
     [
         "https://example.invalid/v1?api-version=2024",
+        "https://example.invalid/v1?api_key=topsecret_qp_123",
         "https://example.invalid/v1?",
-        "https://example.invalid/v1#section",
+        "https://example.invalid/v1#topsecret_frag_456",
         "https://example.invalid/v1#",
     ],
 )
 def test_doctor_warns_on_query_or_fragment_in_base_url(
     capsys, bad_base_url
 ) -> None:
-    """Q25/Q27: base_url query/fragment breaks base.rstrip('/') + endpoint_path."""
+    """Q25/Q27: base_url query/fragment breaks base.rstrip('/') + endpoint_path and must not leak values."""
     class _BadProv:
         name = "bad-qf-url"
         models = {"m": "m"}
@@ -3400,6 +3401,9 @@ def test_doctor_warns_on_query_or_fragment_in_base_url(
     out = capsys.readouterr().out
     assert "[WARN] provider: bad-qf-url:" in out
     assert "invalid base_url" in out
+    assert "query or '#' fragment" in out
+    assert "topsecret_qp_123" not in out
+    assert "topsecret_frag_456" not in out
     assert "sk-valid-key" not in out
 
 

@@ -862,11 +862,16 @@ def check_providers(tracker) -> None:
                  + session_hint_suffix + headers_hint_suffix
                  + target_hint_suffix + auth_hint_suffix + api_key_hint_suffix + body_hint_suffix + entry_hint_suffix + rcp_hint_suffix + usage_hint_suffix + timeout_hint_suffix + streaming_hint_suffix)
         elif not valid_url:
-            bad_url_desc = (
-                "invalid base_url (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
-                if has_userinfo
-                else f"invalid base_url {raw_base_url!r}"
-            )
+            if has_userinfo:
+                bad_url_desc = (
+                    "invalid base_url (contains embedded userinfo; remove credentials before '@' and use api_key instead)"
+                )
+            elif has_query_or_frag:
+                bad_url_desc = (
+                    "invalid base_url (contains '?' query or '#' fragment; remove query/fragment from base_url)"
+                )
+            else:
+                bad_url_desc = f"invalid base_url {raw_base_url!r}"
             _add(WARN, "provider", detail + f" - {bad_url_desc}" + extra_detail,
                  "set an http:// or https:// base_url with a host in cognithor -i -> Provider Management"
                  + session_hint_suffix + headers_hint_suffix
