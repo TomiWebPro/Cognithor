@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,10 @@ _CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"
 # what made a just-read tab unrecoverable (Q17). Bounded so a compacted section
 # stays cheap; the stored tab record is untouched either way.
 _COMPACT_PREVIEW_CHARS = 200
+# File tabs open with an indented block of "  Key: value" lines (path, size, line
+# range, paging hint) that alone can exceed the whole preview budget.
+_METADATA_LINE_RE = re.compile(r"  (?:\(|[A-Z][\w /-]{0,30}: )")
+_FILE_LINE_PREFIX = "  File: "
 
 
 # Provider prefix caching discounts the part of a prompt that is byte-identical
@@ -48,11 +53,35 @@ def format_tab_section(text: str, index: int) -> str:
     return f"[tab {index}] {text}"
 
 
-def _compact_preview(body: str) -> str:
-    collapsed = " ".join(body.split())
-    if len(collapsed) <= _COMPACT_PREVIEW_CHARS:
-        return collapsed
-    return collapsed[:_COMPACT_PREVIEW_CHARS] + "…"
+def _split_file_metadata(body: str) -> tuple[str, str]:
+    """Return ``(file name, payload)`` of a file tab, or ``("", body)``.
+
+    Only a leading block that names a ``File:`` and is followed by a payload is
+    skipped. Other tabs keep their first lines: there they carry the result
+    itself (exit code, match count, note id) rather than file bookkeeping.
+    """
+    block, _, payload = body.lstrip("\n").partition("\n\n")
+    if not payload.strip():
+        return "", body
+    name = ""
+    for line in block.split("\n"):
+        if not _METADATA_LINE_RE.match(line):
+            return "", body
+        if line.startswith(_FILE_LINE_PREFIX):
+            name = re.split(r"[\\/]", line[len(_FILE_LINE_PREFIX):].strip())[-1]
+    return (name, payload) if name else ("", body)
+
+
+def _compact_preview(body: str, header: str = "") -> str:
+    """Bounded one-line preview of a tab body, spent on content, not metadata."""
+    file_name, payload = _split_file_metadata(body)
+    collapsed = " ".join(payload.split())
+    if len(collapsed) > _COMPACT_PREVIEW_CHARS:
+        collapsed = collapsed[:_COMPACT_PREVIEW_CHARS] + "…"
+    # The tab label normally names the file already; repeat it only if not.
+    if file_name and file_name not in header:
+        return f"File: {file_name[:120]} | {collapsed}"
+    return collapsed
 
 
 def _compact_tab_section(text: str) -> str:
@@ -60,7 +89,7 @@ def _compact_tab_section(text: str) -> str:
     header, sep, body = text.partition("\n")
     if not sep or not body:
         return text
-    preview = _compact_preview(body)
+    preview = _compact_preview(body, header)
     marker = _CONTEXT_COMPACT_MARKER.format(n=len(body))
     replacement = f"{header}\n  {marker} {preview}" if preview else f"{header}\n  {marker}"
     if len(replacement) >= len(text):
