@@ -56,6 +56,12 @@ from core.agent.command_input import (
     wait_duration_outcome,
     wait_until_outcome,
 )
+from core.agent.toggle_guard import (
+    HINT_AT_REVERSALS,
+    STALL_AT_REVERSALS,
+    TOGGLE_HINT_TEXT,
+    TabToggleGuard,
+)
 from core.past_action.past_actions import PastActionsService
 from core.time.alarm_service import (
     collect_alarm_notification_with_ids,
@@ -762,6 +768,8 @@ class AgentRunner:
         repeat_count = 0
         last_target_key = None
         target_repeat = 0
+        toggle_guard = TabToggleGuard()
+        toggle_hinted = False
         wrap_up_turns_left = _wrap_up_turns_left()
         wrap_up_hinted = False
         final_response = ""
@@ -869,6 +877,17 @@ class AgentRunner:
                 status = "stalled"
                 stall_reason = "target_repeat"
                 break
+            # Oscillation guard (Q34): hide A -> unhide A -> hide A changes the
+            # command and its result every turn, so neither guard above sees it.
+            toggle_reversals = toggle_guard.observe(turn.get("command_results"))
+            if toggle_reversals >= STALL_AT_REVERSALS:
+                status = "stalled"
+                stall_reason = "tab_toggle"
+                break
+            if toggle_reversals >= HINT_AT_REVERSALS and not toggle_hinted:
+                toggle_hinted = True
+                hint_counts["repeat"] += 1
+                self._hint(agent_id, TOGGLE_HINT_TEXT)
             # The model never sees max_turns; when the configured number of
             # turns remains and it is still acting, say so once so it can close
             # out with an answer (default 2; E17b sweeps the timing).
