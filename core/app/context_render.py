@@ -22,6 +22,28 @@ _CONTEXT_COMPACT_MARKER = "[compacted: {n} chars hidden]"
 _COMPACT_PREVIEW_CHARS = 200
 
 
+# Provider prefix caching discounts the part of a prompt that is byte-identical
+# to the previous request, counted from the first character. One changed byte
+# makes everything after it full price, so tabs are laid out from the least to
+# the most volatile. Anything not listed here (tool catalog, note commands,
+# diary, app tabs) only changes when the agent acts on it and stays in front.
+#
+# Past Actions leads the tail because it is append-only until its window is
+# full: in that phase its own text is still a reusable prefix, which a tab that
+# changes on every turn would destroy if it came first. Note tabs carry a
+# per-turn countdown and the clock changes on every render, so they follow it.
+# The Context Window meter is appended after all of these by the caller.
+_VOLATILE_TAIL_RANK = {"__past_actions__": 1, "__note__": 2, "__time__": 3}
+
+
+def order_for_prefix_cache(records: list[AgentOpenAppRecord]) -> list[AgentOpenAppRecord]:
+    """Order tabs stable-first; ties keep persistent tabs, then opening order."""
+    return sorted(
+        records,
+        key=lambda r: (_VOLATILE_TAIL_RANK.get(r.app_id, 0), not r.is_persistent),
+    )
+
+
 def format_tab_section(text: str, index: int) -> str:
     return f"[tab {index}] {text}"
 

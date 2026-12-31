@@ -21,6 +21,7 @@ from .context_render import (
     _MAX_NOTE_TABS_PER_CONTEXT as _MAX_NOTE_TABS_PER_CONTEXT,
     _compact_tab_section as _compact_tab_section,
     format_tab_section,
+    order_for_prefix_cache,
     render_context_sections,
 )
 
@@ -1432,9 +1433,7 @@ class AppTabManager:
         if not records:
             return ""
 
-        persistent = [r for r in records if r.is_persistent]
-        non_persistent = [r for r in records if not r.is_persistent]
-        records = persistent + non_persistent
+        records = order_for_prefix_cache(records)
 
         cw_record = None
         other_records: list[AgentOpenAppRecord] = []

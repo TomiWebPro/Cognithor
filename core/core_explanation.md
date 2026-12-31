@@ -79,7 +79,7 @@ Accepts flags: `show_context_window`, `show_notes`, `show_diary`, `show_time`.
 
 1. Ensure persistent system tabs exist — deletes tabs for disabled features, creates ones for enabled.
 2. Refresh all tab interfaces — each handler re-reads from its DB table.
-3. Sort tabs: **all persistent tabs first** (by `opened_at`), then non-persistent tabs (also by `opened_at`).
+3. Sort tabs **from least to most volatile** so provider prefix caching can reuse the start of the prompt (`order_for_prefix_cache`): persistent tabs, then app tabs (each by `opened_at`), then `__past_actions__`, `__note__` tabs and `__time__`. Tab numbers are display-only; commands address tabs by `tab_id`.
 4. Iterate tabs in order, numbering them `[tab 1]`, `[tab 2]`, etc.
 5. For each tab, if `is_persistent=True`, auto-append `"  (persistent tab)"` — no hardcoded text in handlers.
 6. Context window tab is always rendered last (after all other tabs).
