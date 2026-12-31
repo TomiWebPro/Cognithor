@@ -246,6 +246,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             "read_thread": '{"op":"read","id":"<id>"}',
             "thread": '{"op":"read","id":"<id>"}',
             "send_message": '{"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
+            "forward": '{"op":"send","to":"<agent_id>","subject":"...","body":"...","id":"<received_id>"}',
             "help": '{"op":"inbox"} or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
         }
         did_you_mean = f" Did you mean {_hint_map[op]}?" if op in _hint_map else ""
@@ -348,7 +349,14 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                     f"the subject/body.",
                 )
 
-        thread = _clean_str(params.get("thread"), 80)
+        thread = _clean_str(params.get("thread") or params.get("thread_id"), 80)
+        if op == "send":
+            # A send that names a message this agent sent or received forwards
+            # it, so every hop of a relay stays on one thread.
+            mid = _clean_str(params.get("id") or params.get("message_id"), 64)
+            found = mid and (_matching(rows, message_id=mid, recipient=agent_id)
+                             or _matching(rows, message_id=mid, sender=agent_id))
+            original = found[0] if found else None
         if not thread and original is not None:
             thread = str(original["thread"] or "")
         if not thread:
@@ -485,6 +493,9 @@ def generate_agent_mail_interface(
         lines.append(f"  Subject: {msg.get('subject', '')}")
         body, _, _ = truncate_text(str(msg.get("body", "")), max_chars=2000, marker="\u2026")
         lines.append(f"  Body: {body}")
+        if msg.get("id"):
+            lines.append('  Forward on this thread: {"op":"send","to":"<agent_id>","subject":"...",'
+                         f'"body":"...","id":"{msg["id"]}"}}')
     elif result and result.get("success") and result.get("id"):
         lines.append(f"  {result.get('op', '')}: id={result.get('id', '')} "
                      f"thread={str(result.get('thread', ''))[:8]}")

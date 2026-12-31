@@ -15,7 +15,7 @@ MANIFEST = {
         {"name": "subject", "type": "string", "description": "Subject for op=send.", "required": False},
         {"name": "body", "type": "string", "description": "Body for op=send/reply.", "required": False},
         {"name": "thread", "type": "string", "description": "Thread id to continue (else a new thread is started).", "required": False},
-        {"name": "id", "type": "string", "description": "Message id for op=read/ack/delete/reply.", "required": False},
+        {"name": "id", "type": "string", "description": "Message id for op=read/ack/delete/reply; with op=send, the message being forwarded (keeps its thread).", "required": False},
         {"name": "max_rows", "type": "integer", "description": "Max rows listed (1-50, default 20).", "required": False, "default": 20},
         {"name": "max_chars", "type": "integer", "description": "Per subject/body char cap (1-2000, default 2000).", "required": False, "default": 2000},
     ],

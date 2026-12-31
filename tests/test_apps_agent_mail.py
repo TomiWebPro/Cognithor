@@ -471,3 +471,54 @@ def test_read_sent_by_you_vs_unknown_id_hints() -> None:
         finally:
             stop_services(services)
 
+
+
+def test_forwarding_keeps_one_thread_across_hops() -> None:
+    """Paper 7: each hop of a relay started a new thread id."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, a = make_services(Path(tmp))
+        try:
+            b, c, d, outsider = (
+                services["agent_mgr"].create_agent(name=n).agent_id for n in ("b", "c", "d", "x"))
+            for agent in (a, b, c, d, outsider):
+                install_app(services, agent, APP)
+
+            def mail(agent: str, **action) -> dict:
+                return result_of(dispatch(services, agent, {
+                    "command": "execute", "app_id": APP, "action": action,
+                }), "execute")
+
+            def send(agent: str, to: str, subject: str, **extra) -> dict:
+                sent = mail(agent, op="send", to=to, subject=subject, body="TOKEN", **extra)
+                assert sent["success"] is True
+                return sent
+
+            hop1 = send(a, b, "HOP1")
+            assert mail(b, op="read", id=hop1["id"])["message"]["body"] == "TOKEN"
+            hop2 = send(b, c, "HOP2", id=hop1["id"])
+            hop3 = send(c, d, "HOP3", thread_id=hop2["thread"])
+            assert hop1["thread"] == hop2["thread"] == hop3["thread"]
+            assert mail(d, op="read", id=hop3["id"])["thread"] == hop1["thread"]
+            # Forwarding one's own sent message stays on its thread as well.
+            assert send(a, c, "FYI", id=hop1["id"])["thread"] == hop1["thread"]
+
+            # A plain send is still a new conversation, and an agent outside the
+            # thread can join it neither by message id nor by thread id.
+            assert send(b, c, "News")["thread"] != hop1["thread"]
+            assert send(outsider, d, "Spoof", id=hop1["id"])["thread"] != hop1["thread"]
+            assert send(outsider, d, "Spoof2", thread=hop1["thread"])["thread"] != hop1["thread"]
+        finally:
+            stop_services(services)
+
+
+def test_read_message_shows_how_to_forward_it() -> None:
+    from apps.agent_mail.handler import generate_agent_mail_interface
+
+    rendered = generate_agent_mail_interface({"result": {
+        "success": True, "op": "read", "unread_count": 0,
+        "message": {"id": "m1", "from": "a", "to": "b", "subject": "S", "body": "B",
+                    "thread": "t1", "status": "read"},
+    }})
+
+    assert ('Forward on this thread: {"op":"send","to":"<agent_id>","subject":"...",'
+            '"body":"...","id":"m1"}') in rendered
