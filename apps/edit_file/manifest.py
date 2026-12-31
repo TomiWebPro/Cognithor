@@ -18,14 +18,38 @@ MANIFEST = {
         {
             "name": "oldString",
             "type": "string",
-            "description": "Exact text to find in the file",
-            "required": True,
+            "description": "Exact text to find in the file (optional when using startLine/endLine, insertAfterLine, or edits)",
+            "required": False,
         },
         {
             "name": "newString",
             "type": "string",
-            "description": "Replacement text (must differ from oldString)",
-            "required": True,
+            "description": "Replacement or inserted text (optional when using edits)",
+            "required": False,
+        },
+        {
+            "name": "edits",
+            "type": "array",
+            "description": "List of {oldString/newString, startLine/endLine/newString, or insertAfterLine/newString} edits applied sequentially in one call",
+            "required": False,
+        },
+        {
+            "name": "startLine",
+            "type": "integer",
+            "description": "1-indexed start line for line-range replacement (use with endLine and newString)",
+            "required": False,
+        },
+        {
+            "name": "endLine",
+            "type": "integer",
+            "description": "1-indexed inclusive end line for line-range replacement",
+            "required": False,
+        },
+        {
+            "name": "insertAfterLine",
+            "type": "integer",
+            "description": "Insert newString after this 1-indexed line (0 = prepend at top of file)",
+            "required": False,
         },
         {
             "name": "replaceAll",

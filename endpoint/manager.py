@@ -68,6 +68,7 @@ class EndpointManager:
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
         context: Optional[str] = None,
+        on_delta=None,
     ) -> tuple[str, UsageInfo]:
         if provider is None:
             active = self.tracker.get_active_provider()
@@ -82,7 +83,12 @@ class EndpointManager:
 
         instance = self._get_provider_instance(provider)
         try:
-            content, usage = instance.chat(messages, model, temperature, max_tokens)
+            if on_delta is not None:
+                content, usage = instance.chat(
+                    messages, model, temperature, max_tokens, on_delta=on_delta,
+                )
+            else:
+                content, usage = instance.chat(messages, model, temperature, max_tokens)
         except Exception as exc:
             self.log.log_exception(
                 exc, folder="endpoint", file=__file__,

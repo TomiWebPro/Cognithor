@@ -186,7 +186,11 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     if not agent_id:
         return done(False, "agent_id is required")
     if op not in _VALID_OPS:
-        return done(False, f"Unknown op: {op!r}")
+        return done(
+            False,
+            f"Unknown op: {op!r}. Valid ops: {', '.join(_VALID_OPS)} "
+            "(use 'sent' to list sent mail, 'inbox' for received mail).",
+        )
     if store is None:
         return done(False, "Mail service unavailable (no agent-scoped record store)")
 
@@ -278,7 +282,18 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         found = _matching(rows, message_id=mid, recipient=agent_id)
         row = found[0] if found else None
         if row is None:
-            return done(False, "Unknown message id (or not addressed to you)")
+            sent_match = _matching(rows, message_id=mid, sender=agent_id)
+            if sent_match:
+                return done(
+                    False,
+                    f"Message '{mid}' was sent by you (not addressed to you). "
+                    'Use {"op": "sent"} to view sent mail, or {"op": "inbox"} for received message ids.',
+                )
+            return done(
+                False,
+                f"Unknown message id '{mid}' (or not addressed to you). "
+                'Run {"op": "inbox"} to list valid received message ids.',
+            )
         if op == "read":
             fresh = dict(row)
             if str(row["status"]) == "unread":
@@ -357,8 +372,13 @@ def generate_agent_mail_interface(
         lines.append(error_line(result))
     elif result is None:
         lines.append(not_executed(
-            'Run execute with {"op":"send","to":"<agent_id>","subject":"...","body":"..."}.'
+            'Valid ops: inbox, sent, read, ack, reply, send, delete, clear. '
+            'Run execute with {"op":"inbox"}, {"op":"sent"}, {"op":"read","id":"<received_id>"}, '
+            '{"op":"ack","id":"<received_id>"}, {"op":"reply","id":"<received_id>","body":"..."}, '
+            'or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}.'
         ))
+    else:
+        lines.append('  Commands: {"op":"inbox"} | {"op":"sent"} | {"op":"read","id":"<id>"} | {"op":"ack","id":"<id>"} | {"op":"send","to":"<agent_id>","subject":"...","body":"..."}')
 
     out, _, _, _ = truncate_lines("\n".join(lines), max_lines=_MAX_INTERFACE_LINES,
                                   max_chars=_MAX_INTERFACE_CHARS)
@@ -386,10 +406,11 @@ class AgentMailHandler(AppHandler):
         result = execute_agent_mail(ctx, params.get("agent_id", ""), params, config)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label and result.get("success"):
-            # Tab is authoritative; tab-less/offline callers keep the full rows.
+            # Snapshot the full payload for the tab BEFORE trimming the
+            # one-shot execute result (which goes into past_actions).
+            stored = {k: v for k, v in result.items() if not k.startswith("_")}
             for _k in ("messages", "message", "task_params", "reply_params"):
                 result.pop(_k, None)
-            stored = {k: v for k, v in result.items() if not k.startswith("_")}
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,
                 "tab_label": tab_label,

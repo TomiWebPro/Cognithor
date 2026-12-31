@@ -31,6 +31,14 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
+def _extract_file_path(params: dict) -> str:
+    for key in ("filePath", "path", "file_path", "filename", "file"):
+        val = params.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
 def _tab_params_for_result(params: dict, result: dict) -> dict:
     """Keep the request context alongside a compact result (issue #072).
 
@@ -42,13 +50,18 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
     tab_params = {"result": stored}
-    file_path = params.get("filePath")
-    if file_path not in (None, ""):
+    file_path = _extract_file_path(params)
+    if file_path:
         tab_params["filePath"] = file_path
     return tab_params
 
 
-def execute_write_file(file_path: str, content: str, app_config: Optional[dict] = None) -> dict:
+def execute_write_file(
+    file_path: str,
+    content: str,
+    app_config: Optional[dict] = None,
+    append: bool = False,
+) -> dict:
     cfg = app_config if isinstance(app_config, dict) else {}
     max_file_bytes = _coerce_limit(
         cfg.get("max_file_bytes", _MAX_FILE_BYTES), _MAX_FILE_BYTES, _MAX_FILE_BYTES
@@ -91,7 +104,8 @@ def execute_write_file(file_path: str, content: str, app_config: Optional[dict] 
         if dir_path and not os.path.exists(dir_path):
             os.makedirs(dir_path, exist_ok=True)
 
-        with open(abs_path, "w", encoding="utf-8") as f:
+        mode = "a" if append else "w"
+        with open(abs_path, mode, encoding="utf-8") as f:
             f.write(content)
 
         bytes_written = content_bytes
@@ -99,6 +113,7 @@ def execute_write_file(file_path: str, content: str, app_config: Optional[dict] 
             "success": True,
             "path": abs_path,
             "bytes_written": bytes_written,
+            "mode": "append" if append else "overwrite",
         }
     except PermissionError as e:
         return {"success": False, "error": f"Permission denied: {e}", "path": str(file_path)}
@@ -137,7 +152,10 @@ def generate_write_file_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Run execute with {"filePath": "...", "content": "..."} to write.',
+        "Not executed yet. Supported modes:\n"
+        '    1) Create / overwrite: {"filePath": "...", "content": "..."}\n'
+        '    2) Append to end:      {"filePath": "...", "content": "...", "append": true}\n'
+        "    Tip: For multi-edit or replacing specific lines (e.g. lines 50-90), open and use edit_file.",
     )
 
 
@@ -150,7 +168,14 @@ class WriteFileHandler(AppHandler):
         return generate_write_file_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        file_path = params.get("filePath", "")
+        file_path = _extract_file_path(params)
+        if not file_path:
+            return {
+                "success": False,
+                "error": 'filePath is required. Run execute with {"filePath": "<abs path>", "content": "..."} (alias "path" is also accepted).',
+                "path": "",
+                "past_action_summary": "write_to_file denied: filePath is required",
+            }
         # Issue #447: absent/None content must fail, never silently truncate.
         # An explicit "" remains a legitimate empty-file write.
         if params.get("content") is None:
@@ -158,7 +183,8 @@ class WriteFileHandler(AppHandler):
                     "path": str(file_path),
                     "past_action_summary": "write_to_file denied: content is required"}
         content = params.get("content")
-        result = execute_write_file(file_path, content, app_config=params.get("_app_config"))
+        append = bool(params.get("append", False))
+        result = execute_write_file(file_path, content, app_config=params.get("_app_config"), append=append)
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:
             result["_update_tabs"] = [

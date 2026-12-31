@@ -683,7 +683,10 @@ def help_catalog() -> dict:
         "help": {"usage": '{"command": "help"}', "description": "Show this help"},
         "quit": {"usage": '{"command": "quit"}', "description": "Exit simulator"},
         "input": {"usage": '{"input": "..."} or plain text', "description": "Simulate agent receiving input"},
-        "batch": {"usage": '[{...}, {...}]', "description": "Multiple commands at once"},
+        "batch": {
+            "usage": '[{"command": "open", "app_id": "<app_a>"}, {"command": "execute", "app_id": "<app_a>", "action": {"<param>": "<value>"}}, {"command": "execute", "app_id": "<app_b>", "action": {"<param>": "<value>"}}]',
+            "description": "Multiple commands across one or more apps in a single turn (executed in order)",
+        },
     }
 
 

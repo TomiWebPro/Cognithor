@@ -49,22 +49,96 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     return tab_params
 
 
+def _apply_one_edit(content: str, spec: dict, replace_all_default: bool = False) -> tuple[str, int, Optional[str]]:
+    """Apply a single edit spec (oldString/newString, startLine/endLine, or insertAfterLine)."""
+    new_string = spec.get("newString")
+    if new_string is None:
+        return content, 0, "newString is required"
+    if not isinstance(new_string, str):
+        return content, 0, "newString must be a string"
+
+    # Mode A: line-range replacement (1-indexed inclusive)
+    if spec.get("startLine") is not None or spec.get("endLine") is not None:
+        try:
+            start_line = int(spec.get("startLine", 1))
+            end_line = int(spec.get("endLine", start_line))
+        except (TypeError, ValueError):
+            return content, 0, "startLine and endLine must be integers"
+        lines = content.splitlines(keepends=True)
+        total = len(lines)
+        if start_line < 1 or end_line < start_line or start_line > total + 1:
+            return content, 0, f"Invalid line range {start_line}-{end_line} for file with {total} lines"
+        end_clamped = min(end_line, total)
+        replacement = new_string
+        if replacement and not replacement.endswith("\n") and end_clamped < total:
+            replacement += "\n"
+        new_lines = lines[: start_line - 1] + ([replacement] if replacement else []) + lines[end_clamped:]
+        return "".join(new_lines), 1, None
+
+    # Mode B: insertAfterLine (0 = top, >= len = append)
+    if spec.get("insertAfterLine") is not None:
+        try:
+            after = int(spec.get("insertAfterLine"))
+        except (TypeError, ValueError):
+            return content, 0, "insertAfterLine must be an integer"
+        lines = content.splitlines(keepends=True)
+        if after < 0:
+            after = 0
+        if after > len(lines):
+            after = len(lines)
+        insertion = new_string
+        if after > 0 and lines[after - 1] and not lines[after - 1].endswith("\n"):
+            insertion = "\n" + insertion
+        if insertion and not insertion.endswith("\n") and after < len(lines):
+            insertion += "\n"
+        new_lines = lines[:after] + ([insertion] if insertion else []) + lines[after:]
+        return "".join(new_lines), 1, None
+
+    # Mode C: exact string replacement
+    old_string = spec.get("oldString", "")
+    if old_string is None or old_string == "":
+        return content, 0, "oldString (or startLine/endLine or insertAfterLine) is required"
+    if old_string == new_string:
+        return content, 0, "newString must differ from oldString"
+    replace_all = bool(spec.get("replaceAll", replace_all_default))
+    count = content.count(old_string)
+    if count == 0:
+        return content, 0, "oldString not found in file"
+    if not replace_all and count > 1:
+        return content, 0, f"oldString found {count} times; provide more context or set replaceAll to true"
+    if replace_all:
+        return content.replace(old_string, new_string), count, None
+    return content.replace(old_string, new_string, 1), 1, None
+
+
 def execute_edit_file(
     file_path: str,
-    old_string: str,
-    new_string: str,
+    old_string: str = "",
+    new_string: Optional[str] = None,
     replace_all: bool = False,
     app_config: Optional[dict] = None,
+    *,
+    edits: Optional[list] = None,
+    start_line: Optional[int] = None,
+    end_line: Optional[int] = None,
+    insert_after_line: Optional[int] = None,
 ) -> dict:
     if file_path is None or str(file_path).strip() == "":
         return {"success": False, "error": "filePath is required"}
-    if old_string is None or old_string == "":
-        return {"success": False, "error": "oldString is required and must be non-empty"}
-    # Issue #413: a missing newString must fail loudly, never delete silently.
-    if new_string is None:
-        return {"success": False, "error": "newString is required"}
-    if old_string == new_string:
-        return {"success": False, "error": "newString must differ from oldString"}
+
+    if edits is not None:
+        if not isinstance(edits, list) or not edits:
+            return {"success": False, "error": "edits must be a non-empty list of edit objects"}
+        specs = edits
+    else:
+        single: dict = {"oldString": old_string, "newString": new_string, "replaceAll": replace_all}
+        if start_line is not None:
+            single["startLine"] = start_line
+        if end_line is not None:
+            single["endLine"] = end_line
+        if insert_after_line is not None:
+            single["insertAfterLine"] = insert_after_line
+        specs = [single]
 
     cfg = app_config if isinstance(app_config, dict) else {}
     max_file_bytes = _coerce_limit(
@@ -114,32 +188,18 @@ def execute_edit_file(
     except Exception as e:
         return path_error_result(e, file_path)
 
-    count = content.count(old_string)
-    if count == 0:
-        return {
-            "success": False,
-            "error": "oldString not found in file",
-            "path": abs_path,
-            "replacements": 0,
-        }
-    if not replace_all and count > 1:
-        return {
-            "success": False,
-            "error": f"oldString found {count} times; provide more context or set replaceAll to true",
-            "path": abs_path,
-            "matches": count,
-            "replacements": 0,
-        }
+    new_content = content
+    total_replacements = 0
+    for idx, spec in enumerate(specs):
+        if not isinstance(spec, dict):
+            return {"success": False, "error": f"edits[{idx}] must be an object", "path": abs_path, "replacements": 0}
+        updated, count, err = _apply_one_edit(new_content, spec, replace_all_default=replace_all)
+        if err:
+            prefix = f"edits[{idx}]: " if len(specs) > 1 else ""
+            return {"success": False, "error": f"{prefix}{err}", "path": abs_path, "replacements": 0}
+        new_content = updated
+        total_replacements += count
 
-    if replace_all:
-        new_content = content.replace(old_string, new_string)
-        replacements = count
-    else:
-        new_content = content.replace(old_string, new_string, 1)
-        replacements = 1
-
-    # A replacement can grow the file beyond the cap even when the source was
-    # under it; guard the final payload too so no oversized rewrite happens.
     new_size = len(new_content.encode("utf-8"))
     if new_size > max_file_bytes:
         return {
@@ -164,7 +224,7 @@ def execute_edit_file(
     return {
         "success": True,
         "path": abs_path,
-        "replacements": replacements,
+        "replacements": total_replacements,
         "bytes_written": new_size,
     }
 
@@ -234,7 +294,11 @@ def generate_edit_file_interface(
     else:
         lines.append(
             not_executed(
-                "Not executed yet. Run execute with filePath, oldString, and newString to edit."
+                "Not executed yet. Supported edit modes:\n"
+                '    1) Exact match: {"filePath": "...", "oldString": "...", "newString": "..."}\n'
+                '    2) Line range (e.g. replace lines 50-90): {"filePath": "...", "startLine": 50, "endLine": 90, "newString": "..."}\n'
+                '    3) Insert after line (0 = top): {"filePath": "...", "insertAfterLine": 45, "newString": "..."}\n'
+                '    4) Multi-edit in one go: {"filePath": "...", "edits": [{"startLine": 12, "endLine": 45, "newString": "..."}, {"oldString": "...", "newString": "..."}]}'
             )
         )
 
@@ -250,12 +314,28 @@ class EditFileHandler(AppHandler):
         return generate_edit_file_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
+        file_path = ""
+        for _k in ("filePath", "path", "file_path", "filename", "file"):
+            _v = params.get(_k)
+            if isinstance(_v, str) and _v.strip():
+                file_path = _v.strip()
+                break
+        if not file_path:
+            return {
+                "success": False,
+                "error": 'filePath is required. Run execute with {"filePath": "<abs path>", ...} (alias "path" is also accepted).',
+                "path": "",
+            }
         result = execute_edit_file(
-            params.get("filePath", ""),
+            file_path,
             params.get("oldString", ""),
             params.get("newString"),
             replace_all=bool(params.get("replaceAll", False)),
             app_config=params.get("_app_config"),
+            edits=params.get("edits"),
+            start_line=params.get("startLine"),
+            end_line=params.get("endLine"),
+            insert_after_line=params.get("insertAfterLine"),
         )
         tab_label = params.get("_tab_label") or params.get("tab_label")
         if tab_label:

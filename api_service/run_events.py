@@ -34,6 +34,8 @@ EVENT_TYPES = frozenset({
     "run_started",
     "turn_started",
     "inference_started",
+    "reasoning_delta",
+    "content_delta",
     "inference_finished",
     "tool_finished",
     "turn_ended",
@@ -42,7 +44,7 @@ EVENT_TYPES = frozenset({
     "error",
 })
 
-MAX_EVENTS_PER_RUN = 1000
+MAX_EVENTS_PER_RUN = 4000
 
 # Keys stripped from event data before storage (issue #355: secret redaction).
 _SECRET_KEYS = frozenset({

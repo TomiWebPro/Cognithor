@@ -34,7 +34,9 @@ SKIPPED = "skipped"
 ABANDONED = "abandoned"
 
 MAX_ATTEMPTS = 3
-DEFAULT_POLL_SECONDS = 0.2
+# The scheduler signals the worker after enqueue. Poll as a fallback for
+# external producers and transient database errors.
+DEFAULT_POLL_SECONDS = 2.0
 
 
 def _now() -> str:
@@ -267,6 +269,9 @@ class AlarmWakeWorker:
 
     def _run(self) -> None:
         while self._running:
+            self._wake.clear()
+            if not self._running:
+                return
             try:
                 status = self.run_once()
             except Exception:
@@ -274,4 +279,3 @@ class AlarmWakeWorker:
                 status = None
             if status is None:
                 self._wake.wait(self._poll_interval)
-                self._wake.clear()

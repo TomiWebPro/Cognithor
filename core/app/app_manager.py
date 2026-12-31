@@ -560,6 +560,8 @@ class AppTabManager:
             _DEFAULT_CONTEXT_CHAR_BUDGET if context_char_budget is None else context_char_budget
         )
         self._handlers: dict[str, AppHandler] = {}
+        self._handler_sources: dict[str, Path] = {}
+        self._handler_load_lock = threading.RLock()
         # Per-turn cache of tab_id -> (render input key, rendered text) (issue
         # #018). Cleared at every turn boundary (advance_turn) so system tabs
         # whose interfaces read live service state (clock, notes, diary, apps,
@@ -585,12 +587,25 @@ class AppTabManager:
     def register_handler(self, app_id: str, handler: AppHandler) -> None:
         self._handlers[app_id] = handler
 
-    def scan_app_handlers(self, apps_dir: str) -> None:
-        apps_path = Path(apps_dir)
+    def get_handler(self, app_id: str) -> Optional[AppHandler]:
+        handler = self._handlers.get(app_id)
+        if handler is not None:
+            return handler
+        with self._handler_load_lock:
+            root = self._handler_sources.pop(app_id, None)
+            if root is not None and app_id not in self._handlers:
+                self.scan_app_handlers(str(root), only=app_id)
+            return self._handlers.get(app_id)
+
+    def scan_app_handlers(
+        self, apps_dir: str, *, lazy: bool = False, only: Optional[str] = None,
+    ) -> None:
+        apps_path = Path(apps_dir).absolute()
         if not apps_path.is_dir():
             return
 
-        for entry in sorted(apps_path.iterdir()):
+        entries = [apps_path / only] if only is not None else sorted(apps_path.iterdir())
+        for entry in entries:
             if not entry.is_dir():
                 continue
             app_id = entry.name
@@ -611,6 +626,10 @@ class AppTabManager:
                     "Refusing to import handler for app directory %r: %s",
                     app_id, import_error,
                 )
+                continue
+
+            if lazy:
+                self._handler_sources[app_id] = apps_path
                 continue
 
             try:
@@ -700,7 +719,7 @@ class AppTabManager:
         # #242: cap at render time too, so labels persisted by an older build
         # (or written directly to agent_open_apps) cannot re-open the hole.
         tab_label = _cap_tab_label(tab_label)
-        handler = self._handlers.get(app_id)
+        handler = self.get_handler(app_id)
         interface = ""
         if handler is not None:
             interface = handler.generate_interface(params, tab_label=tab_label)
@@ -734,7 +753,7 @@ class AppTabManager:
         representable in a param key, so the cache is cleared at every turn
         boundary in ``advance_turn`` to keep those dynamic tabs observable.
         """
-        handler = self._handlers.get(record.app_id)
+        handler = self.get_handler(record.app_id)
         handler_token = id(handler) if handler is not None else None
         app_token = None
         if not self._is_system_app(record.app_id):

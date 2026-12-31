@@ -402,7 +402,9 @@ async def stream_agent_run_events(
 
     async def generate():
         cursor = after
-        deadline = asyncio.get_running_loop().time() + 15
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 15
+        heartbeat_at = loop.time() + 5
         while True:
             events = log.read(run_id, agent_id, cursor, limit)
             for event in events:
@@ -411,12 +413,17 @@ async def stream_agent_run_events(
                     payload = json.dumps(encrypt_payload(payload, key, aad))
                 yield f"id: {event['seq']}\nevent: {event['type']}\ndata: {payload}\n\n"
                 cursor = event["seq"]
-            if not follow or asyncio.get_running_loop().time() >= deadline:
+            if not follow:
+                return
+            if loop.time() >= deadline and log.latest_seq(run_id) <= cursor:
                 return
             run = registry.get(run_id, agent_id=agent_id)
             if run is None or (run.status != "running" and log.latest_seq(run_id) <= cursor):
                 return
             if not events:
+                if loop.time() >= heartbeat_at:
+                    yield ": keep-alive\n\n"
+                    heartbeat_at = loop.time() + 5
                 await asyncio.sleep(0.35)
 
     return StreamingResponse(

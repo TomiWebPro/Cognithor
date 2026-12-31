@@ -95,7 +95,7 @@ async def run_human_action(
             raise HTTPException(
                 status_code=409,
                 detail=f"App '{app_id}' is not installed or not enabled for this agent")
-        handler = (app_tab_mgr._handlers or {}).get(app_id)
+        handler = app_tab_mgr.get_handler(app_id)
         if handler is None:
             raise HTTPException(
                 status_code=404, detail=f"No handler registered for app: {app_id}")
@@ -192,7 +192,7 @@ async def get_app(
 
 
 @router.get("/apps/{app_id}/config-schema")
-async def get_app_config_schema(
+def get_app_config_schema(
     app_id: str,
     app_registry: AppRegistry = Depends(_get_app_registry),
     app_tab_mgr=Depends(_get_app_tab_mgr),
@@ -205,7 +205,7 @@ async def get_app_config_schema(
     # dynamic schema source; consult the live handler first so a dynamic
     # schema is actually served, falling back to the static manifest.
     try:
-        handler = (app_tab_mgr._handlers or {}).get(app_id)
+        handler = app_tab_mgr.get_handler(app_id)
         dynamic = handler.get_config_schema() if handler is not None else []
         if dynamic:
             return {"app_id": app_id, "config_schema": dynamic}

@@ -18,8 +18,15 @@ MANIFEST = {
         {
             "name": "content",
             "type": "string",
-            "description": "Content to write to the file",
+            "description": "Content to write or append to the file",
             "required": True,
+        },
+        {
+            "name": "append",
+            "type": "boolean",
+            "description": "When true, append content to the end of the file instead of overwriting",
+            "required": False,
+            "default": False,
         },
     ],
     "outputs": [

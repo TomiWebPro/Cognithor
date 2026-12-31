@@ -34,7 +34,7 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 1800.0
 MAX_GOAL_CHARS = 4000
 MAX_SYSTEM_PROMPT_CHARS = 2000
-MAX_TOKENS_CAP = 32768
+MAX_TOKENS_CAP = 131072
 MAX_STORED_RUNS = 100
 
 # Default instruction set for API runs: the JSON command protocol the runner
@@ -58,9 +58,9 @@ DEFAULT_RUN_PROMPT = (
 # Issue #342: an alarm wake run is a bounded *reaction*, not a new workload.
 # Keep the turn/time/token budget small so a runaway model cannot park the
 # single wake worker (or spend unbounded money) on one reminder.
-ALARM_WAKE_MAX_TURNS = 3
-ALARM_WAKE_MAX_SECONDS = 60.0
-ALARM_WAKE_MAX_TOTAL_TOKENS = 4096
+ALARM_WAKE_MAX_TURNS = 5
+ALARM_WAKE_MAX_SECONDS = 180.0
+ALARM_WAKE_MAX_TOTAL_TOKENS = 131072
 
 
 def build_agent_runner(state) -> AgentRunner:

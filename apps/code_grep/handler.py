@@ -161,8 +161,15 @@ def execute_code_grep(
     except re.error as e:
         return _fail(f"bad regex: {e}")
 
-    base = str(cfg.get("working_dir") or ".").strip() or "."
-    raw = str(path).strip() if path else base
+    base = str(cfg.get("working_dir") or "").strip()
+    if not base:
+        roots = cfg.get("allowed_roots") or cfg.get("fs_allow_roots") or []
+        if isinstance(roots, str):
+            roots = [p.strip() for p in roots.split(",") if p.strip()]
+        base = str(roots[0]).strip() if isinstance(roots, (list, tuple)) and roots else "."
+    raw = str(path).strip() if path else ""
+    if not raw or raw in (".", "./", "./."):
+        raw = base
     candidate = raw if os.path.isabs(raw) else os.path.join(base, raw)
     try:
         root = resolve_fs_path(
@@ -333,7 +340,7 @@ def generate_code_grep_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Execute with {"query": "TODO"}.',
+        'Not executed yet. Execute with {"query": "TODO"} (optional "path" defaults to workspace root).',
     )
 
 

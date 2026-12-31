@@ -64,6 +64,14 @@ def _coerce_non_negative_int(value, default: int = 0) -> int:
     return iv if iv >= 0 else default
 
 
+def _extract_file_path(params: dict) -> str:
+    for key in ("filePath", "path", "file_path", "filename", "file"):
+        val = params.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
 def _tab_params_for_result(params: dict, stored: dict) -> dict:
     """Keep the request context alongside the compact result (issue #072).
 
@@ -73,8 +81,8 @@ def _tab_params_for_result(params: dict, stored: dict) -> dict:
     builders may not edit ``_lib``.
     """
     tab_params = {"result": stored}
-    file_path = params.get("filePath")
-    if file_path not in (None, ""):
+    file_path = _extract_file_path(params)
+    if file_path:
         tab_params["filePath"] = file_path
     for key in ("offset", "max_chars"):
         if key in params and params[key] not in (None, ""):
@@ -261,7 +269,14 @@ class ReadFileHandler(AppHandler):
         return generate_read_file_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        file_path = params.get("filePath", "")
+        file_path = _extract_file_path(params)
+        if not file_path:
+            return {
+                "success": False,
+                "error": 'filePath is required. Run execute with {"filePath": "<abs path>"} (alias "path" is also accepted).',
+                "path": "",
+                "past_action_summary": "read_from_file denied: filePath is required",
+            }
         result = execute_read_file(
             file_path,
             app_config=params.get("_app_config"),

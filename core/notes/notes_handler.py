@@ -421,6 +421,7 @@ class NotesCommandHandler(AppHandler):
         # simulator/runner brace parser sees the exact same command protocol.
         lines = [
             f"[Notes]{label}",
+            "  Hint: It is suggested to open a note every interaction to log what you are thinking now.",
             '  Commands: create_note {"command": "create_note", "title": "...", "content": "..."} | '
             'edit_note {"command": "edit_note", "note_id": "...", "content": "..."} | '
             'reset_note_lifetime {"command": "reset_note_lifetime", "note_id": "...", "max_interactions": <number>} | '

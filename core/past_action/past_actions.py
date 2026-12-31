@@ -3,8 +3,9 @@ from __future__ import annotations
 import datetime
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
+from core.past_action.error_logger import PastActionErrorLogger
 from secure_db_service import SecureDbService
 
 logger = logging.getLogger(__name__)
@@ -52,9 +53,10 @@ class PastActionRecord:
 
 
 class PastActionsService:
-    def __init__(self, svc: SecureDbService):
+    def __init__(self, svc: SecureDbService, *, error_log_path: Optional[str] = None):
         self._svc = svc
         self._init_db()
+        self.error_logger = PastActionErrorLogger(svc, error_log_path=error_log_path)
 
     def _init_db(self) -> None:
         self._svc.execute_script_once('past_actions', """
@@ -95,6 +97,16 @@ class PastActionsService:
             """INSERT INTO past_actions (agent_id, role, content, app_id, summary, created_at, bot_timestamp)
              VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (agent_id, role, content, app_id, summary, now, bot_ts),
+        )
+        self.error_logger.log_if_error(
+            agent_id,
+            role,
+            content,
+            app_id=app_id,
+            summary=summary,
+            created_at=now,
+            bot_timestamp=bot_ts,
+            past_action_id=cur.lastrowid,
         )
         return PastActionRecord(
             id=cur.lastrowid,
@@ -209,6 +221,26 @@ class PastActionsService:
             (agent_id,),
         )
         return row["cnt"] if row else 0
+
+    def get_error_logs(
+        self,
+        *,
+        agent_id: Optional[str] = None,
+        category: Optional[str] = None,
+        app_id: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        return self.error_logger.query_errors(
+            agent_id=agent_id,
+            category=category,
+            app_id=app_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_error_summary(self, *, agent_id: Optional[str] = None) -> dict[str, Any]:
+        return self.error_logger.summarize_errors(agent_id=agent_id)
 
     def clear_actions(self, agent_id: str) -> int:
         self._svc.execute(

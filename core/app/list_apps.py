@@ -34,8 +34,10 @@ class ListAppsHandler(AppHandler):
         label = f" ({tab_label})" if tab_label else ""
         # Single concise header; keep the command forms parseable/observable.
         lines = [
-            f"[Available Apps]{label} open: {{open_app:\"<id>\"}}; "
-            f"batch: [{{open_app:\"<id>\"}}, {{close_tab:\"<id>\"}}]"
+            f"[Available Apps]{label}",
+            "  Multi-command batching: you may execute multiple commands across multiple apps in ONE turn using a valid JSON array (runs sequentially in order to move state forward):",
+            '  [{"command": "open", "app_id": "<app_a>"}, {"command": "execute", "app_id": "<app_a>", "action": {"<param>": "<value>"}}, {"command": "execute", "app_id": "<app_b>", "action": {"<param>": "<value>"}}, {"command": "close", "tab_id": "<tab_id>"}]',
+            '  Single app call: {"command": "execute", "app_id": "<id>", "action": {"<param>": "<value>"}} (always wrap app calls in "execute", never put an app name or shell command directly in "command").',
         ]
         shown = 0
         total = 0
@@ -58,9 +60,9 @@ class ListAppsHandler(AppHandler):
             detail = f" - {name}" if name else ""
             if desc:
                 detail += f": {desc}"
-            # One line per app; the inline command stays observable to humans
-            # and parseable by the brace parser, no repeated blank lines/template.
-            lines.append(f'  {{open_app:"{app.app_id}"}}{detail}')
+            # One line per app; strict valid JSON command stays observable to
+            # humans and parseable by the brace parser.
+            lines.append(f'  {{"command": "open", "app_id": "{app.app_id}"}}{detail}')
             shown += 1
         if total > shown:
             lines.append(

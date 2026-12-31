@@ -5,7 +5,7 @@ import re
 import threading
 import time
 from string import Template
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from log_service import LogService
 
@@ -15,7 +15,8 @@ if TYPE_CHECKING:
     import httpx
 
 DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-MAX_TIMEOUT_SECONDS = 120
+DEFAULT_MAX_TOKENS = 65536
+MAX_TIMEOUT_SECONDS = 300
 MAX_CONTENT_CHARS = 200_000
 
 # Default request body for an OpenAI-compatible chat endpoint. Providers
@@ -118,6 +119,7 @@ class UsageInfo:
         response_bytes: int = 0,
         content_truncated: bool = False,
         original_content_chars: int = 0,
+        reasoning_content: str = "",
     ):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
@@ -127,6 +129,7 @@ class UsageInfo:
         self.response_bytes = response_bytes
         self.content_truncated = content_truncated
         self.original_content_chars = original_content_chars
+        self.reasoning_content = reasoning_content
 
 
 def _navigate(obj, path: str):
@@ -245,10 +248,11 @@ class HttpProvider:
         model: Optional[str] = None,
         temperature: float = 0.7,
         max_tokens: Optional[int] = None,
+        on_delta: Optional[Callable[[str, str], None]] = None,
     ) -> tuple[str, UsageInfo]:
         model = model or ""
         if not max_tokens:
-            max_tokens = 4096
+            max_tokens = DEFAULT_MAX_TOKENS
 
         messages_json, system_prompt = _prepare_messages(messages, self.record.body_template)
 
@@ -296,15 +300,31 @@ class HttpProvider:
             headers[header_name] = self.record.api_key or ""
 
         start = time.perf_counter()
+        use_streaming = bool(self.record.is_streaming)
+        if (
+            on_delta is not None
+            and not use_streaming
+            and (self.record.endpoint_path or "").rstrip("/").endswith("/chat/completions")
+        ):
+            body["stream"] = True
+            body.setdefault("stream_options", {"include_usage": True})
+            use_streaming = True
+
+        reasoning_content = ""
         try:
             with client.stream("POST", url, json=body, headers=headers) as resp:
                 resp.raise_for_status()
                 elapsed = (time.perf_counter() - start) * 1000
-                if self.record.is_streaming:
-                    content, usage_data, response_bytes = self._parse_streaming(resp, max_bytes, deadline)
+                if use_streaming:
+                    content, usage_data, response_bytes, reasoning_content = self._parse_streaming_ex(
+                        resp, max_bytes, deadline, on_delta=on_delta,
+                    )
                 else:
                     data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
                     content, usage_data = self._parse_json(data)
+                    reasoning_content = self._extract_reasoning(data)
+                    if on_delta is not None and reasoning_content:
+                        on_delta("reasoning", reasoning_content)
         except Exception as exc:
             self.log.error(
                 f"HTTP request failed provider={self.record.name} url={redact_url_credentials(self._request_target(url))}: {redact_url_credentials(str(exc))}",
@@ -328,6 +348,7 @@ class HttpProvider:
             response_bytes=response_bytes,
             content_truncated=content_truncated,
             original_content_chars=original_len,
+            reasoning_content=reasoning_content,
         )
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
@@ -434,9 +455,44 @@ class HttpProvider:
                 usage_data = data
         return str(content), usage_data
 
+    @staticmethod
+    def _extract_reasoning(obj: dict) -> str:
+        for path in (
+            "choices.0.message.reasoning_content",
+            "choices.0.message.reasoning",
+            "message.thinking",
+        ):
+            val = _navigate(obj, path)
+            if isinstance(val, str) and val:
+                return val
+        return ""
+
+    @staticmethod
+    def _extract_reasoning_delta(chunk: dict) -> str:
+        for path in (
+            "choices.0.delta.reasoning_content",
+            "choices.0.delta.reasoning",
+            "message.thinking",
+        ):
+            val = _navigate(chunk, path)
+            if isinstance(val, str) and val:
+                return val
+        return ""
+
     def _parse_streaming(self, resp, max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
                            deadline: float | None = None) -> tuple[str, dict, int]:
+        content, usage_data, total, _ = self._parse_streaming_ex(resp, max_bytes, deadline)
+        return content, usage_data, total
+
+    def _parse_streaming_ex(
+        self,
+        resp,
+        max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        deadline: float | None = None,
+        on_delta: Optional[Callable[[str, str], None]] = None,
+    ) -> tuple[str, dict, int, str]:
         content_parts = []
+        reasoning_parts = []
         usage_data: dict = {}
         total = 0
         # All configured usage paths are harvested from every chunk (including a
@@ -449,6 +505,12 @@ class HttpProvider:
                 self.record.response_usage_cost_path,
             ) if p
         ]
+        stream_content_path = self.record.response_content_path or ""
+        delta_content_path = (
+            stream_content_path.replace(".message.", ".delta.")
+            if ".message." in stream_content_path
+            else stream_content_path
+        )
 
         def _process(raw_line: bytes | str | None) -> None:
             if raw_line is None:
@@ -469,9 +531,25 @@ class HttpProvider:
                 chunk = json.loads(s)
             except json.JSONDecodeError:
                 return
-            content_part = _navigate(chunk, self.record.response_content_path)
+            reasoning_part = self._extract_reasoning_delta(chunk)
+            if reasoning_part:
+                reasoning_parts.append(reasoning_part)
+                if on_delta is not None:
+                    try:
+                        on_delta("reasoning", reasoning_part)
+                    except Exception:
+                        pass
+            content_part = _navigate(chunk, delta_content_path)
+            if content_part is None and delta_content_path != stream_content_path:
+                content_part = _navigate(chunk, stream_content_path)
             if content_part:
-                content_parts.append(str(content_part))
+                text = str(content_part)
+                content_parts.append(text)
+                if on_delta is not None:
+                    try:
+                        on_delta("content", text)
+                    except Exception:
+                        pass
             for path in usage_paths:
                 val = _navigate(chunk, path)
                 if val is not None:
@@ -506,4 +584,4 @@ class HttpProvider:
                 del buf[:nl + 1]
         if buf:
             _process(bytes(buf))
-        return "".join(content_parts), usage_data, total
+        return "".join(content_parts), usage_data, total, "".join(reasoning_parts)

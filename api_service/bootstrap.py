@@ -64,7 +64,7 @@ async def service_lifespan(app: FastAPI, use_encryption: bool | None):
             app_tab_mgr.register_handler("__context_window__", ContextWindowHandler())
             app_tab_mgr.register_handler("__notes__", NotesCommandHandler())
             app_tab_mgr.register_handler("__note__", NoteTabHandler(notes_manager))
-            app_tab_mgr.scan_app_handlers(str(apps_dir))
+            app_tab_mgr.scan_app_handlers(str(apps_dir), lazy=True)
             app.state.app_tab_mgr = app_tab_mgr
 
             app.state.diary_svc = DiaryService(svc=config_mgr._svc)

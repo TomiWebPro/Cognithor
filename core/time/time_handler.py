@@ -33,6 +33,8 @@ class TimeHandler(AppHandler):
         cfg = self._time_svc.get_config()
 
         time_str = agent_time.strftime('%Y-%m-%d %H:%M:%S UTC')
+        iso_example = agent_time.strftime('%Y-%m-%dT%H:%M:%SZ')
+        iso_hint = f"<YYYY-MM-DDTHH:MM:SSZ e.g. {iso_example}>"
         label = f" ({tab_label})" if tab_label else ""
         ratio = cfg.ratio
 
@@ -44,11 +46,11 @@ class TimeHandler(AppHandler):
         if ratio == 1.0:
             lines = [
                 f"[Time]{label}",
-                f"  Now: {time_str}",
-                '  Commands: set_alarm {"command":"set_alarm","time":"<ISO datetime>","message":"..."} | '
+                f"  Now: {time_str} (ISO: {iso_example})",
+                f'  Commands: set_alarm {{"command":"set_alarm","time":"{iso_hint}","message":"..."}} | '
                 'acknowledge_alarm {"command":"acknowledge_alarm","alarm_id":"..."} | '
                 'wait {"command":"wait","duration":<seconds>} | '
-                'wait_until {"command":"wait_until","time":"<ISO datetime>"}',
+                f'wait_until {{"command":"wait_until","time":"{iso_hint}"}}',
             ]
         else:
             if ratio > 1.0:
@@ -58,12 +60,12 @@ class TimeHandler(AppHandler):
 
             lines = [
                 f"[Time]{label}",
-                f"  Agent time: {time_str} ({speed} than human)",
+                f"  Agent time: {time_str} (ISO: {iso_example}, {speed} than human)",
                 f"  Human UTC:  {real_time.strftime('%Y-%m-%d %H:%M:%S UTC')}",
-                '  Commands: set_alarm {"command":"set_alarm","time":"<ISO datetime>","message":"...","time_type":"agent|real"} | '
+                f'  Commands: set_alarm {{"command":"set_alarm","time":"{iso_hint}","message":"...","time_type":"agent|real"}} | '
                 'acknowledge_alarm {"command":"acknowledge_alarm","alarm_id":"..."} | '
                 'wait {"command":"wait","duration":<seconds>,"time_type":"agent|real"} | '
-                'wait_until {"command":"wait_until","time":"<ISO datetime>","time_type":"agent|real"}',
+                f'wait_until {{"command":"wait_until","time":"{iso_hint}","time_type":"agent|real"}}',
             ]
 
         # Issue #334: one canonical line naming the last clock change, so the

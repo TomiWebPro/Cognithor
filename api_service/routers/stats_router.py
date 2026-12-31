@@ -108,3 +108,27 @@ async def get_timing_by_agent(
     period_list = _parse_periods(periods)
     data = endpoint_mgr.tracker.get_timing_by_agent_periods(period_list)
     return {"agents": data}
+
+
+@router.get("/stats/past-action-errors", dependencies=[Depends(_require_stats_scope)])
+async def get_past_action_errors(
+    request: Request = None,
+    agent_id: Optional[str] = None,
+    category: Optional[str] = None,
+    app_id: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+    _: str = Depends(get_current_user),
+):
+    past_actions_svc = getattr(request.app.state, "past_actions_svc", None) if request else None
+    if past_actions_svc is None:
+        raise HTTPException(status_code=503, detail="Past actions service unavailable")
+    errors = past_actions_svc.get_error_logs(
+        agent_id=agent_id,
+        category=category,
+        app_id=app_id,
+        limit=limit,
+        offset=offset,
+    )
+    summary = past_actions_svc.get_error_summary(agent_id=agent_id)
+    return {"errors": errors, "summary": summary}

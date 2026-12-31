@@ -297,12 +297,16 @@ class AppRegistry:
                         # refreshed (the manifest JSON blob, the version it
                         # carries, and the scanned directory). A deliberately
                         # disabled app stays disabled across restarts.
-                        self.update_app(
-                            app_id=existing.app_id,
-                            version=manifest.version,
-                            manifest=_manifest_to_json(manifest),
-                            directory=str(entry),
-                        )
+                        manifest_json = _manifest_to_json(manifest)
+                        if (existing.version, existing.manifest, existing.directory) != (
+                            manifest.version, manifest_json, str(entry),
+                        ):
+                            self.update_app(
+                                app_id=existing.app_id,
+                                version=manifest.version,
+                                manifest=manifest_json,
+                                directory=str(entry),
+                            )
                     registered.append(existing)
                 else:
                     record = self.register_app(manifest, directory=str(entry))

@@ -306,16 +306,54 @@ class AgentRunner:
             # and returned usage record which provider/model actually served
             # the turn. Both-provider failure still fails the turn (#083).
             fallback_used = False
+            delta_kind: Optional[str] = None
+            delta_buf: list[str] = []
+            delta_last_flush = time.monotonic()
+
+            def _flush_delta() -> None:
+                nonlocal delta_kind, delta_last_flush
+                if not delta_buf or delta_kind is None:
+                    return
+                text = "".join(delta_buf)
+                delta_buf.clear()
+                ev_type = "reasoning_delta" if delta_kind == "reasoning" else "content_delta"
+                self.emit_event(ev_type, {"text": text})
+                delta_last_flush = time.monotonic()
+
+            def _on_delta(kind: str, text: str) -> None:
+                nonlocal delta_kind
+                if not text:
+                    return
+                if delta_kind is not None and kind != delta_kind:
+                    _flush_delta()
+                delta_kind = kind
+                delta_buf.append(text)
+                if sum(len(s) for s in delta_buf) >= 80 or (time.monotonic() - delta_last_flush) >= 0.12:
+                    _flush_delta()
+
+            stream_cb = _on_delta if self.event_sink is not None else None
             try:
-                response, usage = self.endpoint_mgr.chat(
-                    messages=messages,
-                    provider=provider,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    context=agent_id,
-                )
+                if stream_cb is not None:
+                    response, usage = self.endpoint_mgr.chat(
+                        messages=messages,
+                        provider=provider,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        context=agent_id,
+                        on_delta=stream_cb,
+                    )
+                else:
+                    response, usage = self.endpoint_mgr.chat(
+                        messages=messages,
+                        provider=provider,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        context=agent_id,
+                    )
             except Exception:
+                _flush_delta()
                 backup_ref = getattr(agent, "backup_model_ref", None)
                 if not backup_ref:
                     raise
@@ -329,22 +367,38 @@ class AgentRunner:
                 logger.warning(
                     "Primary provider failed for agent %s; retrying with backup '%s'",
                     agent_id, backup_ref)
-                response, usage = self.endpoint_mgr.chat(
-                    messages=messages,
-                    provider=backup_provider,
-                    model=backup_model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    context=agent_id,
-                )
+                if stream_cb is not None:
+                    response, usage = self.endpoint_mgr.chat(
+                        messages=messages,
+                        provider=backup_provider,
+                        model=backup_model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        context=agent_id,
+                        on_delta=stream_cb,
+                    )
+                else:
+                    response, usage = self.endpoint_mgr.chat(
+                        messages=messages,
+                        provider=backup_provider,
+                        model=backup_model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        context=agent_id,
+                    )
                 provider, model, fallback_used = backup_provider, backup_model, True
+            finally:
+                _flush_delta()
             t_chat_end = time.perf_counter()
-            # Issue #355: buffered usage is the honest inference fact.
+            # Issue #355: buffered usage plus streamed reasoning length metadata.
+            reasoning_text = getattr(usage, "reasoning_content", "") or ""
             self.emit_event("inference_finished", {
                 "provider": provider,
                 "model": getattr(usage, "model", model) or "",
                 "input_tokens": getattr(usage, "input_tokens", 0) or 0,
                 "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+                "reasoning_chars": len(reasoning_text),
+                "reasoning_present": bool(reasoning_text),
                 "fallback_used": fallback_used,
             })
 
@@ -913,6 +967,24 @@ class AgentRunner:
                 # prefixed names stay inert here — as the same unknown error
                 # the simulator emits — rather than aliasing on one path.
                 err = unknown_command_error(command)
+                raw_cmd = str(cmd_obj.get("command", "")).strip()
+                if self.agent_app_mgr is not None and raw_cmd:
+                    app_rec = self.agent_app_mgr.get_agent_app(agent_id, raw_cmd)
+                    if app_rec is not None and app_rec.is_enabled:
+                        err["hint"] = (
+                            f"'{raw_cmd}' is an app, not a top-level command. Wrap it in execute: "
+                            f'{{"command": "execute", "app_id": "{raw_cmd}", "action": {{"<param>": "<value>"}}}}.'
+                        )
+                if "hint" not in err and raw_cmd:
+                    first_tok = raw_cmd.split()[0].lower()
+                    if " " in raw_cmd or first_tok in (
+                        "python", "python3", "pytest", "bash", "sh", "ls", "cat",
+                        "git", "grep", "find", "npm", "node", "pip", "pip3",
+                    ):
+                        err["hint"] = (
+                            "To run a shell command, wrap it in the terminal app: "
+                            f'{{"command": "execute", "app_id": "terminal", "action": {{"command": {json.dumps(raw_cmd)}}}}}.'
+                        )
                 self._record_command_outcome(agent_id, err)
                 visible_results.append({"command": "error", "data": err})
                 response, i = self._drop_command_block(response, brace_pos, end)
@@ -1559,15 +1631,36 @@ class AgentRunner:
             record = self.agent_app_mgr.get_agent_app(agent_id, app_id)
             if record is None or not record.is_enabled:
                 logger.warning("Agent %s tried to execute uninstalled/disabled app '%s'", agent_id, app_id)
-                # A tab id passed as app_id is a close_tab confusion, not a
-                # missing app: say so instead of "not installed".
-                if any(tab.id == app_id for tab in self.app_tab_mgr.list_open_apps(agent_id)):
+                # A tab id or tab label (e.g. read_from_file-2) passed as app_id
+                # is a targeting confusion, not a missing app: give the exact
+                # valid execute payload.
+                open_tabs = self.app_tab_mgr.list_open_apps(agent_id)
+                label_tab = next((tab for tab in open_tabs if tab.tab_label == app_id), None)
+                if any(tab.id == app_id for tab in open_tabs):
                     err = error_result(
                         f"'{app_id}' is a tab id, not an app id. To close it use "
                         f'{{"command": "close_tab", "tab_id": "{app_id}"}}; to run '
                         "its app use the app id shown in the tab header.")
+                elif label_tab is not None:
+                    err = error_result(
+                        f"'{app_id}' is a tab label, not an app id. Use "
+                        f'{{"command": "execute", "app_id": "{label_tab.app_id}", '
+                        f'"tab_label": "{app_id}", "action": {{"<param>": "<value>"}}}}.')
                 else:
-                    err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
+                    import re as _re
+                    base_app = _re.sub(r"-\d+$", "", app_id or "")
+                    base_rec = (
+                        self.agent_app_mgr.get_agent_app(agent_id, base_app)
+                        if base_app and base_app != app_id
+                        else None
+                    )
+                    if base_rec is not None and base_rec.is_enabled:
+                        err = error_result(
+                            f"'{app_id}' looks like a tab label, not an app id. Use "
+                            f'{{"command": "execute", "app_id": "{base_app}", '
+                            f'"action": {{"<param>": "<value>"}}}}.')
+                    else:
+                        err = error_result(f"App '{app_id}' is not installed or not enabled for this agent")
                 if self.past_actions_svc is not None:
                     self.past_actions_svc.record_action(
                         agent_id, "assistant", json.dumps(err),
@@ -1585,7 +1678,7 @@ class AgentRunner:
                 except (json.JSONDecodeError, TypeError):
                     pass
 
-        handler = self.app_tab_mgr._handlers.get(app_id)
+        handler = self.app_tab_mgr.get_handler(app_id)
         if handler is None:
             logger.warning("No handler for app '%s'", app_id)
             err = error_result(f"No handler registered for app: {app_id}")
