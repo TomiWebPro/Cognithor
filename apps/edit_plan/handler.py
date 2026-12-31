@@ -29,7 +29,7 @@ _INTERFACE_CHARS = 4_000
 _EMPTY_HINT = (
     'Not executed yet. Execute with {"op":"build","target":"process_order",'
     '"impact_json":"{\\"definition\\":{\\"file\\":\\"apps/order.py\\",'
-    '\\"line\\":12}}"}.'
+    '\\"line\\":<number>}}"}.'
 )
 _STRATEGY_ACTION = {
     "signature": "Update signature of {t}",

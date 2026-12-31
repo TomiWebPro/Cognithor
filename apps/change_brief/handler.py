@@ -564,7 +564,7 @@ def generate_change_brief_interface(params: dict, tab_label: Optional[str] = Non
     rendered = build_interface(
         _APP_ID, tab_label, request_lines, result, success_lines,
         'Not executed yet. Run execute with '
-        '{"diff_json":[{"path":"src/auth.py","added":3,"removed":1}],'
+        '{"diff_json":[{"path":"src/auth.py","added":<number>,"removed":<number>}],'
         '"why":"fix auth token refresh"}.',
     )
     out, _tr, _l, _c = truncate_lines(rendered, max_lines=_INTERFACE_LINES)

@@ -503,8 +503,8 @@ def generate_data_profile_interface(
         request_lines,
         res if res else None,
         success_lines,
-        'Not executed yet. Run execute with {"rows_json":"[{\\"id\\":\\"1\\",\\"score\\":3},'
-        '{\\"id\\":\\"\\",\\"score\\":7}]","key":"id"}.',
+        'Not executed yet. Run execute with {"rows_json":"[{\\"id\\":\\"a\\",\\"score\\":<number>},'
+        '{\\"id\\":\\"\\",\\"score\\":<number>}]","key":"id"}.',
     )
     out, was_truncated, _, _ = truncate_lines(text, max_lines=_INTERFACE_LINES, max_chars=10000)
     out = finalize_interface(out, was_truncated)

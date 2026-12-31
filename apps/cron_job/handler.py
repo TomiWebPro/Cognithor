@@ -337,7 +337,7 @@ def generate_cron_job_interface(
             lines.append(f"  ... (+{len(jobs) - 3} more jobs — execute {{'action':'list'}})")
     else:
         lines.append("  No recurring jobs. Create with "
-                     '{"action": "create", "name": "...", "message": "...", "interval": "5m"}.')
+                     '{"action": "create", "name": "...", "message": "...", "interval": "<number><s|m|h|d>"}.')
 
     if result and result.get("success") and result.get("action") == "check":
         lines.append("")
