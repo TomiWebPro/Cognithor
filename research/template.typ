@@ -29,7 +29,7 @@
 ) = {
   set document(
     title: title,
-    author: "Cognithor Research Campaign",
+    author: "Tomi Yang",
     keywords: (
       "Cognithor",
       "AI agent harness",

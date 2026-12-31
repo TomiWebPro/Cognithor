@@ -33,7 +33,7 @@ Table 1 summarizes where Cognithor outperforms chat-based tools, where both perf
       [Actual billed cost], [Trails], [OpenCode is 2.53x to 10.7x cheaper after caching discounts because changing history sits near the top.],
       [Monitoring and testing], [Leads], [Readable live-tab snapshots and shared human-and-AI engine backed by 558 parity checks.],
       [Crash survival], [Leads], [Tabs, notes, and schedules persist on disk across sudden process kills in 16/16 test cycles.],
-      [Provider freedom], [Leads], [Plain-text instructions run over one generic web interface with no vendor-specific tool API.],
+      [App-level isolation], [Leads], [Individual tools can be enabled or disabled per agent, paired with folder jails and safe shell mode.],
       [Memory and time], [Leads], [Expiring notes, diary, zero-drift simulated clock, and isolated alarms with no external services.],
       [Safety and recovery], [Strong], [0/107 attacks obeyed, 100% next-step error recovery, 349 safety checks, zero secret leaks.],
       [Multi-agent teamwork], [Strong], [Email sharing 14/14, delegation 20/20, and five-agent teams 25/25 with short role cards.],

@@ -30,13 +30,13 @@
     #v(0.65cm)
     #line(length: 4.5cm, stroke: 0.8pt + accent)
     #v(0.45cm)
-    #text(font: font-sans, size: 9.2pt, fill: ink-mid)[
-      Cognithor Research Evaluation
+    #text(font: font-sans, size: 9.8pt, weight: "semibold", fill: ink)[
+      Tomi Yang
     ]
     #linebreak()
     #v(2pt)
     #text(font: font-sans, size: 8.3pt, fill: muted)[
-      December 31, 2026
+      Cognithor Research Evaluation · December 31, 2026
     ]
   ]
 

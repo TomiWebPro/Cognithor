@@ -16,11 +16,11 @@ Table 11 gives a plain-language decision guide for teams weighing Cognithor agai
     ("Where Cognithor Leads", "Where Chat-Based Tools Lead"),
     (
       [*Flat prompt size on long jobs:* 3.32 times fewer raw input tokens per goal at 100 goals on `hy4-flash`.], [*Lower billed cost:* 2.53 to 10.7 times cheaper after provider caching discounts because changing history near the top resets prefix reuse.],
-      [*Easy to inspect and test:* Every turn is a readable snapshot of live tabs, and humans drive the exact same engine as the AI, backed by 558 parity checks.], [*Faster on short jobs:* Fewer turns, fewer output tokens, and shorter wait times across all four matched short-task families.],
+      [*Deterministic, inspectable state:* Every turn is a readable snapshot of live tabs on disk, and humans drive the exact same engine as the AI, backed by 558 parity checks.], [*Faster on short jobs:* Fewer turns, fewer output tokens, and shorter wait times across all four matched short-task families.],
       [*Survives crashes intact:* Tabs, notes, and alarms persist on disk and recover from sudden process kills across 16 of 16 test cycles.], [*Larger ecosystem:* Mature editor plugins, wide community support, and native MCP tool connections.],
-      [*Works with any model:* Plain-text instructions avoid vendor-specific tool APIs and lock-in.], [*Native model tuning:* Leading AI labs train flagship models directly inside native tool-calling formats.],
-      [*Built-in memory and time:* Expiring notes, permanent diary, tunable zero-drift clock, wait, and isolated self-set alarms support deadlines and meetings with no external cron service.], [*No tab-toggling loops:* Chat threads never get stuck hiding and revealing tabs back and forth under tight budgets.],
-      [*Safety and clean setup:* Optional disk encryption, 0 of 107 hidden attacks obeyed, and 349 passing credential-safe setup checks.], [*Windows isolation and bug benchmarks:* More mature Windows sandboxing and stronger proven scores on large repository bug suites.],
+      [*App-level isolation and sandboxing:* Individual tools can be enabled or disabled per agent, paired with folder jails, safe shell mode, and optional disk encryption.], [*Native model tuning:* Leading AI labs train flagship models directly inside native tool-calling formats.],
+      [*Time management and memory:* Expiring notes, permanent diary, tunable zero-drift clock, wait, and isolated self-set alarms support deadlines and meetings with no external cron service.], [*No tab-toggling loops:* Chat threads never get stuck hiding and revealing tabs back and forth under tight budgets.],
+      [*Easy multi-agent scaling:* Built-in email tabs, owner-isolated tabs and alarms, and concise role cards passing 25/25 runs simplify multi-agent coordination without external message brokers.], [*Windows isolation and bug benchmarks:* More mature Windows sandboxing and stronger proven scores on large repository bug suites.],
     ),
     size: 7.4pt,
   )
