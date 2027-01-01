@@ -466,7 +466,12 @@ def _add_provider_menu(tracker) -> None:
     labels.append("Add from provider catalog (models.dev)")
     labels.append("Add custom provider")
     labels.append("Back")
-    idx = choose(labels, title="Add provider", hint="Restore built-in providers, pick from the provider catalog, or add a custom endpoint")
+    idx = choose(
+        labels,
+        title="Add provider",
+        default=len(labels) - 1,  # Enter goes Back instead of running the first action
+        hint="Restore built-in providers, pick from the provider catalog, or add a custom endpoint",
+    )
     action = actions[idx]
 
     if action == "back":
