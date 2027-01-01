@@ -278,13 +278,35 @@ def test_run_tab_persists_only_capped_outcomes(tmp_path: Path) -> None:
                    if r.app_id == "workflow" and r.tab_label == "pipeline"]
         assert records, "workflow result tab should exist"
         stored = records[0].params or ""
-        # The raw 3000-char read window is never persisted; only bounded rows.
-        assert "zzzzzzzzzz" not in stored
+        # The raw 3000-char read window is never persisted; only bounded rows,
+        # which may carry the short preview from the read summary.
+        assert "z" * 361 not in stored
         assert len(stored) <= 4000
         assert all(
             len(row["result_summary"]) <= 360
             for row in json.loads(stored)["result"]["steps"]
         )
+    finally:
+        stop_services(services)
+
+
+def test_run_succeeds_when_only_a_step_summary_is_clipped(tmp_path: Path) -> None:
+    """Reading an ordinary file must not fail the run because its preview is long."""
+    services, agent_id = make_services(tmp_path)
+    try:
+        for app_id in ("workflow", "read_from_file"):
+            install_app(services, agent_id, app_id)
+        seed = tmp_path / "notes.md"
+        seed.write_text("\n".join(f"line {i}: ordinary text" for i in range(80)), encoding="utf-8")
+        res = _execute(services, agent_id, {
+            "mode": "run", "recipe": "custom", "stepsJson": json.dumps([
+                {"app_id": "read_from_file", "label": "read", "params": {"filePath": str(seed)}},
+            ]),
+        })
+        assert res["steps"][0]["status"] == "ok"
+        assert res["success"] is True
+        assert res["error"] == ""
+        assert res["truncated"] is True  # the clipped summary is still reported
     finally:
         stop_services(services)
 

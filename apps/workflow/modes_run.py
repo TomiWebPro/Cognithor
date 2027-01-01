@@ -514,6 +514,7 @@ def _execute_run(
     summary_budget = max(80, min(_RESULT_SUMMARY_CHARS, max_chars // max(1, len(steps))))
     results_by_ref: dict[str, dict] = {}
     step_rows: list[dict] = []
+    summary_clipped = False
     bound_by_index: dict[int, dict] = {}
     first_failure: Optional[dict] = None
     first_failure_error = ""
@@ -599,7 +600,11 @@ def _execute_run(
             handler_error = "handler returned a non-object result"
             result = {"success": False, "error": handler_error}
         summary, summary_truncated = _summarize_result(result, summary_budget)
-        truncated = truncated or summary_truncated or bind_truncated
+        # A clipped summary only shortens what is displayed; the step itself ran
+        # in full and later steps bind to its complete result, so it must not
+        # turn a successful run into a failure.
+        summary_clipped = summary_clipped or summary_truncated
+        truncated = truncated or bind_truncated
         if result.get("success") is False or handler_error:
             error = _clean_str(
                 result.get("error") or handler_error or "unknown error",
@@ -712,7 +717,7 @@ def _execute_run(
         "first_failure": first_failure,
         "next_step_hints": hints[:_MAX_HINTS],
         "plan": plan,
-        "truncated": truncated,
+        "truncated": truncated or summary_clipped,
         "dropped_steps": dropped,
         "error": error,
         "past_action_summary": _clean_str(summary_text, 200),
