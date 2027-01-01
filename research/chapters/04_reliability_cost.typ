@@ -59,7 +59,10 @@ The practical takeaway is clear: on short and medium jobs, teams should not choo
 
 == How Cognithor Compares with Eight Popular Tools
 
-Table 7 places Cognithor alongside eight widely used AI agent tools based on public documentation as of December 2026.
+// Sticky keeps the heading, this sentence, and the unbreakable table on one page.
+#block(sticky: true)[
+  Table 7 places Cognithor alongside eight widely used AI agent tools based on public documentation as of December 2026.
+]
 
 #booktabs(
   [Comparison of Cognithor with eight established AI agent tools.],

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="712.5921pt" height="380.906152pt" viewBox="0 0 712.5921 380.906152" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="712.5921pt" height="392.906152pt" viewBox="0 -12 712.5921 392.906152" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -23,8 +23,8 @@
   <g id="patch_1">
    <path d="M 0 380.906152 
 L 712.5921 380.906152 
-L 712.5921 0 
-L 0 0 
+L 712.5921 -12 
+L 0 -12 
 z
 " style="fill: #ffffff"/>
   </g>
@@ -833,7 +833,7 @@ z
    </g>
   </g>
   <g id="text_44">
-   <text style="font-weight: 700; font-size: 11.4px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #0f172a" x="360.730687" y="21.622219" transform="rotate(-0 360.730687 21.622219)">Per-Turn Prompts Plateau, but Tab-2 History Resets Prefix Caching</text>
+   <text style="font-weight: 700; font-size: 11.4px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #0f172a" x="360.730687" y="8.622219" transform="rotate(-0 360.730687 8.622219)">Per-Turn Prompts Plateau, but Tab-2 History Resets Prefix Caching</text>
   </g>
  </g>
  <defs>

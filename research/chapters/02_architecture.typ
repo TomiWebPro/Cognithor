@@ -72,10 +72,10 @@ For local security, Cognithor offers optional full-database encryption, encrypte
 
 One unusual feature of Cognithor is how it is tested. A human operator can step through tasks in a text simulator that calls the exact same command reader, safety checks, and tab updates used by the autonomous AI runner. Our automated test suite covers 605 test files and more than 2,700 checks; the shared simulator-and-runner test set passes 558 checks, with 13 known differences flagged openly rather than hidden.
 
-Table 4 walks through a real 31-second bug-fix run showing how open tabs let the agent keep the problem, file contents, edit, and test result side by side until it finishes. Appendix B shows an unedited workspace snapshot from a live run.
+Table 4 walks through a real 31-second bug-fix run showing how open tabs let the agent keep the problem, file contents, edit, and test result side by side until it finishes. Appendix B shows a workspace snapshot from a live run, with local paths shortened.
 
 #booktabs(
-  [Six-turn bug-fix example lasting 31 seconds.],
+  [Nine-step bug-fix example completed in six turns and 31 seconds.],
   (0.8cm, 3.35cm, 2.75cm, 1fr),
   ("Step", "Action", "Tab Update", "What the Agent Sees Next"),
   (
