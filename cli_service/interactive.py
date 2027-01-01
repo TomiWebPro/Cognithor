@@ -259,6 +259,112 @@ def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
     return selected, [p.name for p in selected]
 
 
+def _add_from_catalog_menu(tracker) -> None:
+    """Pick a provider from the public models.dev catalog and add it with key + models."""
+    from endpoint.provider_sync import (
+        POPULAR_CATALOG_PROVIDERS,
+        catalog_providers,
+        fetch_models_dev,
+        provider_record_from_catalog,
+    )
+
+    print_empty()
+    try:
+        with spinner("Loading provider catalog (models.dev)") as progress:
+            progress.add_task("", total=None)
+            models_dev = fetch_models_dev()
+    except Exception as exc:
+        print_error(f"Could not load provider catalog: {exc}")
+        print_hint("Check your connection and try again")
+        pause()
+        return
+
+    specs = catalog_providers(models_dev)
+    if not specs:
+        print_warning("Provider catalog is empty or unreachable")
+        pause()
+        return
+    by_id = {spec["id"]: spec for spec in specs}
+    existing = {p.name for p in tracker.list_providers()}
+
+    while True:
+        query = ask(
+            "Search providers by name or id",
+            default="",
+            hint="Leave empty for popular providers (e.g. type 'deep' or 'groq')",
+        )
+        q = (query or "").strip().lower()
+        if q:
+            matches = [
+                spec for spec in specs
+                if all(term in f"{spec['id']} {spec['label']}".lower() for term in q.split())
+            ]
+            if not matches:
+                print_warning(f"No catalog providers match '{query}'")
+                print_hint("Try a different name, or leave empty to see popular providers")
+                continue
+            shown = matches[:40]
+            if len(matches) > len(shown):
+                print_hint(f"Showing first {len(shown)} of {len(matches)} matches - refine the search to narrow it down")
+        else:
+            shown = [by_id[pid] for pid in POPULAR_CATALOG_PROVIDERS if pid in by_id]
+
+        labels = []
+        for spec in shown:
+            env = ", ".join(spec["env"][:2]) if spec["env"] else "no key needed / set later"
+            added = "  (already added)" if spec["id"] in existing else ""
+            labels.append(
+                f"{spec['label']} ({spec['id']}) - {spec['models_count']} models - "
+                f"{spec['protocol']} - {env}{added}"
+            )
+        labels.append("Search again")
+        idx = choose(
+            labels,
+            title="Select provider from catalog",
+            default=0,
+            hint=f"{len(specs)} providers available from models.dev",
+        )
+        if idx >= len(shown):
+            continue
+
+        spec = shown[idx]
+        if spec["id"] in existing:
+            existing_record = tracker.get_provider(spec["id"])
+            if existing_record and confirm(
+                f"'{spec['id']}' is already configured. Sync its models & pricing now?",
+                default=True,
+            ):
+                _sync_provider_with_ui(tracker, existing_record)
+            pause()
+            return
+
+        env_hint = ", ".join(spec["env"]) if spec["env"] else "Stored in the database"
+        api_key = ask_secret(f"{spec['label']} API key", hint=f"Leave empty to set later - env name: {env_hint}")
+        api_key = (api_key or "").strip() or None
+        try:
+            record = provider_record_from_catalog(spec["id"], models_dev, api_key=api_key)
+            tracker.save_provider(record)
+        except ValueError as exc:
+            print_error(str(exc))
+            pause()
+            return
+
+        priced = sum(
+            1 for entry in record.model_pricing.values()
+            if entry.get("input") or entry.get("output")
+        )
+        print_success(
+            f"Added {spec['label']} ({record.name}): "
+            f"{len(record.models)} models, {priced} with pricing"
+        )
+        print_info(f"Endpoint: {record.base_url}{record.endpoint_path} ({spec['protocol']})")
+        if not api_key:
+            print_hint("No API key set yet - use 'Set API key' when ready")
+        print_hint("Pricing is saved and used automatically to calculate usage cost")
+        pause()
+        return
+
+
 def _add_provider_menu(tracker) -> None:
     """Add a custom provider or restore deleted built-in providers."""
     import copy
@@ -272,6 +378,7 @@ def _add_provider_menu(tracker) -> None:
     actions = []
     if missing_defaults:
         actions.append("restore")
+    actions.append("catalog")
     actions.append("custom")
     actions.append("back")
 
@@ -279,12 +386,17 @@ def _add_provider_menu(tracker) -> None:
     if missing_defaults:
         names = ", ".join(rec.name for rec in missing_defaults)
         labels.append(f"Restore missing default providers ({len(missing_defaults)}): {names}")
+    labels.append("Add from provider catalog (models.dev)")
     labels.append("Add custom provider")
     labels.append("Back")
-    idx = choose(labels, title="Add provider", hint="Restore built-in providers or add a custom endpoint")
+    idx = choose(labels, title="Add provider", hint="Restore built-in providers, pick from the provider catalog, or add a custom endpoint")
     action = actions[idx]
 
     if action == "back":
+        return
+
+    if action == "catalog":
+        _add_from_catalog_menu(tracker)
         return
 
     if action == "restore":
@@ -296,7 +408,7 @@ def _add_provider_menu(tracker) -> None:
             restored += 1
             print_success(f"Added provider: {fresh.name}")
         print_success(f"Restored {restored} default provider(s)")
-        print_hint("Use 'Set API key' to configure a provider (OpenCode / Command Code sync models automatically)")
+        print_hint("Use 'Set API key' to configure a provider")
         pause()
         return
 
@@ -374,14 +486,10 @@ def _format_price(value) -> str:
 
 
 def _sync_provider_with_ui(tracker, provider, api_key: Optional[str] = None) -> bool:
-    """Fetch models + pricing for a preset provider and show a summary."""
-    from endpoint.provider_sync import is_syncable, sync_provider_models
+    """Fetch models + pricing (live catalog or models.dev) and show a summary."""
+    from endpoint.provider_sync import PRESETS, sync_provider_models
 
-    if not is_syncable(provider.name):
-        print_warning(f"'{provider.name}' has no automatic catalog sync")
-        print_hint("Automatic sync is available for providers with a built-in catalog")
-        return False
-    if not (api_key or provider.api_key):
+    if provider.name in PRESETS and not (api_key or provider.api_key):
         print_warning("Set an API key first")
         return False
 

@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from endpoint import EndpointManager, ProviderRecord
-from endpoint.provider_sync import is_syncable, sync_provider_models
+from endpoint.provider_sync import sync_provider_models
 from endpoint.providers import DEFAULT_BODY_TEMPLATE, validate_provider_target
 
 from ..auth import get_current_user, require_admin
@@ -207,11 +207,6 @@ async def sync_provider(
     existing = endpoint_mgr.tracker.get_provider(name)
     if existing is None:
         raise HTTPException(status_code=404, detail="Provider not found")
-    if not is_syncable(name):
-        raise HTTPException(
-            status_code=422,
-            detail=f"Provider '{name}' has no auto-sync preset (supported: OpenCode, OpenCode Go, Command Code)",
-        )
     payload = payload or {}
     incoming_key = payload.get("api_key")
     if incoming_key in (None, "", REDACTED):

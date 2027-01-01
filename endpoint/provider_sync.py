@@ -1,8 +1,17 @@
-"""Model + pricing sync for built-in API-key providers.
+"""Model + pricing sync for API-key providers.
 
-OpenCode and Command Code expose live model catalogs. OpenCode's catalog
-carries per-model pricing inline; Command Code's catalog does not, so prices
-are joined from models.dev (``commandcode`` first, then a global id lookup).
+Two sync paths are supported:
+
+* Live API catalogs for providers that expose one (OpenCode, OpenCode Go,
+  Command Code). OpenCode's catalog carries per-model pricing inline; Command
+  Code's catalog does not, so prices are joined from models.dev.
+* The public models.dev catalog for every other provider (``deepseek``,
+  ``groq``, ``xai``, ``openrouter``, ...). One catalog entry supplies the base
+  URL, API-key environment variable names, models, per-model pricing and
+  protocol routes. This is the same catalog OpenCode builds its provider list
+  from; the fixed base URLs for providers that models.dev leaves without an
+  ``api`` field are adapted from OpenCode's MIT-licensed
+  ``packages/ai/script/catalog.ts`` (see THIRD_PARTY_NOTICES.md).
 
 Paste an API key in the CLI (or call ``sync_provider_models``) and the provider
 row gets its models, USD-per-1M-token prices and per-model wire protocols
@@ -26,8 +35,119 @@ _OPENAI_CHAT_PATHS = {
     "messages": "/messages",
 }
 
-# Built-in presets. Only ``opencode`` and ``commandcode`` are seeded into a
-# fresh database; ``opencode-go`` is available through "Quick add provider".
+_PROTOCOL_ENDPOINTS = dict(_OPENAI_CHAT_PATHS)
+
+# Fixed routes for models.dev providers that do not carry a usable ``api``
+# base URL, adapted from OpenCode's packages/ai/script/catalog.ts (MIT).
+# Only protocols Cognithor can speak are kept: chat-completions, responses
+# and messages. URLs with template variables (Vertex/Cloudflare) are omitted.
+CATALOG_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
+    "anthropic": (("messages", "https://api.anthropic.com/v1"),),
+    "baseten": (("chat-completions", "https://inference.baseten.co/v1"),),
+    "cerebras": (("chat-completions", "https://api.cerebras.ai/v1"),),
+    "cohere": (("chat-completions", "https://api.cohere.ai/compatibility/v1"),),
+    "deepinfra": (("chat-completions", "https://api.deepinfra.com/v1/openai"),),
+    "deepseek": (("chat-completions", "https://api.deepseek.com"),),
+    "digitalocean": (
+        ("chat-completions", "https://inference.do-ai.run/v1"),
+        ("responses", "https://inference.do-ai.run/v1"),
+    ),
+    "fireworks": (("chat-completions", "https://api.fireworks.ai/inference/v1"),),
+    "groq": (("chat-completions", "https://api.groq.com/openai/v1"),),
+    "meta": (
+        ("responses", "https://api.meta.ai/v1"),
+        ("chat-completions", "https://api.meta.ai/v1"),
+        ("messages", "https://api.meta.ai/v1"),
+    ),
+    "minimax": (
+        ("messages", "https://api.minimax.io/anthropic/v1"),
+        ("chat-completions", "https://api.minimax.io/v1"),
+        ("responses", "https://api.minimax.io/v1"),
+    ),
+    "moonshot": (
+        ("chat-completions", "https://api.moonshot.ai/v1"),
+        ("messages", "https://api.moonshot.ai/anthropic/v1"),
+        ("responses", "https://api.moonshot.ai/v1"),
+    ),
+    "openai": (
+        ("responses", "https://api.openai.com/v1"),
+        ("chat-completions", "https://api.openai.com/v1"),
+    ),
+    "opencode": (
+        ("messages", "https://opencode.ai/inference/anthropic/v1"),
+        ("responses", "https://opencode.ai/inference/openai/v1"),
+    ),
+    "openrouter": (
+        ("chat-completions", "https://openrouter.ai/api/v1"),
+        ("responses", "https://openrouter.ai/api/v1"),
+    ),
+    "togetherai": (("chat-completions", "https://api.together.xyz/v1"),),
+    "venice": (
+        ("chat-completions", "https://api.venice.ai/api/v1"),
+        ("responses", "https://api.venice.ai/api/v1"),
+    ),
+    "vercel-ai-gateway": (
+        ("chat-completions", "https://ai-gateway.vercel.sh/v1"),
+        ("messages", "https://ai-gateway.vercel.sh/v1"),
+        ("responses", "https://ai-gateway.vercel.sh/v1"),
+    ),
+    "xai": (
+        ("responses", "https://api.x.ai/v1"),
+        ("chat-completions", "https://api.x.ai/v1"),
+    ),
+    "zai": (("chat-completions", "https://api.z.ai/api/paas/v4"),),
+    "zai-coding-plan": (
+        ("messages", "https://api.z.ai/api/anthropic/v1"),
+        ("responses", "https://api.z.ai/api/v1"),
+    ),
+}
+
+# models.dev provider ids that differ from OpenCode's provider module name.
+_CATALOG_ALIASES = {"vercel": "vercel-ai-gateway"}
+
+# models.dev v1 ``npm`` values grouped by the wire protocol Cognithor speaks.
+_MESSAGES_NPM = frozenset({"@ai-sdk/anthropic", "@ai-sdk/google-vertex/anthropic"})
+_CHAT_NPM = frozenset({
+    "@ai-sdk/openai-compatible",
+    "@openrouter/ai-sdk-provider",
+    "@ai-sdk/groq",
+    "@ai-sdk/cerebras",
+    "@ai-sdk/deepinfra",
+    "@ai-sdk/togetherai",
+    "@ai-sdk/cohere",
+})
+_RESPONSES_NPM = frozenset({"@ai-sdk/openai", "@ai-sdk/azure", "@ai-sdk/xai"})
+
+# Shown first in the catalog picker when the user gives no search term.
+POPULAR_CATALOG_PROVIDERS = (
+    "openai",
+    "anthropic",
+    "openrouter",
+    "deepseek",
+    "groq",
+    "xai",
+    "fireworks-ai",
+    "togetherai",
+    "cerebras",
+    "deepinfra",
+    "cohere",
+    "moonshotai",
+    "minimax",
+    "zai",
+    "vercel",
+    "baseten",
+    "nvidia",
+    "sambanova",
+    "nebius",
+    "siliconflow",
+    "chutes",
+    "venice",
+    "lmstudio",
+)
+
+# Built-in live-catalog presets. Only ``opencode`` and ``commandcode`` are
+# seeded into a fresh database; ``opencode-go`` is available via the catalog.
+# Every other provider is synced through models.dev (see below).
 PRESETS: dict[str, dict[str, Any]] = {
     "opencode": {
         "label": "OpenCode",
@@ -87,7 +207,8 @@ SYNCABLE_PROVIDERS = frozenset(PRESETS)
 
 
 def is_syncable(name: str) -> bool:
-    return name in PRESETS
+    """Statically known auto-sync providers (live presets + routed catalog entries)."""
+    return name in PRESETS or name in CATALOG_ROUTES or name in _CATALOG_ALIASES
 
 
 def preset_catalog() -> list[dict[str, Any]]:
@@ -97,6 +218,107 @@ def preset_catalog() -> list[dict[str, Any]]:
          "key_hint": p["key_hint"], "seeded": p.get("seeded", False)}
         for name, p in PRESETS.items()
     ]
+
+
+def _clean_base_url(value: Any) -> Optional[str]:
+    """Return a usable fixed base URL, or None for templates / non-HTTP URLs."""
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    if not url or "${" in url:
+        return None
+    lower = url.lower()
+    if not (
+        lower.startswith("https://")
+        or lower.startswith("http://127.0.0.1")
+        or lower.startswith("http://localhost")
+    ):
+        return None
+    return url.rstrip("/")
+
+
+def _table_route(provider_id: str, protocol: Optional[str] = None) -> Optional[tuple[str, str]]:
+    routes = CATALOG_ROUTES.get(provider_id)
+    if not routes:
+        alias = _CATALOG_ALIASES.get(provider_id)
+        routes = CATALOG_ROUTES.get(alias, ()) if alias else ()
+    if not routes:
+        return None
+    if protocol:
+        for proto, url in routes:
+            if proto == protocol:
+                return proto, url
+        return None
+    # Prefer the most widely supported wire protocol first.
+    for preferred in ("chat-completions", "messages", "responses"):
+        for proto, url in routes:
+            if proto == preferred:
+                return proto, url
+    return None
+
+
+def catalog_provider_spec(provider_id: str, models_dev: Any) -> Optional[dict[str, Any]]:
+    """Describe how to reach a models.dev provider with Cognithor's HTTP client.
+
+    Returns None for providers that need an SDK/protocol Cognithor does not
+    speak (Google generateContent, Bedrock SigV4, Azure deployments, templates).
+    """
+    if not isinstance(models_dev, dict):
+        return None
+    provider = models_dev.get(provider_id)
+    if not isinstance(provider, dict):
+        return None
+    npm = str(provider.get("npm") or "")
+    api = _clean_base_url(provider.get("api"))
+    protocol = None
+    base = None
+    if npm in _MESSAGES_NPM and api:
+        protocol, base = "messages", api
+    elif npm in _CHAT_NPM and api:
+        protocol, base = "chat-completions", api
+    else:
+        fallback = _table_route(provider_id)
+        if fallback:
+            protocol, base = fallback
+    if not protocol or not base:
+        return None
+    env = [str(e) for e in (provider.get("env") or []) if isinstance(e, str) and e.strip()]
+    raw_models = provider.get("models")
+    return {
+        "id": provider_id,
+        "label": str(provider.get("name") or provider_id),
+        "base_url": base,
+        "protocol": protocol,
+        "endpoint_path": _PROTOCOL_ENDPOINTS[protocol],
+        "env": env,
+        "docs": provider.get("doc") if isinstance(provider.get("doc"), str) else None,
+        "auth_type": "header" if protocol == "messages" else "bearer",
+        "auth_header_name": "x-api-key" if protocol == "messages" else None,
+        "headers_template": {"anthropic-version": "2023-06-01"} if protocol == "messages" else {},
+        "models_count": len(raw_models) if isinstance(raw_models, dict) else 0,
+    }
+
+
+def catalog_providers(models_dev: Any) -> list[dict[str, Any]]:
+    """All models.dev providers Cognithor can configure, sorted by name."""
+    if not isinstance(models_dev, dict):
+        return []
+    specs = []
+    for provider_id in models_dev:
+        spec = catalog_provider_spec(provider_id, models_dev)
+        if spec is not None:
+            specs.append(spec)
+    specs.sort(key=lambda s: (s["label"].lower(), s["id"]))
+    return specs
+
+
+def fetch_models_dev(
+    fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
+    timeout: float = 30.0,
+) -> Any:
+    """Fetch the public models.dev catalog (no API key required)."""
+    fetcher = fetch_json or _http_get_json
+    return fetcher(MODELS_DEV_URL, None, timeout)
 
 
 def _num(value: Any) -> float:
@@ -315,6 +537,206 @@ def parse_commandcode_catalog(
     return {"models": models, "model_pricing": pricing, "model_routes": routes}
 
 
+def _resolve_model_route(
+    provider_id: str,
+    provider: dict,
+    model: dict,
+    default_base: str,
+    default_protocol: str,
+) -> Optional[tuple[str, str]]:
+    """Pick the wire protocol + base URL for one models.dev model entry."""
+    provider_npm = str(provider.get("npm") or "")
+    over = model.get("provider") if isinstance(model.get("provider"), dict) else {}
+    over_npm = over.get("npm") if isinstance(over.get("npm"), str) else None
+    raw_over_api = over.get("api")
+    over_api = _clean_base_url(raw_over_api) if raw_over_api else None
+    if raw_over_api and over_api is None:
+        return None  # Per-model endpoint is a template or non-HTTP URL.
+    shape = over.get("shape")
+    if shape == "responses":
+        proto = "responses"
+    elif shape in ("completions", "chat-completions", "chat"):
+        proto = "chat-completions"
+    elif over_npm:
+        if over_npm in _MESSAGES_NPM:
+            proto = "messages"
+        elif over_npm in _CHAT_NPM:
+            proto = "chat-completions"
+        elif over_npm in _RESPONSES_NPM:
+            proto = "responses"
+        else:
+            return None  # Model needs an SDK we do not speak.
+    else:
+        proto = default_protocol
+    base = over_api or default_base
+    if proto == "messages" and over_api is None and provider_npm not in _MESSAGES_NPM:
+        table = _table_route(provider_id, "messages")
+        if table:
+            base = table[1]
+        elif default_protocol != "messages":
+            return None
+    return proto, base
+
+
+def parse_models_dev_catalog(
+    models_dev: Any,
+    provider_id: str,
+    default_base_url: Optional[str] = None,
+    default_protocol: Optional[str] = None,
+) -> Optional[dict[str, dict]]:
+    """Turn one models.dev provider into models / pricing / routes."""
+    spec = catalog_provider_spec(provider_id, models_dev)
+    if spec is None:
+        return None
+    provider = models_dev[provider_id]
+    default_base = (default_base_url or spec["base_url"]).rstrip("/")
+    default_proto = default_protocol or spec["protocol"]
+    models: dict[str, str] = {}
+    pricing: dict[str, dict] = {}
+    routes: dict[str, dict] = {}
+    raw_models = provider.get("models")
+    if isinstance(raw_models, dict):
+        for model_id, model in raw_models.items():
+            if not isinstance(model, dict):
+                continue
+            model_type = model.get("type") or "chat"
+            if model_type != "chat":
+                continue
+            resolved = _resolve_model_route(provider_id, provider, model, default_base, default_proto)
+            if resolved is None:
+                continue
+            proto, base = resolved
+            mid = str(model_id)
+            models[mid] = mid
+            entry = _normalise_live_cost(model.get("cost"))
+            entry["name"] = str(model.get("name") or mid)
+            limit = model.get("limit")
+            if isinstance(limit, dict) and limit.get("context"):
+                entry["context"] = int(_num(limit.get("context")))
+            pricing[mid] = entry
+            if proto != default_proto or base != default_base:
+                routes[mid] = {
+                    "protocol": proto,
+                    "base_url": base,
+                    "endpoint_path": _PROTOCOL_ENDPOINTS[proto],
+                }
+    return {"models": models, "model_pricing": pricing, "model_routes": routes}
+
+
+def provider_record_from_catalog(
+    provider_id: str,
+    models_dev: Any,
+    api_key: Optional[str] = None,
+) -> ProviderRecord:
+    """Build a ready-to-save provider record from a models.dev catalog entry."""
+    from .providers import validate_provider_target
+
+    spec = catalog_provider_spec(provider_id, models_dev)
+    if spec is None:
+        raise ValueError(f"Provider '{provider_id}' is not available in the models.dev catalog")
+    parsed = parse_models_dev_catalog(
+        models_dev,
+        provider_id,
+        default_base_url=spec["base_url"],
+        default_protocol=spec["protocol"],
+    ) or {"models": {}, "model_pricing": {}, "model_routes": {}}
+    record = ProviderRecord(
+        name=provider_id,
+        api_key=api_key or None,
+        base_url=spec["base_url"],
+        endpoint_path=spec["endpoint_path"],
+        models=parsed["models"],
+        model_pricing=parsed["model_pricing"],
+        model_routes=parsed["model_routes"],
+        headers_template=dict(spec["headers_template"]),
+        auth_type=spec["auth_type"],
+        auth_header_name=spec["auth_header_name"],
+        body_template=DEFAULT_BODY_TEMPLATE,
+        response_content_path="choices.0.message.content",
+        response_usage_input_path="usage.prompt_tokens",
+        response_usage_output_path="usage.completion_tokens",
+        response_usage_cost_path=None,
+    )
+    validate_provider_target(record.base_url, record.endpoint_path)
+    return record
+
+
+def _record_protocol(record: ProviderRecord) -> str:
+    endpoint = (record.endpoint_path or "").rstrip("/").lower()
+    if endpoint.endswith("/messages"):
+        return "messages"
+    if endpoint.endswith("/responses"):
+        return "responses"
+    return "chat-completions"
+
+
+def _keep_known_active_models(record: ProviderRecord) -> None:
+    if record.active_models:
+        record.active_models = {
+            name: flag for name, flag in record.active_models.items()
+            if name in record.models
+        }
+
+
+def _build_sync_summary(record: ProviderRecord, label: str, source: str) -> dict:
+    priced = sum(
+        1 for p in record.model_pricing.values()
+        if _num(p.get("input")) > 0 or _num(p.get("output")) > 0
+    )
+    sample = []
+    for model_id in list(record.models)[:8]:
+        p = record.model_pricing.get(model_id, {})
+        sample.append({
+            "id": model_id,
+            "name": p.get("name", model_id),
+            "input": p.get("input", 0.0),
+            "output": p.get("output", 0.0),
+            "protocol": record.model_routes.get(model_id, {}).get("protocol", "chat-completions"),
+        })
+    return {
+        "provider": record.name,
+        "label": label,
+        "models": len(record.models),
+        "priced": priced,
+        "routes": len(record.model_routes),
+        "sample": sample,
+        "source": source,
+    }
+
+
+def sync_provider_from_catalog(
+    record: ProviderRecord,
+    models_dev: Any = None,
+    *,
+    fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
+    timeout: float = 30.0,
+) -> dict:
+    """Sync an existing provider from the public models.dev catalog."""
+    fetcher = fetch_json or _http_get_json
+    catalog = models_dev if models_dev is not None else fetcher(MODELS_DEV_URL, None, timeout)
+    spec = catalog_provider_spec(record.name, catalog)
+    if spec is None:
+        raise ValueError(
+            f"Provider '{record.name}' is not available in the models.dev catalog"
+        )
+    base = (record.base_url or spec["base_url"]).rstrip("/")
+    parsed = parse_models_dev_catalog(
+        catalog,
+        record.name,
+        default_base_url=base,
+        default_protocol=_record_protocol(record),
+    )
+    if not parsed or not parsed["models"]:
+        raise ValueError(
+            f"models.dev has no usable chat models for '{record.name}'"
+        )
+    record.models = parsed["models"]
+    record.model_pricing = parsed["model_pricing"]
+    record.model_routes = parsed["model_routes"]
+    _keep_known_active_models(record)
+    return _build_sync_summary(record, spec["label"], source="models.dev")
+
+
 def _http_get_json(url: str, headers: Optional[dict] = None, timeout: float = 30.0) -> Any:
     import httpx
 
@@ -356,14 +778,22 @@ def sync_provider_models(
     fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
     timeout: float = 30.0,
 ) -> dict:
-    """Fetch models + pricing for a preset provider and update ``record``.
+    """Fetch models + pricing for a provider and update ``record``.
 
-    Returns a summary: ``{"provider", "models", "priced", "routes", "sample"}``.
-    Raises ValueError for unknown presets / missing keys; network errors
-    propagate so the caller can show them.
+    Providers with a live preset (OpenCode / OpenCode Go / Command Code) use
+    the live API catalog. Every other provider is looked up in the public
+    models.dev catalog.
+
+    Returns a summary: ``{"provider", "label", "models", "priced", "routes",
+    "sample", "source"}``. Raises ValueError for missing keys / unknown
+    catalog entries; network errors propagate so the caller can show them.
     """
     fetcher = fetch_json or _http_get_json
     key = preset_name or record.name
+    if key not in PRESETS:
+        if preset_name is not None:
+            raise ValueError(f"Provider '{key}' has no auto-sync preset")
+        return sync_provider_from_catalog(record, fetch_json=fetcher, timeout=timeout)
     preset = apply_preset(record, key)
     api_key = api_key or record.api_key
     if not api_key:
@@ -386,32 +816,5 @@ def sync_provider_models(
     record.models = parsed["models"]
     record.model_pricing = parsed["model_pricing"]
     record.model_routes = parsed["model_routes"]
-    # Keep only active flags for models that still exist.
-    if record.active_models:
-        record.active_models = {
-            name: flag for name, flag in record.active_models.items()
-            if name in record.models
-        }
-
-    priced = sum(
-        1 for p in record.model_pricing.values()
-        if _num(p.get("input")) > 0 or _num(p.get("output")) > 0
-    )
-    sample = []
-    for model_id in list(record.models)[:8]:
-        p = record.model_pricing.get(model_id, {})
-        sample.append({
-            "id": model_id,
-            "name": p.get("name", model_id),
-            "input": p.get("input", 0.0),
-            "output": p.get("output", 0.0),
-            "protocol": record.model_routes.get(model_id, {}).get("protocol", "chat-completions"),
-        })
-    return {
-        "provider": record.name,
-        "label": preset["label"],
-        "models": len(record.models),
-        "priced": priced,
-        "routes": len(record.model_routes),
-        "sample": sample,
-    }
+    _keep_known_active_models(record)
+    return _build_sync_summary(record, preset["label"], source="live")

@@ -8,10 +8,15 @@ import httpx
 
 from endpoint.models import Message, ProviderRecord
 from endpoint.provider_sync import (
+    MODELS_DEV_URL,
     PRESETS,
+    catalog_provider_spec,
+    catalog_providers,
     is_syncable,
     parse_commandcode_catalog,
+    parse_models_dev_catalog,
     parse_opencode_catalog,
+    provider_record_from_catalog,
     sync_provider_models,
 )
 from endpoint.providers import HttpProvider
@@ -210,3 +215,194 @@ def test_http_provider_routes_protocols_and_estimates_cost() -> None:
     assert seen["body"]["system"] == "be nice"
     assert seen["body"]["messages"] == [{"role": "user", "content": "hi"}]
     assert abs(usage.cost - (2000 * 1.0 + 200 * 5.0) / 1_000_000) < 1e-12
+
+def _models_dev_catalog() -> dict:
+    return {
+        "anthropic": {
+            "id": "anthropic",
+            "name": "Anthropic",
+            "npm": "@ai-sdk/anthropic",
+            "env": ["ANTHROPIC_API_KEY"],
+            "models": {
+                "claude-sonnet-4-6": {
+                    "id": "claude-sonnet-4-6",
+                    "name": "Claude Sonnet 4.6",
+                    "limit": {"context": 1000000},
+                    "cost": {"input": 3, "output": 15, "cache_read": 0.3},
+                },
+                "claude-embed": {
+                    "id": "claude-embed",
+                    "name": "Claude Embed",
+                    "type": "embedding",
+                    "cost": {"input": 0.1},
+                },
+            },
+        },
+        "deepseek": {
+            "id": "deepseek",
+            "name": "DeepSeek",
+            "npm": "@ai-sdk/openai-compatible",
+            "api": "https://api.deepseek.com/",
+            "env": ["DEEPSEEK_API_KEY"],
+            "models": {
+                "deepseek-v4.1-flash": {
+                    "id": "deepseek-v4.1-flash",
+                    "name": "DeepSeek V4.1 Flash",
+                    "cost": {"input": 0.15, "output": 0.6},
+                },
+                "deepseek-messages": {
+                    "id": "deepseek-messages",
+                    "name": "DeepSeek Messages",
+                    "provider": {
+                        "npm": "@ai-sdk/anthropic",
+                        "api": "https://api.deepseek.com/anthropic/v1",
+                    },
+                    "cost": {"input": 1, "output": 2},
+                },
+                "deepseek-google": {
+                    "id": "deepseek-google",
+                    "name": "Gemini via SDK",
+                    "provider": {"npm": "@ai-sdk/google"},
+                },
+            },
+        },
+        "groq": {
+            "id": "groq",
+            "name": "Groq",
+            "npm": "@ai-sdk/groq",
+            "env": ["GROQ_API_KEY"],
+            "models": {
+                "llama": {"id": "llama", "name": "Llama", "cost": {"input": 0, "output": 0}},
+            },
+        },
+        "google": {
+            "id": "google",
+            "name": "Google",
+            "npm": "@ai-sdk/google",
+            "env": ["GEMINI_API_KEY"],
+            "models": {"gemini": {"id": "gemini", "name": "Gemini"}},
+        },
+        "templated": {
+            "id": "templated",
+            "name": "Templated",
+            "npm": "@ai-sdk/openai-compatible",
+            "api": "https://${REGION}.example.com/v1",
+            "env": ["TEMPLATED_KEY"],
+            "models": {"m": {"id": "m", "name": "M"}},
+        },
+        "vercel": {
+            "id": "vercel",
+            "name": "Vercel AI Gateway",
+            "npm": "@ai-sdk/gateway",
+            "env": ["AI_GATEWAY_API_KEY"],
+            "models": {"m": {"id": "m", "name": "M"}},
+        },
+    }
+
+
+def test_catalog_providers_cover_openai_compatible_and_routed_providers() -> None:
+    catalog = _models_dev_catalog()
+    specs = {s["id"]: s for s in catalog_providers(catalog)}
+    assert {"anthropic", "deepseek", "groq", "vercel"} <= set(specs)
+    # Unsupported SDK (Google generateContent) and templated base URLs are skipped.
+    assert "google" not in specs
+    assert "templated" not in specs
+
+    anthropic = specs["anthropic"]
+    assert anthropic["protocol"] == "messages"
+    assert anthropic["endpoint_path"] == "/messages"
+    assert anthropic["auth_type"] == "header"
+    assert anthropic["auth_header_name"] == "x-api-key"
+    assert anthropic["headers_template"]["anthropic-version"] == "2023-06-01"
+    assert anthropic["env"] == ["ANTHROPIC_API_KEY"]
+
+    deepseek = specs["deepseek"]
+    assert deepseek["protocol"] == "chat-completions"
+    assert deepseek["base_url"] == "https://api.deepseek.com"
+    assert deepseek["auth_type"] == "bearer"
+
+    # Providers without a models.dev api base use the adapted OpenCode routes.
+    assert specs["groq"]["base_url"] == "https://api.groq.com/openai/v1"
+    assert specs["vercel"]["base_url"] == "https://ai-gateway.vercel.sh/v1"
+    assert specs["vercel"]["protocol"] == "chat-completions"
+
+    assert is_syncable("groq")
+    assert is_syncable("anthropic")
+    assert not is_syncable("google")
+
+
+def test_parse_models_dev_catalog_models_pricing_and_routes() -> None:
+    catalog = _models_dev_catalog()
+    parsed = parse_models_dev_catalog(catalog, "deepseek")
+    assert set(parsed["models"]) == {"deepseek-v4.1-flash", "deepseek-messages"}
+    assert parsed["model_pricing"]["deepseek-v4.1-flash"]["input"] == 0.15
+    assert parsed["model_pricing"]["deepseek-v4.1-flash"]["output"] == 0.6
+    # Default protocol/base needs no per-model route.
+    assert "deepseek-v4.1-flash" not in parsed["model_routes"]
+    assert parsed["model_routes"]["deepseek-messages"] == {
+        "protocol": "messages",
+        "base_url": "https://api.deepseek.com/anthropic/v1",
+        "endpoint_path": "/messages",
+    }
+
+    anthropic = parse_models_dev_catalog(catalog, "anthropic")
+    assert set(anthropic["models"]) == {"claude-sonnet-4-6"}
+    assert anthropic["model_pricing"]["claude-sonnet-4-6"]["cache_read"] == 0.3
+    assert anthropic["model_pricing"]["claude-sonnet-4-6"]["context"] == 1000000
+    assert anthropic["model_routes"] == {}
+
+
+def test_provider_record_from_catalog_sets_endpoint_and_auth() -> None:
+    catalog = _models_dev_catalog()
+    deepseek = provider_record_from_catalog("deepseek", catalog, api_key="ds-key")
+    assert deepseek.name == "deepseek"
+    assert deepseek.api_key == "ds-key"
+    assert deepseek.base_url == "https://api.deepseek.com"
+    assert deepseek.endpoint_path == "/chat/completions"
+    assert deepseek.auth_type == "bearer"
+    assert set(deepseek.models) == {"deepseek-v4.1-flash", "deepseek-messages"}
+    assert deepseek.model_pricing["deepseek-v4.1-flash"]["input"] == 0.15
+
+    anthropic = provider_record_from_catalog("anthropic", catalog)
+    assert anthropic.base_url == "https://api.anthropic.com/v1"
+    assert anthropic.endpoint_path == "/messages"
+    assert anthropic.auth_type == "header"
+    assert anthropic.auth_header_name == "x-api-key"
+    assert anthropic.headers_template["anthropic-version"] == "2023-06-01"
+    assert anthropic.model_routes == {}
+    assert set(anthropic.models) == {"claude-sonnet-4-6"}
+
+
+def test_sync_provider_models_uses_catalog_for_non_preset_providers() -> None:
+    catalog = _models_dev_catalog()
+    record = ProviderRecord(
+        name="deepseek",
+        base_url="https://api.deepseek.com",
+        endpoint_path="/chat/completions",
+        active_models={"deepseek-v4.1-flash": True, "removed-model": True},
+    )
+    calls = []
+
+    def fake_fetch(url, headers, timeout):
+        calls.append(url)
+        assert url == MODELS_DEV_URL
+        return catalog
+
+    summary = sync_provider_models(record, fetch_json=fake_fetch)
+    assert calls == [MODELS_DEV_URL]
+    assert summary["source"] == "models.dev"
+    assert summary["models"] == 2
+    assert summary["priced"] == 2
+    assert set(record.models) == {"deepseek-v4.1-flash", "deepseek-messages"}
+    assert record.model_pricing["deepseek-messages"]["output"] == 2.0
+    assert record.model_routes["deepseek-messages"]["protocol"] == "messages"
+    # Active flags survive only for models that still exist in the catalog.
+    assert record.active_models == {"deepseek-v4.1-flash": True}
+
+    unknown = ProviderRecord(name="not-in-catalog", base_url="https://example.com/v1")
+    try:
+        sync_provider_models(unknown, fetch_json=lambda url, headers, timeout: catalog)
+    except ValueError as exc:
+        assert "not-in-catalog" in str(exc)
+    else:
+        raise AssertionError("expected ValueError for a provider missing from models.dev")
