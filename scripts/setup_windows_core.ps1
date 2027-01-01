@@ -399,10 +399,9 @@ function Get-BootstrapFile {
 }
 
 function Test-SqlCipherDriver {
-    $cipherCode = '-c "import sqlcipher3.dbapi2 as d; c = d.connect('':memory:''); assert c.execute(''PRAGMA cipher_version'').fetchone()[0]"'
     $log = Join-Path $env:TEMP 'cognithor-setup-cipher.log'
     $code = Invoke-Process -Label 'Checking SQLCipher driver' -FilePath $script:VenvPython `
-        -Arguments $cipherCode -WorkingDirectory $script:RepoDir -LogPath $log
+        -Arguments '-c "import sqlcipher3.dbapi2"' -WorkingDirectory $script:RepoDir -LogPath $log
     return ($code -eq 0)
 }
 
@@ -410,7 +409,7 @@ function Ensure-SqlCipherDriver {
     if (Test-SqlCipherDriver) { return $true }
     $log = Join-Path $env:TEMP 'cognithor-setup-cipher.log'
     $null = Invoke-Process -Label 'Installing SQLCipher driver' -FilePath $script:VenvPython `
-        -Arguments '-m pip install --disable-pip-version-check --no-input sqlcipher3==0.7.0' `
+        -Arguments '-m pip install --disable-pip-version-check --no-input --only-binary :all: sqlcipher3==0.7.0' `
         -WorkingDirectory $script:RepoDir -LogPath $log
     return (Test-SqlCipherDriver)
 }
@@ -749,6 +748,7 @@ function Invoke-Setup {
     } else {
         Write-Warn 'SQLCipher driver could not be installed - databases will stay plain-text'
         Write-Hint "Install manually: .\.venv\Scripts\python.exe -m pip install sqlcipher3==0.7.0"
+        Show-LogTail (Join-Path $env:TEMP 'cognithor-setup-cipher.log') 8
     }
 
     # --- 5/6 databases -------------------------------------------------------

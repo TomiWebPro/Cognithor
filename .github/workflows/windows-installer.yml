@@ -92,11 +92,16 @@ jobs:
           }
           $text = ($raw | Out-String)
           Write-Host $text
+          $missing = @()
           foreach ($needle in @('[1/6]', 'Checking your system', 'Locating Cognithor', 'Setting up the virtual environment', 'Installing dependencies', 'SQLCipher encryption driver installed', 'Preparing databases', 'Encrypted databases created in data\', 'Admin account created', 'One-time password file deleted', 'You are ready', 'What next?', 'Non-interactive mode - setup complete')) {
             if ($text -notmatch [regex]::Escape($needle)) {
-              Write-Host "::error::installer output missing expected marker: $needle"
-              exit 1
+              $missing += $needle
             }
+          }
+          if ($missing.Count -gt 0) {
+            $diag = (($text -split "`r?`n") | Where-Object { $_ -match 'SQLCipher|cipher|Dependencies|Preparing|failed|Failed|error|Error|warn|Warn|Warning|could not|Traceback' } | Select-Object -Last 18) -join ' | '
+            Write-Host "::error::installer output missing expected markers: $($missing -join ', ') :: $diag"
+            exit 1
           }
           if (-not (Test-Path '.venv\Scripts\python.exe')) { Write-Host '::error::.venv\Scripts\python.exe was not created'; exit 1 }
           if (-not (Test-Path 'data\cognithor.db')) { Write-Host '::error::data\cognithor.db was not created'; exit 1 }
