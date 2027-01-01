@@ -323,6 +323,8 @@ class HttpProvider:
         self._client_lock = threading.Lock()
         # Models that answered a request with "temperature" by refusing it.
         self._no_temperature: set[str] = set()
+        # Models that want "max_completion_tokens" in place of "max_tokens".
+        self._completion_tokens: set[str] = set()
 
     def chat(
         self,
@@ -354,6 +356,12 @@ class HttpProvider:
         ).lower()
         if protocol not in ("chat-completions", "messages", "responses"):
             protocol = "chat-completions"
+        # Claude 4.7 and later, and OpenAI's larger GPT-6 models, answer HTTP
+        # 400 to any temperature. The catalog marks those models; see also the
+        # 400 handling below.
+        refuses_temperature = model in self._no_temperature or (
+            isinstance(entry, dict) and entry.get("temperature") is False
+        )
 
         if protocol == "messages":
             # Anthropic Messages wire format (Claude models on OpenCode /
@@ -370,10 +378,7 @@ class HttpProvider:
                 "messages": api_messages,
                 "max_tokens": max_tokens,
             }
-            # Claude 4.7 and later answer HTTP 400 to any temperature. The
-            # catalog marks those models; see also the 400 handling below.
-            refuses_temperature = isinstance(entry, dict) and entry.get("temperature") is False
-            if not refuses_temperature and model not in self._no_temperature:
+            if not refuses_temperature:
                 body["temperature"] = temperature
             if system_text:
                 body["system"] = system_text
@@ -405,6 +410,10 @@ class HttpProvider:
                     folder="endpoint/providers", file=__file__,
                 )
                 raise
+            if refuses_temperature:
+                body.pop("temperature", None)
+            if model in self._completion_tokens and "max_tokens" in body:
+                body["max_completion_tokens"] = body.pop("max_tokens")
 
         client = self._get_client()
         max_bytes = DEFAULT_MAX_RESPONSE_BYTES
@@ -479,14 +488,19 @@ class HttpProvider:
                             detail = raw[:600].decode("utf-8", errors="replace").strip()
                         except Exception:
                             detail = ""
+                        # A model added by hand or synced earlier carries no
+                        # catalog mark: ask again the way it wants it.
+                        if resp.status_code == 400 and "max_tokens" in body and (
+                            "max_completion_tokens" in detail
+                        ):
+                            body["max_completion_tokens"] = body.pop("max_tokens")
+                            self._completion_tokens.add(model)
+                            continue
                         if (
-                            protocol == "messages"
-                            and resp.status_code == 400
+                            resp.status_code == 400
                             and "temperature" in body
                             and "temperature" in detail.lower()
                         ):
-                            # A model added by hand or synced earlier carries
-                            # no catalog mark: ask again without the setting.
                             del body["temperature"]
                             self._no_temperature.add(model)
                             continue

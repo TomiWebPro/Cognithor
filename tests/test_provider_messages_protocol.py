@@ -171,3 +171,29 @@ def test_provider_with_its_own_template_keeps_it(tmp_path, own) -> None:
 ])
 def test_endpoint_protocol(path, protocol) -> None:
     assert endpoint_protocol(path) == protocol
+
+
+def _like_a_new_openai_model(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    if "max_tokens" in body:
+        return httpx.Response(400, json={"error": {"message": (
+            "Unsupported parameter: 'max_tokens' is not supported with this model. "
+            "Use 'max_completion_tokens' instead.")}})
+    if "temperature" in body:
+        return httpx.Response(400, json={"error": {"message": (
+            "Unsupported value: 'temperature' does not support 0.3 with this model.")}})
+    return httpx.Response(200, json={
+        "choices": [{"message": {"content": "yes"}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}})
+
+
+def test_new_openai_models_are_asked_the_way_they_want_it(tmp_path) -> None:
+    openai = next(p for p in DEFAULT_PROVIDERS if p.name == "openai")
+    provider, sent = _provider(openai, tmp_path, _like_a_new_openai_model)
+    assert provider.chat(MESSAGES, model="by-hand", temperature=0.3, max_tokens=90)[0] == "yes"
+    assert len(sent) == 3
+    provider.chat(MESSAGES, model="by-hand", temperature=0.3, max_tokens=90)
+    last = json.loads(sent[-1].content)
+    # Once learned, it is right at the first try.
+    assert len(sent) == 4 and last["max_completion_tokens"] == 90
+    provider.chat(MESSAGES, model="gpt-6.3-astra", temperature=0.3, max_tokens=90)
+    assert "temperature" not in json.loads(sent[4].content)
