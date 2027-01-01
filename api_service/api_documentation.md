@@ -240,6 +240,7 @@ caller's agents (admin: all).
 | `POST` | `/agents/{agent_id}/runs` | Run a bounded agent goal (multi-turn tool loop) |
 | `GET` | `/agents/{agent_id}/runs/{run_id}` | Get a run record |
 | `POST` | `/agents/{agent_id}/runs/{run_id}/cancel` | Request cancellation of a running run |
+| `POST` | `/agents/{agent_id}/plain-words` | Put thoughts into plain words with a light model |
 
 **Create agent:**
 ```json
@@ -284,6 +285,26 @@ caller's agents (admin: all).
 | `show_diary` | bool | true | Show Diary tab (long-term memory, append-only) |
 | `show_time` | bool | true | Show Time tab (simulated clock, alarm commands, pending alarms) |
 | `status` | string | "active" | Agent status: `"active"` = running, `"idle"` = sleeping (woken by scheduler) |
+
+### Plain words
+
+`POST /agents/{agent_id}/plain-words` turns up to 8 passages of an agent's thinking
+into one plain sentence each, plus 2 to 5 short steps when a passage describes a
+sequence. The frontend's Orbit view uses it when its user switches it on. It spends
+tokens on the provider (counted for the agent) and reads or changes none of the
+agent's memory.
+
+```json
+{"texts": ["..."], "language": "zh", "model": null}
+```
+
+```json
+{"model": "openrouter::google/gemini-3-flash", "items": [{"line": "...", "steps": []}]}
+```
+
+`language` is `en`, `zh`, `de` or `ja`. Without `model` the server picks a light model
+from the agent's own provider (`endpoint/light_model.py`): by words in its name, then
+by price. When there is none, the answer is `{"model": null, "items": []}`.
 
 ### Agent runs
 

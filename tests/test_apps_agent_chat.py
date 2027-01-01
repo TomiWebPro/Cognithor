@@ -38,6 +38,9 @@ def test_open_execute_and_matches() -> None:
             }), "execute")
             assert sent["success"] is True
             assert sent["id"]
+            # The history names the receiver, as agent_mail's does.
+            assert sent["past_action_summary"] == (
+                f"agent_chat: send -> id={sent['id']} to={agent_id}")
 
             polled = result_of(dispatch(services, agent_id, {
                 "command": "execute", "app_id": APP, "action": {"op": "poll"},

@@ -135,10 +135,14 @@ def execute_agent_chat(ctx, agent_id: str, params: dict, config: dict) -> dict:
             "id": "", "cleared": 0, "truncated": False, "error": err,
         }
         result.update(kw)
-        result["past_action_summary"] = (
-            f"agent_chat: {op} -> new={result['new_count']} "
-            f"last={str(result.get('last_id', ''))[:8]}"
-        ) if ok else f"agent_chat failed: {err}"
+        if not ok:
+            result["past_action_summary"] = f"agent_chat failed: {err}"
+        elif "past_action_summary" not in kw:
+            # A caller-provided summary wins: "send" names the id and receiver.
+            result["past_action_summary"] = (
+                f"agent_chat: {op} -> new={result['new_count']} "
+                f"last={str(result.get('last_id', ''))[:8]}"
+            )
         return result
 
     if not agent_id:
