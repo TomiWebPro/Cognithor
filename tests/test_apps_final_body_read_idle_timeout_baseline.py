@@ -12,7 +12,7 @@ gets no bytes at all is still bounded only by the socket's idle timeout.
 
 Observation smokes (agent.md rule 1: observe, don't assert wording): a
 structural read of each of the five final-body read sites, functional drives
-of ``execute_http_api`` with a stub opener, and one loopback server that
+of ``execute_http_api`` with a stub opener, and a loopback server that
 trickles a body into a real ``HTTPResponse``.
 """
 
@@ -23,6 +23,7 @@ import inspect
 import socket
 import threading
 import time
+import urllib.request
 
 import pytest
 
@@ -154,15 +155,16 @@ def test_byte_cap_still_truncates_an_overlong_body_control(monkeypatch) -> None:
 
 
 @pytest.fixture
-def trickle_port():
+def trickle_port(request):
     """Loopback server: headers at once, then one body byte every 0.1s for 3s."""
+    status = getattr(request, "param", b"200 OK")
     server = socket.create_server(("127.0.0.1", 0))
 
     def trickle(conn: socket.socket) -> None:
         with conn:
             try:
                 conn.recv(65536)
-                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+                conn.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 100000\r\n\r\n")
                 for _ in range(30):
                     conn.sendall(b"x")
                     time.sleep(0.1)
@@ -196,3 +198,22 @@ def test_deadline_holds_against_a_trickling_server(trickle_port) -> None:
             resp.close()
         finally:
             conn.close()
+
+
+@pytest.mark.parametrize("trickle_port", [b"500 Server Error"], indirect=True)
+def test_http_api_error_body_holds_the_deadline(trickle_port, monkeypatch) -> None:
+    """#472: a trickling 4xx/5xx body is cut off too, and the status survives."""
+    monkeypatch.setattr(http_api, "_validate_destination", lambda *a, **k: None)
+    monkeypatch.setattr(
+        http_api,
+        "_build_pinned_opener",
+        lambda resolve, *extra: urllib.request.build_opener(*extra),
+    )
+
+    started = time.monotonic()
+    result = http_api.execute_http_api(
+        f"http://127.0.0.1:{trickle_port}/", timeout_seconds=1
+    )
+
+    assert time.monotonic() - started < 2.5
+    assert result["status"] == 500

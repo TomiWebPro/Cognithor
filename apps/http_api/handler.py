@@ -492,7 +492,7 @@ def execute_http_api(
             return result
     except urllib.error.HTTPError as e:
         try:
-            err_body = e.read(max_bytes) or b""
+            err_body = _read_bounded(e, max_bytes, call_deadline)[:max_bytes]
         except Exception:
             err_body = b""
         text = _decode_body(err_body, e.headers.get("Content-Type", "") if e.headers else "")
