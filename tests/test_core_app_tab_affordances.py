@@ -70,9 +70,9 @@ def test_open_execute_and_copyable_close_loop() -> None:
 def test_rendered_affordances_are_parseable_shortcuts() -> None:
     """Every displayed close/open brace block is a shortcut both paths accept.
 
-    Frozen core renders bare-key JSON (``{close_tab:"id"}``); the shared
-    fix_json_keys normalizer is exactly what both dispatch paths apply before
-    json.loads, so a copied shortcut is still executable.
+    Close tags are bare-key JSON (``{close_tab:"id"}``), which the shared
+    fix_json_keys normalizer repairs before json.loads; catalog lines are
+    already strict ``{"command": "open", "app_id": ...}`` JSON.
     """
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -89,10 +89,14 @@ def test_rendered_affordances_are_parseable_shortcuts() -> None:
             context = mgr.get_agent_context(agent_id, notes_manager=services.get("notes_manager"))
 
             close_blocks = [b for b in _BRACE.findall(interface) if "close_tab" in b]
-            open_blocks = [b for b in _BRACE.findall(context) if "open_app" in b]
+            open_blocks = [b for b in _BRACE.findall(context)
+                           if '"command": "open"' in b]
             assert close_blocks and open_blocks
-            for block in close_blocks + open_blocks:
+            for block in close_blocks:
                 parsed = json.loads(fix_json_keys(block))
                 assert isinstance(parsed, dict) and len(parsed) == 1
+            for block in open_blocks:
+                parsed = json.loads(block)
+                assert parsed["command"] == "open" and parsed["app_id"]
         finally:
             stop_services(services)

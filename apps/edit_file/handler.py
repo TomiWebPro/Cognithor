@@ -32,6 +32,41 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
+def _requested_file_path(params: dict) -> str:
+    """Accept canonical filePath plus common aliases (path, file_path, filename, file)."""
+    if not isinstance(params, dict):
+        return ""
+    for key in ("filePath", "path", "file_path", "filename", "file"):
+        val = params.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+_OLD_STRING_KEYS = ("oldString", "old_string", "oldText", "old_text")
+_NEW_STRING_KEYS = ("newString", "new_string", "newText", "new_text")
+_REPLACE_ALL_KEYS = ("replaceAll", "replace_all")
+
+
+def _first_present_str(params: dict, keys: tuple[str, ...], default: Optional[str]) -> Optional[str]:
+    """Return the first non-None value among alias keys (preserving empty string '')."""
+    if not isinstance(params, dict):
+        return default
+    for key in keys:
+        if key in params and params[key] is not None:
+            return params[key]
+    return default
+
+
+def _first_present_bool(params: dict, keys: tuple[str, ...], default: bool = False) -> bool:
+    if not isinstance(params, dict):
+        return default
+    for key in keys:
+        if key in params and params[key] is not None:
+            return bool(params[key])
+    return default
+
+
 def _tab_params_for_result(params: dict, result: dict) -> dict:
     """Keep the target path alongside a compact result (issue #072).
 
@@ -43,19 +78,36 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
     tab_params = {"result": stored}
-    file_path = params.get("filePath")
-    if file_path not in (None, ""):
+    file_path = _requested_file_path(params)
+    if file_path:
         tab_params["filePath"] = file_path
     return tab_params
 
 
-def _apply_one_edit(content: str, spec: dict, replace_all_default: bool = False) -> tuple[str, int, Optional[str]]:
-    """Apply a single edit spec (oldString/newString, startLine/endLine, or insertAfterLine)."""
-    new_string = spec.get("newString")
+def _edit_spec_error(spec) -> str:
+    """Return why an edit spec is unusable regardless of file content, or ""."""
+    if not isinstance(spec, dict):
+        return "must be an object"
+    old_string = _first_present_str(spec, _OLD_STRING_KEYS, "")
+    new_string = _first_present_str(spec, _NEW_STRING_KEYS, None)
+    by_line = any(spec.get(k) is not None for k in ("startLine", "endLine", "insertAfterLine"))
+    if not by_line and old_string == "":
+        return (
+            "oldString (or startLine/endLine or insertAfterLine) is required and must be "
+            "non-empty (old_string, oldText, and old_text are accepted as aliases)"
+        )
     if new_string is None:
-        return content, 0, "newString is required"
-    if not isinstance(new_string, str):
-        return content, 0, "newString must be a string"
+        return "newString is required (new_string, newText, and new_text are accepted as aliases)"
+    if not isinstance(new_string, str) or not isinstance(old_string, str):
+        return "oldString and newString must be strings"
+    if not by_line and old_string == new_string:
+        return "newString must differ from oldString"
+    return ""
+
+
+def _apply_one_edit(content: str, spec: dict, replace_all_default: bool = False) -> tuple[str, int, Optional[str]]:
+    """Apply one edit spec that already passed ``_edit_spec_error``."""
+    new_string = _first_present_str(spec, _NEW_STRING_KEYS, "")
 
     # Mode A: line-range replacement (1-indexed inclusive)
     if spec.get("startLine") is not None or spec.get("endLine") is not None:
@@ -95,12 +147,8 @@ def _apply_one_edit(content: str, spec: dict, replace_all_default: bool = False)
         return "".join(new_lines), 1, None
 
     # Mode C: exact string replacement
-    old_string = spec.get("oldString", "")
-    if old_string is None or old_string == "":
-        return content, 0, "oldString (or startLine/endLine or insertAfterLine) is required"
-    if old_string == new_string:
-        return content, 0, "newString must differ from oldString"
-    replace_all = bool(spec.get("replaceAll", replace_all_default))
+    old_string = _first_present_str(spec, _OLD_STRING_KEYS, "")
+    replace_all = _first_present_bool(spec, _REPLACE_ALL_KEYS, replace_all_default)
     count = content.count(old_string)
     if count == 0:
         return content, 0, "oldString not found in file"
@@ -124,7 +172,10 @@ def execute_edit_file(
     insert_after_line: Optional[int] = None,
 ) -> dict:
     if file_path is None or str(file_path).strip() == "":
-        return {"success": False, "error": "filePath is required"}
+        return {
+            "success": False,
+            "error": "filePath is required (path, file_path, filename, and file are accepted as aliases)",
+        }
 
     if edits is not None:
         if not isinstance(edits, list) or not edits:
@@ -139,6 +190,13 @@ def execute_edit_file(
         if insert_after_line is not None:
             single["insertAfterLine"] = insert_after_line
         specs = [single]
+    # Issue #413: a missing newString must fail loudly, never delete silently.
+    # Checked before any file access, so a bad request never looks like a path error.
+    for idx, spec in enumerate(specs):
+        err = _edit_spec_error(spec)
+        if err:
+            prefix = f"edits[{idx}]: " if edits is not None else ""
+            return {"success": False, "error": f"{prefix}{err}"}
 
     cfg = app_config if isinstance(app_config, dict) else {}
     max_file_bytes = _coerce_limit(
@@ -191,8 +249,6 @@ def execute_edit_file(
     new_content = content
     total_replacements = 0
     for idx, spec in enumerate(specs):
-        if not isinstance(spec, dict):
-            return {"success": False, "error": f"edits[{idx}] must be an object", "path": abs_path, "replacements": 0}
         updated, count, err = _apply_one_edit(new_content, spec, replace_all_default=replace_all)
         if err:
             prefix = f"edits[{idx}]: " if len(specs) > 1 else ""
@@ -281,7 +337,7 @@ def generate_edit_file_interface(
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target.
-    file_path = params.get("filePath") or (result or {}).get("path", "")
+    file_path = _requested_file_path(params) or (result or {}).get("path", "")
     if file_path:
         lines.append(f"  Target file: {_cap_path(file_path)}")
 
@@ -295,10 +351,10 @@ def generate_edit_file_interface(
         lines.append(
             not_executed(
                 "Not executed yet. Supported edit modes:\n"
-                '    1) Exact match: {"filePath": "...", "oldString": "...", "newString": "..."}\n'
-                '    2) Line range (e.g. replace lines 50-90): {"filePath": "...", "startLine": 50, "endLine": 90, "newString": "..."}\n'
-                '    3) Insert after line (0 = top): {"filePath": "...", "insertAfterLine": 45, "newString": "..."}\n'
-                '    4) Multi-edit in one go: {"filePath": "...", "edits": [{"startLine": 12, "endLine": 45, "newString": "..."}, {"oldString": "...", "newString": "..."}]}'
+                '    1) Exact match: {"filePath" (or "path" / "file_path"): "...", "oldString": "...", "newString": "..."}\n'
+                '    2) Line range (1-indexed, inclusive): {"filePath": "...", "startLine": <number>, "endLine": <number>, "newString": "..."}\n'
+                '    3) Insert after line (0 = top): {"filePath": "...", "insertAfterLine": <number>, "newString": "..."}\n'
+                '    4) Multi-edit in one go: {"filePath": "...", "edits": [{"startLine": <number>, "endLine": <number>, "newString": "..."}, {"oldString": "...", "newString": "..."}]}'
             )
         )
 
@@ -314,23 +370,11 @@ class EditFileHandler(AppHandler):
         return generate_edit_file_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        file_path = ""
-        for _k in ("filePath", "path", "file_path", "filename", "file"):
-            _v = params.get(_k)
-            if isinstance(_v, str) and _v.strip():
-                file_path = _v.strip()
-                break
-        if not file_path:
-            return {
-                "success": False,
-                "error": 'filePath is required. Run execute with {"filePath": "<abs path>", ...} (alias "path" is also accepted).',
-                "path": "",
-            }
         result = execute_edit_file(
-            file_path,
-            params.get("oldString", ""),
-            params.get("newString"),
-            replace_all=bool(params.get("replaceAll", False)),
+            _requested_file_path(params),
+            _first_present_str(params, _OLD_STRING_KEYS, ""),
+            _first_present_str(params, _NEW_STRING_KEYS, None),
+            replace_all=_first_present_bool(params, _REPLACE_ALL_KEYS, False),
             app_config=params.get("_app_config"),
             edits=params.get("edits"),
             start_line=params.get("startLine"),

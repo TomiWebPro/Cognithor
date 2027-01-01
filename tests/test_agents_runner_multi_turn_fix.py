@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from app_check import make_services, stop_services
+from app_check import install_app, make_services, stop_services
 from core.agent.runner import AgentRunner
 from endpoint.providers import UsageInfo
 from log_service import DbLogHandler
@@ -144,6 +144,10 @@ def test_turn_cap_stops_a_model_that_keeps_calling_tools() -> None:
             assert result["turn_count"] == 3
             assert len(endpoint.prompts) == 3
             assert len(services["notes_manager"].list_notes(aid)) == 3
+            # Research E3: the wrap-up hint fires once, two turns before the cap.
+            assert result["hints"] == {
+                "protocol_repair": 0, "wrap_up": 1, "repeat": 0}
+            assert result["stall_reason"] is None
         finally:
             stop_services(services)
 
@@ -163,21 +167,81 @@ def test_no_command_turn_completes_immediately() -> None:
 
 
 def test_repeated_identical_command_stalls_instead_of_looping() -> None:
-    """The same command with the same result three turns in a row is a stall.
+    """The same command with the same result five turns in a row is a stall.
 
     Observed live: a model re-read a file it had already read until max_turns.
-    The loop guard must stop it early and report the honest status.
+    The loop guard must stop it early and report the honest status. (E11c
+    raised the threshold 3 -> 5: at 3 a goal that repeats on purpose loses its
+    write; 5 still stops a no-progress loop and matches the target guard.)
     """
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             command = json.dumps({"command": "help"})
-            endpoint = _ScriptedEndpoint([command, command, command, command])
-            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+            endpoint = _ScriptedEndpoint([command] * 8)
+            result = _runner(services, endpoint).run_loop(aid, max_turns=10)
 
             assert result["status"] == "stalled"
+            assert result["turn_count"] == 5
+            assert len(endpoint.prompts) == 5
+            # Research E3: the stall cause and streak are in the summary.
+            assert result["stall_reason"] == "exact_repeat"
+            assert result["repeat_streak"] == 5
+            # The soft target guard's one-shot hint fires on the way in.
+            assert result["hints"]["protocol_repair"] == 0
+            assert result["hints"]["wrap_up"] == 0
+        finally:
+            stop_services(services)
+
+
+def test_target_repeat_hint_and_stall_are_counted() -> None:
+    """Research E3: a refinement loop on one target is hinted once, then stalled.
+
+    Six executes against the same file with growing content never repeat an
+    exact result signature, so only the soft target guard can catch it.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "note.txt"
+        services, aid = make_services(Path(tmp))
+        try:
+            install_app(services, aid, "write_to_file")
+            script = [json.dumps({
+                "command": "open", "app_id": "write_to_file",
+                "params": {"filePath": str(target)}})]
+            script += [
+                json.dumps({
+                    "command": "execute", "app_id": "write_to_file",
+                    "action": {"filePath": str(target), "content": "x" * n}})
+                for n in range(1, 7)
+            ]
+            endpoint = _ScriptedEndpoint(script)
+            result = _runner(services, endpoint).run_loop(aid, max_turns=12)
+
+            assert result["status"] == "stalled"
+            assert result["stall_reason"] == "target_repeat"
+            assert result["target_repeat_streak"] == 6
+            assert result["hints"]["repeat"] == 1
+            assert result["hints"]["wrap_up"] == 0
+        finally:
+            stop_services(services)
+
+
+def test_protocol_repair_hint_is_counted() -> None:
+    """Research E3: an unexecuted tool-call dialect is counted as a repair."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            endpoint = _ScriptedEndpoint([
+                "<|DSML|>tool_call name='create_note'",
+                json.dumps({"command": "create_note", "title": "t", "content": "c"}),
+                "Done.",
+            ])
+            result = _runner(services, endpoint).run_loop(aid, max_turns=6)
+
+            assert result["status"] == "completed"
             assert result["turn_count"] == 3
-            assert len(endpoint.prompts) == 3
+            assert result["hints"]["protocol_repair"] == 1
+            assert len(services["notes_manager"].list_notes(aid)) == 1
         finally:
             stop_services(services)
 

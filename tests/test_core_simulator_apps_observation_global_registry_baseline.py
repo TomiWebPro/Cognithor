@@ -100,8 +100,9 @@ def test_apps_observation_is_a_superset_of_the_enabled_tab_known_baseline() -> N
             section = _available_apps_section(
                 _context_content(dispatch(services, aid, {"command": "context"}))
             )
-            assert 'open_app:"list_directory"' in section
-            assert 'open_app:"web_search"' not in section  # tab agrees now
+            assert '{"command": "open", "app_id": "list_directory"}' in section
+            # tab agrees now
+            assert '{"command": "open", "app_id": "web_search"}' not in section
 
             errors = [
                 r for r in dispatch(services, aid, {

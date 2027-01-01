@@ -31,6 +31,7 @@ import pytest
 from api_service.routers import apps_router
 from app_check import ROOT, dispatch, install_app, make_services, stop_services
 from log_service import DbLogHandler
+from sim_agent_service import simulator
 
 
 @pytest.fixture(autouse=True)
@@ -144,7 +145,8 @@ def test_startup_scan_preserves_operator_flags_and_reset_restores_defaults() -> 
 
 
 def test_deleted_app_vanishes_with_no_cause_then_revives_on_rescan_known_baseline() -> None:
-    """KNOWN BASELINE (#492): world changes, cause absent, change non-durable."""
+    """KNOWN BASELINE (#492): a direct registry delete writes no cause row
+    (the route does) and the boot scan re-registers a present directory."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -165,13 +167,14 @@ def test_deleted_app_vanishes_with_no_cause_then_revives_on_rescan_known_baselin
             })
             assert "not found" in json.dumps(opened[0]["data"])
             world = _context_content(dispatch(services, aid, {"command": "context"}))
-            assert 'open_app:"list_directory"' not in world  # affordance gone
+            listed = '{"command": "open", "app_id": "list_directory"}'
+            assert listed not in world  # affordance gone
 
             registry.scan_apps_directory(str(ROOT / "apps"))
             revived = registry.get_app("list_directory")
             assert revived is not None and revived.is_available is True
             world = _context_content(dispatch(services, aid, {"command": "context"}))
-            assert 'open_app:"list_directory"' in world  # silently back
+            assert listed in world  # silently back
         finally:
             stop_services(services)
 
@@ -186,8 +189,10 @@ def test_simulator_has_no_registry_mutation_command_known_baseline() -> None:
     assert '"command": "apps"' in apps_entry["usage"]  # no mutation arguments
     for token in ("unregister_app", "delete_app", "update_app("):
         assert token not in apps_entry["usage"], token
-    i = sim_src.index('command in ("apps",)')
-    assert "list_available_apps()" in sim_src[i:i + 300]
+    assert '"apps": _command_apps' in sim_src
+    assert "list_available_apps()" in inspect.getsource(
+        simulator._SimulationCommands._command_apps
+    )
 
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))

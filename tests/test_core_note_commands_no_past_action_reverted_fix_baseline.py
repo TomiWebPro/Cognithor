@@ -1,24 +1,13 @@
-"""Note commands leave no replayable cause row on either dispatch path (#493).
+"""Note commands leave one compact cause row on both dispatch paths (#493).
 
-The four agent-facing note commands (``create_note``, ``edit_note``,
-``reset_note_lifetime``, ``delete_note``) mutate the agent's persistent notes
-and tab world, but neither ``AgentRunner`` nor the simulator writes a row into
-``__past_actions__``. Both paths deliberately mirror the hole (``simulator.py``
-carries "Gate-unblock" / "No past action" guards), so there is no drift to pin —
-the parity itself is the bug: a human can replay nothing. ``write_diary`` is the
-contrast case that *does* record a bounded assistant row with
-``app_id="__diary__"`` on both paths.
+``create_note``, ``edit_note``, ``reset_note_lifetime`` and ``delete_note``
+mutate the agent's persistent notes and tab world. Each now records one compact
+``__past_actions__`` row, on the runner via ``_record_note_outcome`` and
+likewise on the simulator. The file keeps its original name.
 
-This is a regression of a fix already marked done: #052's Builder notes claim
-``AgentRunner._record_note_outcome()`` was added, but the helper is absent from
-``runner.py`` (commit ``4da103a`` reverted it) and #052 was never reopened.
-
-These are KNOWN BASELINE observation smokes (agent.md rule 1: observe, don't
-assert wording): pin the absent helper and the no-record branches structurally,
-then drive all four notes on the simulator and the runner, READING
-``__past_actions__`` to observe the missing cause rows next to a diary row that
-is present. No ``core/`` / ``sim_agent_service/`` edits and no issue Status
-flips. Restoring the compact note outcome on both paths flips these pins.
+Observation smokes (agent.md rule 1: observe, don't assert wording): the
+helper's call sites, then all four commands on the simulator and one on the
+runner, READING ``__past_actions__``.
 """
 
 from __future__ import annotations
@@ -68,17 +57,14 @@ def _assistant_note_rows(services: dict, aid: str) -> list:
     return [r for r in rows if getattr(r, "app_id", None) == "__notes__"]
 
 
-def test_note_outcome_helper_was_reverted_not_restored_known_baseline() -> None:
-    """FIXED (#493): the note outcome helper is restored on the runner."""
-    assert "_record_note_outcome" in RUNNER_SRC
-
-    issue052 = (ROOT / "issues" / "052-notes-diary-commands-inconsistent-past-action-recording-p2.md")
-    text = issue052.read_text(encoding="utf-8")
-    assert "- Status: done" in text  # stale: still done after the revert
-    assert "_record_note_outcome" in text  # Builder notes describe absent code
+def test_note_outcome_helper_is_called_for_all_four_mutations() -> None:
+    """#493: create, edit, reset and delete each go through the helper."""
+    assert "def _record_note_outcome(" in RUNNER_SRC
+    for action in ("created", "updated", "extended", "deleted"):
+        assert f'self._record_note_outcome(agent_id, "{action}"' in RUNNER_SRC
 
 
-def test_simulator_note_mutations_leave_no_cause_row_but_diary_does_known_baseline() -> None:
+def test_simulator_note_mutations_and_diary_each_leave_a_cause_row() -> None:
     """FIXED (#493): four mutations, four compact rows; diary leaves one."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -115,7 +101,7 @@ def test_simulator_note_mutations_leave_no_cause_row_but_diary_does_known_baseli
             stop_services(services)
 
 
-def test_runner_create_note_consumes_the_block_without_a_cause_row_known_baseline() -> None:
+def test_runner_create_note_consumes_the_block_and_records_one_row() -> None:
     """FIXED (#493): the runner consumes create_note and records one row."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))

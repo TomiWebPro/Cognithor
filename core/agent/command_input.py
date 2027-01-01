@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime
 import json
 import math
+import os
 import re
 from typing import Optional, TYPE_CHECKING
 
@@ -33,6 +34,8 @@ if TYPE_CHECKING:
 SHORTCUTS = {
     "open_app": ("open", "app_id"),
     "close_tab": ("close", "tab_id"),
+    "hide_tab": ("hide", "tab_id"),
+    "unhide_tab": ("unhide", "tab_id"),
     "list_apps": ("apps", None),
     "list_tabs": ("tabs", None),
     "context": ("context", None),
@@ -52,7 +55,7 @@ SHORTCUTS = {
 }
 
 # ``command`` field aliases (mirrors the simulator's command_aliases map).
-COMMAND_ALIASES = {"open_app": "open", "close_tab": "close"}
+COMMAND_ALIASES = {"open_app": "open", "close_tab": "close", "hide_tab": "hide", "unhide_tab": "unhide"}
 
 # Canonical command names accepted on both dispatch paths (issues #579/#580).
 #
@@ -68,6 +71,7 @@ RECOGNIZED_COMMANDS = frozenset({
     "write_diary", "list_diary",
     "set_alarm", "acknowledge_alarm", "wait", "wait_until",
     "execute", "run", "open_app", "close_tab", "open", "close",
+    "hide_tab", "unhide_tab", "hide", "unhide",
     # Issue #280: shared SHORTCUTS keys the runner executes (observation/REPL
     # commands). The simulator's embedded extractor must accept them too
     # (issue #579); whole-input dispatch handles quit/exit separately.
@@ -398,7 +402,7 @@ def normalize_time_type(value) -> str:
 # must never set these: ``agent_id`` scopes per-agent data, ``_tab_label`` and
 # ``_app_config`` carry trusted dispatch state, and handlers treat any other
 # underscore-prefixed key as harness-owned too (issue #107).
-RESERVED_ACTION_KEYS = frozenset({"agent_id", "_tab_label", "_app_config"})
+RESERVED_ACTION_KEYS = frozenset({"agent_id", "_tab_label", "_tab_label_explicit", "_app_config"})
 
 
 def strip_reserved_action_keys(action: dict) -> dict:
@@ -447,7 +451,21 @@ def strip_open_forged_params(params) -> dict:
 # (the contract) and the production runner enforce these from this single
 # definition so the accepted range cannot drift (issue #058).
 MIN_PAST_ACTIONS = 3
-MAX_PAST_ACTIONS_CAP = 200
+MAX_PAST_ACTIONS_CAP = 10000
+
+
+def max_past_actions_cap() -> int:
+    """Upper bound for the `max_past_actions` knob (E6c sweep: env-overridable).
+
+    ``COGNITHOR_MAX_PAST_ACTIONS_CAP`` lets the defaults sweep run one arm per
+    server process above the production 200 clamp. Unset env reproduces the
+    production default exactly; invalid values fall back to it.
+    """
+    try:
+        return max(MIN_PAST_ACTIONS, int(os.environ.get(
+            "COGNITHOR_MAX_PAST_ACTIONS_CAP", MAX_PAST_ACTIONS_CAP)))
+    except ValueError:
+        return MAX_PAST_ACTIONS_CAP
 
 
 def past_actions_error(value: int) -> Optional[str]:
@@ -457,10 +475,11 @@ def past_actions_error(value: int) -> Optional[str]:
     message for the same input (including the legacy ``-1`` used for a
     non-numeric value). Returns ``None`` when the value is in range.
     """
+    cap = max_past_actions_cap()
     if value < MIN_PAST_ACTIONS:
         return f"max_past_actions must be at least {MIN_PAST_ACTIONS}, got {value}"
-    if value > MAX_PAST_ACTIONS_CAP:
-        return f"max_past_actions must be at most {MAX_PAST_ACTIONS_CAP}, got {value}"
+    if value > cap:
+        return f"max_past_actions must be at most {cap}, got {value}"
     return None
 
 
@@ -475,7 +494,7 @@ def clamp_max_past_actions(value, default: int = 15) -> int:
         number = int(value)
     except (TypeError, ValueError):
         return default
-    return max(MIN_PAST_ACTIONS, min(number, MAX_PAST_ACTIONS_CAP))
+    return max(MIN_PAST_ACTIONS, min(number, max_past_actions_cap()))
 
 
 def is_paused(agent) -> bool:
@@ -567,7 +586,16 @@ def unknown_command_error(command: str) -> dict:
     both paths, including slash-prefixed names (which ``normalize_command``
     deliberately leaves inert on both).
     """
-    return {"error": f"Unknown command: {command}", "type": "error"}
+    return {
+        "error": f"Unknown command: {command}",
+        "type": "error",
+        "hint": (
+            f"Use a valid top-level command (open_app, execute, input, close_tab, "
+            f"hide_tab, unhide_tab, notes, diary, wait_duration, wait_until, set_alarm). "
+            f'To run an app use {{"command": "execute", "app_id": "{command}", "action": {{...}}}}; '
+            f'to run a shell command use execute with app_id="terminal".'
+        ),
+    }
 
 
 def array_element_error(element) -> dict:
@@ -632,6 +660,11 @@ def close_result(tab_id: str) -> dict:
     return {"tab_id": tab_id, "status": "closed"}
 
 
+def hide_result(tab_id: str, hidden: bool) -> dict:
+    """Bounded ``data`` payload for hide/unhide: reversible screen cleanup."""
+    return {"tab_id": tab_id, "status": "hidden" if hidden else "visible"}
+
+
 def command_result(command: str, data: dict, app_id=None) -> dict:
     """In-turn result entry shared by the runner and simulator (issue #229).
 
@@ -663,11 +696,13 @@ def help_catalog() -> dict:
     return {
         "open": {"usage": '{"command": "open", "app_id": "...", "tab_label": "...", "params": {...}}', "description": "Open an app tab"},
         "close": {"usage": '{"command": "close", "tab_id": "..."}', "description": "Close a non-persistent tab"},
+        "hide": {"usage": '{"command": "hide", "tab_id": "..."}', "description": "Hide a tab from the screen without closing it (reversible)"},
+        "unhide": {"usage": '{"command": "unhide", "tab_id": "..."}', "description": "Restore a tab hidden with hide"},
         "context": {"usage": '{"command": "context"}', "description": "Show current context window"},
         "tabs": {"usage": '{"command": "tabs"}', "description": "List open tabs"},
         "apps": {"usage": '{"command": "apps"}', "description": "List available apps"},
         "execute": {"usage": '{"command": "execute", "app_id": "...", "action": {...}}', "description": "Execute an action on an app"},
-        "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {MAX_PAST_ACTIONS_CAP})"},
+        "config": {"usage": '{"command": "config", "max_past_actions": <number>}', "description": f"Change agent's max past actions limit (min {MIN_PAST_ACTIONS}, max {max_past_actions_cap()})"},
         "set_time": {"usage": '{"command": "set_time", "real_epoch": "<ISO datetime>", "agent_epoch": "<ISO datetime>", "ratio": <number>}', "description": "Set the simulated clock (at least one field required)"},
         "create_note": {"usage": '{"command": "create_note", "title": "...", "content": "..."}', "description": "Create a new note"},
         "edit_note": {"usage": '{"command": "edit_note", "note_id": "...", "content": "..."}', "description": "Edit note content"},
@@ -793,7 +828,7 @@ def input_past_action(payload: dict) -> dict:
 # stored before this fix cannot bypass the input caps.
 NOTE_TITLE_MAX_CHARS = 120
 NOTE_TITLE_TRUNCATION_SUFFIX = "... [truncated]"
-NOTE_MAX_INTERACTIONS_CAP = 1000
+NOTE_MAX_INTERACTIONS_CAP = 100000
 
 
 def truncate_note_title(value) -> str:
@@ -814,7 +849,7 @@ def parse_note_lifetime(value) -> int | None:
     return max(1, min(number, NOTE_MAX_INTERACTIONS_CAP))
 
 
-def clamp_note_lifetime(value, default: int = 10) -> int:
+def clamp_note_lifetime(value, default: int = NOTE_MAX_INTERACTIONS_CAP) -> int:
     lifetime = parse_note_lifetime(value)
     return default if lifetime is None else lifetime
 

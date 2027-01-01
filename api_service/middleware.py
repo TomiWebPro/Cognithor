@@ -18,8 +18,13 @@ from .encryption import (
 
 logger = logging.getLogger(__name__)
 
-# Bound buffered authenticated messages in both directions.
-MAX_BODY_BYTES = 1024 * 1024
+# Bound buffered authenticated messages in both directions.  The request
+# side stays small (model-generated commands); the response side must be a
+# HIGH CEILING: a legitimate run response at the 1M-char context default
+# (multi-turn reads of 128k-char windows) exceeds 1 MiB easily, and a 502
+# discarded whole completed runs (E8, 2026-12-17: 2/2 runs at 500k chars).
+MAX_REQUEST_BODY_BYTES = 1024 * 1024
+MAX_RESPONSE_BODY_BYTES = 64 * 1024 * 1024
 
 EXACT_EXCLUDED = {
     "/",
@@ -68,10 +73,10 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
                 )
             body = bytearray()
             async for chunk in request.stream():
-                if len(body) + len(chunk) > MAX_BODY_BYTES:
+                if len(body) + len(chunk) > MAX_REQUEST_BODY_BYTES:
                     return JSONResponse(
                         status_code=413,
-                        content={"detail": f"Request body too large (limit {MAX_BODY_BYTES} bytes)"},
+                        content={"detail": f"Request body too large (limit {MAX_REQUEST_BODY_BYTES} bytes)"},
                     )
                 body.extend(chunk)
             request._body = bytes(body)
@@ -97,7 +102,7 @@ class EncryptionMiddleware(BaseHTTPMiddleware):
             resp_body = bytearray()
             status_code = response.status_code
             async for chunk in response.body_iterator:
-                if len(resp_body) + len(chunk) > MAX_BODY_BYTES:
+                if len(resp_body) + len(chunk) > MAX_RESPONSE_BODY_BYTES:
                     status_code = 502
                     resp_body = bytearray(b'{"detail":"Response exceeds encrypted transport limit"}')
                     break

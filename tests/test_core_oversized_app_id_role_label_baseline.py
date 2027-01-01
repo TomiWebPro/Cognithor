@@ -145,8 +145,9 @@ def test_both_paths_render_identical_bounded_role_label_fix():
 def test_renderer_bounds_display_and_app_id_fix():
     """FIXED (#316): the display cap uses the shared constant and app ids are capped."""
     src = RENDERER.read_text(encoding="utf-8")
-    assert "if len(display) > MAX_DISPLAY_CHARS:" in src
-    assert src.index("if len(display) > MAX_DISPLAY_CHARS:") < src.index('if a["app_id"]:')
+    assert "limit = max_display_chars()" in src
+    assert "if len(display) > limit:" in src
+    assert src.index("if len(display) > limit:") < src.index('if a["app_id"]:')
     # Both ingestion paths route the model-controlled id through the shared cap.
     for path in (RUNNER, SIM):
         text = path.read_text(encoding="utf-8")

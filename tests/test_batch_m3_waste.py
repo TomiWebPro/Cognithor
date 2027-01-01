@@ -363,11 +363,11 @@ def test_326_diary_tail_matches_full_render():
             handler = DiaryHandler(services["diary_svc"], services["time_svc"])
             params = {"agent_id": aid}
             before = handler.generate_interface(params, tab_label="t")
-            for i in range(30):
+            for i in range(150):  # well past the 64,000-char tab cap
                 services["diary_svc"].append_diary(
                     aid, f"entry {i} " + "y" * 500)
             after = handler.generate_interface(params, tab_label="t")
-            assert "entry 29" in after and "entry 0" not in after
+            assert "entry 149 " in after and "entry 0 " not in after
             assert before != after
         finally:
             stop_services(services)

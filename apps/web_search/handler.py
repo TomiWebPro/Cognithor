@@ -168,12 +168,15 @@ def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
     after each chunk. Raises ``TimeoutError`` on exhaustion so the caller can
     return its bounded failure shape instead of hanging the turn.
     """
+    # HTTPResponse.read(n) blocks until n bytes or EOF; read1 returns what has
+    # arrived, so a trickling sender cannot hold off the deadline check.
+    read = getattr(resp, "read1", None) or resp.read
     buf = bytearray()
     while len(buf) <= max_bytes:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Response read timed out (per-call deadline exhausted)")
         try:
-            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+            chunk = read(min(8192, max_bytes + 1 - len(buf)))
         except TimeoutError:
             raise
         except Exception:
@@ -254,6 +257,7 @@ def _check_redirect_target(url: str, *, resolve: bool = True) -> None:
         port = parsed.port or 443
     except ValueError:
         raise _DestinationBlocked("Blocked redirect: invalid port")
+    infos = _getaddrinfo_bounded(hostname, port)
     if infos is None:
         raise _DestinationBlocked(f"Blocked redirect: could not resolve host {hostname}")
     addrs = [info[4][0] for info in infos if info[4]]

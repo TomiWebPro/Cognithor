@@ -58,7 +58,9 @@ def _tight_budget(mgr, agent_id: str) -> None:
     """Choose a budget that needs roughly one fat body collapsed."""
     mgr.context_char_budget = 10 ** 9
     generous_len = len(mgr.get_agent_context(agent_id))
-    mgr.context_char_budget = generous_len - (BODY_LEN - 100)
+    # A compacted section keeps its marker and a 200-char preview, so one
+    # collapsed body saves a little less than its full length.
+    mgr.context_char_budget = generous_len - (BODY_LEN - 400)
 
 
 def test_single_line_body_survives_a_tight_budget() -> None:

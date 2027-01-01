@@ -29,7 +29,7 @@ from core.past_action.past_actions import (
 AGENT = "agent-453"
 ANCHOR = "ANCHOR-ONLY-IN-THE-FULL-BODY"
 TAIL_MARK = "visible-tail-omega"
-BIG = "filler-start-" + "X" * 20000 + ANCHOR + TAIL_MARK
+BIG = "filler-start-" + "X" * 70000 + ANCHOR + TAIL_MARK
 
 
 class _Db:
@@ -58,7 +58,7 @@ def test_renderer_uses_the_meta_projection_fix() -> None:
     """FIXED (#453): generate_tab_interface renders from the SQL projection."""
     src = inspect.getsource(PastActionsService.generate_tab_interface)
     assert "self.get_recent_action_meta(agent_id, max_count)" in src
-    assert "MAX_DISPLAY_CHARS" in src
+    assert "max_display_chars()" in src
     assert "display = a.summary if a.summary else a.content" not in src
 
 
@@ -80,7 +80,7 @@ def test_meta_projection_bounds_the_tail_in_sql_and_prefers_content_fix() -> Non
 
 
 def test_render_shows_a_generous_tail_but_is_still_bounded_fix() -> None:
-    """FIXED (#453): 4000 chars are shown; longer rows keep a bounded tail."""
+    """FIXED (#453): MAX_DISPLAY_CHARS are shown; longer rows stay bounded."""
     ps = PastActionsService.__new__(PastActionsService)
     shown = "short-but-useful " * 100  # ~1700 chars, well under the cap
     ps.get_recent_action_meta = lambda agent_id, max_count: [  # type: ignore[assignment]

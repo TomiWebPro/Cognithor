@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import uuid
 from typing import Optional
@@ -34,7 +35,7 @@ _DEFAULT_MAX_INBOX = 50
 _HARD_MAX_INBOX = 200
 _DEFAULT_MAX_TOTAL = 1000
 _HARD_MAX_TOTAL = 5000
-_DEFAULT_MAX_CHARS = 500
+_DEFAULT_MAX_CHARS = 2000
 _HARD_MAX_CHARS = 2000
 _MAX_SUBJECT = 120
 _MAX_INTERFACE_LINES = 50
@@ -131,6 +132,36 @@ def _inbox_size(rows, recipient: str) -> int:
     return len(_matching(rows, recipient=recipient))
 
 
+# E12b3: the inbox listing is unread-first, then created_at DESC, id DESC.
+# The explicit order statement is only true when every listed message is
+# unread (then the oldest is the last id); for a mixed inbox it would be a
+# false instruction, so it is withheld there. COGNITHOR_MAIL_INBOX_ORDER_LABEL
+# =0 restores the old summary byte for byte (the A/B knob).
+_INBOX_ORDER_LABEL = (
+    " order: ids are newest-first; the OLDEST message is the LAST id")
+
+# E12b5b probe knob: a truthful wording for a MIXED inbox (some listed rows
+# are already read). The unread subset keeps the same newest-first order, so
+# the oldest unread is the last unread id. COGNITHOR_MAIL_INBOX_MIXED_LABEL=0
+# restores the withheld (empty) wording for the A/B.
+_INBOX_MIXED_ORDER_LABEL = (
+    " order: ids are newest-first; the OLDEST unread is the LAST unread id")
+
+
+def _inbox_order_label(listed) -> str:
+    if os.environ.get("COGNITHOR_MAIL_INBOX_ORDER_LABEL", "1") != "1":
+        return ""
+    if not listed:
+        return ""
+    if any(m["status"] != "unread" for m in listed):
+        if (os.environ.get("COGNITHOR_MAIL_INBOX_MIXED_LABEL", "1") == "1"
+                and any(m["status"] == "unread" for m in listed)):
+            return _INBOX_MIXED_ORDER_LABEL
+        return ""
+    return _INBOX_ORDER_LABEL
+
+
+
 def _reply_params(row) -> str:
     return json.dumps({
         "op": "reply",
@@ -149,7 +180,10 @@ def _task_params(row, max_chars: int) -> str:
 
 
 def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
-    op = str(params.get("op") or "inbox").lower()
+    raw_op = params.get("op")
+    if raw_op in (None, "") and params.get("action") not in (None, ""):
+        raw_op = params.get("action")
+    op = str(raw_op or "inbox").lower()
     max_rows = _clamp_int(params.get("max_rows", config.get("max_rows", _DEFAULT_MAX_ROWS)),
                           _DEFAULT_MAX_ROWS, 1, _HARD_MAX_ROWS)
     max_body = _clamp_int(config.get("max_body_chars", _DEFAULT_MAX_BODY),
@@ -177,19 +211,48 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
             "messages": [], "message": None, "task_params": "", "reply_params": "",
         }
         result.update(kw)
-        result["past_action_summary"] = (
-            f"agent_mail: {op} -> unread={result['unread_count']} "
-            f"id={result.get('id', '')} thread={str(result.get('thread', ''))[:8]}"
-        ) if ok else f"agent_mail failed: {err}"
+        if ok:
+            # A caller-provided summary wins (send/read name the id and peer);
+            # listing ops carry their bounded id list so a tabbed inbox stays
+            # actionable - #408 drops the rows, so this line is the ONLY place
+            # the message ids reach the next turn.
+            result["past_action_summary"] = result.get("past_action_summary") or (
+                f"agent_mail: {op} -> unread={result['unread_count']} "
+                f"id={result.get('id', '')} thread={str(result.get('thread', ''))[:8]}")
+        else:
+            result["past_action_summary"] = f"agent_mail failed: {err}"
         return result
 
     if not agent_id:
         return done(False, "agent_id is required")
-    if op not in _VALID_OPS:
+    if not raw_op and any(
+        params.get(k) not in (None, "")
+        for k in ("to", "subject", "body", "id", "thread", "action")
+    ):
         return done(
             False,
-            f"Unknown op: {op!r}. Valid ops: {', '.join(_VALID_OPS)} "
-            "(use 'sent' to list sent mail, 'inbox' for received mail).",
+            f"Missing 'op' field. Valid ops: {', '.join(_VALID_OPS)}",
+        )
+    if op not in _VALID_OPS:
+        _hint_map = {
+            "list": '{"op":"inbox"}',
+            "list_inbox": '{"op":"inbox"}',
+            "read_inbox": '{"op":"inbox"}',
+            "list_messages": '{"op":"inbox"}',
+            "messages": '{"op":"inbox"}',
+            "list_sent": '{"op":"sent"}',
+            "get_message": '{"op":"read","id":"<id>"}',
+            "read_message": '{"op":"read","id":"<id>"}',
+            "read_thread": '{"op":"read","id":"<id>"}',
+            "thread": '{"op":"read","id":"<id>"}',
+            "send_message": '{"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
+            "forward": '{"op":"send","to":"<agent_id>","subject":"...","body":"...","id":"<received_id>"}',
+            "help": '{"op":"inbox"} or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}',
+        }
+        did_you_mean = f" Did you mean {_hint_map[op]}?" if op in _hint_map else ""
+        return done(
+            False,
+            f"Unknown op: {op!r}.{did_you_mean} Valid ops: {', '.join(_VALID_OPS)}",
         )
     if store is None:
         return done(False, "Mail service unavailable (no agent-scoped record store)")
@@ -197,25 +260,53 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
     rows = store.all()
 
     if op == "inbox":
-        inbox = _matching(rows, recipient=agent_id)
+        all_inbox = _matching(rows, recipient=agent_id)
         # SQL order: status unread-first, then created_at DESC, id DESC.
-        inbox = sorted(
-            inbox,
+        all_inbox = sorted(
+            all_inbox,
             key=lambda r: (0 if str(_field(r, "status", "")) == "unread" else 1,
                            _desc(str(_field(r, "created_at", ""))),
                            _desc(str(_field(r, "id", "")))),
-        )[:max_rows]
-        return done(True, _rows=rows, messages=[_summary(r) for r in inbox])
+        )
+        truncated = len(all_inbox) > max_rows
+        inbox = all_inbox[:max_rows]
+        listed = [_summary(r) for r in inbox]
+        # Every listed id must survive: #408 drops the rows from tabbed
+        # results, so this line is the only place the ids reach the next turn.
+        # A fixed 5-id cut stranded messages 6+ (E12b: 7 unread, ids 6/7
+        # unreachable, the agent re-listed until the guard stalled it). The
+        # count is already bounded by max_rows (default 20, hard 50).
+        ids = ",".join(m["id"] for m in listed)
+        unread = _unread_count(rows, agent_id)
+        if listed and unread > 0:
+            next_hint = f' Next: {{"op":"read","id":"{listed[0]["id"]}"}}'
+        elif listed:
+            next_hint = " (all read; send/reply as needed)"
+        else:
+            next_hint = ""
+        return done(True, _rows=rows, messages=listed, truncated=truncated,
+                    past_action_summary=(
+                        f"agent_mail: inbox -> unread={unread} "
+                        f"ids={ids}{_inbox_order_label(listed)}{next_hint}"
+                        + (" [truncated rows]" if truncated else "")))
 
     if op == "sent":
-        sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")[:max_rows]
-        return done(True, _rows=rows, messages=[_summary(r) for r in sent])
+        all_sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")
+        truncated = len(all_sent) > max_rows
+        sent = all_sent[:max_rows]
+        listed = [_summary(r) for r in sent]
+        ids = ",".join(m["id"] for m in listed)
+        return done(True, _rows=rows, messages=listed, truncated=truncated,
+                    past_action_summary=(
+                        f"agent_mail: sent -> unread={_unread_count(rows, agent_id)} "
+                        f"ids={ids}"
+                        + (" [truncated rows]" if truncated else "")))
 
     if op == "send" or op == "reply":
         recipient = _clean_str(params.get("to"), 64)
         original = None
         if op == "reply":
-            mid = _clean_str(params.get("id"), 64)
+            mid = _clean_str(params.get("id") or params.get("message_id"), 64)
             if mid:
                 found = _matching(rows, message_id=mid, recipient=agent_id)
                 original = found[0] if found else None
@@ -224,18 +315,48 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                 recipient = str(original["sender"] or "")
         if not _RECIPIENT_RE.match(recipient):
             return done(False, f"Invalid recipient: {recipient!r}")
-        body = _clean_str(params.get("body"), min(max_body, max_chars))
+        body_cap = min(max_body, max_chars)
+        raw_body = "".join(c for c in str(params.get("body") or "") if c >= " " or c in "\t\n").strip()
+        body = _clean_str(params.get("body"), body_cap)
         if not body:
             return done(False, "body is required")
+        raw_subject = "".join(c for c in str(params.get("subject") or "") if c >= " " or c in "\t\n").strip()
         subject = _clean_str(params.get("subject"), _MAX_SUBJECT)
+        body_truncated = len(raw_body) > len(body)
+        subject_truncated = len(raw_subject) > len(subject)
+        truncated = body_truncated or subject_truncated
         if op == "send" and not subject:
             return done(False, "subject is required for send")
         if op == "reply" and original is not None and not subject:
             subject = "Re: " + str(original["subject"] or "")[:_MAX_SUBJECT - 4]
         if _inbox_size(rows, recipient) >= max_inbox:
             return done(False, f"Inbox full for {recipient} ({max_inbox})")
+        if op == "send":
+            dup = next(
+                (r for r in rows
+                 if str(_field(r, "sender", "")) == agent_id
+                 and str(_field(r, "recipient", "")) == recipient
+                 and str(_field(r, "subject", "")) == subject
+                 and str(_field(r, "body", "")) == body
+                 and str(_field(r, "status", "")) == "unread"),
+                None,
+            )
+            if dup is not None:
+                return done(
+                    False,
+                    f"Duplicate unread message with identical recipient, subject, and body "
+                    f"already exists (id={_field(dup, 'id', '')}). Wait for a reply or change "
+                    f"the subject/body.",
+                )
 
-        thread = _clean_str(params.get("thread"), 80)
+        thread = _clean_str(params.get("thread") or params.get("thread_id"), 80)
+        if op == "send":
+            # A send that names a message this agent sent or received forwards
+            # it, so every hop of a relay stays on one thread.
+            mid = _clean_str(params.get("id") or params.get("message_id"), 64)
+            found = mid and (_matching(rows, message_id=mid, recipient=agent_id)
+                             or _matching(rows, message_id=mid, sender=agent_id))
+            original = found[0] if found else None
         if not thread and original is not None:
             thread = str(original["thread"] or "")
         if not thread:
@@ -271,28 +392,38 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                     trimmed += 1
         # A self-send or a global trim changes counts derived from the
         # pre-send rows — reload for those cases.
+        trunc_note = ""
+        if body_truncated:
+            trunc_note += f" [truncated body {len(raw_body)}->{len(body)} chars; pass max_chars up to {_HARD_MAX_CHARS}]"
+        if subject_truncated:
+            trunc_note += f" [truncated subject {len(raw_subject)}->{len(subject)} chars]"
+        extra = {}
+        if body_truncated:
+            extra["original_body_len"] = len(raw_body)
+            extra["stored_body_len"] = len(body)
         return done(True, _rows=None if (recipient == agent_id or trimmed) else rows,
                     id=mid, thread=thread, to=recipient, trimmed=trimmed,
-                    past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}")
+                    truncated=truncated, **extra,
+                    past_action_summary=f"agent_mail: {op} -> id={mid} to={recipient} thread={thread[:8]}{trunc_note}")
 
     if op in ("read", "ack", "delete"):
-        mid = _clean_str(params.get("id"), 64)
+        mid = _clean_str(params.get("id") or params.get("message_id"), 64)
         if not mid:
             return done(False, "id is required")
         found = _matching(rows, message_id=mid, recipient=agent_id)
         row = found[0] if found else None
         if row is None:
-            sent_match = _matching(rows, message_id=mid, sender=agent_id)
-            if sent_match:
+            sent_by_me = _matching(rows, message_id=mid, sender=agent_id)
+            if sent_by_me:
                 return done(
                     False,
-                    f"Message '{mid}' was sent by you (not addressed to you). "
-                    'Use {"op": "sent"} to view sent mail, or {"op": "inbox"} for received message ids.',
+                    f"Message {mid!r} was sent by you (not addressed to you). "
+                    'Use {"op":"sent"} to inspect sent messages.',
                 )
             return done(
                 False,
-                f"Unknown message id '{mid}' (or not addressed to you). "
-                'Run {"op": "inbox"} to list valid received message ids.',
+                f"Unknown message id {mid!r} (or not addressed to you). "
+                'Run {"op":"inbox"} to list valid incoming ids.',
             )
         if op == "read":
             fresh = dict(row)
@@ -300,9 +431,20 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
                 fresh["status"] = "read"
                 fresh["read_at"] = now_str
                 store.put(mid, fresh)
+            body_preview, _, _ = truncate_text(
+                " ".join(str(fresh.get("body") or "").split()),
+                max_chars=min(max_chars, 800), marker="\u2026",
+            )
+            read_summary = (
+                f"agent_mail: read -> id={mid} from={fresh.get('sender', '')} "
+                f"thread={str(row['thread'] or '')[:8]} "
+                f"subject={str(fresh.get('subject') or '')!r} "
+                f"body={body_preview!r}"
+            )
             return done(True, id=mid, thread=str(row["thread"] or ""),
                         message=_full(fresh), task_params=_task_params(row, max_chars),
-                        reply_params=_reply_params(row))
+                        reply_params=_reply_params(row),
+                        past_action_summary=read_summary)
         if op == "ack":
             fresh = dict(row)
             fresh["status"] = "acked"
@@ -349,8 +491,11 @@ def generate_agent_mail_interface(
         lines.append(f"  Read {msg.get('id', '')} [{str(msg.get('thread', ''))[:8]}] {msg.get('status', '')}")
         lines.append(f"  From: {msg.get('from', '')}  To: {msg.get('to', '')}")
         lines.append(f"  Subject: {msg.get('subject', '')}")
-        body, _, _ = truncate_text(str(msg.get("body", "")), max_chars=600, marker="\u2026")
+        body, _, _ = truncate_text(str(msg.get("body", "")), max_chars=2000, marker="\u2026")
         lines.append(f"  Body: {body}")
+        if msg.get("id"):
+            lines.append('  Forward on this thread: {"op":"send","to":"<agent_id>","subject":"...",'
+                         f'"body":"...","id":"{msg["id"]}"}}')
     elif result and result.get("success") and result.get("id"):
         lines.append(f"  {result.get('op', '')}: id={result.get('id', '')} "
                      f"thread={str(result.get('thread', ''))[:8]}")
@@ -365,6 +510,10 @@ def generate_agent_mail_interface(
         for m in rows:
             lines.append(f"  {m.get('id', '')} {m.get('from', '')} \u2192 {m.get('subject', '')} "
                          f"[{str(m.get('thread', ''))[:8]}] ({m.get('status', '')})")
+        first_id = rows[0].get("id", "")
+        if (first_id and unread and (result or {}).get("op", "inbox") == "inbox"
+                and not (result and result.get("reply_params"))):
+            lines.append(f'  Next: read with {{"op":"read","id":"{first_id}"}}')
 
     if result and result.get("reply_params"):
         lines.append(f"  Next: reply {result['reply_params'][:160]}")
@@ -372,7 +521,7 @@ def generate_agent_mail_interface(
         lines.append(error_line(result))
     elif result is None:
         lines.append(not_executed(
-            'Valid ops: inbox, sent, read, ack, reply, send, delete, clear. '
+            f'Valid ops: {", ".join(_VALID_OPS)}. '
             'Run execute with {"op":"inbox"}, {"op":"sent"}, {"op":"read","id":"<received_id>"}, '
             '{"op":"ack","id":"<received_id>"}, {"op":"reply","id":"<received_id>","body":"..."}, '
             'or {"op":"send","to":"<agent_id>","subject":"...","body":"..."}.'
@@ -409,7 +558,13 @@ class AgentMailHandler(AppHandler):
             # Snapshot the full payload for the tab BEFORE trimming the
             # one-shot execute result (which goes into past_actions).
             stored = {k: v for k, v in result.items() if not k.startswith("_")}
+            # #408 drops listing rows from the result (the past action keeps
+            # the ids), but a read/ack message is the payload itself.
+            keep_message = (str(result.get("op")) in ("read", "ack")
+                            and isinstance(result.get("message"), dict))
             for _k in ("messages", "message", "task_params", "reply_params"):
+                if _k == "message" and keep_message:
+                    continue
                 result.pop(_k, None)
             result["_update_tabs"] = [{
                 "app_id": _APP_ID,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import os
 from typing import Optional
 
 from secure_db_service import SecureDbService
@@ -17,9 +18,30 @@ logger = logging.getLogger(__name__)
 # agent reasons from, so this is deliberately generous rather than economical.
 # Full text stays in storage (NotesManager is untouched) and remains available
 # via list_notes / agent_notes. Mirrors the diary-tier cap in
-# core/diary/diary_handler.py (#048).
-_NOTE_TAB_MAX_LINES = 40
-_NOTE_TAB_MAX_CHARS = 8000
+# core/diary/diary_handler.py (#048). E11b sweep (2026-12-17): a legitimate
+# 12.1k-char note rendered truncated at 40 lines / 8000 chars (47 lines shown,
+# tail line absent) and renders in full at 400/64000 (127 lines); a
+# 500,000-char stored note still renders bounded (64,404 chars).
+_NOTE_TAB_MAX_LINES = 400
+_NOTE_TAB_MAX_CHARS = 64000
+
+
+def _note_tab_max_lines() -> int:
+    """Note-tab preview line cap (E11b sweep: env-overridable per process)."""
+    try:
+        return max(1, int(os.environ.get("COGNITHOR_NOTE_TAB_MAX_LINES",
+                                         _NOTE_TAB_MAX_LINES)))
+    except ValueError:
+        return _NOTE_TAB_MAX_LINES
+
+
+def _note_tab_max_chars() -> int:
+    """Note-tab preview char cap (E11b sweep: env-overridable per process)."""
+    try:
+        return max(200, int(os.environ.get("COGNITHOR_NOTE_TAB_MAX_CHARS",
+                                           _NOTE_TAB_MAX_CHARS)))
+    except ValueError:
+        return _NOTE_TAB_MAX_CHARS
 
 # Issue #457: bounds for the list_notes command payload (mirrors the diary's
 # LIST_DIARY_COMMAND_CAP/LIST_DIARY_CONTENT_CAP so the full-content recovery
@@ -33,7 +55,7 @@ LIST_NOTES_CONTENT_CAP = 8000
 # storage written before the dispatch-path caps cannot bypass them.
 _NOTE_TITLE_MAX_CHARS = 120
 _NOTE_TITLE_SUFFIX = "... [truncated]"
-_NOTE_LIFETIME_CAP = 1000
+_NOTE_LIFETIME_CAP = 100000
 
 
 def _truncate_note_title(title) -> str:
@@ -83,7 +105,7 @@ class NotesManager:
         agent_id: str,
         title: str = "",
         content: str = "",
-        max_interactions: int = 10,
+        max_interactions: int = _NOTE_LIFETIME_CAP,
     ) -> str:
         # Issues #251/#258: clamp at the storage choke point too, so rows
         # written via the API router or older sessions cannot bypass the
@@ -454,12 +476,15 @@ class NoteTabHandler(AppHandler):
         owner = params.get("agent_id")
         # Issue #466: the tab renders only a bounded head — read it (plus
         # SQL-computed totals) instead of the whole note body.
+        # E11b sweep: the two caps are env-overridable per server process.
+        max_lines = _note_tab_max_lines()
+        max_chars = _note_tab_max_chars()
         row = (self._notes_manager.get_note_preview(
             note_id, owner,
-            _NOTE_TAB_MAX_LINES, _NOTE_TAB_MAX_CHARS,
+            max_lines, max_chars,
         ) if owner else self._notes_manager.get_note_preview(
             note_id, None,
-            _NOTE_TAB_MAX_LINES, _NOTE_TAB_MAX_CHARS,
+            max_lines, max_chars,
         ))
         if row is None:
             return "[Note]\n\n  (this note has been removed)"
@@ -492,16 +517,16 @@ class NoteTabHandler(AppHandler):
             # the window it was cut from).
             total_lines = row["total_lines"]
             total_chars = row["total_chars"]
-        preview = "\n".join(all_lines[:_NOTE_TAB_MAX_LINES])
-        if len(preview) > _NOTE_TAB_MAX_CHARS:
-            preview = preview[:_NOTE_TAB_MAX_CHARS]
+        preview = "\n".join(all_lines[:max_lines])
+        if len(preview) > max_chars:
+            preview = preview[:max_chars]
 
         lines = [
             f"[Note: {title}]",
             f"  ID: {note_id}",
             "",
         ]
-        if total_lines > _NOTE_TAB_MAX_LINES or total_chars > _NOTE_TAB_MAX_CHARS:
+        if total_lines > max_lines or total_chars > max_chars:
             lines.append(
                 f"  ... (note truncated: {total_lines} lines, {total_chars} chars "
                 f"total; full content via list_notes)"

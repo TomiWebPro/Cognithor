@@ -98,7 +98,7 @@ def test_full_turn_matches_the_simulator_row_set() -> None:
             stop_services(services)
 
 
-def test_command_without_injected_result_records_no_prose_row() -> None:
+def test_note_command_records_its_outcome_but_no_prose_row() -> None:
     turn = f'{PROSE_HEAD} {{"command":"create_note","title":"t","content":"c"}} {PROSE_TAIL}'
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
@@ -107,6 +107,11 @@ def test_command_without_injected_result_records_no_prose_row() -> None:
             aid = services["agent_mgr"].create_agent(name="run-prose-note").agent_id
             result = _runner(services, turn).run(aid)
             assert result["response"] == ""
-            assert _assistant_rows(services, aid) == []
+            # One compact note outcome row (#493); the prose is still dropped.
+            rows = _assistant_rows(services, aid)
+            assert [row.get("type") for row in rows] == ["notes"]
+            stored = [r.content for r in
+                      services["past_actions_svc"].get_recent_actions(aid, 50)]
+            assert not any(PROSE_HEAD in c or PROSE_TAIL in c for c in stored)
         finally:
             stop_services(services)

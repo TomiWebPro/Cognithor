@@ -1,20 +1,14 @@
-"""REST diary writes stamp real-UTC date, ignoring the agent's simulated clock (#319).
+"""REST diary writes use the agent's simulated clock (#319).
 
-The agent-facing writers pass the shared clock: ``core/agent/runner.py:569-571``
-and ``sim_agent_service/simulator.py:900`` both call
-``append_diary(..., time_svc=<agent clock>)``. The REST route does not:
-``api_service/routers/diary_router.py:35`` calls
-``diary_svc.append_diary(agent_id, content)`` with no ``time_svc``, and
-``DiaryService._today`` falls back to ``datetime.now(timezone.utc)``
-(``core/diary/diary_service.py:54-57``). Because ``(agent_id, date)`` is UNIQUE,
-an agent epoch shifted to 2099 yields two disjoint diaries for one agent:
-the REST entry cannot be seen by any simulator command.
+The agent-facing writers pass the shared clock to ``append_diary``, and the
+REST route now does too. Without a clock ``DiaryService._today`` still falls
+back to real UTC; because ``(agent_id, date)`` is UNIQUE, a writer that forgot
+``time_svc`` would split one agent into two diaries. The file keeps its
+original name.
 
 Observation smokes: drive ``DiaryService.append_diary`` both ways and READ the
-two date keys and their entries, then probe the REST route source for the
-missing ``time_svc``. Pinned as a KNOWN BASELINE so wiring
-``request.app.state.time_svc`` into the route flips it. No timestamps, tab ids
-or wording snapshots beyond the date keys themselves.
+two date keys, then probe the REST route source. No timestamps, tab ids or
+wording snapshots beyond the date keys themselves.
 """
 
 from __future__ import annotations
@@ -53,12 +47,12 @@ def _services(tmp: Path):
     return diary_svc, time_svc
 
 
-def test_rest_style_write_uses_wall_clock_known_baseline():
-    """KNOWN BASELINE (#319): a no-time_svc write lands on the real-UTC day."""
+def test_write_without_a_clock_uses_wall_clock():
+    """#319: why the route must pass time_svc: without it the date differs."""
     with tempfile.TemporaryDirectory() as tmp:
         diary_svc, time_svc = _services(Path(tmp))
         aid = "agent-319"
-        rest = diary_svc.append_diary(aid, "via-rest")            # REST route path
+        rest = diary_svc.append_diary(aid, "via-rest")            # no clock passed
         agent = diary_svc.append_diary(aid, "via-dispatch", time_svc=time_svc)
 
         real_today = datetime.datetime.now(datetime.timezone.utc).strftime(
@@ -72,12 +66,10 @@ def test_rest_style_write_uses_wall_clock_known_baseline():
         assert diary_svc.get_entry(aid, AGENT_DATE).content == "via-dispatch"
 
 
-def test_rest_route_omits_time_svc_known_baseline():
-    """KNOWN BASELINE (#319): only the REST writer opts out of the shared clock."""
+def test_rest_route_passes_the_shared_clock():
+    """#319: the REST writer uses the same clock as both dispatch paths."""
     src = ROUTER.read_text(encoding="utf-8")
-    assert "result = diary_svc.append_diary(agent_id, content)" in src
-    assert "_get_time_svc" not in src
-    assert "time_svc" not in src
-    # Contrast: both agent-facing dispatch paths DO supply the clock.
+    assert "diary_svc.append_diary(agent_id, content, time_svc=time_svc)" in src
+    assert "record_world_mutation(" in src  # #320: and leaves a cause row
     assert "time_svc=self.time_svc" in RUNNER.read_text(encoding="utf-8")
     assert "time_svc=time_svc" in SIM.read_text(encoding="utf-8")

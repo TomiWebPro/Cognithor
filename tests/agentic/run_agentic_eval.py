@@ -26,7 +26,9 @@ machine, so it reads the server secret from the local DB and decrypts.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -107,13 +109,14 @@ def _seed_workdir(task: dict, workdir: Path) -> None:
         target.write_text(text, encoding="utf-8")
 
 
-def _create_agent(client: Client, task: dict, model_ref: str, suffix: str) -> str:
+def _create_agent(client: Client, task: dict, model_ref: str, suffix: str,
+                  max_past_actions: int = 128) -> str:
     name = f"eval-{task['id']}-{suffix}"[:120]
     r, body = client.call("POST", "/agents", json={
         "name": name,
         "model_ref": model_ref,
         "context_window": 1000000,
-        "max_past_actions": 128,
+        "max_past_actions": max_past_actions,
     })
     if r.status_code >= 400:
         raise RuntimeError(f"create agent failed: {r.status_code} {body}")
@@ -126,6 +129,37 @@ def _create_agent(client: Client, task: dict, model_ref: str, suffix: str) -> st
         if r.status_code >= 400:
             raise RuntimeError(f"enable {app_id} failed: {r.status_code} {body}")
     return agent_id
+
+
+_TAB_HEADER = re.compile(r"^\[tab (\d+)\] (.*)$")
+
+
+def _web_search_tab_body(context: str) -> str:
+    """Body text of every web_search tab in a rendered agent context.
+
+    Tabs render as ``[tab N] <interface text>`` blocks; a web_search tab's
+    interface starts with its ``[web_search]`` title. Only that tab's own
+    lines are returned, so a URL the model merely echoed in its answer or in
+    a past-action row cannot satisfy a search-result check.
+    """
+    lines, inside = [], False
+    for line in (context or "").splitlines():
+        header = _TAB_HEADER.match(line)
+        if header:
+            inside = "[web_search]" in header.group(2)
+            continue
+        if inside:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _url_candidates(text: str) -> list[str]:
+    return [u.rstrip(").,;'\"") for u in re.findall(r"https?://\S+", text)]
+
+
+def _url_key(url: str) -> str:
+    """Scheme-less normalized form: host+path, lowercase, no trailing slash."""
+    return re.sub(r"^https?://", "", url.strip().lower()).rstrip("/")
 
 
 def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
@@ -171,7 +205,56 @@ def _check_assertion(client: Client, agent_id: str, workdir: Path, a: dict,
     if kind == "run_status_in":
         ok = run_result.get("status") in a["values"]
         return ok, f"run status {run_result.get('status')!r} in {a['values']}"
+    if kind == "reply_contains":
+        # The final answer must name a value (e.g. a tau split-read goal:
+        # "reply must name one value") - a read that never reached the reply
+        # cannot pass by accident.
+        text = str((run_result or {}).get("final_response") or "")
+        ok = a["text"] in text
+        return ok, (f"reply contains {a['text']!r}" if ok
+                    else f"reply does not contain {a['text']!r}")
+    if kind == "web_search_result_url":
+        # E18: the source URL the answer names must come from a web_search
+        # result row, i.e. the tool actually ran and returned that link.
+        # Exact match first; a normalized host+path match tolerates the model
+        # dropping a query string or trailing slash.
+        p = target()
+        if not p.exists():
+            return False, f"missing file {p}"
+        urls = _url_candidates(p.read_text(encoding="utf-8", errors="replace"))
+        if not urls:
+            return False, "no URL in the answer file"
+        _, body = client.call("GET", f"/agents/{agent_id}/context")
+        context = (body or {}).get("context") or "" if isinstance(body, dict) else ""
+        tab = _web_search_tab_body(context)
+        if not tab.strip():
+            return False, "no web_search tab in the agent context"
+        for url in urls:
+            if url in tab:
+                return True, f"answer URL {url!r} found verbatim in web_search results"
+        keys = {_url_key(u) for u in _url_candidates(tab)}
+        for url in urls:
+            if _url_key(url) in keys:
+                return True, f"answer URL {url!r} matches a web_search result (normalized)"
+        return False, (f"answer URL(s) {urls!r} not among the web_search result "
+                       f"URL(s) {sorted(keys)!r}")
     return False, f"unknown assertion type {kind!r}"
+
+
+def _run_payload(goal_spec: dict, goal: str) -> dict:
+    """POST /agents/{id}/runs payload for one goal.
+
+    ``--max-turns`` overrides every task's own ``max_turns`` (research arm
+    knob: e.g. compare the T-2 wrap-up hint window at 12 vs 20); without it the
+    task definition wins, defaulting to 20.
+    """
+    return {
+        "goal": goal,
+        "max_turns": (MAX_TURNS if MAX_TURNS is not None
+                      else goal_spec.get("max_turns", 20)),
+        "timeout_seconds": goal_spec.get("timeout_seconds", 600),
+        "max_tokens": 32768,
+    }
 
 
 def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
@@ -191,12 +274,10 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
         for index, goal_spec in enumerate(task["goals"], start=1):
             goal = goal_spec["goal"].replace("{workdir}", str(workdir))
             t0 = time.monotonic()
-            r, run = client.call("POST", f"/agents/{agent_id}/runs", json={
-                "goal": goal,
-                "max_turns": goal_spec.get("max_turns", 20),
-                "timeout_seconds": goal_spec.get("timeout_seconds", 600),
-                "max_tokens": 32768,
-            })
+            payload = _run_payload(goal_spec, goal)
+            if TEMPERATURE is not None:
+                payload["temperature"] = TEMPERATURE
+            r, run = client.call("POST", f"/agents/{agent_id}/runs", json=payload)
             checks = []
             if r.status_code >= 400:
                 run = {"status": f"http-{r.status_code}", "error": str(run)[:500]}
@@ -213,9 +294,19 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
                 "turn_count": (run or {}).get("turn_count"),
                 "elapsed_seconds": round(time.monotonic() - t0, 1),
                 "final_response": str((run or {}).get("final_response") or "")[:2000],
+                "usage": (run or {}).get("usage"),
+                # Research E3: the runner's corrective-hint counters and the
+                # guard that ended a stalled run, kept in the raw report.
+                "hints": (run or {}).get("hints"),
+                "stall_reason": (run or {}).get("stall_reason"),
+                "repeat_streak": (run or {}).get("repeat_streak"),
+                "target_repeat_streak": (run or {}).get("target_repeat_streak"),
+                "turns_without_commands": (run or {}).get("turns_without_commands"),
+                "temperature": TEMPERATURE,
                 "error": (run or {}).get("error"),
                 "checks": checks,
-                "ok": all(c["ok"] for c in checks),
+                # An HTTP error is a failed run even though it has no checks.
+                "ok": (r.status_code < 400) and all(c["ok"] for c in checks),
             })
         result["passed"] = all_ok
     finally:
@@ -227,12 +318,30 @@ def run_task(client: Client, task: dict, model_ref: str, keep_agents: bool,
     return result
 
 
+def _report_paths(out_dir: Path, stamp: str, slug: str) -> tuple[Path, Path]:
+    """Return a free JSON/Markdown report pair for this run.
+
+    Two runs can finish inside the same second (same timestamp and model
+    slug).  Overwriting the earlier report loses evidence, so append the
+    first free ``-<n>`` suffix instead; the JSON and Markdown of one run
+    always share the same suffix.
+    """
+    n = 0
+    while True:
+        suffix = "" if n == 0 else f"-{n}"
+        json_path = out_dir / f"{stamp}-{slug}{suffix}.json"
+        md_path = out_dir / f"{stamp}-{slug}{suffix}.md"
+        if not json_path.exists() and not md_path.exists():
+            return json_path, md_path
+        n += 1
+
+
 def _write_reports(results: list[dict], model_ref: str) -> Path:
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     slug = re.sub(r"[^A-Za-z0-9]+", "-", model_ref)
-    json_path = out_dir / f"{stamp}-{slug}.json"
+    json_path, md_path = _report_paths(out_dir, stamp, slug)
     json_path.write_text(json.dumps({
         "model_ref": model_ref,
         "timestamp": stamp,
@@ -256,13 +365,89 @@ def _write_reports(results: list[dict], model_ref: str) -> Path:
             f"| {r['id']} | {r['category']} | {'PASS' if r['passed'] else 'FAIL'} "
             f"| {last.get('status')} | {sum((g.get('turn_count') or 0) for g in r['goals'])} | {notes} |"
         )
-    md_path = out_dir / f"{stamp}-{slug}.md"
     md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
     return md_path
 
 
+TEMPERATURE = None
+MAX_TURNS = None
+ARM = "cognithor"
+
+CSV_FIELDS = [
+    "model", "task", "arm", "temperature", "pass", "status", "turns",
+    "elapsed_s", "input_tokens", "output_tokens", "cost",
+]
+
+
+def _csv_arm_label() -> str:
+    """The arm label for new CSV rows, with an optional batch tag.
+
+    Repeat ids are reused across batches of the same probe, so two batches
+    under one arm label are indistinguishable in results.csv. Setting
+    ``COGNITHOR_CSV_ATTEMPT`` (e.g. ``e11a4``) tags every row written by this
+    process as ``<arm>@<tag>`` while keeping the 11-column schema. Rows a
+    rerun superseded keep their own label (``...@superseded``) so an exact
+    arm filter reproduces the pooled N.
+    """
+    attempt = os.environ.get("COGNITHOR_CSV_ATTEMPT", "").strip()
+    return f"{ARM}@{attempt}" if attempt else ARM
+
+
+def _csv_task_cell(task: dict, goal: dict) -> str:
+    """The task cell for one CSV row.
+
+    Multi-goal tasks carry ``#<index>`` so the goal is identifiable. A goal
+    with ``csv_tag`` (a superseded retry, see ``_retry_rows`` in the E4h
+    probes) always carries both the index and the tag:
+    ``<task>#<index>@<tag>`` - retries of the same goal must stay tellable
+    apart from each other and from the final try.
+    """
+    tag = str(goal.get("csv_tag") or "").strip()
+    if tag:
+        return f"{task['id']}#{goal['index']}@{tag}"
+    if len(task["goals"]) == 1:
+        return task["id"]
+    return f"{task['id']}#{goal['index']}"
+
+
+def _append_csv(csv_path: Path, results: list[dict], model_ref: str) -> None:
+    """One row per agent run (a goal), so multi-goal tasks contribute one row
+    per goal with ``#<index>`` appended to the task id."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    new_file = not csv_path.exists()
+    temperature = TEMPERATURE if TEMPERATURE is not None else 0.7
+    arm_label = _csv_arm_label()
+    with csv_path.open("a", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS, lineterminator="\n")
+        if new_file:
+            writer.writeheader()
+        for task in results:
+            for goal in task["goals"]:
+                usage = goal.get("usage") or {}
+                writer.writerow({
+                    "model": model_ref,
+                    "task": _csv_task_cell(task, goal),
+                    "arm": arm_label,
+                    "temperature": temperature,
+                    "pass": str(bool(goal.get("ok"))).lower(),
+                    "status": goal.get("status"),
+                    "turns": goal.get("turn_count"),
+                    "elapsed_s": goal.get("elapsed_seconds"),
+                    "input_tokens": usage.get("input_tokens", 0),
+                    "output_tokens": usage.get("output_tokens", 0),
+                    "cost": usage.get("cost", 0.0),
+                })
+
+
 def main() -> int:
+    global TEMPERATURE, MAX_TURNS, ARM
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--temperature", type=float, default=None,
+                        help="pin run temperature (default: server 0.7)")
+    parser.add_argument("--max-turns", type=int, default=None,
+                        help="override every task goal's max_turns")
+    parser.add_argument("--arm", default="cognithor",
+                        help="arm label written to the results CSV")
     parser.add_argument("--only", help="comma-separated task ids")
     parser.add_argument("--model-ref", help="provider::model override (default: template agent's)")
     parser.add_argument("--template-agent", default="test-agent",
@@ -271,7 +456,11 @@ def main() -> int:
                         help="do not delete the per-task agents afterwards")
     parser.add_argument("--clean-workdirs", action="store_true",
                         help="delete a task's workdir when it passes")
+    parser.add_argument("--csv", help="append one row per run to this results CSV")
     args = parser.parse_args()
+    TEMPERATURE = args.temperature
+    MAX_TURNS = args.max_turns
+    ARM = args.arm
 
     client = Client()
     try:
@@ -299,6 +488,8 @@ def main() -> int:
                   f"({', '.join(str(g.get('status')) for g in res['goals'])})",
                   flush=True)
         md_path = _write_reports(results, model_ref)
+        if args.csv:
+            _append_csv(Path(args.csv).expanduser(), results, model_ref)
         passed = sum(1 for r in results if r["passed"])
         print(f"\nScore: {passed}/{len(results)}  report: {md_path}")
         return 0 if passed == len(results) else 1

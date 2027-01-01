@@ -2,8 +2,8 @@
 
 ``past_actions_error`` (core/agent/command_input.py:281-292) returns no error at
 its inclusive endpoints, yet the suite only drives the *rejected* side of the
-range (0, 2, 201, 999999999, non-numeric) and one mid-range value (7). The
-accepted boundaries MIN_PAST_ACTIONS (3) and MAX_PAST_ACTIONS_CAP (200) were
+range (0, 2, 1001, 999999999, non-numeric) and one mid-range value (7). The
+accepted boundaries MIN_PAST_ACTIONS (3) and MAX_PAST_ACTIONS_CAP (1000) were
 never asserted through both dispatch paths.
 
 As everywhere in this suite we observe state we set — the agent's stored cap,

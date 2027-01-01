@@ -1,19 +1,15 @@
-"""Metadata-only fs apps enumerate service paths; the #182 deny-list is local (#483).
+"""Metadata-only fs apps must not enumerate service paths (#483).
 
-The shared ``apps/_lib/path_guard.py`` only checks containment under the allowed
-roots — which include the repo CWD and temp — and has no service-path policy.
-Five apps carry a hand-copied ``_service_path_error`` stand-in, but
 ``list_directory``, ``file_search`` and ``file_watch`` resolve with the shared
-guard and then read/scandir/walk/snapshot the resolved root. Their success
-results (and persisted tabs) carry service DB names, absolute paths, sizes and
-mtimes that the read-side deny-list claims are inaccessible.
+``apps/_lib/path_guard.py`` and then apply its ``service_path_error`` deny-list,
+both to the requested root and to each entry they walk. Service DB names,
+sizes and mtimes therefore stay hidden, as they do on the read side. The file
+keeps its original name.
 
-KNOWN BASELINE (agent.md rule 1: observe, don't assert wording): pin the missing
-shared policy, the five local copies vs the three omissions, and real, read-only
-executes of the three handlers against the service ``data/`` tree — alongside a
-control proving ``read_from_file`` denies that same tree and an ordinary
-workspace directory stays observable. A gate-owned helper applied at the shared
-choke point flips these pins. No apps/_lib edits, no issue status flips.
+Real, read-only executes of the three handlers against the service ``data/``
+tree, alongside a control proving ``read_from_file`` denies that same tree and
+ordinary workspace directories stay observable (agent.md rule 1: observe,
+don't assert wording).
 """
 
 from __future__ import annotations
@@ -55,8 +51,8 @@ def test_shared_path_guard_now_owns_the_service_path_policy() -> None:
         assert token in src, token
 
 
-def test_deny_list_is_five_local_copies_not_a_shared_helper_known_baseline() -> None:
-    """KNOWN BASELINE (#483): the stand-in exists in five apps, not in _lib."""
+def test_metadata_apps_use_the_shared_deny_list_not_a_local_copy() -> None:
+    """#483: five apps keep an older local stand-in; these three use _lib."""
     for app_id in LOCAL_GUARD_APPS:
         src = _src(ROOT / "apps" / app_id / "handler.py")
         assert "_service_path_error(" in src, app_id
@@ -64,46 +60,34 @@ def test_deny_list_is_five_local_copies_not_a_shared_helper_known_baseline() -> 
     for app_id in METADATA_APPS:
         src = _src(ROOT / "apps" / app_id / "handler.py")
         assert "resolve_fs_path(" in src, app_id
-        assert "_service_path_error(" not in src, app_id
-        assert "deny_service_path" not in src, app_id
+        assert "def _service_path_error(" not in src, app_id
+        assert "service_path_error(" in src, app_id
 
 
-def test_list_directory_enumerates_the_service_data_tree_known_baseline() -> None:
-    """KNOWN BASELINE (#483): a scandir of data/ succeeds with service files."""
-    result = listing.execute_list_directory("data", limit=10, app_config=CONFIG)
-    assert result["success"] is True
-    assert Path(result["path"]) == ROOT / "data"
-    names = [entry["name"] for entry in result["entries"]]
-    assert any(name.endswith(".db") for name in names), names
-    assert any(entry["size"] > 0 for entry in result["entries"]), result["entries"]
+def _assert_denied(result: dict) -> None:
+    assert result["success"] is False
+    assert result.get("error")
+    for leaked in ("entries", "matches", "snapshot"):
+        assert not result.get(leaked), leaked
 
 
-def test_file_search_returns_absolute_service_db_paths_known_baseline() -> None:
-    """KNOWN BASELINE (#483): walk results expose the live DB path and size."""
-    result = fsearch.execute_file_search(
-        "*.db", path="data", max_results=5, app_config=CONFIG
+def test_list_directory_denies_the_service_data_tree() -> None:
+    """#483: data/ cannot be listed."""
+    _assert_denied(listing.execute_list_directory("data", limit=10, app_config=CONFIG))
+
+
+def test_file_search_denies_the_service_data_tree() -> None:
+    """#483: the live DB path and size are not searchable."""
+    _assert_denied(
+        fsearch.execute_file_search("*.db", path="data", max_results=5, app_config=CONFIG)
     )
-    assert result["success"] is True
-    matches = result["matches"]
-    assert matches, matches
-    for match in matches:
-        assert match["name"].endswith(".db"), match
-        assert Path(match["path"]).is_absolute(), match
-        assert str(ROOT / "data") in match["path"], match
-        assert match["size"] > 0, match
 
 
-def test_file_watch_snapshots_the_service_data_tree_known_baseline() -> None:
-    """KNOWN BASELINE (#483): the snapshot persists service names, size, mtime."""
-    result = fwatch.execute_file_watch(
-        "data", previous_snapshot={}, app_config=CONFIG
+def test_file_watch_denies_the_service_data_tree() -> None:
+    """#483: nothing under data/ is snapshotted or persisted."""
+    _assert_denied(
+        fwatch.execute_file_watch("data", previous_snapshot={}, app_config=CONFIG)
     )
-    assert result["success"] is True
-    assert Path(result["path"]) == ROOT / "data"
-    snapshot = result["snapshot"]
-    assert any(name.endswith(".db") for name in snapshot), snapshot
-    for info in snapshot.values():
-        assert "size" in info and "mtime" in info, info
 
 
 def test_read_from_file_denies_the_same_tree_control() -> None:
@@ -121,4 +105,6 @@ def test_ordinary_workspace_directory_is_still_observable_control() -> None:
     result = listing.execute_list_directory(".", limit=200, app_config=CONFIG)
     assert result["success"] is True
     names = [entry["name"] for entry in result["entries"]]
-    assert "apps" in names and "data" in names, names
+    assert "docs" in names and "tests" in names, names
+    # The walk applies the deny-list per entry too, not only to the root.
+    assert not {"apps", "core", "data"} & set(names), names

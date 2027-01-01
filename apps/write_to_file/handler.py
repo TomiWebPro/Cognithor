@@ -31,11 +31,20 @@ def _coerce_limit(value, default: int, hi: int) -> int:
     return max(1, min(n, hi))
 
 
-def _extract_file_path(params: dict) -> str:
+def _requested_file_path(params: dict) -> str:
+    """The file the model asked for, under any accepted key.
+
+    The file apps historically required ``filePath`` while sibling apps
+    (``list_directory``, ``code_grep``, ...) take ``path``.  A model that
+    generalizes the sibling schema had its correct path silently dropped and
+    the write landed on the process cwd (E4d/read_from_file: 102/102 failed
+    executes carried the right absolute path under ``path``).  Accept the
+    common aliases; callers must still reject a missing path instead of running on "".
+    """
     for key in ("filePath", "path", "file_path", "filename", "file"):
-        val = params.get(key)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
+        value = params.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
     return ""
 
 
@@ -50,8 +59,8 @@ def _tab_params_for_result(params: dict, result: dict) -> dict:
     """
     stored = {k: v for k, v in result.items() if not k.startswith("_")}
     tab_params = {"result": stored}
-    file_path = _extract_file_path(params)
-    if file_path:
+    file_path = _requested_file_path(params)
+    if file_path not in (None, ""):
         tab_params["filePath"] = file_path
     return tab_params
 
@@ -63,6 +72,16 @@ def execute_write_file(
     append: bool = False,
 ) -> dict:
     cfg = app_config if isinstance(app_config, dict) else {}
+    if file_path in (None, ""):
+        # E4d: an absent path used to resolve to the process cwd and surface
+        # "Is a directory: <cwd>", a misleading error the model then looped
+        # on.  Say what is actually missing instead.
+        return {
+            "success": False,
+            "error": "missing required parameter: filePath (path is accepted as an alias)",
+            "path": "",
+            "past_action_summary": "write_to_file denied: filePath is required",
+        }
     max_file_bytes = _coerce_limit(
         cfg.get("max_file_bytes", _MAX_FILE_BYTES), _MAX_FILE_BYTES, _MAX_FILE_BYTES
     )
@@ -135,7 +154,7 @@ def generate_write_file_interface(
 
     # Prefer the explicit request field; fall back to the result path so tabs
     # persisted before issue #072 still render a target (issue #072).
-    file_path = params.get("filePath") or (result or {}).get("path", "")
+    file_path = _requested_file_path(params) or (result or {}).get("path", "")
     # Issue #473: cap the display; execute keeps the full value.
     from apps._lib.output import truncate_text as _truncate_text
     request_lines = [f"  Target file: {_truncate_text(str(file_path), max_chars=200, marker='...')[0]}"] if file_path else []
@@ -153,9 +172,9 @@ def generate_write_file_interface(
         result,
         success_lines,
         "Not executed yet. Supported modes:\n"
-        '    1) Create / overwrite: {"filePath": "...", "content": "..."}\n'
+        '    1) Create / overwrite: {"filePath" (or "path"): "...", "content": "..."}\n'
         '    2) Append to end:      {"filePath": "...", "content": "...", "append": true}\n'
-        "    Tip: For multi-edit or replacing specific lines (e.g. lines 50-90), open and use edit_file.",
+        "    Tip: For multi-edit or replacing specific lines, open and use edit_file.",
     )
 
 
@@ -168,14 +187,7 @@ class WriteFileHandler(AppHandler):
         return generate_write_file_interface(params, tab_label=tab_label)
 
     def execute(self, params: dict) -> dict:
-        file_path = _extract_file_path(params)
-        if not file_path:
-            return {
-                "success": False,
-                "error": 'filePath is required. Run execute with {"filePath": "<abs path>", "content": "..."} (alias "path" is also accepted).',
-                "path": "",
-                "past_action_summary": "write_to_file denied: filePath is required",
-            }
+        file_path = _requested_file_path(params)
         # Issue #447: absent/None content must fail, never silently truncate.
         # An explicit "" remains a legitimate empty-file write.
         if params.get("content") is None:

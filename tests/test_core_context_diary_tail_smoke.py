@@ -5,8 +5,8 @@ would otherwise be repaid in prompt tokens each turn (VISION.md "waste"). This
 file observes one context-window build with a long entry and checks that:
 
 * the rebuilt ``__diary__`` section carries only the recent tail of the body;
-* the older lines are absent from the rebuilt context but still present through
-  ``list_diary`` (storage is untouched);
+* the oldest lines are absent from the rebuilt context but still reachable
+  through ``list_diary`` (storage is untouched);
 * a small entry is rendered in full and an empty entry carries no body;
 * the simulator and production runners render the same diary section.
 
@@ -26,9 +26,17 @@ import pytest
 
 from app_check import dispatch, make_services, stop_services
 from core.agent.runner import AgentRunner
+from core.diary.diary_handler import _DIARY_TAB_MAX_LINES
 from log_service import DbLogHandler
 
 MARKER = re.compile(r"SECRET-LINE-\d+")
+# More lines than the tab's line cap, so the oldest ones must be dropped.
+LONG_LINES = _DIARY_TAB_MAX_LINES + 50
+
+
+def _long_content() -> str:
+    return "\n".join(f"SECRET-LINE-{i:04d}-" + ("x" * 25)
+                     for i in range(1, LONG_LINES + 1))
 
 
 @pytest.fixture(autouse=True)
@@ -83,21 +91,22 @@ def test_long_entry_renders_bounded_tail_only() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
-            lines = [f"SECRET-LINE-{i:02d}-" + ("x" * 25) for i in range(1, 21)]
-            content = "\n".join(lines)
+            content = _long_content()
             services["diary_svc"].append_diary(aid, content)
 
             section = _diary_section(_context_via_sim(services, aid))
             rendered = MARKER.findall(section)
             assert rendered  # the entry is visible
-            assert len(rendered) <= 12  # bounded tail, not the whole 20-line body
-            assert "SECRET-LINE-20" in section  # most recent line kept
-            assert "SECRET-LINE-01" not in section  # older line dropped
+            assert len(rendered) <= _DIARY_TAB_MAX_LINES  # bounded tail
+            assert f"SECRET-LINE-{LONG_LINES:04d}-" in section  # newest kept
+            assert "SECRET-LINE-0001-" not in section  # oldest dropped
             assert "truncated" in section  # the bound is observable to the agent
 
-            full = _listed_content(services, aid)
-            assert "SECRET-LINE-01" in full and "SECRET-LINE-20" in full
-            assert len(full) == len(content)  # compaction never touches storage
+            # list_diary reaches the lines the tab dropped (it has its own
+            # per-entry cap, so it need not return the whole day).
+            assert "SECRET-LINE-0001-" in _listed_content(services, aid)
+            stored = services["diary_svc"].list_entries(aid)[0].content
+            assert stored == content  # compaction never touches storage
         finally:
             stop_services(services)
 
@@ -130,17 +139,15 @@ def test_diary_section_same_on_both_context_paths() -> None:
             observed = {}
             for path in ("sim", "run"):
                 aid = services["agent_mgr"].create_agent(name=f"diaryctx-{path}").agent_id
-                content = "\n".join(f"SECRET-LINE-{i:02d}-" + ("x" * 25)
-                                    for i in range(1, 21))
-                services["diary_svc"].append_diary(aid, content)
+                services["diary_svc"].append_diary(aid, _long_content())
                 if path == "sim":
                     ctx = _context_via_sim(services, aid)
                 else:
                     agent = services["agent_mgr"].get_agent(aid)
                     ctx = _runner(services)._build_agent_context(aid, agent, 15)
                 section = _diary_section(ctx)
-                assert len(MARKER.findall(section)) <= 12
-                assert "SECRET-LINE-01" not in section
+                assert 0 < len(MARKER.findall(section)) <= _DIARY_TAB_MAX_LINES
+                assert "SECRET-LINE-0001-" not in section
                 observed[path] = section
             # Both sections render the same live entry; only the surrounding
             # agent id differs, which the diary section itself never shows.

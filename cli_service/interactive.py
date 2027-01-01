@@ -1585,6 +1585,7 @@ def cmd_apps_menu() -> None:
 def _add_models_from_catalog_menu(tracker, provider) -> None:
     """Restore deleted (or add new) models from the provider catalog with pricing/routes."""
     from endpoint.provider_sync import fetch_provider_catalog
+    from endpoint.providers import endpoint_protocol
 
     print_empty()
     try:
@@ -1609,7 +1610,7 @@ def _add_models_from_catalog_menu(tracker, provider) -> None:
     labels = []
     for mid in missing:
         entry = catalog_pricing.get(mid) or {}
-        protocol = (catalog_routes.get(mid) or {}).get("protocol") or "chat-completions"
+        protocol = (catalog_routes.get(mid) or {}).get("protocol") or endpoint_protocol(provider.endpoint_path)
         labels.append(
             f"{mid} - In {_format_price(entry.get('input'))} / "
             f"Out {_format_price(entry.get('output'))} - {protocol}"

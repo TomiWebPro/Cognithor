@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
+from app_check import ROOT, check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
 
 def _execute(services: dict, agent_id: str, action: dict) -> dict:
@@ -103,6 +103,28 @@ def test_run_three_step_pipeline_binds_earlier_outputs(tmp_path: Path) -> None:
         for row in res["steps"]:
             assert row["duration_ms"] >= 0
             assert isinstance(row["result_summary"], str) and row["result_summary"]
+    finally:
+        stop_services(services)
+
+
+def test_run_loads_handlers_that_were_registered_lazily(tmp_path: Path) -> None:
+    """The API server registers handlers lazily; a step's app may not be loaded yet."""
+    services, agent_id = make_services(tmp_path)
+    try:
+        for app_id in ("workflow", "read_from_file", "write_to_file"):
+            install_app(services, agent_id, app_id)
+        manager = services["app_tab_mgr"]
+        for app_id in ("read_from_file", "write_to_file"):
+            del manager._handlers[app_id]
+        manager.scan_app_handlers(str(ROOT / "apps"), lazy=True)
+        out, steps = _seed_pipeline(tmp_path)
+
+        res = _execute(services, agent_id, {
+            "mode": "run", "recipe": "custom", "stepsJson": steps,
+        })
+
+        assert res["success"] is True, res
+        assert out.read_text(encoding="utf-8") == "alpha\nbeta\n"
     finally:
         stop_services(services)
 
@@ -256,13 +278,35 @@ def test_run_tab_persists_only_capped_outcomes(tmp_path: Path) -> None:
                    if r.app_id == "workflow" and r.tab_label == "pipeline"]
         assert records, "workflow result tab should exist"
         stored = records[0].params or ""
-        # The raw 3000-char read window is never persisted; only bounded rows.
-        assert "zzzzzzzzzz" not in stored
+        # The raw 3000-char read window is never persisted; only bounded rows,
+        # which may carry the short preview from the read summary.
+        assert "z" * 361 not in stored
         assert len(stored) <= 4000
         assert all(
             len(row["result_summary"]) <= 360
             for row in json.loads(stored)["result"]["steps"]
         )
+    finally:
+        stop_services(services)
+
+
+def test_run_succeeds_when_only_a_step_summary_is_clipped(tmp_path: Path) -> None:
+    """Reading an ordinary file must not fail the run because its preview is long."""
+    services, agent_id = make_services(tmp_path)
+    try:
+        for app_id in ("workflow", "read_from_file"):
+            install_app(services, agent_id, app_id)
+        seed = tmp_path / "notes.md"
+        seed.write_text("\n".join(f"line {i}: ordinary text" for i in range(80)), encoding="utf-8")
+        res = _execute(services, agent_id, {
+            "mode": "run", "recipe": "custom", "stepsJson": json.dumps([
+                {"app_id": "read_from_file", "label": "read", "params": {"filePath": str(seed)}},
+            ]),
+        })
+        assert res["steps"][0]["status"] == "ok"
+        assert res["success"] is True
+        assert res["error"] == ""
+        assert res["truncated"] is True  # the clipped summary is still reported
     finally:
         stop_services(services)
 

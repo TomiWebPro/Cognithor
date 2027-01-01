@@ -17,6 +17,7 @@ of a compaction marker or a tab header.
 
 from __future__ import annotations
 
+import datetime
 import logging
 import tempfile
 from pathlib import Path
@@ -25,6 +26,7 @@ import pytest
 
 from app_check import install_app, make_services, stop_services
 from core.app.app_manager import AppHandler
+from core.time.time_service import TimeService
 from log_service import DbLogHandler
 
 APP = "list_directory"
@@ -97,8 +99,11 @@ def test_budget_exhaustion_hides_all_ephemeral_bodies_only() -> None:
             stop_services(services)
 
 
-def test_exhaustive_compaction_is_repeatable_and_stores_nothing() -> None:
+def test_exhaustive_compaction_is_repeatable_and_stores_nothing(monkeypatch) -> None:
     """Rebuilding under the impossible budget is stable and never writes text."""
+    # The Time tab shows seconds: stop the clock so both builds read the same one.
+    fixed = datetime.datetime(2027, 1, 1, 9, 45, 37, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(TimeService, "now", lambda self: fixed)
     with tempfile.TemporaryDirectory() as tmp:
         services, aid, tab_ids, stored = _build(Path(tmp))
         try:

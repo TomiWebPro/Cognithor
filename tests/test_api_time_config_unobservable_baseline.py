@@ -77,8 +77,8 @@ def test_both_runtimes_register_config_and_set_time() -> None:
 def test_time_tab_renders_the_value_but_no_cause_line() -> None:
     """FIXED (#334): the rebuilt __time__ tab names the last clock change."""
     src = inspect.getsource(time_handler.TimeHandler.generate_interface)
-    assert 'f"  Now: {time_str}"' in src
-    assert 'f"  Agent time: {time_str} ({speed} than human)"' in src
+    assert 'f"  Now: {time_str} (ISO: {iso_example})"' in src
+    assert 'f"  Agent time: {time_str} (ISO: {iso_example}, {speed} than human)"' in src
     assert "Last change:" in src
 
 

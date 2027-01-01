@@ -71,3 +71,18 @@ def test_missing_path_fails_cleanly() -> None:
             assert "error" in executed
         finally:
             stop_services(services)
+
+
+def test_tab_display_and_persist_cap_cover_180_entries() -> None:
+    """Q36: list_directory tab must show up to 200 entries instead of forcing 50-entry pagination."""
+    from apps.list_directory.handler import _tab_params_for_result, generate_list_directory_interface
+    entries = [{"name": f"item_{i:04d}.txt", "type": "file", "size": 10} for i in range(1, 181)]
+    entries[178]["name"] = "item_0179_target.txt"
+    result = {
+        "success": True, "path": "/tmp/items", "entry_count": 180, "dir_count": 0, "file_count": 180,
+        "returned_count": 180, "offset": 0, "limit": 5000, "truncated": False, "entries": entries,
+    }
+    tab_params = _tab_params_for_result({"path": "/tmp/items"}, result)
+    assert "params_compacted" not in tab_params["result"]
+    rendered = generate_list_directory_interface(tab_params)
+    assert "item_0179_target.txt" in rendered

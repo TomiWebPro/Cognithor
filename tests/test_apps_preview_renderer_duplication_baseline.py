@@ -79,11 +79,11 @@ def test_each_named_app_still_calls_truncation_locally_known_baseline() -> None:
     # text_diff's truncate_lines call shapes the execute result, not a preview.
     assert "truncate_text(" in _handler_source("html_to_text")
     assert "truncate_lines(" in _handler_source("text_diff")
-    # The two inline-bound apps show 8 rows with a lever hint.
-    for app_id in ("code_grep", "code_outline"):
+    # The two inline-bound apps name what was left out and where to look.
+    for app_id, lever in (("code_grep", "tab display cap"), ("code_outline", "execute result")):
         src = _handler_source(app_id)
         assert "truncate_lines(" in src, app_id
-        assert "more " in src and "execute result" in src, app_id
+        assert "more " in src and lever in src, app_id
 
 
 def test_preview_markers_have_drifted_known_baseline() -> None:

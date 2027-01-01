@@ -98,9 +98,14 @@ def test_context_budget_compacts_assembled_text_only() -> None:
             svc = mgr._svc
             real_execute = svc.execute
             updates: list[str] = []
+            # The clock tab stores its new text whenever a second has passed
+            # since the last render. That is no write of the compaction.
+            clock = {t.id for t in mgr.list_open_apps(aid) if t.app_id == "__time__"}
+            assert len(clock) == 1
 
             def spy(sql, params=None):
-                if sql.lstrip().upper().startswith("UPDATE AGENT_OPEN_APPS"):
+                if (sql.lstrip().upper().startswith("UPDATE AGENT_OPEN_APPS")
+                        and clock.isdisjoint(params or ())):
                     updates.append(sql.split()[1].upper())
                 return real_execute(sql, params)
 

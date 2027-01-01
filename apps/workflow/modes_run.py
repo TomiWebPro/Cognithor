@@ -369,8 +369,7 @@ def _preflight_step(
             return f"app '{app_id}' is not installed for this agent"
         if not record.is_enabled:
             return f"app '{app_id}' is disabled for this agent"
-    handlers = getattr(app_tab_mgr, "_handlers", {})
-    handler = handlers.get(app_id) if isinstance(handlers, dict) else None
+    handler = app_tab_mgr.get_handler(app_id)
     if handler is None:
         return f"no handler registered for app '{app_id}'"
     if not callable(getattr(handler, "execute", None)):
@@ -515,6 +514,7 @@ def _execute_run(
     summary_budget = max(80, min(_RESULT_SUMMARY_CHARS, max_chars // max(1, len(steps))))
     results_by_ref: dict[str, dict] = {}
     step_rows: list[dict] = []
+    summary_clipped = False
     bound_by_index: dict[int, dict] = {}
     first_failure: Optional[dict] = None
     first_failure_error = ""
@@ -577,8 +577,7 @@ def _execute_run(
 
         result = None
         handler_error = ""
-        handlers = getattr(app_tab_mgr, "_handlers", None)
-        handler = handlers.get(step["app_id"]) if isinstance(handlers, dict) else None
+        handler = app_tab_mgr.get_handler(step["app_id"])
         action = dict(bound_params)
         action["agent_id"] = agent_id or ""
         if agent_app_mgr is not None:
@@ -601,7 +600,11 @@ def _execute_run(
             handler_error = "handler returned a non-object result"
             result = {"success": False, "error": handler_error}
         summary, summary_truncated = _summarize_result(result, summary_budget)
-        truncated = truncated or summary_truncated or bind_truncated
+        # A clipped summary only shortens what is displayed; the step itself ran
+        # in full and later steps bind to its complete result, so it must not
+        # turn a successful run into a failure.
+        summary_clipped = summary_clipped or summary_truncated
+        truncated = truncated or bind_truncated
         if result.get("success") is False or handler_error:
             error = _clean_str(
                 result.get("error") or handler_error or "unknown error",
@@ -714,7 +717,7 @@ def _execute_run(
         "first_failure": first_failure,
         "next_step_hints": hints[:_MAX_HINTS],
         "plan": plan,
-        "truncated": truncated,
+        "truncated": truncated or summary_clipped,
         "dropped_steps": dropped,
         "error": error,
         "past_action_summary": _clean_str(summary_text, 200),

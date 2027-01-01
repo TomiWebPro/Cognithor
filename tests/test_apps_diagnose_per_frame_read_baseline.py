@@ -93,7 +93,7 @@ def test_control_small_file_snippet_fields_are_unchanged(tiny_file) -> None:
     assert fr["skipped"] == ""
 
 
-def test_explain_multiplies_the_full_mib_read_per_frame(monkeypatch) -> None:
+def test_explain_multiplies_the_full_mib_read_per_frame(monkeypatch, tmp_path) -> None:
     """KNOWN BASELINE (#244): 100 frames issue 100 × 1 MiB, no cumulative cap."""
     reads: list[int] = []
 
@@ -108,8 +108,11 @@ def test_explain_multiplies_the_full_mib_read_per_frame(monkeypatch) -> None:
             reads.append(n)
             return SMALL_BODY
 
-    monkeypatch.setattr(_diag_explain, "resolve_fs_path", lambda *a, **k: "in-jail.py")
-    monkeypatch.setattr(_diag_shared, "resolve_fs_path", lambda *a, **k: "in-jail.py")
+    # Outside the repo: a relative name would resolve to a root-level ``.py``,
+    # which the service-path guard (#522) denies before any read.
+    fake = str(tmp_path / "in-jail.py")
+    monkeypatch.setattr(_diag_explain, "resolve_fs_path", lambda *a, **k: fake, raising=False)
+    monkeypatch.setattr(_diag_shared, "resolve_fs_path", lambda *a, **k: fake)
     monkeypatch.setattr(_diag_shared, "open", lambda *a, **k: _FakeFile(), raising=False)
 
     n_frames = 100

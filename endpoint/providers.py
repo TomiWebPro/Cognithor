@@ -15,9 +15,11 @@ if TYPE_CHECKING:
     import httpx
 
 DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-DEFAULT_MAX_TOKENS = 65536
+DEFAULT_MAX_TOKENS = 32768
 MAX_TIMEOUT_SECONDS = 300
 MAX_CONTENT_CHARS = 200_000
+RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+MAX_RETRY_BACKOFF_SECONDS = 15.0
 
 # Default request body for an OpenAI-compatible chat endpoint. Providers
 # created without an explicit template used to store "", which made every
@@ -25,6 +27,12 @@ MAX_CONTENT_CHARS = 200_000
 DEFAULT_BODY_TEMPLATE = (
     '{"model": "${model}", "messages": ${messages_json}, '
     '"temperature": ${temperature}, "max_tokens": ${max_tokens}}'
+)
+# Body of the built-in Anthropic provider.
+MESSAGES_BODY_TEMPLATE = (
+    '{"model": "${model}", "messages": ${messages_json}, '
+    '"temperature": ${temperature}, "max_tokens": ${max_tokens}, '
+    '"system": "${system_prompt}"}'
 )
 
 # Issue #307: endpoint_path is free-form and commonly carries a credential in
@@ -120,6 +128,11 @@ class UsageInfo:
         content_truncated: bool = False,
         original_content_chars: int = 0,
         reasoning_content: str = "",
+        # Research 2026-12-18 (E10 gap): prompt-cache accounting. Providers
+        # report cache hits/creations in different dialects; keep both split
+        # fields so prompt cost can be compared cache-inclusively.
+        cache_read_tokens: int = 0,
+        cache_write_tokens: int = 0,
     ):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
@@ -130,6 +143,8 @@ class UsageInfo:
         self.content_truncated = content_truncated
         self.original_content_chars = original_content_chars
         self.reasoning_content = reasoning_content
+        self.cache_read_tokens = cache_read_tokens
+        self.cache_write_tokens = cache_write_tokens
 
 
 def _navigate(obj, path: str):
@@ -192,6 +207,49 @@ def _as_cost(value) -> float:
     return number
 
 
+# Research 2026-12-18 (E10 measurement gap): input/output/cost paths are
+# configurable per provider, but prompt-cache fields have no provider columns,
+# so the common dialects are read by convention under the same usage object as
+# the configured input path. A provider speaks one dialect; the first
+# *present* leaf wins (a present 0 is a real 0, not a miss).
+CACHE_READ_PATHS = (
+    "prompt_tokens_details.cached_tokens",  # OpenAI-compatible gateways
+    "input_tokens_details.cached_tokens",   # OpenAI Responses
+    "cache_read_input_tokens",             # Anthropic
+    "prompt_cache_hit_tokens",              # DeepSeek
+    "cached_tokens",                       # flat variants
+)
+CACHE_WRITE_PATHS = (
+    "cache_creation_input_tokens",          # Anthropic
+    "prompt_tokens_details.cache_creation_tokens",
+)
+
+
+def _cache_paths(record, input_path: Optional[str] = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Root the well-known cache leaves where the provider's usage lives.
+
+    The usage object is the parent of the configured input/output path
+    (``usage.prompt_tokens`` -> ``usage``); an un-dotted path means the
+    provider puts usage at the top level. ``input_path`` overrides the record
+    for per-model routes, whose protocol fixes where usage lives.
+    """
+    path = input_path or record.response_usage_input_path or record.response_usage_output_path or ""
+    prefix = path.rsplit(".", 1)[0] + "." if "." in path else ""
+    return (
+        tuple(prefix + p for p in CACHE_READ_PATHS),
+        tuple(prefix + p for p in CACHE_WRITE_PATHS),
+    )
+
+
+def _first_count(obj, paths) -> int:
+    """Coerce the first present usage leaf among ``paths`` (0 when absent)."""
+    for path in paths:
+        value = _navigate(obj, path)
+        if value is not None:
+            return _as_count(value)
+    return 0
+
+
 def _set_nested(obj: dict, path: str, value) -> None:
     """Store ``value`` at a dotted path as nested dicts so ``_navigate`` finds it.
 
@@ -209,6 +267,28 @@ def _set_nested(obj: dict, path: str, value) -> None:
             current[part] = nxt
         current = nxt
     current[parts[-1]] = value
+
+
+def endpoint_protocol(endpoint_path: Optional[str]) -> str:
+    """Name the wire protocol an endpoint path stands for."""
+    endpoint = (endpoint_path or "").rstrip("/").lower()
+    if endpoint.endswith("/messages"):
+        return "messages"
+    if endpoint.endswith("/responses"):
+        return "responses"
+    return "chat-completions"
+
+
+def _unrouted_protocol(record: ProviderRecord, endpoint_path: Optional[str]) -> str:
+    """Wire protocol of a model whose route does not name one.
+
+    The catalog sync stores no route for models that use the provider's own
+    endpoint, so that endpoint decides. A provider with its own body template
+    or reply path keeps them: they describe the protocol by hand.
+    """
+    stock_body = (record.body_template or "") in ("", DEFAULT_BODY_TEMPLATE, MESSAGES_BODY_TEMPLATE)
+    stock_reply = record.response_content_path in ("choices.0.message.content", "content.0.text")
+    return endpoint_protocol(endpoint_path) if stock_body and stock_reply else "chat-completions"
 
 
 def _prepare_messages(
@@ -241,6 +321,8 @@ class HttpProvider:
         self._client = None
         self._client_key = None
         self._client_lock = threading.Lock()
+        # Models that answered a request with "temperature" by refusing it.
+        self._no_temperature: set[str] = set()
 
     def chat(
         self,
@@ -265,11 +347,13 @@ class HttpProvider:
         route = (self.record.model_routes or {}).get(model) or {}
         if not isinstance(route, dict):
             route = {}
-        protocol = str(route.get("protocol") or "chat-completions").lower()
-        if protocol not in ("chat-completions", "messages", "responses"):
-            protocol = "chat-completions"
         route_base = route.get("base_url") or self.record.base_url
         route_endpoint = route.get("endpoint_path") or self.record.endpoint_path
+        protocol = str(
+            route.get("protocol") or _unrouted_protocol(self.record, route_endpoint)
+        ).lower()
+        if protocol not in ("chat-completions", "messages", "responses"):
+            protocol = "chat-completions"
 
         if protocol == "messages":
             # Anthropic Messages wire format (Claude models on OpenCode /
@@ -285,8 +369,12 @@ class HttpProvider:
                 "model": model,
                 "messages": api_messages,
                 "max_tokens": max_tokens,
-                "temperature": temperature,
             }
+            # Claude 4.7 and later answer HTTP 400 to any temperature. The
+            # catalog marks those models; see also the 400 handling below.
+            refuses_temperature = isinstance(entry, dict) and entry.get("temperature") is False
+            if not refuses_temperature and model not in self._no_temperature:
+                body["temperature"] = temperature
             if system_text:
                 body["system"] = system_text
         elif protocol == "responses":
@@ -343,6 +431,7 @@ class HttpProvider:
             header_name = self.record.auth_header_name or "x-api-key"
             headers[header_name] = self.record.api_key or ""
 
+        max_retries = max(0, int(self.record.max_retries or 0))
         start = time.perf_counter()
         use_streaming = bool(self.record.is_streaming) and protocol == "chat-completions"
         if (
@@ -357,47 +446,81 @@ class HttpProvider:
 
         reasoning_content = ""
         try:
-            with client.stream("POST", url, json=body, headers=headers) as resp:
-                if getattr(resp, "is_error", False):
-                    # Surface the provider's error body (e.g. MissingSessionID)
-                    # instead of a bare status line, without leaking secrets.
-                    import httpx
-                    detail = ""
-                    try:
-                        raw = resp.read()
-                        detail = raw[:600].decode("utf-8", errors="replace").strip()
-                    except Exception:
+            attempt = 0
+            while True:
+                with client.stream("POST", url, json=body, headers=headers) as resp:
+                    if resp.status_code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                        remaining = deadline - time.monotonic()
+                        delay = min(1.0 * (2 ** attempt), MAX_RETRY_BACKOFF_SECONDS)
+                        retry_after = resp.headers.get("retry-after")
+                        if retry_after:
+                            try:
+                                delay = min(max(0.0, float(retry_after)), MAX_RETRY_BACKOFF_SECONDS)
+                            except ValueError:
+                                pass
+                        if remaining > 1.0:
+                            sleep_for = min(delay, remaining - 1.0)
+                            self.log.warning(
+                                f"Transient HTTP {resp.status_code} from provider={self.record.name}; "
+                                f"retry {attempt + 1}/{max_retries} in {sleep_for:.1f}s",
+                                folder="endpoint/providers", file=__file__,
+                            )
+                            if sleep_for > 0:
+                                time.sleep(sleep_for)
+                            attempt += 1
+                            continue
+                    if getattr(resp, "is_error", False):
+                        # Surface the provider's error body (e.g. MissingSessionID)
+                        # instead of a bare status line, without leaking secrets.
+                        import httpx
                         detail = ""
-                    if detail and self.record.api_key:
-                        detail = detail.replace(self.record.api_key, _REDACTED)
-                    if detail:
-                        detail = redact_url_credentials(detail)
-                    try:
-                        resp.raise_for_status()
-                    except httpx.HTTPStatusError as err:
+                        try:
+                            raw = resp.read()
+                            detail = raw[:600].decode("utf-8", errors="replace").strip()
+                        except Exception:
+                            detail = ""
+                        if (
+                            protocol == "messages"
+                            and resp.status_code == 400
+                            and "temperature" in body
+                            and "temperature" in detail.lower()
+                        ):
+                            # A model added by hand or synced earlier carries
+                            # no catalog mark: ask again without the setting.
+                            del body["temperature"]
+                            self._no_temperature.add(model)
+                            continue
+                        if detail and self.record.api_key:
+                            detail = detail.replace(self.record.api_key, _REDACTED)
                         if detail:
-                            err.args = (f"{err} | {detail}",)
-                        raise
-                resp.raise_for_status()
-                elapsed = (time.perf_counter() - start) * 1000
-                if use_streaming:
-                    content, usage_data, response_bytes, reasoning_content = self._parse_streaming_ex(
-                        resp, max_bytes, deadline, on_delta=on_delta,
-                    )
-                else:
-                    data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
-                    if protocol == "messages":
-                        content = self._extract_messages_content(data)
-                        reasoning_content = self._extract_thinking_content(data)
-                        usage_data = data
-                    elif protocol == "responses":
-                        content = self._extract_responses_content(data)
-                        usage_data = data
+                            detail = redact_url_credentials(detail)
+                        try:
+                            resp.raise_for_status()
+                        except httpx.HTTPStatusError as err:
+                            if detail:
+                                err.args = (f"{err} | {detail}",)
+                            raise
+                    resp.raise_for_status()
+                    elapsed = (time.perf_counter() - start) * 1000
+                    if use_streaming:
+                        content, usage_data, response_bytes, reasoning_content = self._parse_streaming_ex(
+                            resp, max_bytes, deadline, on_delta=on_delta,
+                        )
                     else:
-                        content, usage_data = self._parse_json(data)
-                        reasoning_content = self._extract_reasoning(data)
-                        if on_delta is not None and reasoning_content:
-                            on_delta("reasoning", reasoning_content)
+                        data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
+                        if protocol == "messages":
+                            content = self._extract_messages_content(data)
+                            reasoning_content = self._extract_thinking_content(data)
+                            usage_data = data
+                        elif protocol == "responses":
+                            content = self._extract_responses_content(data)
+                            usage_data = data
+                        else:
+                            content, usage_data = self._parse_json(data)
+                            reasoning_content = self._extract_reasoning(data)
+                            if on_delta is not None and reasoning_content:
+                                on_delta("reasoning", reasoning_content)
+                    break
         except Exception as exc:
             self.log.error(
                 f"HTTP request failed provider={self.record.name} url={redact_url_credentials(self._request_target(url))}: {redact_url_credentials(str(exc))}",
@@ -416,6 +539,7 @@ class HttpProvider:
         else:
             input_path = self.record.response_usage_input_path
             output_path = self.record.response_usage_output_path
+        cache_read_paths, cache_write_paths = _cache_paths(self.record, input_path)
 
         info = UsageInfo(
             # Issue #581: usage leaves are provider-controlled; never let a
@@ -428,6 +552,10 @@ class HttpProvider:
             content_truncated=content_truncated,
             original_content_chars=original_len,
             reasoning_content=reasoning_content,
+            # Research 2026-12-18: keep the prompt-cache split when the
+            # provider reports it (missing fields stay 0, never an error).
+            cache_read_tokens=_first_count(usage_data, cache_read_paths),
+            cache_write_tokens=_first_count(usage_data, cache_write_paths),
         )
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
@@ -655,13 +783,14 @@ class HttpProvider:
         # All configured usage paths are harvested from every chunk (including a
         # dedicated final usage-only chunk) and stored at their nested path so
         # the caller's _navigate(usage_data, path) lookups resolve (issue #038).
+        cache_read_paths, cache_write_paths = _cache_paths(self.record)
         usage_paths = [
             p for p in (
                 self.record.response_usage_input_path,
                 self.record.response_usage_output_path,
                 self.record.response_usage_cost_path,
             ) if p
-        ]
+        ] + list(cache_read_paths) + list(cache_write_paths)
         stream_content_path = self.record.response_content_path or ""
         delta_content_path = (
             stream_content_path.replace(".message.", ".delta.")

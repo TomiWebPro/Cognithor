@@ -52,6 +52,8 @@ def test_batch_emits_per_command_panels_but_saves_once() -> None:
             services["alarm_scheduler"].stop()
             saves: list[str] = []
             mgr = services["agent_mgr"]
+            # `config` is refused unless the agent may change this setting.
+            mgr.update_agent(aid, agent_can_change_max_past_actions=True)
             real_save = mgr.save_agent_context
 
             def _counting_save(agent_id: str, ctx: str) -> None:
@@ -69,7 +71,7 @@ def test_batch_emits_per_command_panels_but_saves_once() -> None:
             # ... but the world is persisted exactly once.
             assert len(saves) == 1
             # The saved snapshot is the final world (config outcome present).
-            assert "42" in (saves[0] or "")
+            assert "last 42 actions" in (saves[0] or "")
         finally:
             stop_services(services)
 

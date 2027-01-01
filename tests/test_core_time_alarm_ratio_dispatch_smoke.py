@@ -106,7 +106,8 @@ def test_naive_agent_alarm_fires_on_clock_advance_and_unknown_ack_is_clean() -> 
                 ratio=1.0,
             )
 
-            target = (anchor + datetime.timedelta(seconds=1)).replace(tzinfo=None).isoformat()
+            # Far enough ahead that a slow machine cannot overtake it first.
+            target = (anchor + datetime.timedelta(seconds=120)).replace(tzinfo=None).isoformat()
             set_result = result_of(dispatch(services, agent_id, {
                 "command": "set_alarm", "time": target, "message": "naive-probe",
             }), "set_alarm")
@@ -116,7 +117,7 @@ def test_naive_agent_alarm_fires_on_clock_advance_and_unknown_ack_is_clean() -> 
 
             # Rebuild the world the way a human sees it, after the clock advances.
             time_svc.set_config(
-                agent_epoch=(anchor + datetime.timedelta(seconds=2)).isoformat())
+                agent_epoch=(anchor + datetime.timedelta(seconds=121)).isoformat())
             dispatch(services, agent_id, {"command": "context"})
             assert [a["id"] for a in alarm_svc.get_triggered_alarms(agent_id)] == [alarm_id]
             assert _notification(services, agent_id)

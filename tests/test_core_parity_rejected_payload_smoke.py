@@ -246,7 +246,7 @@ def test_leading_slash_commands_same_in_turn_and_past_action_trace(payload: dict
             kinds, _payloads = observed["sim"]
             assert len(kinds) == 1
             assert kinds[0][0] in ("error",)  # error kind on both paths
-            assert set(kinds[0][1]) == {"error", "type"}  # shared builder keys
+            assert set(kinds[0][1]) == {"error", "type", "hint"}  # shared builder keys
         finally:
             stop_services(services)
 

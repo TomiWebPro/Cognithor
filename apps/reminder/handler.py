@@ -366,7 +366,7 @@ def generate_reminder_interface(
             lines.append(f"    due={r.get('due_at', '')}")
     else:
         lines.append("  No reminders. Set with "
-                     '{"action": "set", "in": "10m", "message": "..."}.')
+                     '{"action": "set", "in": "<number><s|m|h|d>", "message": "..."}.')
 
     if result and result.get("success") and result.get("action") in ("set", "check"):
         lines.append("")

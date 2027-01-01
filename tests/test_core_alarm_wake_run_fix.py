@@ -10,6 +10,7 @@ uses. Everything below is offline: scripted endpoint, temp DBs, no network.
 from __future__ import annotations
 
 import datetime
+import json
 import logging
 import tempfile
 from pathlib import Path
@@ -18,7 +19,9 @@ from types import SimpleNamespace
 import pytest
 
 from api_service.agent_runs import run_alarm_wake
-from api_service.alarm_wake import COMPLETED, PENDING, SKIPPED, AlarmWakeQueue, AlarmWakeWorker
+from api_service.alarm_wake import (
+    COMPLETED, PENDING, SKIPPED, AlarmWakeQueue, AlarmWakeWorker, wake_detail,
+)
 from app_check import make_services, stop_services
 from core.time.scheduler import AlarmScheduler
 from endpoint.providers import UsageInfo
@@ -126,9 +129,44 @@ def test_due_alarm_queues_one_run_and_runner_sees_ringing_context() -> None:
             assert "[Alarm Ringing!]" in prompt
             assert message in prompt
             assert alarm_id in prompt
+            # The wake prompt replaces the run system prompt: it must keep
+            # the JSON command protocol block or the model answers in XML.
+            assert "JSON command" in prompt
+            assert "never XML" in prompt
             assert queue.status_of(aid, alarm_id) == COMPLETED
+            # The hint counters exist only in the wake summary the worker
+            # receives - the outbox detail is their only durable home.
+            detail = queue.detail_of(aid, alarm_id)
+            assert detail.startswith("turns=1 ")
+            assert json.loads(detail.split("hints=", 1)[1]) == {
+                "protocol_repair": 0, "repeat": 0, "wrap_up": 0}
         finally:
             stop_services(services)
+
+
+def test_wake_caps_are_env_overridable(monkeypatch) -> None:
+    from api_service import agent_runs
+
+    assert agent_runs.alarm_wake_max_tokens() == 131072
+    assert agent_runs.alarm_wake_max_seconds() == 180.0
+    assert agent_runs.alarm_wake_max_turns() == 5
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "65536")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "60")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "5")
+    assert agent_runs.alarm_wake_max_tokens() == 65536
+    assert agent_runs.alarm_wake_max_seconds() == 60.0
+    assert agent_runs.alarm_wake_max_turns() == 5
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TOKENS", "junk")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_SECONDS", "junk")
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "junk")
+    assert agent_runs.alarm_wake_max_tokens() == 131072
+    assert agent_runs.alarm_wake_max_seconds() == 180.0
+    assert agent_runs.alarm_wake_max_turns() == 5
+    # An outrageous value stays bounded (a wake is a reaction, not a workload).
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "1000")
+    assert agent_runs.alarm_wake_max_turns() == 20
+    monkeypatch.setenv("COGNITHOR_ALARM_WAKE_MAX_TURNS", "0")
+    assert agent_runs.alarm_wake_max_turns() == 1
 
 
 def test_duplicate_ticks_and_repeated_enqueue_do_not_duplicate() -> None:
@@ -260,3 +298,22 @@ def test_enqueue_callback_failure_and_run_failure_are_soft() -> None:
             assert worker.run_once() is None  # failed rows are not retried here
         finally:
             stop_services(services)
+
+
+def test_wake_detail_appends_hint_counters() -> None:
+    detail = wake_detail({
+        "status": "completed", "turn_count": 2,
+        "hints": {"protocol_repair": 0, "wrap_up": 1, "repeat": 0},
+    })
+    assert detail == 'turns=2 hints={"protocol_repair":0,"repeat":0,"wrap_up":1}'
+
+
+def test_wake_detail_without_hints_keeps_the_old_shape() -> None:
+    assert wake_detail({"status": "max_turns", "turn_count": 5}) == "turns=5"
+
+
+def test_wake_detail_reason_wins_over_turns_and_hints() -> None:
+    assert wake_detail({
+        "status": "skipped", "reason": "agent paused",
+        "turn_count": 0, "hints": {"protocol_repair": 1},
+    }) == "agent paused"

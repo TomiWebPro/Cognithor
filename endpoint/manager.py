@@ -187,17 +187,20 @@ class EndpointManager:
             start = time.perf_counter()
             _, usage = instance.chat(
                 [Message(role="user", content="hello")],
-                max_tokens=1,
+                max_tokens=64,
             )
             status.latency_ms = (time.perf_counter() - start) * 1000
-            status.available = usage.output_tokens > 0
+            # Reasoning models spend output_tokens on thinking (e.g. 16 for a
+            # trivial ping), so availability is "the endpoint answered and
+            # accounted >=1 output token", not exactly 1.
+            status.available = usage.output_tokens >= 1
             if status.available:
                 self.log.normal_operation(
                     f"Health check passed provider={name} latency={status.latency_ms:.0f}ms",
                     folder="endpoint", file=__file__,
                 )
             else:
-                status.error = f"Expected 1 token, got {usage.output_tokens}"
+                status.error = f"Expected at least 1 token, got {usage.output_tokens}"
         except Exception as exc:
             status.available = False
             status.error = str(exc)
@@ -221,13 +224,14 @@ class EndpointManager:
             _, usage = instance.chat(
                 [Message(role="user", content="hello")],
                 model=model_name,
-                max_tokens=1,
+                max_tokens=64,
             )
             latency_ms = (time.perf_counter() - start) * 1000
-            passed = usage.output_tokens > 0
+            # See check_status: reasoning tokens make "exactly 1" wrong.
+            passed = usage.output_tokens >= 1
             result = {"available": passed, "latency_ms": latency_ms, "output_tokens": usage.output_tokens}
             if not passed:
-                result["error"] = f"Expected 1 token, got {usage.output_tokens}"
+                result["error"] = f"Expected at least 1 token, got {usage.output_tokens}"
         except Exception as exc:
             result = {"available": False, "latency_ms": None, "output_tokens": 0, "error": str(exc)}
 

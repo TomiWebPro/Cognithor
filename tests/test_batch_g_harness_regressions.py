@@ -114,6 +114,9 @@ def test_show_notes_false_hides_note_tabs() -> None:
 
 def test_note_lifetime_clamped_on_both_paths() -> None:
     """Issue #258: max_interactions=1e9 stores the ceiling, identically."""
+    from core.agent.command_input import NOTE_MAX_INTERACTIONS_CAP
+
+    assert NOTE_MAX_INTERACTIONS_CAP < 10**9
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -122,20 +125,25 @@ def test_note_lifetime_clamped_on_both_paths() -> None:
                 "command": "create_note", "title": "t", "content": "c",
                 "max_interactions": 10**9}), "create_note")
             rows = services["notes_manager"].list_notes(aid)
-            assert rows and rows[0]["max_interactions"] == 1000
+            assert rows and rows[0]["max_interactions"] == NOTE_MAX_INTERACTIONS_CAP
         finally:
             stop_services(services)
 
 
-def test_open_tab_count_capped_with_observable_error() -> None:
-    """Issue #259: the 201st ephemeral tab is refused, loudly."""
+def test_open_tab_count_capped_with_observable_error(monkeypatch) -> None:
+    """Issue #259: the first ephemeral tab over the cap is refused, loudly."""
+    from core.app import app_manager
+
+    # The real ceiling is in the thousands; a small one tests the same guard.
+    assert 0 < app_manager._MAX_EPHEMERAL_TABS_PER_AGENT <= 2000
+    monkeypatch.setattr(app_manager, "_MAX_EPHEMERAL_TABS_PER_AGENT", 20)
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
             services["alarm_scheduler"].stop()
             install_app(services, aid, "list_directory")
             mgr = services["app_tab_mgr"]
-            for _ in range(200):
+            for _ in range(20):
                 mgr.open_app(aid, "list_directory", params={})
             with pytest.raises(ValueError, match="Too many open tabs"):
                 mgr.open_app(aid, "list_directory", params={})
@@ -161,8 +169,12 @@ def test_budget_drops_whole_sections_behind_marker() -> None:
                 ctx = _ctx_text(dispatch(services, aid, {"command": "context"}))
             finally:
                 mgr.context_char_budget = 32000
-            assert len(ctx) <= 2500
-            assert "hidden by context budget" in ctx
+            # The budget covers the tabs; the Context Window meter comes after
+            # them and lists at most 8 tabs, so it has its own bound.
+            tabs, meter = ctx.split("[Context Window]")
+            assert len(tabs) <= 2200
+            assert len(meter) <= 600
+            assert "hidden by context budget" in tabs
         finally:
             stop_services(services)
 
@@ -186,8 +198,10 @@ def test_reminder_and_cron_preview_long_messages() -> None:
                 "command": "execute", "app_id": "reminder",
                 "tab_label": "T266", "action": {"action": "list"}})
             ctx = _ctx_text(dispatch(services, aid, {"command": "context"}))
-            assert long_msg not in ctx
-            assert "chars)" in ctx
+            # The command history keeps what the agent typed; the app tab previews.
+            tab = next(s for s in ctx.split("\n[tab ") if "T266" in s.split("\n")[0])
+            assert long_msg not in tab
+            assert "(300 chars)" in tab
         finally:
             stop_services(services)
 

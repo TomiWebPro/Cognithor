@@ -18,8 +18,10 @@ from apps_service import AppRegistry, AppRecord, AgentAppManager
 from apps_service.source_guard import source_file_import_error
 
 from .context_render import (
+    _MAX_NOTE_TABS_PER_CONTEXT as _MAX_NOTE_TABS_PER_CONTEXT,
     _compact_tab_section as _compact_tab_section,
     format_tab_section,
+    order_for_prefix_cache,
     render_context_sections,
 )
 
@@ -64,7 +66,9 @@ _CIRCULAR_REF_MARKER = "<circular reference>"
 # the agent reasons from, so the default is deliberately far beyond normal
 # sessions (the agent's own context_window is the real limit); this exists only
 # to keep one pathological turn from re-paying megabytes every turn.
-_DEFAULT_CONTEXT_CHAR_BUDGET = 1_000_000
+# Matches a 1M-token model window at ~4 chars/token: the char budget
+# must not bind before the token window the agent was configured with.
+_DEFAULT_CONTEXT_CHAR_BUDGET = 4_000_000
 
 
 # Issue #242: ``tab_label`` is model-controlled via the brace-parsed open
@@ -74,7 +78,7 @@ _DEFAULT_CONTEXT_CHAR_BUDGET = 1_000_000
 # cost. Bound it at the shared open_app choke point (before persisting) and
 # again at render time, so labels already stored in agent_open_apps cannot
 # bypass the cap. apps/_lib/ is gate-owned, so this lives in frozen core.
-_MAX_TAB_LABEL_CHARS = 120
+_MAX_TAB_LABEL_CHARS = 512
 _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 
 
@@ -86,13 +90,13 @@ _TAB_LABEL_TRUNCATION_SUFFIX = "... [truncated]"
 # an observable error). System tabs (__note__, persistent tiers) are exempt:
 # notes are bounded by lifetime + render cap (#258), persistent tiers are
 # singletons.
-_MAX_EPHEMERAL_TABS_PER_AGENT = 200
+_MAX_EPHEMERAL_TABS_PER_AGENT = 2000
 # Hard ceiling on serialized open params. Handlers render params["result"]
 # bodies, so an uncapped forged body would persist past every execute-time cap
 # and be re-sent every turn. Sized for the agent's real working set: a full
 # 128k-char file read must fit, so 1 MB - the per-turn context budget (from
 # context_window) is what bounds the total, not this.
-_MAX_OPEN_PARAMS_BYTES = 1024 * 1024
+_MAX_OPEN_PARAMS_BYTES = 16 * 1024 * 1024
 
 
 def _cap_tab_label(tab_label):
@@ -543,6 +547,7 @@ class AgentOpenAppRecord:
     params: Optional[str] = None
     interface_text: Optional[str] = None
     is_persistent: bool = False
+    is_hidden: bool = False
     opened_at: Optional[str] = None
     updated_at: Optional[str] = None
 
@@ -676,6 +681,7 @@ class AppTabManager:
                 params          TEXT,
                 interface_text  TEXT,
                 is_persistent   INTEGER DEFAULT 0,
+                is_hidden       INTEGER DEFAULT 0,
                 opened_at       TEXT DEFAULT (datetime('now')),
                 updated_at      TEXT DEFAULT (datetime('now'))
             );
@@ -688,6 +694,12 @@ class AppTabManager:
                 )
             except Exception:
                 logger.info("Column is_persistent already exists or could not be added", exc_info=True)
+            try:
+                self._svc.execute(
+                    "ALTER TABLE agent_open_apps ADD COLUMN is_hidden INTEGER DEFAULT 0"
+                )
+            except Exception:
+                logger.info("Column is_hidden already exists or could not be added", exc_info=True)
 
     def _ensure_unique_tab_id(self) -> str:
         for _ in range(100):
@@ -935,6 +947,40 @@ class AppTabManager:
             )
         with self._interface_cache_lock:
             self._interface_cache.pop(tab_id, None)
+        return True
+
+    def set_tab_hidden(
+        self, tab_id: str, hidden: bool, agent_id: Optional[str] = None
+    ) -> bool:
+        """Hide/unhide a tab at the operator's request (reversible).
+
+        Hiding keeps the stored record and params intact; the renderer
+        leaves the tab off the assembled context and names it in a bounded
+        restore marker. Scoped to the owning agent when given, mirroring
+        close_tab. Returns False when no such tab exists for the agent.
+        """
+        if agent_id is None:
+            existing = self._svc.query_one(
+                "SELECT id FROM agent_open_apps WHERE id = ?", (tab_id,)
+            )
+        else:
+            existing = self._svc.query_one(
+                "SELECT id FROM agent_open_apps WHERE id = ? AND agent_id = ?",
+                (tab_id, agent_id),
+            )
+        if existing is None:
+            return False
+        if agent_id is None:
+            self._svc.execute(
+                "UPDATE agent_open_apps SET is_hidden = ?, updated_at = datetime('now') WHERE id = ?",
+                (1 if hidden else 0, tab_id),
+            )
+        else:
+            self._svc.execute(
+                "UPDATE agent_open_apps SET is_hidden = ?, updated_at = datetime('now') "
+                "WHERE id = ? AND agent_id = ?",
+                (1 if hidden else 0, tab_id, agent_id),
+            )
         return True
 
     def close_tabs_by_app(self, agent_id: str, app_id: str) -> int:
@@ -1406,9 +1452,7 @@ class AppTabManager:
         if not records:
             return ""
 
-        persistent = [r for r in records if r.is_persistent]
-        non_persistent = [r for r in records if not r.is_persistent]
-        records = persistent + non_persistent
+        records = order_for_prefix_cache(records)
 
         cw_record = None
         other_records: list[AgentOpenAppRecord] = []
@@ -1427,6 +1471,31 @@ class AppTabManager:
         )
         sections, tab_count = render_context_sections(other_records, effective, self._is_system_app)
 
+        # Per-tab screen usage for the Context Window meter: the operator
+        # decides what to clean up, so the meter itemises which visible
+        # tabs consume the screen (mirrors render_context_sections'
+        # visibility filter) instead of only showing a total.
+        tab_breakdown = []
+        hidden_tab_count = 0
+        _note_seen = 0
+        for rec in other_records:
+            if not rec.interface_text:
+                continue
+            if getattr(rec, "is_hidden", False):
+                hidden_tab_count += 1
+                continue
+            if rec.app_id == "__note__":
+                _note_seen += 1
+                if _note_seen > _MAX_NOTE_TABS_PER_CONTEXT:
+                    continue
+            tab_breakdown.append({
+                "tab_id": rec.id,
+                "app_id": rec.app_id,
+                "tab_label": rec.tab_label,
+                "chars": len(rec.interface_text),
+                "tokens": _count_tokens(rec.interface_text),
+            })
+
         context_without_cw = "\n".join(sections)
 
         if cw_record is not None:
@@ -1444,7 +1513,12 @@ class AppTabManager:
                 """
                 iface = self._generate_interface(
                     cw_record.app_id,
-                    {"used_tokens": used, "max_tokens": context_window},
+                    {
+                        "used_tokens": used,
+                        "max_tokens": context_window,
+                        "tab_breakdown": tab_breakdown,
+                        "hidden_tab_count": hidden_tab_count,
+                    },
                     tab_label=cw_record.tab_label,
                     app_record=cw_app_record,
                     tab_id=cw_record.id,
@@ -1498,7 +1572,12 @@ class AppTabManager:
             # once so the displayed, stored and returned values agree.
             self.update_tab_params(
                 cw_record.id,
-                {"used_tokens": used_tokens, "max_tokens": context_window},
+                {
+                    "used_tokens": used_tokens,
+                    "max_tokens": context_window,
+                    "tab_breakdown": tab_breakdown,
+                    "hidden_tab_count": hidden_tab_count,
+                },
                 agent_id=agent_id,
             )
             cw_interface = self.refresh_interface(cw_record.id, agent_id=agent_id)
@@ -1660,6 +1739,7 @@ class AppTabManager:
             params=row["params"],
             interface_text=row["interface_text"],
             is_persistent=bool(row["is_persistent"]),
+            is_hidden=bool(row["is_hidden"]) if "is_hidden" in row.keys() else False,
             opened_at=row["opened_at"],
             updated_at=row["updated_at"],
         )

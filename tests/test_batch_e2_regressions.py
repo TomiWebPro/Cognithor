@@ -379,12 +379,18 @@ def test_read_from_file_result_is_bounded():
     with open(path, "w") as fh:
         fh.write("0123456789\n" * 3000)
     try:
+        # Default window is now the whole file up to the 512k hard cap.
         res = execute_read_file(path, app_config={"fs_allow_roots": [d]})
         assert res.get("success") is True
         blob = json.dumps(res)
-        assert len(blob) < 30000
+        assert len(blob) < 600000
         assert "content" in res
-        assert res.get("truncated") is True
+        assert res.get("truncated") is False
+        # An explicit smaller window still bounds the result.
+        capped = execute_read_file(path, app_config={"fs_allow_roots": [d]}, max_chars=1000)
+        assert capped.get("success") is True
+        assert capped.get("truncated") is True
+        assert len(capped["content"]) <= 1100
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

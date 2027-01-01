@@ -13,7 +13,7 @@ from apps._lib.interface import tab_result
 
 # Issue #065: tab params are persisted and the interface rebuilt every turn,
 # so store only the match preview the renderer actually shows.
-_PERSIST_MATCH_CAP = 5
+_PERSIST_MATCH_CAP = 200
 
 # Issue #274: the model-supplied query/root are re-rendered verbatim on every
 # rebuild. Cap the echoed lines; full values stay in params/result.
@@ -103,17 +103,17 @@ def _name_matches(name: str, query: str, case_sensitive: bool) -> bool:
 def execute_file_search(
     query: str,
     path: str = ".",
-    max_results: int = 50,
+    max_results: int = 1000,
     case_sensitive: bool = False,
-    max_scanned_entries: int = 20000,
+    max_scanned_entries: int = 200000,
     app_config: Optional[dict] = None,
 ) -> dict:
     query = (query or "").strip()
     if not query:
         return {"success": False, "error": "query is required"}
 
-    max_results = _coerce_int(max_results, 50, min_value=1)
-    max_scanned_entries = _coerce_int(max_scanned_entries, 20000, min_value=1)
+    max_results = _coerce_int(max_results, 1000, min_value=1)
+    max_scanned_entries = _coerce_int(max_scanned_entries, 200000, min_value=1)
 
     try:
         root = resolve_fs_path(
@@ -251,7 +251,7 @@ def generate_file_search_interface(
             lines.append(f"  (scan stopped early at {result.get('scanned_entries', 0)} entries)")
         lines.append("")
         matches = result.get("matches", [])
-        shown = matches[:20]
+        shown = matches[:_PERSIST_MATCH_CAP]
         for m in shown:
             ic = "+" if m.get("type") == "dir" else " "
             if "size_formatted" in m:  # legacy stored result (#030)
@@ -294,9 +294,9 @@ class FileSearchHandler(AppHandler):
         result = execute_file_search(
             params.get("query", ""),
             path=params.get("path", "."),
-            max_results=params.get("max_results", 50),
+            max_results=params.get("max_results", 1000),
             case_sensitive=params.get("case_sensitive", False),
-            max_scanned_entries=params.get("max_scanned_entries", 20000),
+            max_scanned_entries=params.get("max_scanned_entries", 200000),
             app_config=params.get("_app_config"),
         )
         return _attach_tab_update(

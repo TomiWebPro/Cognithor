@@ -24,7 +24,7 @@ from endpoint.provider_sync import (
     search_catalog_providers,
     sync_provider_models,
 )
-from endpoint.providers import HttpProvider
+from endpoint.providers import DEFAULT_MAX_TOKENS, HttpProvider
 from log_service import LogDatabase, LogService
 
 
@@ -216,7 +216,7 @@ def test_http_provider_routes_protocols_and_estimates_cost(tmp_path) -> None:
     assert seen["url"] == "https://opencode.ai/inference/openai/v1/responses"
     assert seen["body"]["input"] == "hi"
     assert seen["body"]["store"] is False
-    assert seen["body"]["max_output_tokens"] == 65536
+    assert seen["body"]["max_output_tokens"] == DEFAULT_MAX_TOKENS
     assert abs(usage.cost - (1000 * 3.0 + 100 * 15.0) / 1_000_000) < 1e-12
 
     content, usage = provider.chat(

@@ -1,17 +1,13 @@
-"""Uncapped model-supplied request echoes in app tabs (#274) — observation smoke.
+"""Model-supplied request echoes in app tabs are bounded (#274).
 
 A model can open a tab with an oversized request field (e.g.
-``{"query": "AAAA...."}``). ``strip_reserved_action_keys`` keeps that key, the
-whole string is persisted into ``agent_open_apps.params``, and the renderer
-emits it verbatim as a single request line with no character cap. Because
-state is tabs and not a transcript, that one line is re-sent to the model on
-every context rebuild; the global char budget (#041) only collapses a tab
-whole, making the oversized request unobservable exactly when it is largest.
+``{"query": "AAAA...."}``). The whole string is persisted into
+``agent_open_apps.params`` for ``execute``, but because state is tabs and not a
+transcript, the rendered request line must be capped: it is re-sent on every
+context rebuild. The file keeps its original name.
 
-Observation smokes: structural only (a long sentinel survives into the
-rendered interface byte-for-byte and the interface grows with it), never
-interface wording. The uncapped echo is pinned as a KNOWN BASELINE so a fix
-that bounds the rendered request line flips these assertions.
+Structural only (the start of a long sentinel is shown, the rest is not),
+never interface wording.
 """
 
 from __future__ import annotations
@@ -52,8 +48,8 @@ def _render_param(services, aid, app_id, key) -> dict[str, str]:
     return out
 
 
-def test_web_search_query_echo_is_rendered_uncapped() -> None:
-    """KNOWN BASELINE (#274): a 5000-char query reaches the tab verbatim."""
+def test_web_search_query_echo_is_rendered_capped() -> None:
+    """#274: a 5000-char query is cut in the tab."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -61,14 +57,15 @@ def test_web_search_query_echo_is_rendered_uncapped() -> None:
             rendered = _render_param(services, aid, "web_search", "query")
 
             assert SHORT_VALUE in rendered["short"]
-            assert LONG_VALUE in rendered["long"]
-            assert len(rendered["long"]) > len(rendered["short"]) + 4000
+            assert LONG_VALUE[:100] in rendered["long"]
+            assert LONG_VALUE[:201] not in rendered["long"]
+            assert len(rendered["long"]) < len(rendered["short"]) + 600
         finally:
             stop_services(services)
 
 
-def test_list_directory_path_echo_is_rendered_uncapped() -> None:
-    """KNOWN BASELINE (#274): the same unbounded echo on a second app."""
+def test_list_directory_path_echo_is_rendered_capped() -> None:
+    """#274: the same cap on a second app."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -76,7 +73,8 @@ def test_list_directory_path_echo_is_rendered_uncapped() -> None:
             rendered = _render_param(services, aid, "list_directory", "path")
 
             assert SHORT_VALUE in rendered["short"]
-            assert LONG_VALUE in rendered["long"]
-            assert len(rendered["long"]) > len(rendered["short"]) + 4000
+            assert LONG_VALUE[:100] in rendered["long"]
+            assert LONG_VALUE[:201] not in rendered["long"]
+            assert len(rendered["long"]) < len(rendered["short"]) + 600
         finally:
             stop_services(services)

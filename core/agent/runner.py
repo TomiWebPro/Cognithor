@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 import time
@@ -18,6 +19,7 @@ from core.agent.command_input import (
     array_element_error,
     clamp_max_past_actions,
     close_result,
+    hide_result,
     command_result,
     coerce_tab_label,
     context_observation,
@@ -54,6 +56,12 @@ from core.agent.command_input import (
     wait_duration_outcome,
     wait_until_outcome,
 )
+from core.agent.toggle_guard import (
+    HINT_AT_REVERSALS,
+    STALL_AT_REVERSALS,
+    TOGGLE_HINT_TEXT,
+    TabToggleGuard,
+)
 from core.past_action.past_actions import PastActionsService
 from core.time.alarm_service import (
     collect_alarm_notification_with_ids,
@@ -71,18 +79,212 @@ logger = logging.getLogger(__name__)
 # bounded corrective row back instead of silently declaring the goal finished.
 _UNEXECUTED_TOOL_CALL_RE = re.compile(
     r"</?(?:tool_call|tool_calls|invoke|execute|function|parameter)\b"
-    r"|<function=|｜DSML｜",
+    r"|<function=|<\|DSML\|"
+    # Q03 2026-12-20: the model also emitted a bare XML app call
+    # (<read_from_file app_id="..."><path>...</path></read_from_file>) as its
+    # final answer; the run was declared completed instead of repaired.
+    r"|<[a-z_][a-z0-9_]*\s+app_id="
+    # Q05 2026-12-23: the same dialect without app_id= - <open_app id="..."/>,
+    # <list_directory path="..."/> - was not repaired either. The command
+    # vocabulary below is the harness's own, so prose/HTML answers stay clear.
+    r"|<(?:open_app|get_app_schema|close_tab|read_from_file|write_to_file"
+    r"|list_directory|edit_file|file_search|code_grep)\b",
     re.IGNORECASE,
 )
+
+# Per-turn command batch guard (Q38/Q40 2026-12-29): runaway reasoning turns
+# emitted JSON arrays with 468-578 duplicate execute calls in one turn,
+# spiking subsequent turn inputs by +27k-68k tokens. Keep both ceilings high
+# enough for legitimate multi-file batches while stopping runaway loops.
+MAX_COMMANDS_PER_TURN = 32
+MAX_IDENTICAL_COMMANDS_PER_TURN = 2
 
 _PROTOCOL_REPAIR_HINT = (
     'Invalid tool-call format. Use JSON instead: '
     '{"command":"open_app","app_id":"<id>"}'
 )
 
+# Research E16e: repair-hint content A/B. "generic" (default) is the constant
+# above byte for byte; "concrete" quotes the model's own unexecuted blob back
+# (bounded) with a one-line corrected JSON example, to separate "the cap is not
+# the mechanism" from "the hint text is not either".
+_PROTOCOL_REPAIR_HINT_CONCRETE = (
+    "Invalid tool-call format - that reply was not an executable JSON command. "
+    "You wrote: {blob}\n"
+    "Reply with plain JSON commands only, one per line, e.g. "
+    '{"command":"execute","app_id":"edit_file","params":'
+    '{"filePath":"<path>","oldString":"...","newString":"..."}}'
+)
+
+# Research E11c: pre-stall nudge for the exact-repeat guard (opt-in per server
+# process via COGNITHOR_EXACT_REPEAT_HINT=1) and the env knobs themselves.
+_EXACT_REPEAT_HINT_TEXT = (
+    "Same commands repeated with no progress: change your approach, or if "
+    "the goal is done, report and stop"
+)
+
+# Research E17: the T-2 wrap-up hint is the only close-out nudge the loop gives.
+# A/B its wording per server process via COGNITHOR_WRAP_UP_HINT: "generic"
+# (default, the old constant byte for byte) vs "explicit" - same length class,
+# but it tells the model to stop reading and write the deliverable.
+_WRAP_UP_HINT_GENERIC = (
+    "2 turns left: if the goal is done, reply with the final answer now"
+)
+_WRAP_UP_HINT_EXPLICIT = (
+    "2 turns left: stop reading; write the deliverable and finish now"
+)
+
+
+def _wrap_up_hint_text(turns_left: int = 2) -> str:
+    """Close-out hint wording (E17 A/B; unset = the old T-2 text exactly).
+
+    E17b moves the hint earlier; the leading count is swapped for the real
+    number of turns left so the hint never lies about the remaining budget
+    (at 2 turns the default text is byte-identical to the old constant).
+    """
+    choice = os.environ.get("COGNITHOR_WRAP_UP_HINT", "generic")
+    if str(choice).strip().lower() == "explicit":
+        text = _WRAP_UP_HINT_EXPLICIT
+    else:
+        text = _WRAP_UP_HINT_GENERIC
+    if turns_left != 2:
+        text = text.replace("2 turns left", f"{turns_left} turns left", 1)
+    return text
+
+
+def _wrap_up_turns_left() -> int:
+    """Turns left when the wrap-up hint fires (default 2, env for E17b)."""
+    try:
+        return max(1, int(os.environ.get("COGNITHOR_WRAP_UP_TURNS_LEFT", "2")))
+    except ValueError:
+        return 2
+
+
+def _exact_repeat_stall_turns() -> int:
+    """Identical turns needed to stall (default 5, env overridable for E11c).
+
+    E11c sweep: at 3 the guard stalled 0/5 runs of a goal that repeats an
+    identical read pair on purpose and writes on turn 5/6 (5/5 pass at 5);
+    at 5 a true no-progress loop costs at most two more turns. Kept equal to
+    the soft target guard's stall threshold.
+    """
+    try:
+        return max(2, int(os.environ.get("COGNITHOR_EXACT_REPEAT_STALL", "5")))
+    except ValueError:
+        return 5
+
+
+def _exact_repeat_hint_enabled() -> bool:
+    """Whether the exact-repeat guard emits one hint before it stalls."""
+    return os.environ.get("COGNITHOR_EXACT_REPEAT_HINT", "0") == "1"
+
+
+def _target_repeat_hint_at() -> int:
+    """Same-target repeats that trigger the soft hint (default 3 -> 4 turns).
+
+    E4g2 sweep: by default the hint fires two turns before the target stall
+    (at streak 4 of 6); an earlier hint tests whether a sooner nudge stops a
+    refinement loop without losing its writes. Clamped to 1..4 so the stall
+    at target_repeat 5 stays the terminal bound. Unset env = old behaviour.
+    """
+    try:
+        return min(4, max(1, int(os.environ.get("COGNITHOR_TARGET_REPEAT_HINT", "3"))))
+    except ValueError:
+        return 3
+
+
+def _target_repeat_hint_once() -> bool:
+    """E4g2b: fire the same-target hint at most once per goal (default off).
+
+    The hint currently re-arms whenever the target streak breaks and rebuilds,
+    so an early threshold can nudge a run several times. The one-shot arm keeps
+    the first nudge only; unset reproduces today's behaviour exactly.
+    """
+    return os.environ.get("COGNITHOR_TARGET_REPEAT_HINT_ONCE", "0") == "1"
+
+
+def _max_protocol_repairs() -> int:
+    """Corrective retries after an unexecuted tool-call dialect (default 2).
+
+    Research E16d: the DSML-ending runs in E5 exhaust this cap and are then
+    declared ``completed``; the knob is env overridable per server process so
+    the sweep can test whether more repairs convert the blob into an executed
+    call. Unset env reproduces the old constant exactly.
+    """
+    try:
+        return max(0, int(os.environ.get("COGNITHOR_MAX_PROTOCOL_REPAIRS", "2")))
+    except ValueError:
+        return 2
+
+
+def _protocol_repair_hint(blob: str = "") -> str:
+    """Repair-hint text (E16e A/B; unset = the old constant exactly).
+
+    ``COGNITHOR_REPAIR_HINT=concrete`` quotes the model's own unexecuted blob
+    back, bounded (400 chars, whitespace collapsed), plus a one-line corrected
+    JSON example. Any other value keeps the generic hint.
+    """
+    choice = os.environ.get("COGNITHOR_REPAIR_HINT", "generic")
+    if str(choice).strip().lower() != "concrete":
+        return _PROTOCOL_REPAIR_HINT
+    text = " ".join((blob or "").split())[:400]
+    return _PROTOCOL_REPAIR_HINT_CONCRETE.replace("{blob}", text or "<empty reply>")
+
 
 def _looks_like_unexecuted_tool_call(text: str) -> bool:
-    return bool(text and _UNEXECUTED_TOOL_CALL_RE.search(text))
+    # DSML markers arrive with ASCII bars or the fullwidth bar (U+FF5C) the
+    # model actually emits; normalize the fullwidth form onto the canonical
+    # dialect before matching so the repair hint fires for both.
+    if not text:
+        return False
+    return bool(_UNEXECUTED_TOOL_CALL_RE.search(text.replace("\uff5c", "|")))
+
+
+_EVENT_PARAM_MAX_STR = 300
+_EVENT_PARAM_MAX_ITEMS = 50
+_EVENT_PARAM_MAX_DEPTH = 8
+
+
+def _bounded_params_for_event(value, depth: int = 0):
+    """Small JSON-safe copy of a failed command's model-supplied params.
+
+    The live run-event lane must stay bounded, but the *shape* of a failed
+    execute is exactly what a later diagnosis needs: which key the model put
+    the path under (``action`` / ``params`` / flat beside ``app_id``) and its
+    value (E4c: several shapes silently dispatch as an empty path). Long
+    payloads (file contents) are elided; the event log's own redaction still
+    masks secrets and non-JSON values afterwards.
+    """
+    if depth > _EVENT_PARAM_MAX_DEPTH:
+        return "[depth limit]"
+    if isinstance(value, dict):
+        items = list(value.items())[:_EVENT_PARAM_MAX_ITEMS]
+        out = {str(key): _bounded_params_for_event(item, depth + 1)
+               for key, item in items}
+        if len(value) > _EVENT_PARAM_MAX_ITEMS:
+            out["_truncated_keys"] = len(value) - _EVENT_PARAM_MAX_ITEMS
+        return out
+    if isinstance(value, (list, tuple)):
+        out = [_bounded_params_for_event(item, depth + 1)
+               for item in list(value)[:_EVENT_PARAM_MAX_ITEMS]]
+        if len(value) > _EVENT_PARAM_MAX_ITEMS:
+            out.append(f"... ({len(value) - _EVENT_PARAM_MAX_ITEMS} more)")
+        return out
+    if isinstance(value, str) and len(value) > _EVENT_PARAM_MAX_STR:
+        return value[:_EVENT_PARAM_MAX_STR] + f"... ({len(value)} chars)"
+    return value
+
+
+def _result_is_failure(data) -> bool:
+    """Whether a command result is a failure, for the run-event lane.
+
+    Presence of an ``error`` key is not failure: several handlers keep the
+    key on success with an empty string (agent_mail, plan_rehearsal,
+    plan_validate, edit_plan, launch_decision). A real error value, or an
+    explicit ``success: false``, is.
+    """
+    return isinstance(data, dict) and bool(
+        data.get("error") or data.get("success") is False)
 
 
 def _stored_max_pa(agent) -> int:
@@ -399,6 +601,9 @@ class AgentRunner:
                 "output_tokens": getattr(usage, "output_tokens", 0) or 0,
                 "reasoning_chars": len(reasoning_text),
                 "reasoning_present": bool(reasoning_text),
+                # Research 2026-12-18: the prompt-cache split, when reported.
+                "cache_read_tokens": getattr(usage, "cache_read_tokens", 0) or 0,
+                "cache_write_tokens": getattr(usage, "cache_write_tokens", 0) or 0,
                 "fallback_used": fallback_used,
             })
 
@@ -408,11 +613,18 @@ class AgentRunner:
             # Issue #355: one tool event per consumed command result.
             for entry in command_results or []:
                 data = entry.get("data") if isinstance(entry, dict) else None
-                self.emit_event("tool_finished", {
+                event_data = {
                     "command": entry.get("command") if isinstance(entry, dict) else None,
                     "app_id": entry.get("app_id") if isinstance(entry, dict) else None,
-                    "ok": not (isinstance(data, dict) and "error" in data),
-                })
+                    "ok": not _result_is_failure(data),
+                }
+                # E4c: a failed execute's params are the only record of the
+                # shape that was silently accepted; successful ones are
+                # frequent and carry no diagnostic need, so stay quiet.
+                params = entry.get("params") if isinstance(entry, dict) else None
+                if params is not None:
+                    event_data["params"] = params
+                self.emit_event("tool_finished", event_data)
 
             # Issue #170: `config max_past_actions` updates the agent mid-turn,
             # but `max_pa` was captured before the LLM call. The simulator
@@ -541,6 +753,10 @@ class AgentRunner:
                 # Issue #343: which reference actually served the turn.
                 "provider": provider,
                 "fallback_used": fallback_used,
+                # Research 2026-12-18 (E10 gap): prompt-cache split so
+                # cache-inclusive cost is measurable from run reports.
+                "cache_read_tokens": getattr(usage, "cache_read_tokens", 0) or 0,
+                "cache_write_tokens": getattr(usage, "cache_write_tokens", 0) or 0,
             }
         return result
 
@@ -586,16 +802,40 @@ class AgentRunner:
         total_input = 0
         total_output = 0
         total_cost = 0.0
+        # Research 2026-12-18 (E10 gap): prompt-cache split across turns.
+        total_cache_read = 0
+        total_cache_write = 0
         last_model = ""
         consecutive_failures = 0
         repair_attempts = 0
-        max_repairs = 2
+        max_repairs = _max_protocol_repairs()
+        # Research E11c: the exact-repeat guard is the highest-bind knob, so the
+        # threshold and an optional pre-stall hint are env-configurable per
+        # server process for the sweep. Unset env = today's behaviour exactly.
+        exact_stall_turns = _exact_repeat_stall_turns()
+        exact_hint_enabled = _exact_repeat_hint_enabled()
+        target_hint_at = _target_repeat_hint_at()
+        target_hint_once = _target_repeat_hint_once()
+        target_hinted = False
+        exact_repeat_hinted = False
         last_signature = None
         repeat_count = 0
         last_target_key = None
         target_repeat = 0
+        toggle_guard = TabToggleGuard()
+        toggle_hinted = False
+        wrap_up_turns_left = _wrap_up_turns_left()
         wrap_up_hinted = False
         final_response = ""
+        # Observability (research E3): count every corrective hint the loop
+        # emits and remember which guard ended a stalled run, so evaluators can
+        # measure hint rate and stall cause per model without parsing hints out
+        # of the past-actions projection.
+        hint_counts = {"protocol_repair": 0, "wrap_up": 0, "repeat": 0}
+        stall_reason = None
+        repeat_streak = 0
+        target_repeat_streak = 0
+        turns_without_commands = 0
         # Issue #355: scope the live lane to this loop when a run id is given.
         previous_run_id = self.event_run_id
         if run_id is not None:
@@ -645,6 +885,8 @@ class AgentRunner:
             total_input += int(usage.get("input_tokens", 0) or 0)
             total_output += int(usage.get("output_tokens", 0) or 0)
             total_cost += float(usage.get("cost", 0.0) or 0.0)
+            total_cache_read += int(usage.get("cache_read_tokens", 0) or 0)
+            total_cache_write += int(usage.get("cache_write_tokens", 0) or 0)
             last_model = usage.get("model", last_model) or last_model
 
             # Loop guard: the same command set producing the same result three
@@ -659,9 +901,17 @@ class AgentRunner:
             else:
                 repeat_count = 0
                 last_signature = signature
-            if repeat_count >= 2:
+            if (exact_hint_enabled and not exact_repeat_hinted
+                    and repeat_count >= exact_stall_turns - 2):
+                exact_repeat_hinted = True
+                hint_counts["repeat"] += 1
+                self._hint(agent_id, _EXACT_REPEAT_HINT_TEXT)
+            if repeat_count >= exact_stall_turns - 1:
+                repeat_streak = max(repeat_streak, repeat_count + 1)
                 status = "stalled"
+                stall_reason = "exact_repeat"
                 break
+            repeat_streak = max(repeat_streak, repeat_count + 1)
             # Soft repeat guard: the same app touching the same target on
             # consecutive turns, even with new output, is a refinement loop
             # with no stop criterion (observed: 9 rewrites of one file).
@@ -671,26 +921,46 @@ class AgentRunner:
             else:
                 target_repeat = 0
                 last_target_key = target_key
-            if target_repeat == 3:
-                self._hint_repeat(agent_id)
+            target_repeat_streak = max(target_repeat_streak, target_repeat + 1)
+            if (target_repeat == target_hint_at
+                    and not (target_hint_once and target_hinted)):
+                target_hinted = True
+                hint_counts["repeat"] += 1
+                self._hint_repeat(agent_id, target_repeat + 1)
             elif target_repeat >= 5:
                 status = "stalled"
+                stall_reason = "target_repeat"
                 break
-            # The model never sees max_turns; when two turns remain and it is
-            # still acting, say so once so it can close out with an answer.
-            if not wrap_up_hinted and (max_turns - len(turns)) == 2:
+            # Oscillation guard (Q34): hide A -> unhide A -> hide A changes the
+            # command and its result every turn, so neither guard above sees it.
+            toggle_reversals = toggle_guard.observe(turn.get("command_results"))
+            if toggle_reversals >= STALL_AT_REVERSALS:
+                status = "stalled"
+                stall_reason = "tab_toggle"
+                break
+            if toggle_reversals >= HINT_AT_REVERSALS and not toggle_hinted:
+                toggle_hinted = True
+                hint_counts["repeat"] += 1
+                self._hint(agent_id, TOGGLE_HINT_TEXT)
+            # The model never sees max_turns; when the configured number of
+            # turns remains and it is still acting, say so once so it can close
+            # out with an answer (default 2; E17b sweeps the timing).
+            if not wrap_up_hinted and (max_turns - len(turns)) == wrap_up_turns_left:
                 wrap_up_hinted = True
-                self._hint_wrap_up(agent_id)
+                hint_counts["wrap_up"] += 1
+                self._hint_wrap_up(agent_id, wrap_up_turns_left)
 
             # A turn that dispatched nothing is normally the model's final
             # answer. Two exceptions stay honest instead of reporting success:
             # an unexecuted tool-call dialect gets a bounded corrective retry,
             # and a completely empty reply is recorded as empty_response.
             if not turn.get("command_results"):
+                turns_without_commands += 1
                 if (repair_attempts < max_repairs
                         and _looks_like_unexecuted_tool_call(final_response)):
                     repair_attempts += 1
-                    self._hint_protocol_repair(agent_id)
+                    hint_counts["protocol_repair"] += 1
+                    self._hint_protocol_repair(agent_id, final_response)
                     continue
                 status = "completed" if final_response.strip() else "empty_response"
                 break
@@ -708,8 +978,16 @@ class AgentRunner:
                 "output_tokens": total_output,
                 "cost": total_cost,
                 "model": last_model,
+                # Research 2026-12-18 (E10 gap): cache-inclusive prompt cost.
+                "cache_read_tokens": total_cache_read,
+                "cache_write_tokens": total_cache_write,
             },
             "elapsed_seconds": time.monotonic() - started,
+            "hints": hint_counts,
+            "stall_reason": stall_reason,
+            "repeat_streak": repeat_streak,
+            "target_repeat_streak": target_repeat_streak,
+            "turns_without_commands": turns_without_commands,
         }
         # Issue #355: terminal live-lane marker, then release the lane.
         self.emit_event("run_ended", {"status": summary["status"],
@@ -738,19 +1016,18 @@ class AgentRunner:
             self.past_actions_svc.record_action(
                 agent_id, "user", text, time_svc=self.time_svc)
 
-    def _hint_protocol_repair(self, agent_id: str) -> None:
+    def _hint_protocol_repair(self, agent_id: str, blob: str = "") -> None:
         """Feed one bounded corrective row back after an unexecuted tool call."""
-        self._hint(agent_id, _PROTOCOL_REPAIR_HINT)
+        self._hint(agent_id, _protocol_repair_hint(blob))
 
-    def _hint_wrap_up(self, agent_id: str) -> None:
-        """Tell the model two turns remain so it can close out with an answer."""
-        self._hint(agent_id,
-                   "2 turns left: if the goal is done, reply with the final answer now")
+    def _hint_wrap_up(self, agent_id: str, turns_left: int = 2) -> None:
+        """Tell the model how many turns remain so it can close out with an answer."""
+        self._hint(agent_id, _wrap_up_hint_text(turns_left))
 
-    def _hint_repeat(self, agent_id: str) -> None:
+    def _hint_repeat(self, agent_id: str, count: int = 4) -> None:
         """Nudge a model stuck re-running the same app on the same target."""
         self._hint(agent_id,
-                   "Same app target repeated 4x: if it succeeded, report and stop")
+                   f"Same app target repeated {count}x: if it succeeded, report and stop")
 
     @staticmethod
     def _turn_target_key(turn: dict) -> Optional[str]:
@@ -820,6 +1097,7 @@ class AgentRunner:
 
     def _handle_commands_in_order(
         self, response: str, agent, agent_id: str,
+        *, _batch_state: Optional[dict] = None,
     ) -> tuple[str, Optional[float], list[dict], bool]:
         """Parse and dispatch recognized commands in textual order.
 
@@ -890,6 +1168,36 @@ class AgentRunner:
         # non-object elements are consumed with the shared bounded error
         # the simulator records, and the whole array counts as consumed so
         # no punctuation or scalar text survives in the residual.
+        _is_top_level = _batch_state is None
+        if _batch_state is None:
+            _batch_state = {
+                "dispatched": 0,
+                "seen": {},
+                "skipped_cap": 0,
+                "skipped_dup": 0,
+            }
+
+        def _emit_batch_guard_if_needed() -> None:
+            if not _is_top_level:
+                return
+            if _batch_state["skipped_dup"] or _batch_state["skipped_cap"]:
+                err = {
+                    "type": "error",
+                    "error": "command_batch_guard",
+                    "dispatched": _batch_state["dispatched"],
+                    "skipped_duplicates": _batch_state["skipped_dup"],
+                    "skipped_over_cap": _batch_state["skipped_cap"],
+                    "max_commands_per_turn": MAX_COMMANDS_PER_TURN,
+                    "max_identical_per_turn": MAX_IDENTICAL_COMMANDS_PER_TURN,
+                    "hint": (
+                        "Stopped repeated or oversized command batch in this turn. "
+                        f"Send only distinct commands needed (max {MAX_COMMANDS_PER_TURN} "
+                        f"per turn, max {MAX_IDENTICAL_COMMANDS_PER_TURN} identical)."
+                    ),
+                }
+                self._record_command_outcome(agent_id, err)
+                visible_results.append({"command": "error", "data": err})
+
         stripped = response.strip() if isinstance(response, str) else ""
         if stripped.startswith("["):
             try:
@@ -901,7 +1209,8 @@ class AgentRunner:
                     if isinstance(_element, dict):
                         (_sub_response, _sub_wait, _sub_visible,
                          _sub_only) = self._handle_commands_in_order(
-                            _json.dumps(_element), agent, agent_id)
+                            _json.dumps(_element), agent, agent_id,
+                            _batch_state=_batch_state)
                         if _sub_wait is not None:
                             wait_seconds = _sub_wait
                         visible_results.extend(_sub_visible)
@@ -913,6 +1222,7 @@ class AgentRunner:
                         # array still counts as consumed with no residual.
                         _err = array_element_error(_element)
                         self._record_command_outcome(agent_id, _err)
+                _emit_batch_guard_if_needed()
                 consumed_any = True
                 self._last_commands_mutated = True
                 return "", wait_seconds, visible_results, False
@@ -990,6 +1300,22 @@ class AgentRunner:
                 response, i = self._drop_command_block(response, brace_pos, end)
                 continue
 
+            if _batch_state["dispatched"] >= MAX_COMMANDS_PER_TURN:
+                _batch_state["skipped_cap"] += 1
+                consumed_any = True
+                response, i = self._drop_command_block(response, brace_pos, end)
+                continue
+
+            _sig = _json.dumps(cmd_obj, sort_keys=True, default=str)
+            _sig_count = _batch_state["seen"].get(_sig, 0) + 1
+            if _sig_count > MAX_IDENTICAL_COMMANDS_PER_TURN:
+                _batch_state["skipped_dup"] += 1
+                consumed_any = True
+                response, i = self._drop_command_block(response, brace_pos, end)
+                continue
+            _batch_state["seen"][_sig] = _sig_count
+            _batch_state["dispatched"] += 1
+
             handler = self._COMMAND_HANDLERS[command]
             effect = handler(self, cmd_obj, agent, agent_id, visible_results)
             if effect is not None and effect.drop_block:
@@ -1025,6 +1351,7 @@ class AgentRunner:
         # extracted command objects and never writes the prose as an assistant
         # row; keeping it here made production persist a runner-only
         # `summary="response"` row (and return it to API callers).
+        _emit_batch_guard_if_needed()
         cleaned = "" if consumed_any else response
         for marker in injected_markers:
             cleaned = cleaned.replace(marker, "", 1)
@@ -1136,7 +1463,7 @@ class AgentRunner:
         # (#258). Titles are bounded like tab labels (#251).
         title = truncate_note_title(cmd_obj.get("title", ""))
         content = str(cmd_obj.get("content", "") or "")
-        max_int = clamp_note_lifetime(cmd_obj.get("max_interactions", 10))
+        max_int = clamp_note_lifetime(cmd_obj.get("max_interactions", 1000))
         note_id = self.notes_manager.create_note(
             agent_id, title=title, content=content, max_interactions=max_int
         )
@@ -1458,8 +1785,18 @@ class AgentRunner:
             # on execute results; share that wrapper so production
             # observers can attribute a command_result to its app.
             label, result_data = outcome
-            visible_results.append(command_result(
-                label, result_data, app_id=cmd_obj.get("app_id", "")))
+            entry = command_result(
+                label, result_data, app_id=cmd_obj.get("app_id", ""))
+            if _result_is_failure(result_data):
+                # E4c prerequisite: keep the model-supplied params of a failed
+                # execute so the run-event lane can persist the exact shape
+                # that produced the error (empty path, wrong key) instead of
+                # counting it through the saved-context proxy. ``cmd_obj`` is
+                # the normalized command the model sent; ``_do_execute`` does
+                # not mutate it (it copies via strip_reserved_action_keys).
+                entry["params"] = _bounded_params_for_event(
+                    {k: v for k, v in cmd_obj.items() if k != "command"})
+            visible_results.append(entry)
             # Issue #313: the shared funnel normalized the app-emitted
             # _wait_seconds into result_data; schedule the same pause
             # the wait command would, with an identical outcome row so
@@ -1496,6 +1833,16 @@ class AgentRunner:
         if result_data is not None:
             visible_results.append(command_result("close", result_data))
 
+    def _command_hide_tab(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
+        result_data = self._do_hide_tab(cmd_obj, agent_id, hidden=True)
+        if result_data is not None:
+            visible_results.append(command_result("hide", result_data))
+
+    def _command_unhide_tab(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
+        result_data = self._do_hide_tab(cmd_obj, agent_id, hidden=False)
+        if result_data is not None:
+            visible_results.append(command_result("unhide", result_data))
+
     def _command_context(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
         # Issue #280: mirror the simulator's observation command. The
         # full context is returned in-turn; only the compact #087 marker
@@ -1510,7 +1857,8 @@ class AgentRunner:
     def _command_tabs(self, cmd_obj, agent, agent_id, visible_results) -> _CommandEffect | None:
         tabs = [
             {"tab_id": t.id, "app_id": t.app_id, "tab_label": t.tab_label,
-             "is_persistent": t.is_persistent}
+             "is_persistent": t.is_persistent,
+             "is_hidden": bool(getattr(t, "is_hidden", False))}
             for t in self.app_tab_mgr.list_open_apps(agent_id)
         ]
         visible_results.append({"command": "tabs", "data": tabs})
@@ -1559,6 +1907,10 @@ class AgentRunner:
         "open": _command_open_app,
         "close_tab": _command_close_tab,
         "close": _command_close_tab,
+        "hide_tab": _command_hide_tab,
+        "hide": _command_hide_tab,
+        "unhide_tab": _command_unhide_tab,
+        "unhide": _command_unhide_tab,
         "context": _command_context,
         "tabs": _command_tabs,
         "apps": _command_apps,
@@ -1619,6 +1971,11 @@ class AgentRunner:
 
         action["agent_id"] = agent_id
         tab_label = cmd.get("tab_label")
+        # Stamp whether the label was model-explicit: the latest-tab reuse
+        # below is a convenience candidate, not a routing decision. Handlers
+        # that own per-file tabs (read_from_file) use this to avoid silently
+        # overwriting a different file's tab with an auto-reused label.
+        action["_tab_label_explicit"] = bool(tab_label)
         if not tab_label:
             # Reuse the open tab's label so the handler's normal _update_tabs
             # path refreshes it with this result (unlabeled executes left tabs
@@ -1876,6 +2233,35 @@ class AgentRunner:
             # this failure, which dispatch surfaces as a normal result. Return
             # it here too so the production in-turn channel is not silent.
             return err
+
+    def _do_hide_tab(self, cmd: dict, agent_id: str, hidden: bool) -> Optional[dict]:
+        """Operator screen cleanup: hide/unhide a tab without closing it."""
+        tab_id = target_from_raw(cmd, "tab_id")
+        verb = "hide" if hidden else "unhide"
+        if not tab_id:
+            logger.warning("Agent %s sent %s_tab without tab_id", agent_id, verb)
+            err = error_result("tab_id required")
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant", json.dumps(err), time_svc=self.time_svc,
+                )
+            return err
+        if self.app_tab_mgr.set_tab_hidden(tab_id, hidden, agent_id=agent_id):
+            if self.past_actions_svc is not None:
+                self.past_actions_svc.record_action(
+                    agent_id, "assistant",
+                    json.dumps(hide_result(tab_id, hidden)),
+                    time_svc=self.time_svc,
+                )
+            logger.info("Agent %s %sd tab %s", agent_id, verb, tab_id)
+            return hide_result(tab_id, hidden)
+        logger.warning("Agent %s failed to %s tab %s: not found", agent_id, verb, tab_id)
+        err = error_result(f"Tab '{tab_id}' not found")
+        if self.past_actions_svc is not None:
+            self.past_actions_svc.record_action(
+                agent_id, "assistant", json.dumps(err), time_svc=self.time_svc,
+            )
+        return err
 
     def _do_close_tab(self, cmd: dict, agent_id: str) -> Optional[dict]:
         # Issue #211: mirror the simulator's `_raw` fallback for the tab id.

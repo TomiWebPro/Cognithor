@@ -1,19 +1,13 @@
-"""``max_url_chars`` is advertised as a URL cap but never bounds the URL (#417).
+"""``max_url_chars`` bounds the URL it names (#417).
 
 Both ``source_rank`` and ``search_pool`` declare a config knob labelled
-"Per URL/title/snippet char cap (max 1000)". In practice ``_rank`` /
-``_normalize_row`` cap the ``title`` and ``snippet`` fields with that value but
-store the normalized URL verbatim as ``"url": norm`` / ``"url": canonical``.
-The unbounded URL then flows into the result, the rendered tab lines and the
-persisted tab params, and is re-paid on every context rebuild (agent.md rule 1).
-An operator who sets ``max_url_chars=300`` gets no bound on the very field the
-knob names.
+"Per URL/title/snippet char cap (max 1000)". The URL used to be stored
+verbatim while ``title`` and ``snippet`` were capped; it is now cut to the same
+value before it reaches results and persisted state. The file keeps its
+original name.
 
-Observation smokes: structural facts (manifest promise, capped title/snippet vs
-uncapped url assignment) plus functional calls showing a 50,000-char source URL
-survives the declared 300-char cap in results, persisted state and the rendered
-interface — never interface wording. Pinned as a KNOWN BASELINE so an app-local
-URL cap (or an honest manifest) flips these. No app or shared-lib edits.
+Observation smokes: structural facts plus functional calls with a 50,000-char
+source URL and a 300-char cap — never interface wording.
 """
 
 from __future__ import annotations
@@ -42,11 +36,11 @@ def _cap_declaration(app_id: str) -> str:
     return ""
 
 
-def test_source_rank_declared_url_cap_never_caps_the_url_known_baseline() -> None:
-    """KNOWN BASELINE (#417): ranked/best/fetch_params URLs ignore max_url_chars."""
+def test_source_rank_declared_url_cap_caps_the_url() -> None:
+    """#417: ranked/best/fetch_params URLs honour max_url_chars."""
     assert "Per URL/title/snippet char cap" in _cap_declaration("source_rank")
     src = _source("source_rank")
-    assert '"url": norm,' in src  # no _cap()
+    assert '"url": capped_url,' in src
     assert '"title": _cap(item.get("title"), max_url_chars)' in src
     assert '"snippet": _cap(item.get("snippet"), max_url_chars)' in src
 
@@ -64,16 +58,16 @@ def test_source_rank_declared_url_cap_never_caps_the_url_known_baseline() -> Non
         CONFIG,
     )
     assert result["success"] is True
-    assert len(result["ranked"][0]["url"]) > 300
-    assert len(result["best"]["url"]) > 300
-    assert len(result["fetch_params"]["url"]) > 300
+    assert result["ranked"][0]["url"] == LONG_URL[:300]
+    assert result["best"]["url"] == LONG_URL[:300]
+    assert result["fetch_params"]["url"] == LONG_URL[:300]
 
 
-def test_search_pool_declared_url_cap_never_caps_the_url_known_baseline() -> None:
-    """KNOWN BASELINE (#417): pooled/persisted URLs ignore max_url_chars."""
+def test_search_pool_declared_url_cap_caps_the_url() -> None:
+    """#417: pooled/persisted URLs honour max_url_chars."""
     assert "Per URL/title/snippet char cap" in _cap_declaration("search_pool")
     src = _source("search_pool")
-    assert 'row = {"url": canonical, "query": label or "(no query)"}' in src  # no cap
+    assert 'row = {"url": url, "query": label or "(no query)"}' in src
     assert "_cap_ex(item.get(\"title\"), max_url_chars)" in src
     assert "_cap_ex(item.get(\"snippet\"), max_url_chars)" in src
 
@@ -83,9 +77,9 @@ def test_search_pool_declared_url_cap_never_caps_the_url_known_baseline() -> Non
     }])
     result = execute_search_pool({"op": "pool", "sets_json": sets_json}, CONFIG)
     assert result["success"] is True
-    assert len(result["sources"][0]["url"]) > 300
-    # The uncapped URL is also persisted into authoritative tab state.
-    assert len(result["_state"]["rows"][0]["url"]) > 300
+    assert result["sources"][0]["url"] == LONG_URL[:300]
+    # The same cut URL is what goes into authoritative tab state.
+    assert result["_state"]["rows"][0]["url"] == LONG_URL[:300]
 
 
 def test_render_is_bounded_only_by_generic_cap_not_the_declared_knob_known_baseline() -> None:

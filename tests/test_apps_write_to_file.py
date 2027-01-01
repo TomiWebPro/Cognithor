@@ -72,3 +72,31 @@ def test_directory_target_fails_cleanly() -> None:
             assert "error" in executed
         finally:
             stop_services(services)
+
+
+def test_path_alias_and_missing_path_fail_fast() -> None:
+    """E4d: `path` is accepted as a filePath alias; no path is an error."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        target = tmp / "alias-out.txt"
+        services, agent_id = make_services(tmp)
+        try:
+            install_app(services, agent_id, "write_to_file")
+            executed = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "write_to_file",
+                "action": {"path": str(target), "content": "via alias\n"},
+            }), "execute")
+            assert executed["success"] is True
+            assert target.read_text(encoding="utf-8") == "via alias\n"
+
+            missing = result_of(dispatch(services, agent_id, {
+                "command": "execute",
+                "app_id": "write_to_file",
+                "action": {"content": "nowhere"},
+            }), "execute")
+            assert missing["success"] is False
+            assert "filePath" in missing["error"]
+            assert missing["path"] == ""
+        finally:
+            stop_services(services)

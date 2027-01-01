@@ -1,6 +1,6 @@
 """core/app/app_manager.py tab ops: the render-time tab-label cap (#242).
 
-A sibling pins the 120-char cap at the ``open_app`` choke point. This smoke
+A sibling pins the same cap at the ``open_app`` choke point. This smoke
 closes the other half of the contract: a label already stored on a tab (written
 by an older build, or set directly in the DB) is capped again when the
 interface is generated, both in ``_generate_interface`` itself and in the
@@ -20,11 +20,15 @@ from pathlib import Path
 import pytest
 
 from app_check import make_services, stop_services
-from core.app.app_manager import _cap_tab_label
+from core.app.app_manager import (
+    _MAX_TAB_LABEL_CHARS as CAP,
+    _TAB_LABEL_TRUNCATION_SUFFIX as SUFFIX,
+    _cap_tab_label,
+)
 from log_service import DbLogHandler
 
-LONG = "L" * 200
-CAPPED = "L" * 105 + "... [truncated]"  # 105 kept + 15 suffix == 120 chars
+LONG = "L" * (CAP * 2)
+CAPPED = "L" * (CAP - len(SUFFIX)) + SUFFIX
 
 
 @pytest.fixture(autouse=True)
@@ -39,15 +43,15 @@ def _isolate_db_log_handlers():
         root.handlers = saved
 
 
-@pytest.mark.parametrize("length", [119, 120, 121, 200])
+@pytest.mark.parametrize("length", [CAP - 1, CAP, CAP + 1, CAP + 80])
 def test_cap_tab_label_length_boundary(length) -> None:
     """Strings over the bound are truncated; shorter ones are untouched."""
     label = "x" * length
     capped = _cap_tab_label(label)
-    assert len(capped) == min(length, 120)
-    if length > 120:
-        assert capped.endswith("... [truncated]")
-        assert capped.startswith("x" * 105)
+    assert len(capped) == min(length, CAP)
+    if length > CAP:
+        assert capped.endswith(SUFFIX)
+        assert capped.startswith("x" * (CAP - len(SUFFIX)))
         assert label not in capped
     else:
         assert capped == label

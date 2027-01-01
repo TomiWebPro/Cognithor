@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -73,9 +74,18 @@ async def service_lifespan(app: FastAPI, use_encryption: bool | None):
 
             # Issue #340: bounded in-process record of recent agent runs so the REST
             # endpoints can report status/results for runs executed in a worker.
-            from api_service.agent_runs import AgentRunRegistry, run_alarm_wake
+            from api_service.agent_runs import (
+                AgentRunRegistry, RunRecordStore, run_alarm_wake)
             from api_service.alarm_wake import AlarmWakeQueue, AlarmWakeWorker
-            app.state.agent_run_registry = AgentRunRegistry()
+            # Q09: durable run records - a run killed with the process is
+            # marked "interrupted" at startup instead of vanishing.
+            run_store = RunRecordStore(config_mgr._svc)
+            interrupted = run_store.mark_interrupted()
+            if interrupted:
+                logger.warning(
+                    "Marked %d in-flight run(s) as interrupted after restart",
+                    interrupted)
+            app.state.agent_run_registry = AgentRunRegistry(store=run_store)
 
             # Issue #342: due alarms enqueue exactly one bounded wake run into a
             # durable outbox; one worker executes it through the shared runner.

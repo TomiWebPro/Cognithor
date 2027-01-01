@@ -1,16 +1,13 @@
-"""A past action's displayed ``app_id`` is not searchable through memory (#423).
+"""A past action's displayed ``app_id`` is searchable through memory (#423).
 
-agent.md testing rule 1 says observe what the agent sees. A real ``execute``
-records a past action whose ``app_id`` the ``__past_actions__`` tab renders as a
-role-label suffix, but ``AppHandlerContext.get_memory_tiers("past_actions")``
-puts that ``app_id`` only in the *label* element and never in the
-``searchable_text`` element — the sole consumer (``memory_search``) lowercases
-and searches the second element only. The human can see the tag and cannot
-search for it, so the rebuilt world is not self-consistent under observation.
+agent.md testing rule 1 says observe what the agent sees. The
+``__past_actions__`` tab renders a row's ``app_id`` as a role-label suffix, and
+``AppHandlerContext.get_memory_tiers("past_actions")`` includes it in the
+``searchable_text`` element that ``memory_search`` matches against. The file
+keeps its original name.
 
 Observations are structural — command-token presence in a tier field — never
-rendered wording, ids or timestamps. Pinned as a KNOWN BASELINE so a fix that
-adds ``app_id`` to the assistant row's searchable text flips the assertion.
+rendered wording, ids or timestamps.
 """
 
 from __future__ import annotations
@@ -76,12 +73,8 @@ def test_past_action_label_displays_the_dispatched_app_id() -> None:
             stop_services(services)
 
 
-def test_past_action_searchable_text_omits_displayed_app_id_known_baseline() -> None:
-    """KNOWN BASELINE (#423): the searched field never carries the visible tag.
-
-    A fix that adds ``app_id`` to the assistant row's searchable text should
-    flip this to parity, so ``memory_search`` can find what the tab displayed.
-    """
+def test_past_action_searchable_text_includes_displayed_app_id() -> None:
+    """#423: ``memory_search`` can find what the tab displayed."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -91,10 +84,9 @@ def test_past_action_searchable_text_omits_displayed_app_id_known_baseline() -> 
             tiers = _context(services).get_memory_tiers(aid, "past_actions")
             labelled = [row for row in tiers if APP in row[0].lower()]
             assert labelled
-            assert all(APP not in row[1].lower() for row in labelled)
+            assert all(APP in row[1].lower() for row in labelled)
 
-            # Control: the accessor does compose searchable text — a note's
-            # displayed title is present there. Only this tag is missing.
+            # Control: a note's displayed title is searchable too.
             services["notes_manager"].create_note(aid, TITLE, "note body", 5)
             note_tiers = _context(services).get_memory_tiers(aid, "notes")
             assert any(TITLE.lower() in row[1].lower() for row in note_tiers)

@@ -1,22 +1,14 @@
-"""The ``__diary__`` tab re-reads the whole append-only day body every turn (#326).
+"""The ``__diary__`` tab reads a tail of the day's body, not all of it (#326).
 
-``DiaryHandler.generate_interface`` (``core/diary/diary_handler.py:31``) calls
-``self._diary_svc.get_entry(agent_id, today)`` on every rebuild, and
-``DiaryService.get_entry`` (``core/diary/diary_service.py:93-100``) is a bare
-``SELECT * FROM agent_diary`` returning the full, unbounded ``content`` column.
-The handler then keeps only the last 12 lines / 1,200 chars (``:43-59``) and
-discards the rest. Because ``__diary__`` is a persistent system tab rebuilt
-twice per turn on both the API and simulator paths, this full read-and-split is
-paid on every rebuild while only a ~1.2 KB tail is rendered.
+``DiaryHandler.generate_interface`` calls ``DiaryService.get_entry_tail``,
+which computes the tail and the total line/char counts in SQL, so a large
+append-only day is not transferred and re-split on every rebuild. ``get_entry``
+stays lossless for ``list_diary``. The file keeps its original name.
 
-Observation smokes, no DB or network: (1) structural — inspect the handler's
-fetch call, the service's full-body SQL and the absent ``get_entry_tail``
-helper; (2) functional — drive the real ``generate_interface`` with a recording
-diary stand-in holding a 40 KB body and watch the entire body be fetched on
-each render while only the tail survives into the interface, plus drive the
-real ``get_entry`` with a recording DB stand-in and see the full body returned
-with no ``LIMIT``. Pinned as a KNOWN BASELINE (agent.md: observe, don't assert)
-so a tail-only SQL read flips these facts. No wording snapshots are asserted.
+Observation smokes, no DB or network: a structural look at the handler's fetch
+and the service SQL, then the real ``generate_interface`` with a recording
+diary stand-in holding a 70 KB body. No wording snapshots beyond the
+truncation marker.
 """
 
 from __future__ import annotations
@@ -34,7 +26,7 @@ ANCHOR = "ANCHOR-LINE-ONLY-IN-FULL-BODY"
 TAIL = ["tail-alpha", "tail-beta", "tail-omega"]
 BODY = "\n".join(
     [ANCHOR]
-    + [f"filler-{i:03d}-" + "x" * 90 for i in range(400)]
+    + [f"filler-{i:03d}-" + "x" * 90 for i in range(700)]
     + TAIL
 )
 
@@ -49,9 +41,17 @@ class _DiarySvc:
     def _today(self, time_svc=None) -> str:
         return TODAY
 
-    def get_entry(self, agent_id: str, date: str):
+    def get_entry_tail(self, agent_id: str, date: str, max_chars: int = 1200):
         self.get_calls.append((agent_id, date))
-        return self.entry
+        body = self.entry.content
+        return {
+            "total_chars": len(body),
+            "total_lines": body.count("\n") + 1,
+            "tail": body[-max_chars:],
+        }
+
+    def get_entry(self, agent_id: str, date: str):
+        raise AssertionError("the diary tab must not load the full body")
 
 
 class SimpleEntry:
@@ -80,16 +80,16 @@ class _Svc:
         }
 
 
-def test_handler_fetches_via_full_get_entry_not_a_tail_helper() -> None:
-    """KNOWN BASELINE (#326): the render calls get_entry, never a tail read."""
+def test_handler_fetches_via_the_tail_reader_not_get_entry() -> None:
+    """#326: the render calls get_entry_tail, which slices in SQL."""
     src = inspect.getsource(DiaryHandler.generate_interface)
-    assert "self._diary_svc.get_entry(agent_id, today)" in src
-    assert "get_entry_tail" not in src
-    assert not hasattr(DiaryService, "get_entry_tail")
+    assert "self._diary_svc.get_entry_tail(" in src
+    assert "self._diary_svc.get_entry(" not in src
+    assert "substr(content, -?)" in inspect.getsource(DiaryService.get_entry_tail)
 
 
 def test_get_entry_sql_reads_the_full_body_without_a_limit() -> None:
-    """KNOWN BASELINE (#326): get_entry is a bare SELECT *, uncapped."""
+    """#326: get_entry stays lossless; list_diary depends on it."""
     src = inspect.getsource(DiaryService.get_entry)
     assert "SELECT * FROM agent_diary WHERE agent_id = ? AND date = ?" in src
     assert "LIMIT" not in src
@@ -97,7 +97,7 @@ def test_get_entry_sql_reads_the_full_body_without_a_limit() -> None:
 
 
 def test_real_get_entry_returns_the_whole_unbounded_body() -> None:
-    """KNOWN BASELINE (#326): the service materializes all 40 KB for the tab."""
+    """#326: the full-body reader still returns the whole day."""
     svc = _Svc(BODY)
     ds = DiaryService.__new__(DiaryService)
     ds._svc = svc  # type: ignore[assignment]
@@ -113,19 +113,16 @@ def test_real_get_entry_returns_the_whole_unbounded_body() -> None:
     assert params == (AGENT, TODAY)
 
 
-def test_every_render_fetches_the_full_body_but_shows_only_the_tail() -> None:
-    """KNOWN BASELINE (#326): the whole body is paid for twice, tail rendered."""
+def test_every_render_reads_the_tail_and_shows_the_totals() -> None:
+    """#326: each rebuild asks for the tail; earlier lines are not shown."""
     svc = _DiarySvc(BODY)
     handler = DiaryHandler(diary_svc=svc, time_svc=None)  # type: ignore[arg-type]
 
     rendered = handler.generate_interface({"agent_id": AGENT})
     rendered_again = handler.generate_interface({"agent_id": AGENT})
 
-    # The full body was fetched on both rebuilds, not once and cached.
     assert svc.get_calls == [(AGENT, TODAY), (AGENT, TODAY)]
 
-    # Only the bounded tail survives into the interface; the anchor (and all
-    # filler) is fetched but discarded from what the human/agent can see.
     assert ANCHOR not in rendered
     assert "filler-000" not in rendered
     assert TAIL[-1] in rendered

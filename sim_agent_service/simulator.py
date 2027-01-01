@@ -32,6 +32,7 @@ from core.agent.command_input import (
     array_element_error as _array_element_error,
     clamp_max_past_actions,
     close_result as _close_result,
+    hide_result as _hide_result,
     command_result as _command_result,
     coerce_tab_label as _coerce_tab_label,
     context_observation,
@@ -305,6 +306,17 @@ def _handle_close(args: dict, services: dict, agent_id: str) -> Optional[dict]:
         return error_result(str(e))
 
 
+def _handle_hide(args: dict, services: dict, agent_id: str, hidden: bool) -> Optional[dict]:
+    """Operator screen cleanup: hide/unhide a tab without closing it."""
+    tab_id = _target_from_raw(args, "tab_id")
+    if not tab_id:
+        return error_result("tab_id required")
+    app_tab_mgr = services["app_tab_mgr"]
+    if app_tab_mgr.set_tab_hidden(tab_id, hidden, agent_id=agent_id):
+        return _hide_result(tab_id, hidden)
+    return error_result(f"Tab '{tab_id}' not found")
+
+
 def _process_tab_operations(result: dict, services: dict, agent_id: str) -> tuple:
     return services["app_tab_mgr"].process_tab_operations(result, agent_id)
 
@@ -478,6 +490,23 @@ class _SimulationCommands:
                 )
             self.results.append({"type": "context", "content": self._ctx(persist=False)})
 
+    def _command_hide(self, command: str, item: dict) -> None:
+        self._command_hide_impl(item, hidden=True)
+
+    def _command_unhide(self, command: str, item: dict) -> None:
+        self._command_hide_impl(item, hidden=False)
+
+    def _command_hide_impl(self, item: dict, hidden: bool) -> None:
+        verb = "hide" if hidden else "unhide"
+        result = _handle_hide(item, self.services, self.agent_id, hidden)
+        if result:
+            self.results.append({"type": "result", **_command_result(verb, result)})
+            if self.past_actions_svc:
+                self.past_actions_svc.record_action(
+                    self.agent_id, "assistant", json.dumps(result), time_svc=self.time_svc,
+                )
+            self.results.append({"type": "context", "content": self._ctx(persist=False)})
+
     def _command_context(self, command: str, item: dict) -> None:
         # Issue #525: build without persisting; the dispatch tail saves
         # the final world once.
@@ -494,7 +523,8 @@ class _SimulationCommands:
         tabs = self.services["app_tab_mgr"].list_open_apps(self.agent_id)
         data = [
             {"tab_id": t.id, "app_id": t.app_id, "tab_label": t.tab_label,
-             "is_persistent": t.is_persistent}
+             "is_persistent": t.is_persistent,
+             "is_hidden": bool(getattr(t, "is_hidden", False))}
             for t in tabs
         ]
         self.results.append({"type": "result", "command": "tabs", "data": data})
@@ -548,6 +578,7 @@ class _SimulationCommands:
 
         action["agent_id"] = self.agent_id
         tab_label = item.get("tab_label")
+        action["_tab_label_explicit"] = bool(tab_label)
         if tab_label:
             action["_tab_label"] = tab_label
 
@@ -806,7 +837,7 @@ class _SimulationCommands:
             # clamp the lifetime ceiling so notes cannot be made immortal.
             title = _truncate_note_title(item.get("title", ""))
             content = str(item.get("content", "") or "")
-            max_int = _clamp_note_lifetime(item.get("max_interactions", 10))
+            max_int = _clamp_note_lifetime(item.get("max_interactions", 1000))
             note_id = self.notes_manager.create_note(self.agent_id, title=title, content=content, max_interactions=max_int)
             self.services["app_tab_mgr"].open_app(
                 self.agent_id, "__note__",
@@ -1151,6 +1182,8 @@ class _SimulationCommands:
     _COMMAND_HANDLERS = {
         "open": _command_open,
         "close": _command_close,
+        "hide": _command_hide,
+        "unhide": _command_unhide,
         "context": _command_context,
         "tabs": _command_tabs,
         "apps": _command_apps,

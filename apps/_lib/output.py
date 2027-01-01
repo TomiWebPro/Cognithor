@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 
-def truncate_text(text: str | None, max_chars: int = 4000, marker: str = "\n... [truncated]") -> tuple[str, bool, int]:
+def truncate_text(text: str | None, max_chars: int = 64000, marker: str = "\n... [truncated]") -> tuple[str, bool, int]:
     if text is None:
         return "", False, 0
     if not isinstance(text, str):
@@ -47,7 +47,7 @@ def truncate_lines(text: str | None, max_lines: int = 200, max_chars: int = 8000
     return out, truncated, total_lines, total_chars
 
 
-def compact_for_past_action(result: dict, max_chars: int = 1200) -> dict:
+def compact_for_past_action(result: dict, max_chars: int = 8000) -> dict:
     """Return a compact, JSON-safe copy of an execute/open/close result for past-actions storage."""
     if not isinstance(result, dict):
         try:
@@ -65,13 +65,13 @@ def compact_for_past_action(result: dict, max_chars: int = 1200) -> dict:
         if k in result and result[k] is not None:
             v = result[k]
             if isinstance(v, str):
-                v, _, _ = truncate_text(v, max_chars=300)
+                v, _, _ = truncate_text(v, max_chars=1000)
             compact[k] = v
 
     # Include a short summary/content preview if useful and small
     summary = result.get("past_action_summary")
     if summary and "past_action_summary" not in compact:
-        s, _, _ = truncate_text(str(summary), max_chars=300)
+        s, _, _ = truncate_text(str(summary), max_chars=1000)
         compact["past_action_summary"] = s
 
     # Do NOT include bulky/internal fields
