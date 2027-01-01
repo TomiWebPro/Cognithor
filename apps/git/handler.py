@@ -5,7 +5,7 @@ import re
 import signal
 import subprocess
 import threading
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from apps._lib.output import truncate_lines, truncate_text
 from apps._lib.interface import action_summary
@@ -71,6 +71,10 @@ _EXEC_CONFIG_PATTERNS = (
     re.compile(r"^diff\..+\.(textconv|command)$", re.IGNORECASE),
     re.compile(r"^filter\..+\.(clean|smudge|process)$", re.IGNORECASE),
 )
+# Config that belongs to the machine, not to the repository. Git for Windows and
+# Git LFS put execution keys there, so these are switched off per command
+# instead of refusing every repository on such a machine.
+_HOST_CONFIG_SCOPES = frozenset({"system", "global"})
 # Issue #249: git keeps adding key families whose final component names an
 # external program or a filter action (gpg.program, gpg.ssh.program,
 # commit.gpgsign, diff.<driver>.command, ...). Match the final segment so the
@@ -253,52 +257,100 @@ def _resolve_stage_paths(paths, repo: str, app_config: dict) -> list[str]:
     return resolved
 
 
-def _check_exec_config(repo: str, gitdir: str, timeout_seconds: int) -> Optional[str]:
+def _host_overrides(key: str) -> list[str]:
+    """``-c`` values that stop a machine-wide execution key from running."""
+    pinned = {o.split("=", 1)[0].lower() for o in _GIT_SAFE_OVERRIDES}
+    if key.lower() in pinned:
+        return []
+    overrides = [f"{key}="]
+    if key.lower().startswith("filter."):
+        # Without its program a filter must fail. Otherwise git would silently
+        # store the raw file, for example instead of a Git LFS pointer.
+        overrides.append(key.rsplit(".", 1)[0] + ".required=true")
+    return overrides
+
+
+def _check_exec_config(
+    repo: str, gitdir: str, timeout_seconds: int
+) -> tuple[Optional[str], list[str]]:
     """Refuse repos whose config can make git execute a command (issue #175).
 
-    A model with write access inside the jail can edit .git/config. Reading the
-    effective config (includes resolved) with a minimal env executes nothing;
-    any execution-capable key with a value is a policy error rather than a
-    silent no-op, so the human reading the tab sees what was refused. Issue
-    #228: cover patterned `diff.<driver>.textconv` and
+    Returns ``(error, overrides)``. A model with write access inside the jail
+    can edit .git/config. Reading the effective config (includes resolved) with
+    a minimal env executes nothing; any execution-capable key with a value is a
+    policy error rather than a silent no-op, so the human reading the tab sees
+    what was refused. Issue #228: cover patterned `diff.<driver>.textconv` and
     `filter.<driver>.clean|smudge|process` keys as well as the fixed list, so a
     .gitattributes-selected driver cannot turn a read-only diff or a confirmed
     `git add` into command execution. Issue #237: metadata + work tree are
     pinned so this probe reads the in-jail config, not one an out-of-jail
     `gitdir:` pointer would redirect it to.
+
+    The same keys in the machine's own config are not the repository's doing:
+    they come back as ``overrides`` that keep them from running.
     """
     try:
         proc = subprocess.run(
-            _git_base_cmd(repo, gitdir) + ["config", "--list", "-z"],
+            _git_base_cmd(repo, gitdir) + ["config", "--list", "-z", "--show-scope"],
             shell=False,
             env=_GIT_ENV,
             capture_output=True,
             timeout=timeout_seconds,
         )
     except subprocess.TimeoutExpired:
-        return "git config probe timed out; refusing to run git"
+        return "git config probe timed out; refusing to run git", []
     except Exception as e:
-        return f"git config probe failed: {e}"
+        return f"git config probe failed: {e}", []
+    if proc.returncode == 129:  # usage error: --show-scope is unknown
+        return "git 2.26 or newer is needed to check the repository config", []
     if proc.returncode != 0:
-        return (proc.stderr or proc.stdout or "git config probe failed").decode(
+        return (proc.stderr or proc.stdout or b"git config probe failed").decode(
             "utf-8", "replace"
-        ).strip()
-    for entry in (proc.stdout or b"").split(b"\0"):
-        if not entry:
+        ).strip(), []
+    # Every entry is "<scope>NUL<key>LF<value>NUL".
+    parts = (proc.stdout or b"").split(b"\0")
+    if len(parts) % 2 == 0:
+        return "git config probe returned an unreadable list; refusing to run git", []
+    overrides: list[str] = []
+    for scope, entry in zip(parts[:-1:2], parts[1::2]):
+        raw_key, _, value = entry.partition(b"\n")
+        key = raw_key.decode("utf-8", "replace").strip()
+        if not _is_exec_config_key(key) or not value.strip():
             continue
-        key, _, value = entry.partition(b"\n")
-        name = key.decode("utf-8", "replace").strip().lower()
-        if _is_exec_config_key(name) and value.strip():
+        if scope.decode("ascii", "replace") not in _HOST_CONFIG_SCOPES:
             return (
                 f"Refusing git in '{repo}': repository config sets execution key "
-                f"'{name}'. A model-writable .git/config must not drive command execution."
-            )
-    return None
+                f"'{key.lower()}'. A model-writable .git/config must not drive command execution."
+            ), []
+        if "=" in key or "\ufffd" in key:
+            # `-c` cannot name this key, so it cannot be switched off.
+            return (
+                f"Refusing git in '{repo}': the machine's git config sets execution key "
+                f"'{key}', which cannot be switched off."
+            ), []
+        overrides.extend(_host_overrides(key))
+    return None, overrides
 
 
-def _run_git(repo: str, gitdir: str, args: list[str], timeout_seconds: int) -> subprocess.CompletedProcess:
+def _explain_filter_error(error: str, overrides: list[str]) -> str:
+    """Say why a filter failed when its program was switched off on purpose."""
+    if "filter '" in error and any(o.lower().startswith("filter.") for o in overrides):
+        return (
+            f"{error} (this app does not run filter programs from the machine's "
+            "git config, so files they manage, such as Git LFS files, are not supported)"
+        )
+    return error
+
+
+def _run_git(
+    repo: str,
+    gitdir: str,
+    args: list[str],
+    timeout_seconds: int,
+    overrides: Sequence[str] = (),
+) -> subprocess.CompletedProcess:
     cmd = _git_base_cmd(repo, gitdir)
-    for override in _GIT_SAFE_OVERRIDES:
+    for override in [*overrides, *_GIT_SAFE_OVERRIDES]:
         cmd.extend(["-c", override])
     cmd.extend(args)
     # Issue #305: never buffer unbounded child output in parent RAM. Read at
@@ -381,7 +433,7 @@ def execute_git(
     # in _run_git neutralize config-driven hooks; this check makes the refusal
     # observable for keys (notably diff.external) we cannot neutralize without
     # silently changing what a normal diff returns.
-    exec_config_error = _check_exec_config(repo, gitdir, timeout_seconds)
+    exec_config_error, overrides = _check_exec_config(repo, gitdir, timeout_seconds)
     if exec_config_error:
         return _fail(op, exec_config_error, repo)
 
@@ -389,7 +441,9 @@ def execute_git(
         if op == "status":
             args = ["status", "--short", "--branch"]
         elif op == "diff":
-            args = ["diff"]
+            # An emptied textconv or external diff program would make git fail,
+            # so tell it not to look for one.
+            args = ["diff", "--no-ext-diff", "--no-textconv"]
         elif op == "log":
             args = ["log", "--oneline", "-n", str(_coerce_int(limit, 10, 1, _MAX_LOG_LIMIT))]
         else:  # commit
@@ -400,15 +454,15 @@ def execute_git(
                 return _fail(op, "Commit is a state change: set confirm=true to proceed", repo)
             staged = _resolve_stage_paths(paths, repo, cfg)
             if staged:
-                add_proc = _run_git(repo, gitdir, ["add", "--"] + staged, timeout_seconds)
+                add_proc = _run_git(repo, gitdir, ["add", "--"] + staged, timeout_seconds, overrides)
                 if add_proc.returncode != 0:
                     err = (add_proc.stderr or add_proc.stdout or "git add failed").strip()
-                    return _fail(op, f"git add failed: {err}", repo)
+                    return _fail(op, f"git add failed: {_explain_filter_error(err, overrides)}", repo)
                 args = ["commit", "-m", msg]
             else:
                 args = ["commit", "-a", "-m", msg]
 
-        proc = _run_git(repo, gitdir, args, timeout_seconds)
+        proc = _run_git(repo, gitdir, args, timeout_seconds, overrides)
     except subprocess.TimeoutExpired:
         return _fail(op, f"git timed out after {timeout_seconds}s", repo)
     except Exception as e:
@@ -434,7 +488,9 @@ def execute_git(
         "truncated": bool(out_trunc or err_trunc),
     }
     if not ok:
-        result["error"] = (stderr or stdout or f"git exited {proc.returncode}").strip()
+        result["error"] = _explain_filter_error(
+            (stderr or stdout or f"git exited {proc.returncode}").strip(), overrides
+        )
     result["past_action_summary"] = (
         f"git {op} in {repo} -> exit {proc.returncode}"
         + (" (output truncated)" if result["truncated"] else "")
