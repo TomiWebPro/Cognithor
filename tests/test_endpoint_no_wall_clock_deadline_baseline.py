@@ -1,7 +1,7 @@
 """HttpProvider carries one total wall-clock deadline over idle timeouts (#227).
 
 ``_build_client`` (``endpoint/providers.py``) sets httpx's per-operation *idle*
-timeouts (connect/read/write/pool, clamped to 120 s); httpx has no overall
+timeouts (connect/read/write/pool, clamped to 300 s); httpx has no overall
 request deadline. ``chat`` therefore computes
 ``deadline = time.monotonic() + _resolved_timeout_seconds()`` once per request
 and both ``_parse_streaming`` and ``_read_bounded_bytes`` fail with the existing
@@ -84,8 +84,8 @@ def test_built_client_has_only_idle_timeouts_not_a_total_deadline() -> None:
 
 
 def test_resolved_timeout_is_clamped_to_max_and_min() -> None:
-    """Control (#227): the idle timeout is clamped to [1, 120] seconds."""
-    assert _provider(9999)._resolved_timeout_seconds() == MAX_TIMEOUT_SECONDS == 120
+    """Control (#227): the idle timeout is clamped to [1, 300] seconds."""
+    assert _provider(9999)._resolved_timeout_seconds() == MAX_TIMEOUT_SECONDS == 300
     assert _provider(-5)._resolved_timeout_seconds() == 1
 
 

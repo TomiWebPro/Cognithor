@@ -15,9 +15,11 @@ if TYPE_CHECKING:
     import httpx
 
 DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-DEFAULT_MAX_TOKENS = 65536
+DEFAULT_MAX_TOKENS = 32768
 MAX_TIMEOUT_SECONDS = 300
 MAX_CONTENT_CHARS = 200_000
+RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+MAX_RETRY_BACKOFF_SECONDS = 15.0
 
 # Default request body for an OpenAI-compatible chat endpoint. Providers
 # created without an explicit template used to store "", which made every
@@ -120,6 +122,11 @@ class UsageInfo:
         content_truncated: bool = False,
         original_content_chars: int = 0,
         reasoning_content: str = "",
+        # Research 2026-12-18 (E10 gap): prompt-cache accounting. Providers
+        # report cache hits/creations in different dialects; keep both split
+        # fields so prompt cost can be compared cache-inclusively.
+        cache_read_tokens: int = 0,
+        cache_write_tokens: int = 0,
     ):
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
@@ -130,6 +137,8 @@ class UsageInfo:
         self.content_truncated = content_truncated
         self.original_content_chars = original_content_chars
         self.reasoning_content = reasoning_content
+        self.cache_read_tokens = cache_read_tokens
+        self.cache_write_tokens = cache_write_tokens
 
 
 def _navigate(obj, path: str):
@@ -190,6 +199,47 @@ def _as_cost(value) -> float:
     if not math.isfinite(number) or number < 0:
         return 0.0
     return number
+
+
+# Research 2026-12-18 (E10 measurement gap): input/output/cost paths are
+# configurable per provider, but prompt-cache fields have no provider columns,
+# so the common dialects are read by convention under the same usage object as
+# the configured input path. A provider speaks one dialect; the first
+# *present* leaf wins (a present 0 is a real 0, not a miss).
+CACHE_READ_PATHS = (
+    "prompt_tokens_details.cached_tokens",  # OpenAI-compatible gateways
+    "cache_read_input_tokens",             # Anthropic
+    "prompt_cache_hit_tokens",              # DeepSeek
+    "cached_tokens",                       # flat variants
+)
+CACHE_WRITE_PATHS = (
+    "cache_creation_input_tokens",          # Anthropic
+    "prompt_tokens_details.cache_creation_tokens",
+)
+
+
+def _cache_paths(record) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Root the well-known cache leaves where the provider's usage lives.
+
+    The usage object is the parent of the configured input/output path
+    (``usage.prompt_tokens`` -> ``usage``); an un-dotted path means the
+    provider puts usage at the top level.
+    """
+    path = record.response_usage_input_path or record.response_usage_output_path or ""
+    prefix = path.rsplit(".", 1)[0] + "." if "." in path else ""
+    return (
+        tuple(prefix + p for p in CACHE_READ_PATHS),
+        tuple(prefix + p for p in CACHE_WRITE_PATHS),
+    )
+
+
+def _first_count(obj, paths) -> int:
+    """Coerce the first present usage leaf among ``paths`` (0 when absent)."""
+    for path in paths:
+        value = _navigate(obj, path)
+        if value is not None:
+            return _as_count(value)
+    return 0
 
 
 def _set_nested(obj: dict, path: str, value) -> None:
@@ -299,6 +349,7 @@ class HttpProvider:
             header_name = self.record.auth_header_name or "x-api-key"
             headers[header_name] = self.record.api_key or ""
 
+        max_retries = max(0, int(self.record.max_retries or 0))
         start = time.perf_counter()
         use_streaming = bool(self.record.is_streaming)
         if (
@@ -312,19 +363,40 @@ class HttpProvider:
 
         reasoning_content = ""
         try:
-            with client.stream("POST", url, json=body, headers=headers) as resp:
-                resp.raise_for_status()
-                elapsed = (time.perf_counter() - start) * 1000
-                if use_streaming:
-                    content, usage_data, response_bytes, reasoning_content = self._parse_streaming_ex(
-                        resp, max_bytes, deadline, on_delta=on_delta,
-                    )
-                else:
-                    data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
-                    content, usage_data = self._parse_json(data)
-                    reasoning_content = self._extract_reasoning(data)
-                    if on_delta is not None and reasoning_content:
-                        on_delta("reasoning", reasoning_content)
+            for attempt in range(max_retries + 1):
+                with client.stream("POST", url, json=body, headers=headers) as resp:
+                    if resp.status_code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                        remaining = deadline - time.monotonic()
+                        delay = min(1.0 * (2 ** attempt), MAX_RETRY_BACKOFF_SECONDS)
+                        retry_after = resp.headers.get("retry-after")
+                        if retry_after:
+                            try:
+                                delay = min(max(0.0, float(retry_after)), MAX_RETRY_BACKOFF_SECONDS)
+                            except ValueError:
+                                pass
+                        if remaining > 1.0:
+                            sleep_for = min(delay, remaining - 1.0)
+                            self.log.warning(
+                                f"Transient HTTP {resp.status_code} from provider={self.record.name}; "
+                                f"retry {attempt + 1}/{max_retries} in {sleep_for:.1f}s",
+                                folder="endpoint/providers", file=__file__,
+                            )
+                            if sleep_for > 0:
+                                time.sleep(sleep_for)
+                            continue
+                    resp.raise_for_status()
+                    elapsed = (time.perf_counter() - start) * 1000
+                    if use_streaming:
+                        content, usage_data, response_bytes, reasoning_content = self._parse_streaming_ex(
+                            resp, max_bytes, deadline, on_delta=on_delta,
+                        )
+                    else:
+                        data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
+                        content, usage_data = self._parse_json(data)
+                        reasoning_content = self._extract_reasoning(data)
+                        if on_delta is not None and reasoning_content:
+                            on_delta("reasoning", reasoning_content)
+                    break
         except Exception as exc:
             self.log.error(
                 f"HTTP request failed provider={self.record.name} url={redact_url_credentials(self._request_target(url))}: {redact_url_credentials(str(exc))}",
@@ -338,6 +410,7 @@ class HttpProvider:
             content = content[:MAX_CONTENT_CHARS] + "\n...[truncated]"
             content_truncated = True
 
+        cache_read_paths, cache_write_paths = _cache_paths(self.record)
         info = UsageInfo(
             # Issue #581: usage leaves are provider-controlled; never let a
             # non-numeric value raise out of accounting and kill the turn.
@@ -349,6 +422,10 @@ class HttpProvider:
             content_truncated=content_truncated,
             original_content_chars=original_len,
             reasoning_content=reasoning_content,
+            # Research 2026-12-18: keep the prompt-cache split when the
+            # provider reports it (missing fields stay 0, never an error).
+            cache_read_tokens=_first_count(usage_data, cache_read_paths),
+            cache_write_tokens=_first_count(usage_data, cache_write_paths),
         )
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
@@ -498,13 +575,14 @@ class HttpProvider:
         # All configured usage paths are harvested from every chunk (including a
         # dedicated final usage-only chunk) and stored at their nested path so
         # the caller's _navigate(usage_data, path) lookups resolve (issue #038).
+        cache_read_paths, cache_write_paths = _cache_paths(self.record)
         usage_paths = [
             p for p in (
                 self.record.response_usage_input_path,
                 self.record.response_usage_output_path,
                 self.record.response_usage_cost_path,
             ) if p
-        ]
+        ] + list(cache_read_paths) + list(cache_write_paths)
         stream_content_path = self.record.response_content_path or ""
         delta_content_path = (
             stream_content_path.replace(".message.", ".delta.")

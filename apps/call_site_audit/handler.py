@@ -423,7 +423,7 @@ def generate_call_site_audit_interface(
         request_lines,
         result,
         success_lines,
-        'Not executed yet. Execute with {"func": "process", "required_pos": 2, '
+        'Not executed yet. Execute with {"func": "process", "required_pos": <number>, '
         '"keywords": ["retries"], "paths": "core, apps"}.',
     )
     # Issue #295: final backstop so no other field can bypass the per-field caps.

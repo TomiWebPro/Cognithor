@@ -18,10 +18,10 @@ class AgentRecord:
     agent_id: str = ""
     name: str = ""
     owner: Optional[str] = None
-    context_window: int = 4096
+    context_window: int = 1_000_000
     model_ref: Optional[str] = None
     backup_model_ref: Optional[str] = None
-    max_past_actions: int = 15
+    max_past_actions: int = 500
     agent_can_change_max_past_actions: bool = False
     show_context_window: bool = True
     show_notes: bool = True

@@ -98,7 +98,7 @@ def test_truncate_note_title_cap_and_marker() -> None:
 
 def test_clamp_note_lifetime_ceiling_and_fallback() -> None:
     """Issue #258: immortal lifetimes clamp; garbage falls back."""
-    assert clamp_note_lifetime(10**9) == 1000
+    assert clamp_note_lifetime(10**9) == 100000
     assert clamp_note_lifetime(50) == 50
-    assert clamp_note_lifetime("bogus") == 10
+    assert clamp_note_lifetime("bogus") == 100000
     assert clamp_note_lifetime(None, default=7) == 7

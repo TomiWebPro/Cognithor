@@ -1,21 +1,18 @@
-"""The operator ``PATCH /tabs/{id}/persist`` silently reshapes the agent's world (#332).
+"""The operator ``PATCH /tabs/{id}/persist`` reshapes the agent's world (#332).
 
-``toggle_tab_persistence`` (``api_service/routers/apps_router.py:274-287``) calls
-``AppTabManager.set_tab_persistence`` (``app_manager.py:1278-1290``): a bare SQL
-``UPDATE agent_open_apps SET is_persistent = ?, updated_at = ?`` plus an interface
-cache pop. It records no past action, offers no brace command, and has no simulator
-path (``grep -rn set_tab_persistence sim_agent_service/`` returns nothing). Yet the
-flip changes which tabs are closable (``app_manager.py:575-576`` injects the
-``{close_tab:...}`` affordance only for non-persistent tabs; ``:730-731`` refuses to
-close a persistent tab) and where the rendered text lives (``:683`` keeps it durably
-for persistent tabs). Nothing in the rebuilt context explains the change.
+History: this file originally pinned the KNOWN BASELINE that the flip recorded
+nothing anywhere. The route-side fix has since shipped —
+``toggle_tab_persistence`` (``api_service/routers/apps_router.py``) now emits
+one bounded cause row through ``record_world_mutation`` after flipping, so the
+transition is readable in the owning agent's past actions. These tests pin
+that fixed behaviour (flipped from the baseline per the file's original note).
 
-COORDINATION.md:23 freezes ``api_service`` for builders and the issue's suggested fix
-lives there, so this file only *observes* the shipped route/manager with recording
-stand-ins — no real DB writes and no edits to forbidden paths. Observation smokes:
-structural facts (bare UPDATE, no cause writer, no simulator command, close/durable
-effects) and functional calls showing the route flips + refreshes but records nothing.
-Pinned as a KNOWN BASELINE so a fix that emits a cause line / command flips these.
+What remains true: the manager primitive is still a bare SQL ``UPDATE`` plus
+cache pop (the cause row is the route's job), and there is still no simulator
+brace command for the toggle — a human rehearsing in the simulator cannot
+reproduce the flip there. The functional test below calls the manager
+directly, bypassing the route, and observes closability changing with no
+cause line in context for that direct path.
 """
 
 from __future__ import annotations
@@ -52,6 +49,7 @@ def _py_files(*parts: str) -> list[Path]:
 
 class _TabRecord:
     agent_id = "agent-332"
+    app_id = "list_directory"
 
 
 class _RecordingTabMgr:
@@ -69,28 +67,48 @@ class _RecordingTabMgr:
     def refresh_interface(self, tab_id, agent_id=None) -> None:
         self.calls.append(("refresh", tab_id, agent_id))
 
-    def record_action(self, *args, **kwargs):  # what a fix would add
+    def record_action(self, *args, **kwargs):  # unused stand-in surface
         self.calls.append(("record_action", args, kwargs))
 
 
-def test_route_flips_and_refreshes_but_records_no_cause() -> None:
-    """KNOWN BASELINE (#332): the route mutates world shape, emits no past action."""
+class _RecordingPastActions:
+    """Stand-in PastActionsService: captures the cause row the route emits."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def record_action(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+
+
+def test_route_flips_refreshes_and_records_cause() -> None:
+    """#332 fix: the route flips, refreshes, and records one cause row."""
+    import json as _json
+
     src = inspect.getsource(toggle_tab_persistence)
     assert "set_tab_persistence(" in src
     assert "refresh_interface(" in src
-    assert "record_action" not in src
-    assert "past_action" not in src
+    assert "record_world_mutation(" in src
 
     mgr = _RecordingTabMgr()
+    past = _RecordingPastActions()
     out = asyncio.run(
-        toggle_tab_persistence("tab-332", {"persistent": False}, mgr, "operator")
+        toggle_tab_persistence("tab-332", {"persistent": False}, mgr, past, None, "operator")
     )
     assert out == {"tab_id": "tab-332", "is_persistent": False}
     assert mgr.calls == [
         ("set", "tab-332", False, "agent-332"),
         ("refresh", "tab-332", "agent-332"),
     ]
-    assert not any(c[0] == "record_action" for c in mgr.calls)
+    assert len(past.calls) == 1
+    args, kwargs = past.calls[0]
+    assert args[0] == "agent-332"
+    payload = _json.loads(args[2])
+    assert payload["action"] == "persistence_set"
+    assert payload["tab_id"] == "tab-332"
+    assert payload["is_persistent"] is False
+    assert kwargs["app_id"] == "list_directory"
+    assert "Tab persistence set to False" in kwargs["summary"]
 
 
 def test_manager_write_is_a_bare_update_plus_cache_pop() -> None:
@@ -102,18 +120,19 @@ def test_manager_write_is_a_bare_update_plus_cache_pop() -> None:
     assert "INSERT INTO" not in src
 
 
-def test_no_simulator_command_and_no_api_past_action_writer() -> None:
-    """KNOWN BASELINE (#332): a human cannot reproduce or read the transition."""
+def test_api_records_cause_but_simulator_command_still_absent() -> None:
+    """#332 fix landed route-side; the simulator still has no toggle command."""
     sim_hits = [str(p) for p in _py_files("sim_agent_service")
                 if "set_tab_persistence" in p.read_text(encoding="utf-8")]
     assert sim_hits == []
     api_hits = [str(p) for p in _py_files("api_service")
                 if "record_action" in p.read_text(encoding="utf-8")]
-    assert api_hits == []
+    assert api_hits, "expected the route's cause-row writer in api_service"
+    assert any(h.endswith("apps_router.py") for h in api_hits)
 
 
 def test_flip_changes_closability_with_no_visible_cause() -> None:
-    """KNOWN BASELINE (#332): flipping persistence removes the close affordance."""
+    """Direct manager flip (bypassing the recording route) hides its cause."""
     src = inspect.getsource(AppTabManager._generate_interface)
     assert "if tab_id and not is_persistent:" in src
     assert '{close_tab:"' in src

@@ -102,7 +102,7 @@ def test_failed_test_leaves_routing_state_untouched() -> None:
     result = mgr.test_model(NAME, MODEL)
 
     assert result["available"] is False
-    assert "Expected 1 token, got 0" in result["error"]
+    assert "Expected at least 1 token, got 0" in result["error"]
     assert record.active_models[MODEL] is True  # unchanged
     assert record.is_active is True  # unchanged
     assert tracker.saved == []

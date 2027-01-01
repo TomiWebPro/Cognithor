@@ -316,16 +316,19 @@ def test_http_api_429_body_preview_capped():
     assert len(tab) < 2500
 
 
-def test_list_directory_430_572_five_rows_and_compacted_params():
+def test_list_directory_430_572_display_ceiling_and_compacted_params():
     from apps.list_directory.handler import (
         generate_list_directory_interface, _tab_params_for_result)
     entries = [{"type": "file", "name": f"f{i}.py", "size": 100} for i in range(60)]
     tab = generate_list_directory_interface(
         {"path": "/tmp"}, "t",
         {"success": True, "entries": entries, "entry_count": 60})
+    # P1b: the display is a high ceiling (50 = the tab-params persist cap),
+    # not a tight 5-row cap that hides an ordinary listing.
     assert "f59.py" not in tab
-    assert "f0.py" in tab
-    assert "more entries in this slice" in tab
+    assert "f0.py" in tab and "f49.py" in tab
+    assert "and 10 more entries in this slice" in tab
+    assert len(tab) < 4000
     compacted = _tab_params_for_result({"path": "/tmp"}, {
         "success": True, "entries": [{"type": "file", "name": f"f{i}", "size": 1}
                                      for i in range(200)]})

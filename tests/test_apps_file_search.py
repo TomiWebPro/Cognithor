@@ -79,3 +79,19 @@ def test_missing_query_fails_cleanly() -> None:
             assert "query" in executed["error"]
         finally:
             stop_services(services)
+
+
+def test_handler_default_cap_and_display_slice_align_with_engine() -> None:
+    """Q36: FileSearchHandler.execute and tab display must not cap at stale 50/5."""
+    from apps.file_search.handler import FileSearchHandler, generate_file_search_interface
+    with tempfile.TemporaryDirectory() as tmp:
+        td = Path(tmp)
+        for i in range(1, 121):
+            (td / f"widget_{i:04d}.txt").write_text("x", encoding="utf-8")
+        h = FileSearchHandler()
+        res = h.execute({"query": "widget_", "path": str(td), "_app_config": {"allowed_roots": [str(td)]}, "_tab_label": "s1"})
+        assert res["success"] is True
+        assert res["returned_count"] == 120
+        assert res["truncated"] is False
+        rendered = generate_file_search_interface(res["_update_tabs"][0]["params"])
+        assert "widget_0120.txt" in rendered

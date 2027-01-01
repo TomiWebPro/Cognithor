@@ -97,12 +97,27 @@ def test_inbound_body_over_cap_is_rejected_with_413() -> None:
     assert result.status_code == 413
 
 
-def test_outbound_body_over_cap_returns_encrypted_error() -> None:
+def test_outbound_body_over_cap_returns_encrypted_error(monkeypatch) -> None:
+    import api_service.middleware as _mw
+    monkeypatch.setattr(_mw, "MAX_RESPONSE_BODY_BYTES", 1024)
     _, result = _dispatch("/agents/a1/notes", b"{}", [LARGE.encode()])
     assert result.status_code == 502
     body = decrypt_payload(json.loads(result.body), _key(), _aad("/agents/a1/notes"))
     assert "Response exceeds encrypted transport limit" in body
     assert LARGE not in body
+
+
+def test_outbound_multi_mib_run_response_round_trips() -> None:
+    """E8 (2026-12-17): a >1 MB legitimate run response must not be dropped.
+
+    The response side is a high ceiling (64 MiB), not a 1 MiB cap: two 500k
+    runs lost whole completed results to the old cap before this test.
+    """
+    payload = "M" * (2 * 1024 * 1024)
+    _, result = _dispatch("/agents/a1/runs/r1", b"{}", [payload.encode()])
+    assert result.status_code == 200
+    body = decrypt_payload(json.loads(result.body), _key(), _aad("/agents/a1/runs/r1"))
+    assert body == payload
 
 
 def test_notes_router_rejects_oversized_content_at_write() -> None:

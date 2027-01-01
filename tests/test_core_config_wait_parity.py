@@ -86,7 +86,7 @@ def _error_count(payloads: list[dict]) -> int:
     {"max_past_actions": None},
     {"max_past_actions": 0},   # below MIN_PAST_ACTIONS (3)
     {"max_past_actions": 2},   # just below the bound
-    {"max_past_actions": 201},  # just above MAX_PAST_ACTIONS_CAP (200)
+    {"max_past_actions": 1001},  # just above MAX_PAST_ACTIONS_CAP (1000)
     {"max_past_actions": 999999999},
     {"max_past_actions": "abc"},  # non-integer, coerced to an out-of-range value
 ])
