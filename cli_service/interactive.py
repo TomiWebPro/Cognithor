@@ -241,6 +241,22 @@ def _pick_provider(tracker, title: str = "Select provider") -> tuple:
     return providers[idx], names[idx]
 
 
+def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
+    providers = tracker.list_providers()
+    if not providers:
+        print_warning("No providers configured")
+        pause()
+        return [], []
+    names = [p.name for p in providers]
+    indices = choose_many(
+        names,
+        title=title,
+        hint="Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+    )
+    selected = [providers[i] for i in indices if 0 <= i < len(providers)]
+    return selected, [p.name for p in selected]
+
+
 def _format_price(value) -> str:
     try:
         number = float(value or 0)
@@ -352,32 +368,33 @@ def cmd_providers_menu() -> None:
             return
 
         if choice == 0:
-            p, _ = _pick_provider(tracker, "Select provider to inspect")
-            if not p:
+            selected, _ = _pick_providers(tracker, "Select provider(s) to inspect")
+            if not selected:
                 continue
 
-            active_m = ', '.join(m for m, ok in p.active_models.items() if ok) if p.active_models else 'none'
-            registered = ', '.join(p.models) if p.models else 'none'
-            if len(registered) > 400:
-                registered = f"{len(p.models)} models (use Manage models to browse)"
-            priced = sum(
-                1 for entry in (getattr(p, "model_pricing", None) or {}).values()
-                if isinstance(entry, dict) and (entry.get("input") or entry.get("output"))
-            )
-            console.print(Panel(
-                Text(f"  URL:            {p.base_url}{p.endpoint_path}\n"
-                     f"  Auth type:      {p.auth_type}\n"
-                     f"  API key set:    {'Yes' if p.api_key else 'No'}\n"
-                     f"  Registered:     {registered}\n"
-                     f"  Pricing synced: {priced} model(s)\n"
-                     f"  Active models:  {active_m}\n"
-                     f"  Streaming:      {'Yes' if p.is_streaming else 'No'}\n"
-                     f"  Active:         {'Yes' if p.is_active else 'No'}"),
-                title=f"[bold cyan]{p.name}[/bold cyan]",
-                box=rich_box.ROUNDED,
-                border_style="cyan",
-                padding=(1, 2),
-            ))
+            for p in selected:
+                active_m = ', '.join(m for m, ok in p.active_models.items() if ok) if p.active_models else 'none'
+                registered = ', '.join(p.models) if p.models else 'none'
+                if len(registered) > 400:
+                    registered = f"{len(p.models)} models (use Manage models to browse)"
+                priced = sum(
+                    1 for entry in (getattr(p, "model_pricing", None) or {}).values()
+                    if isinstance(entry, dict) and (entry.get("input") or entry.get("output"))
+                )
+                console.print(Panel(
+                    Text(f"  URL:            {p.base_url}{p.endpoint_path}\n"
+                         f"  Auth type:      {p.auth_type}\n"
+                         f"  API key set:    {'Yes' if p.api_key else 'No'}\n"
+                         f"  Registered:     {registered}\n"
+                         f"  Pricing synced: {priced} model(s)\n"
+                         f"  Active models:  {active_m}\n"
+                         f"  Streaming:      {'Yes' if p.is_streaming else 'No'}\n"
+                         f"  Active:         {'Yes' if p.is_active else 'No'}"),
+                    title=f"[bold cyan]{p.name}[/bold cyan]",
+                    box=rich_box.ROUNDED,
+                    border_style="cyan",
+                    padding=(1, 2),
+                ))
             pause()
 
         elif choice == 1:
@@ -398,10 +415,11 @@ def cmd_providers_menu() -> None:
                 pause()
 
         elif choice == 2:
-            p, name = _pick_provider(tracker, "Select provider to sync models & pricing")
-            if not p:
+            selected, _ = _pick_providers(tracker, "Select provider(s) to sync models & pricing")
+            if not selected:
                 continue
-            _sync_provider_with_ui(tracker, p)
+            for p in selected:
+                _sync_provider_with_ui(tracker, p)
             pause()
 
         elif choice == 3:
@@ -461,15 +479,17 @@ def cmd_providers_menu() -> None:
             pause()
 
         elif choice == 5:
-            p, name = _pick_provider(tracker, "Select provider to DELETE")
-            if not p:
+            selected, selected_names = _pick_providers(tracker, "Select provider(s) to DELETE")
+            if not selected:
                 continue
 
-            if confirm(f"DELETE '{name}' permanently?", default=False):
-                tracker._svc.execute(
-                    "DELETE FROM providers WHERE name = ?", (name,)
-                )
-                print_success(f"Deleted provider: {name}")
+            names_label = ", ".join(selected_names)
+            if confirm(f"DELETE {len(selected_names)} provider(s) permanently? {names_label}", default=False):
+                for name in selected_names:
+                    if tracker.delete_provider(name):
+                        print_success(f"Deleted provider: {name}")
+                    else:
+                        print_warning(f"Provider not found: {name}")
             else:
                 print_warning("Cancelled")
             pause()
