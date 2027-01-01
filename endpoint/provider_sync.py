@@ -21,6 +21,7 @@ row gets its models, USD-per-1M-token prices and per-model wire protocols
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from typing import Any, Callable, Optional
 
@@ -285,14 +286,38 @@ def catalog_providers(models_dev: Any) -> list[dict[str, Any]]:
     return specs
 
 
+def _catalog_tokens(text: str) -> list[str]:
+    return [token for token in re.split(r"[^a-z0-9]+", text.lower()) if token]
+
+
+def _catalog_term_matches(term: str, spec: dict[str, Any]) -> bool:
+    """Match a search term against a provider id/label at word starts, not inside words."""
+    provider_id = str(spec.get("id") or "").lower()
+    label = str(spec.get("label") or "").lower()
+    if provider_id.startswith(term) or label.startswith(term):
+        return True
+    # Single-character queries must start the provider name/id (typing "q"
+    # should list Qiniu/QiHang, not every provider containing a "q").
+    if len(term) < 2:
+        return False
+    return any(
+        token.startswith(term)
+        for token in _catalog_tokens(provider_id) + _catalog_tokens(label)
+    )
+
+
 def search_catalog_providers(specs: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
-    """Filter catalog specs by whitespace-separated terms matched on id or label."""
+    """Filter catalog specs by whitespace-separated prefix terms on id or label.
+
+    Terms match the start of the provider id/label or the start of a word in
+    them (hyphens/spaces split words). Substrings inside words do not match.
+    """
     terms = [term for term in str(query or "").strip().lower().split() if term]
     if not terms:
         return list(specs)
     return [
         spec for spec in specs
-        if all(term in f"{spec['id']} {spec['label']}".lower() for term in terms)
+        if all(_catalog_term_matches(term, spec) for term in terms)
     ]
 
 

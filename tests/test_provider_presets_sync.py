@@ -340,6 +340,26 @@ def test_search_catalog_providers_matches_id_and_label_terms() -> None:
     assert search_catalog_providers(specs, "no-such-provider") == []
 
 
+def test_search_catalog_providers_matches_word_prefixes_not_substrings() -> None:
+    specs = [
+        {"id": "liquid", "label": "Architect Inference (liquid)"},
+        {"id": "groq", "label": "Groq"},
+        {"id": "qiniu-ai", "label": "Qiniu"},
+        {"id": "qihang-ai", "label": "QiHang"},
+        {"id": "vercel", "label": "Vercel AI Gateway"},
+        {"id": "requesty", "label": "Requesty"},
+    ]
+    # "q" lists only providers whose name/id starts with q.
+    assert [s["id"] for s in search_catalog_providers(specs, "q")] == ["qiniu-ai", "qihang-ai"]
+    assert [s["id"] for s in search_catalog_providers(specs, "gr")] == ["groq"]
+    assert search_catalog_providers(specs, "oq") == []
+    assert search_catalog_providers(specs, "qy") == []
+    # Longer terms also match the start of words in the id/label.
+    assert [s["id"] for s in search_catalog_providers(specs, "gateway")] == ["vercel"]
+    assert [s["id"] for s in search_catalog_providers(specs, "inference")] == ["liquid"]
+    assert [s["id"] for s in search_catalog_providers(specs, "ai")] == ["qiniu-ai", "qihang-ai", "vercel"]
+
+
 def test_parse_models_dev_catalog_models_pricing_and_routes() -> None:
     catalog = _models_dev_catalog()
     parsed = parse_models_dev_catalog(catalog, "deepseek")
