@@ -306,19 +306,35 @@ def _catalog_term_matches(term: str, spec: dict[str, Any]) -> bool:
     )
 
 
+def rank_catalog_providers(
+    specs: list[dict[str, Any]], query: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return ``(matches, others)`` with every provider kept.
+
+    Prefix matches come first (most likely pick), the remaining providers
+    follow in their original order instead of disappearing.
+    """
+    terms = [term for term in str(query or "").strip().lower().split() if term]
+    if not terms:
+        return list(specs), []
+    matches: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
+    for spec in specs:
+        if all(_catalog_term_matches(term, spec) for term in terms):
+            matches.append(spec)
+        else:
+            others.append(spec)
+    return matches, others
+
+
 def search_catalog_providers(specs: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
     """Filter catalog specs by whitespace-separated prefix terms on id or label.
 
     Terms match the start of the provider id/label or the start of a word in
     them (hyphens/spaces split words). Substrings inside words do not match.
     """
-    terms = [term for term in str(query or "").strip().lower().split() if term]
-    if not terms:
-        return list(specs)
-    return [
-        spec for spec in specs
-        if all(_catalog_term_matches(term, spec) for term in terms)
-    ]
+    matches, _ = rank_catalog_providers(specs, query)
+    return matches
 
 
 def fetch_models_dev(

@@ -17,6 +17,7 @@ from endpoint.provider_sync import (
     parse_models_dev_catalog,
     parse_opencode_catalog,
     provider_record_from_catalog,
+    rank_catalog_providers,
     search_catalog_providers,
     sync_provider_models,
 )
@@ -358,6 +359,23 @@ def test_search_catalog_providers_matches_word_prefixes_not_substrings() -> None
     assert [s["id"] for s in search_catalog_providers(specs, "gateway")] == ["vercel"]
     assert [s["id"] for s in search_catalog_providers(specs, "inference")] == ["liquid"]
     assert [s["id"] for s in search_catalog_providers(specs, "ai")] == ["qiniu-ai", "qihang-ai", "vercel"]
+
+
+def test_rank_catalog_providers_keeps_non_matches_after_matches() -> None:
+    specs = [
+        {"id": "liquid", "label": "Architect Inference (liquid)"},
+        {"id": "groq", "label": "Groq"},
+        {"id": "qiniu-ai", "label": "Qiniu"},
+        {"id": "qihang-ai", "label": "QiHang"},
+        {"id": "deepseek", "label": "DeepSeek"},
+    ]
+    matches, others = rank_catalog_providers(specs, "q")
+    assert [s["id"] for s in matches] == ["qiniu-ai", "qihang-ai"]
+    # Everything still present, non-matches follow in their original order.
+    assert [s["id"] for s in others] == ["liquid", "groq", "deepseek"]
+    assert [s["id"] for s in matches + others] == [
+        "qiniu-ai", "qihang-ai", "liquid", "groq", "deepseek",
+    ]
 
 
 def test_parse_models_dev_catalog_models_pricing_and_routes() -> None:

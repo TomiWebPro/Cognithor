@@ -263,19 +263,27 @@ def _catalog_pick(specs, existing, *, page_size: int = 20):
     """Pick a catalog provider by number, with inline text search and paging.
 
     Typing a number selects an entry (or page navigation); typing any other
-    text filters the catalog right at the prompt. Returns the selected spec
-    dict, or None when the user goes back / cancels.
+    text moves matching providers to the top of the list while keeping the
+    rest below. Returns the selected spec dict, or None when the user goes
+    back / cancels.
     """
-    from endpoint.provider_sync import search_catalog_providers
+    from endpoint.provider_sync import rank_catalog_providers
 
     query = ""
     page = 0
     while True:
-        matches = search_catalog_providers(specs, query)
-        page_count = max(1, (len(matches) + page_size - 1) // page_size)
+        if query:
+            matches, others = rank_catalog_providers(specs, query)
+            ordered = matches + others
+            match_count = len(matches)
+        else:
+            ordered = list(specs)
+            match_count = len(specs)
+        page_count = max(1, (len(ordered) + page_size - 1) // page_size)
         page = max(0, min(page, page_count - 1))
         start = page * page_size
-        shown = matches[start:start + page_size]
+        shown = ordered[start:start + page_size]
+        match_in_shown = max(0, min(match_count - start, len(shown))) if query else 0
 
         labels = []
         for spec in shown:
@@ -296,14 +304,20 @@ def _catalog_pick(specs, existing, *, page_size: int = 20):
 
         print_empty()
         if query:
-            title = f"Provider catalog - search '{query}' - {len(matches)} matches"
+            plural = "es" if match_count != 1 else ""
+            title = (
+                f"Provider catalog - search '{query}' - {match_count} match{plural} "
+                f"at top ({len(ordered)} providers)"
+            )
         else:
-            title = f"Provider catalog - {len(matches)} providers"
+            title = f"Provider catalog - {len(ordered)} providers"
         if page_count > 1:
             title += f" - page {page + 1}/{page_count}"
         console.print(Text(f"  {title}", style="bold"))
         console.print()
         for i, label in enumerate(labels):
+            if query and 0 < match_in_shown < len(labels) and i == match_in_shown:
+                console.print(Text("  --- other providers ---", style="dim"))
             console.print(Text.assemble(
                 ("  ", ""), (f"{i + 1}.", "cyan"), (f" {label}", ""),
             ))
@@ -312,7 +326,7 @@ def _catalog_pick(specs, existing, *, page_size: int = 20):
                 ("  ", ""), (f"{len(shown) + j + 1}.", "cyan"), (f" {label}", "dim"),
             ))
         print_empty()
-        print_hint("Type a number to select, or type text to search (e.g. deepseek, groq)")
+        print_hint("Type a number to select, or type text to move matching providers to the top (e.g. deepseek, groq)")
         if query:
             print_hint("Type 'all' to clear the search, or press Enter for the next page")
         elif page_count > 1:
@@ -354,7 +368,7 @@ def _catalog_pick(specs, existing, *, page_size: int = 20):
             query = ""
             page = 0
             continue
-        if not search_catalog_providers(specs, q):
+        if not rank_catalog_providers(specs, q)[0]:
             print_warning(f"No catalog providers match '{raw}'")
             print_hint("Try a shorter term, or type 'all' to clear the search")
             continue
