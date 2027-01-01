@@ -1,6 +1,6 @@
 # 修复报告（2027-01-01 夜间）
 
-依据 `research/Cognithor_Research_Paper.pdf` 里的问题做了一轮修复。所有改动只在本地分支，**没有 push，没有合并，没有改写历史**。没有调用任何模型 API，因此没有新的线上成本数据。
+依据 `research/Cognithor_Research_Paper.pdf` 里的问题做了一轮修复。所有改动只在本地分支，**没有 push，`main` 没有动，没有改写历史**。之后又在本地分支上做了合并，见第 6 节。没有调用任何模型 API，因此没有新的线上成本数据。
 
 ## 1. 分支与提交
 
@@ -138,7 +138,7 @@ flutter build web --release
 
 ## 5. 待你拍板
 
-1. **合并路线**：先把评测分支并入 `main`，还是只把这 5 个修复挑过去？建议先合评测分支，因为修复依赖它。
+1. **合并路线**：已按“先合评测分支”在本地完成（第 6 节），等你确认后再更新 `main`。
 2. **重跑基准**：要不要花钱重跑缓存和旗舰对比？建议跑，P0 的真实收益只能这样确认；同时把推理 token 单独记录。
 3. **输出计费**：要不要存缓存/推理 token，并把输出价格算进成本？建议做，要改数据库表。
 4. **推理强度**：要不要开放 `reasoning_effort` 配置？可能省输出，也可能影响质量，应随基准一起测。
@@ -148,3 +148,48 @@ flutter build web --release
 8. **推荐工具集**：要不要给新智能体一组默认应用？
 9. **论文 PDF**：安装 typst 后重新编译，并核对表 4 的说明。
 10. **zyyandrop**：只写了名字。GitHub 上有同名账号，但没法确认是不是本人，所以没有加链接。
+
+## 6. 合并评测分支（后续）
+
+本地分支 `merge/eval-into-main`，从 `main`（`d73f27e1`）开出，没有 push，`main` 没有动。
+
+| 提交 | 内容 |
+|---|---|
+| `fdd196c5` | 并入评测分支和 5 项修复，解决 7 个冲突文件 |
+| `78c231da` | 并入论文清理和贡献者名单，没有冲突 |
+| `c7c0873c` | 修复 `workflow` 运行模式 |
+| `81121e3e` | 调整一条上下文预算测试 |
+| （本文件） | 更新报告 |
+
+### 冲突怎么处理的
+- `agent_runs.py`：闹钟唤醒的限制两边数值相同，保留评测分支的实测说明和环境变量开关。目标和系统提示词的长度上限用评测分支的新值。
+- `agent_mail`：保留评测分支的提示，加上 `main` 的修复（标签页保存完整列表）。
+- `edit_file`：保留 `main` 的按行替换、插入、批量编辑，加上评测分支的参数别名。参数先检查再打开文件。示例里的数字换成了 `<number>`，避免被照抄。
+- `read_from_file`、`write_to_file`：统一接受 5 种路径写法，保留 `main` 的追加模式。
+- `runner.py`：推理长度和缓存 token 两组字段都上报。
+- `providers.py`：`main` 的实时流式输出放进评测分支的重试循环里。
+
+### 两个取值需要你确认
+- **默认输出上限用 32,768**（评测分支），没有用 `main` 的 65,536。论文写的默认值、实测记录和现有测试都是 32,768。要改回去，改 `endpoint/providers.py` 的 `DEFAULT_MAX_TOKENS`，并同步 `tests/test_provider_default_max_tokens.py`。
+- **单次请求超时上限用 300 秒**（`main`），评测分支是原来的 120 秒。
+
+### 合并后才出现的问题
+`main` 让 API 服务延迟加载应用，而 `workflow` 的运行模式直接读内部字典，遇到还没加载的应用就报“没有注册处理器”。已修复，并加了测试。
+
+### 测试
+每 4 个测试文件一个进程，共 6 个进程，并关闭了 SQLite 的同步刷盘来提速；新出现的失败都在不带这个提速的情况下单独重跑过。
+
+- 结果：2983 通过，199 失败，23 跳过或预期失败。
+- 199 个失败里，190 个在合并前的评测分支上就有。
+- 5 个在未合并的 `main` 上同样失败，是 `main` 最近一次提交改了界面文字和代码结构，测试没跟着改：
+  - `test_api_apps_router_global_mutation_unobservable_baseline.py`（`test_deleted_app_vanishes…`）
+  - `test_api_provider_streaming_cap_baseline.py`
+  - `test_api_time_config_unobservable_baseline.py`
+  - `test_core_app_tab_affordances.py`
+  - `test_core_simulator_apps_observation_global_registry_baseline.py`
+- 3 个单独重跑后通过，其中 2 个是 Windows 文件占用。
+- 1 个是两边新增文字叠加，超出测试宽限 24 个字符，正文仍在预算内。已在 `81121e3e` 调整，重跑通过。
+- 没有调用真实模型，合并后的实际效果和成本没有测。
+
+### 合入 `main` 前请留意
+评测脚本 `tests/agentic/` 里有 10 个文件含本机路径 `/home/tomi`，会随合并进入 `main`。它们已经在 GitHub 的评测分支上公开，没有发现真实密钥。
