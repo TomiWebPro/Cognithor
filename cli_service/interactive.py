@@ -910,7 +910,7 @@ def cmd_apps_menu() -> None:
         choice = choose(
             [
                 "Show app details",
-                "Install app for an agent",
+                "Install app(s) for agent(s)",
                 "Uninstall app from an agent",
                 "Toggle enable/disable for an agent",
                 "List apps installed for an agent",
@@ -994,21 +994,46 @@ def cmd_apps_menu() -> None:
                 continue
 
             alist = [f"{a.app_id} — {a.name}" for a in avail_apps]
-            aidx = choose(alist, title="Select app to install")
-            app = avail_apps[aidx]
+            app_indices = choose_many(
+                alist,
+                title="Select app(s) to install",
+                hint="Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+            )
+            if not app_indices:
+                pause()
+                continue
+            selected_apps = [avail_apps[i] for i in app_indices if 0 <= i < len(avail_apps)]
 
             glist = [f"{g.agent_id} — {g.name}" for g in agents]
-            gidx = choose(glist, title=f"Install '{app.name}' on which agent?")
-            agent = agents[gidx]
+            agent_indices = choose_many(
+                glist,
+                title=f"Install {len(selected_apps)} app(s) on which agent(s)?",
+                hint="Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+            )
+            if not agent_indices:
+                pause()
+                continue
+            selected_agents = [agents[i] for i in agent_indices if 0 <= i < len(agents)]
 
-            result = agent_app_mgr.install_app(agent.agent_id, app.app_id)
-            if result is None:
-                print_warning(f"App '{app.app_id}' is already installed for '{agent.name}'")
-            else:
-                _cli_record(agent.agent_id, "__list_apps__", "installed",
-                            f"App installed via operator console ({app.app_id})",
-                            extra={"type": "apps", "app_id": app.app_id})
-                print_success(f"Installed '{app.name}' on '{agent.name}'")
+            print_empty()
+            installed_count = 0
+            already_count = 0
+            for app in selected_apps:
+                for agent in selected_agents:
+                    result = agent_app_mgr.install_app(agent.agent_id, app.app_id)
+                    if result is None:
+                        already_count += 1
+                        print_warning(f"App '{app.app_id}' is already installed for '{agent.name}'")
+                    else:
+                        installed_count += 1
+                        _cli_record(agent.agent_id, "__list_apps__", "installed",
+                                    f"App installed via operator console ({app.app_id})",
+                                    extra={"type": "apps", "app_id": app.app_id})
+                        print_success(f"Installed '{app.name}' on '{agent.name}'")
+            summary = f"Installed {installed_count} app installation(s) across {len(selected_agents)} agent(s)"
+            if already_count:
+                summary += f" — {already_count} already installed"
+            print_success(summary)
             pause()
 
         elif choice == 2:
