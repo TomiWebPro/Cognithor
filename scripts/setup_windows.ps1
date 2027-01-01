@@ -8,7 +8,17 @@ try {
 } catch { }
 
 $coreName = 'setup_windows_core.ps1'
-$coreUrl = 'https://raw.githubusercontent.com/TomiWebPro/Cognithor/main/scripts/setup_windows_core.ps1'
+# Resolve the latest main commit SHA via the GitHub API and download the core
+# from that immutable ref. Raw branch URLs can be served stale from CDN cache
+# right after a push; a commit-SHA URL is always the newest content.
+$coreRef = 'HEAD'
+try {
+    $apiHeaders = @{ 'User-Agent' = 'cognithor-installer'; 'Accept' = 'application/vnd.github+json'; 'Cache-Control' = 'no-cache' }
+    $commitUri = 'https://api.github.com/repos/TomiWebPro/Cognithor/commits/main?nocache=' + [DateTime]::UtcNow.Ticks
+    $commitInfo = Invoke-RestMethod -UseBasicParsing -Uri $commitUri -Headers $apiHeaders -TimeoutSec 15
+    if ($commitInfo -and $commitInfo.sha) { $coreRef = [string]$commitInfo.sha }
+} catch { }
+$coreUrl = 'https://raw.githubusercontent.com/TomiWebPro/Cognithor/' + $coreRef + '/scripts/setup_windows_core.ps1'
 $coreText = $null
 
 $candidates = @()
