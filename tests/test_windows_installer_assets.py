@@ -42,6 +42,14 @@ def test_installer_keeps_existing_data_and_backs_up_before_reset() -> None:
     assert "COGNITHOR_SETUP_NONINTERACTIVE" in text
 
 
+def test_credential_file_deletion_needs_two_step_exact_confirmation() -> None:
+    text = (ROOT / "scripts" / "setup_windows_core.ps1").read_bytes().decode("utf-8-sig")
+    assert 'Keep the one-time password file? [Y/n]' in text
+    assert 'No, I want it deleted' in text
+    # Enter/default must never delete: deletion only inside the explicit phrase branch.
+    assert "Press Enter once you have saved the password" not in text
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [

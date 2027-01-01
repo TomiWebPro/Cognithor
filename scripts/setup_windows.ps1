@@ -28,7 +28,7 @@ foreach ($candidate in $candidates) {
 
 if (-not $coreText) {
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Uri $coreUrl -TimeoutSec 30
+        $response = Invoke-WebRequest -UseBasicParsing -Uri ($coreUrl + '?t=' + [DateTime]::UtcNow.Ticks) -TimeoutSec 30
         if ($response.Content -is [byte[]]) {
             $coreText = [Text.Encoding]::UTF8.GetString($response.Content)
         } else {

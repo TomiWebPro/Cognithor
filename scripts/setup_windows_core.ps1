@@ -460,15 +460,25 @@ function Show-CredentialsIfAny {
         return
     }
 
-    while ($true) {
-        $answer = Read-Host '  Press Enter once you have saved the password (deletes the one-time file)'
-        if ($null -eq $answer) { return }
-        if (Remove-CredentialFile $credFile) {
-            Write-Ok 'One-time password file deleted'
+    # Two-step, opt-in deletion: Enter or Y keeps the file (safe default).
+    # Deleting requires answering n AND typing the exact confirmation phrase.
+    $keepAnswer = Read-Host '  Keep the one-time password file? [Y/n]  (n = delete it now)'
+    if ($null -eq $keepAnswer) { return }
+    if ($keepAnswer -match '^\s*(n|no)\s*$') {
+        $confirmDelete = Read-Host '  Type "No, I want it deleted" exactly to delete the one-time file, or press Enter to keep it'
+        if ($null -ne $confirmDelete -and $confirmDelete.Trim() -ceq 'No, I want it deleted') {
+            if (Remove-CredentialFile $credFile) {
+                Write-Ok 'One-time password file deleted'
+            } else {
+                Write-Warn "Could not delete $credFile - remove it manually."
+            }
         } else {
-            Write-Warn "Could not delete $credFile - remove it manually."
+            Write-Ok 'One-time password file kept'
+            Write-Hint "Delete it later: $credFile"
         }
-        return
+    } else {
+        Write-Ok 'One-time password file kept'
+        Write-Hint "Delete it later: $credFile"
     }
 }
 
