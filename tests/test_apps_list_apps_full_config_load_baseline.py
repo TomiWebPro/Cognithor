@@ -1,20 +1,14 @@
-"""__list_apps__ loads every enabled app's full config blob but reads only app_id (#462).
+"""__list_apps__ reads app ids only, not each app's config blob (#462).
 
-``AgentAppManager.list_enabled_agent_apps()`` (apps_service/database.py:434-440)
-issues ``SELECT * FROM agent_apps`` and runs every row through
-``_row_to_record()``, which materialises ``config=row["config"]`` (the full JSON
-string) along with id / is_enabled / timestamps — all discarded by the only two
-consumers: ``ListAppsHandler.generate_interface()`` and ``.execute()`` both read
-just ``ia.app_id``.  Worse, ``generate_interface()`` resolves every install via
-``_app_registry.get_app()`` *before* the ``_CATALOG_MAX_APPS = 24`` display guard,
-so ~N-24 registry lookups per render are pure waste.  ``__list_apps__`` is an
-always-open persistent system tab and the runner builds context twice per turn,
-so the full-table read is paid twice every turn yet never reaches the interface.
+``list_enabled_agent_apps()`` issues ``SELECT *`` and materialises the full
+config JSON per row. The ``__list_apps__`` handlers only ever need ``app_id``,
+and this persistent tab rebuilds every turn, so they call
+``list_enabled_agent_app_ids()`` instead. ``generate_interface()`` still
+resolves every install from the registry (the "+N more" marker counts
+registry-known apps); that is pinned below. The file keeps its original name.
 
-Observation smokes, no wording snapshots: pin the SELECT * / config-materialising
-boundary structurally, then drive the real handler with a recording registry and
-a fake manager and watch every install get resolved while only 24 lines render —
-and the discarded config never appearing in execute()'s output.  No core edits.
+Observation smokes, no wording snapshots: pin the two queries structurally,
+then drive the real handler with a recording registry and a fake manager.
 """
 
 from __future__ import annotations
@@ -40,28 +34,20 @@ class _RecordingRegistry:
 
 
 class _FakeManager:
-    """Returns records carrying a large config blob the handlers never read."""
+    """Serves ids only; loading full records is a failure."""
 
     def __init__(self, n: int) -> None:
-        self._records = [
-            SimpleNamespace(
-                id=i,
-                agent_id="a1",
-                app_id=f"app_{i:03d}",
-                is_enabled=True,
-                config="x" * 4096,  # the full JSON blob, eagerly "loaded"
-                installed_at=None,
-                updated_at=None,
-            )
-            for i in range(n)
-        ]
+        self._ids = [f"app_{i:03d}" for i in range(n)]
+
+    def list_enabled_agent_app_ids(self, agent_id: str):
+        return self._ids
 
     def list_enabled_agent_apps(self, agent_id: str):
-        return self._records
+        raise AssertionError("__list_apps__ must not load full app records")
 
 
-def test_list_enabled_apps_selects_star_and_materializes_config_known_baseline() -> None:
-    """KNOWN BASELINE (#462): full rows (incl. config) are loaded then discarded."""
+def test_full_record_query_still_selects_star() -> None:
+    """#462: the record query still loads config, so the tab must avoid it."""
     src = inspect.getsource(AgentAppManager.list_enabled_agent_apps)
     assert "SELECT * FROM agent_apps" in src
     assert "self._row_to_record(r)" in src
@@ -71,17 +57,19 @@ def test_list_enabled_apps_selects_star_and_materializes_config_known_baseline()
     assert 'installed_at=row["installed_at"]' in row_src
 
 
-def test_handlers_read_only_app_id_known_baseline() -> None:
-    """KNOWN BASELINE (#462): neither consumer ever reads the loaded config."""
+def test_handlers_query_app_ids_only() -> None:
+    """#462: both consumers use the ids query, which selects one column."""
     for fn in (ListAppsHandler.generate_interface, ListAppsHandler.execute):
         src = inspect.getsource(fn)
-        assert "list_enabled_agent_apps(agent_id)" in src
-        assert "ia.app_id" in src
+        assert "list_enabled_agent_app_ids(agent_id)" in src
         assert "ia.config" not in src
+    ids_src = inspect.getsource(AgentAppManager.list_enabled_agent_app_ids)
+    assert "SELECT app_id FROM agent_apps" in ids_src
+    assert "SELECT *" not in ids_src
 
 
-def test_generate_interface_resolves_every_install_before_cap_known_baseline() -> None:
-    """KNOWN BASELINE (#462): N registry lookups for a 24-line panel."""
+def test_generate_interface_resolves_every_install_before_cap() -> None:
+    """#462: N registry lookups for a panel capped at _CATALOG_MAX_APPS lines."""
     registry = _RecordingRegistry()
     handler = ListAppsHandler(registry, _FakeManager(N_INSTALLED))
 
@@ -91,15 +79,14 @@ def test_generate_interface_resolves_every_install_before_cap_known_baseline() -
     assert registry.calls == [f"app_{i:03d}" for i in range(N_INSTALLED)]
     assert len(registry.calls) > _CATALOG_MAX_APPS
     assert sum(
-        line.startswith('  {open_app:"') for line in text.splitlines()
+        line.startswith('  {"command": "open"') for line in text.splitlines()
     ) == _CATALOG_MAX_APPS
 
 
-def test_execute_returns_only_app_ids_not_config_known_baseline() -> None:
+def test_execute_returns_only_app_ids() -> None:
     """Observation (#462): the full catalog is returned as bare app_ids."""
     handler = ListAppsHandler(_RecordingRegistry(), _FakeManager(N_INSTALLED))
     result = handler.execute({"agent_id": "a1"})
 
     assert result["app_count"] == N_INSTALLED
     assert result["apps"] == [f"app_{i:03d}" for i in range(N_INSTALLED)]
-    assert all("x" not in a for a in result["apps"])  # no config blob in the output

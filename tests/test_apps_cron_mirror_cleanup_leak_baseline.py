@@ -1,32 +1,14 @@
-"""``cron_job`` re-arm cannot delete a fired mirror alarm, leaking phantom rows (#328).
+"""``cron_job`` re-arm removes a fired mirror alarm instead of leaking it (#328).
 
-``cron_job`` mirrors each job's ``next_run`` into a core ``[cron:<id>]`` alarm
-so it shows in ``__time__`` and can wake an idle agent (done #133). When the 1 s
-``AlarmScheduler`` flips that row to ``triggered = 1``, the next ``cron_job
-check`` re-arm calls ``_drop_mirror_alarm`` (``apps/cron_job/handler.py:94-97``)::
+``cron_job`` mirrors each job's ``next_run`` into a core ``[cron:<id>]`` alarm.
+``AlarmService.cancel_alarm`` only matches pending (``triggered = 0``) rows, so
+once the scheduler fired a mirror, the re-arm could not delete it and every
+rebuilt context kept announcing it. ``_drop_mirror_alarm`` now falls back to
+``acknowledge_alarm``, which ``AppHandlerContext`` delegates. The file keeps
+its original name.
 
-    def _drop_mirror_alarm(ctx, agent_id, job):
-        alarm_id = job.get("alarm_id")
-        if alarm_id:
-            ctx.cancel_alarm(str(alarm_id), agent_id)   # return value ignored
-
-But ``AlarmService.cancel_alarm`` (``core/time/alarm_service.py:352-375``)
-gates both its existence check and its DELETE on ``triggered = 0``, so for a
-fired mirror it returns ``False`` and the row is never removed. ``acknowledge_alarm``
-(``:179-199``) deletes by id with no triggered guard — the only accessor that
-would work — yet ``AppHandlerContext`` (``core/app/app_manager.py:363-393``)
-exposes no such delegate. Each fire therefore strands one dead ``[cron:<id>]``
-row; because ``get_triggered_alarms`` (``:200-215``) is unbounded, every rebuilt
-context keeps emitting the compact "awaiting acknowledgement" line for a job
-that already re-armed (``build_alarm_notification``, ``:40-47``).
-
-Observation smokes, no DB or network: (1) structural — inspect the drop helper,
-the two core accessors, the missing delegate and the unbounded fetch;
-(2) functional — drive the real ``_drop_mirror_alarm`` with a recording context
-holding a fired mirror and READ that ``cancel_alarm`` fails while the working
-``acknowledge_alarm`` would succeed; then watch the stranded id render as a
-permanent reminder. Pinned as a KNOWN BASELINE (agent.md: observe, don't assert)
-so a fix that delegates ``acknowledge_alarm`` flips these facts.
+Observation smokes, no DB or network: structural facts about the accessors,
+plus the real drop helper driven with a recording context.
 """
 
 from __future__ import annotations
@@ -71,23 +53,22 @@ class _Ctx:
         return True
 
 
-def test_drop_mirror_uses_guarded_cancel_and_ignores_result() -> None:
-    """KNOWN BASELINE (#328): the helper calls cancel_alarm, not acknowledge."""
+def test_drop_mirror_falls_back_to_acknowledge() -> None:
+    """#328: cancel first; acknowledge only when nothing pending matched."""
     src = inspect.getsource(cron._drop_mirror_alarm)
-    assert "ctx.cancel_alarm(str(alarm_id), agent_id)" in src
-    assert "acknowledge_alarm" not in src
+    assert "if not ctx.cancel_alarm(str(alarm_id), agent_id):" in src
+    assert "acknowledge_alarm" in src
     # The re-arm path drops the old mirror the same way.
     assert "_drop_mirror_alarm(ctx, agent_id, job)" in inspect.getsource(cron._check_jobs)
 
 
-def test_cancel_is_triggered_gated_but_acknowledge_is_not() -> None:
-    """KNOWN BASELINE (#328): only the undelegated accessor can delete a fired row."""
+def test_cancel_is_triggered_gated_but_acknowledge_is_delegated() -> None:
+    """#328: the accessor that can delete a fired row is reachable by apps."""
     assert "triggered = 0" in inspect.getsource(AlarmService.cancel_alarm)
     ack_src = inspect.getsource(AlarmService.acknowledge_alarm)
     assert "triggered = 0" not in ack_src
     assert "DELETE FROM agent_alarms WHERE id = ?" in ack_src
-    # No AppHandlerContext delegate exists for that working accessor.
-    assert "acknowledge_alarm" not in inspect.getsource(AppHandlerContext)
+    assert callable(AppHandlerContext.acknowledge_alarm)
 
 
 def test_triggered_fetch_is_unbounded() -> None:
@@ -97,24 +78,19 @@ def test_triggered_fetch_is_unbounded() -> None:
     assert "LIMIT" not in src
 
 
-def test_fired_mirror_survives_rearm_but_acknowledge_would_clear_it() -> None:
-    """KNOWN BASELINE (#328): cancel fails on a fired mirror; the row leaks."""
+def test_fired_mirror_is_cleared_on_rearm() -> None:
+    """#328: cancel misses the fired mirror and acknowledge removes it."""
     ctx = _Ctx([{"id": CRON_ID, "message": f"[cron:{CRON_ID}] job: tick", "triggered": 1}])
     job = {"id": "job-1", "alarm_id": CRON_ID}
 
     cron._drop_mirror_alarm(ctx, AGENT, job)
 
-    # cancel_alarm was attempted but could not match a triggered=0 row.
     assert ctx.cancel_calls == [(CRON_ID, AGENT)]
-    assert [r["id"] for r in ctx.rows] == [CRON_ID]  # phantom survives
-
-    # The accessor that is not delegated is the one that would clean it up.
-    assert ctx.acknowledge_alarm(CRON_ID, AGENT) is True
     assert ctx.rows == []
 
 
 def test_phantom_id_renders_as_a_permanent_awaiting_reminder() -> None:
-    """KNOWN BASELINE (#328): the stranded id is re-emitted, message lost."""
+    """#328: why the cleanup matters: a left-over id is announced every turn."""
     banner = build_alarm_notification([], [CRON_ID])
     assert "[Alarm Ringing!]" not in banner
     assert "awaiting acknowledgement" in banner
