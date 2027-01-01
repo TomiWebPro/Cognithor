@@ -234,6 +234,7 @@ def _pick_provider(tracker, title: str = "Select provider") -> tuple:
     providers = tracker.list_providers()
     if not providers:
         print_warning("No providers configured")
+        print_hint("Choose 'Add provider' from the Provider Management menu to add one")
         pause()
         return None, None
     names = [p.name for p in providers]
@@ -245,6 +246,7 @@ def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
     providers = tracker.list_providers()
     if not providers:
         print_warning("No providers configured")
+        print_hint("Choose 'Add provider' from the Provider Management menu to add one")
         pause()
         return [], []
     names = [p.name for p in providers]
@@ -255,6 +257,109 @@ def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
     )
     selected = [providers[i] for i in indices if 0 <= i < len(providers)]
     return selected, [p.name for p in selected]
+
+
+def _add_provider_menu(tracker) -> None:
+    """Add a custom provider or restore deleted built-in providers."""
+    import copy
+    from endpoint.database import DEFAULT_PROVIDERS
+    from endpoint.models import ProviderRecord
+    from endpoint.providers import DEFAULT_BODY_TEMPLATE
+
+    existing = {p.name for p in tracker.list_providers()}
+    missing_defaults = [rec for rec in DEFAULT_PROVIDERS if rec.name not in existing]
+
+    actions = []
+    if missing_defaults:
+        actions.append("restore")
+    actions.append("custom")
+    actions.append("back")
+
+    labels = []
+    if missing_defaults:
+        names = ", ".join(rec.name for rec in missing_defaults)
+        labels.append(f"Restore missing default providers ({len(missing_defaults)}): {names}")
+    labels.append("Add custom provider")
+    labels.append("Back")
+    idx = choose(labels, title="Add provider", hint="Restore built-in providers or add a custom endpoint")
+    action = actions[idx]
+
+    if action == "back":
+        return
+
+    if action == "restore":
+        restored = 0
+        for rec in missing_defaults:
+            fresh = copy.deepcopy(rec)
+            fresh.id = None
+            tracker.save_provider(fresh)
+            restored += 1
+            print_success(f"Added provider: {fresh.name}")
+        print_success(f"Restored {restored} default provider(s)")
+        print_hint("Use 'Set API key' to configure a provider (OpenCode / Command Code sync models automatically)")
+        pause()
+        return
+
+    # Custom provider
+    name = ask("Provider name", hint="Short unique name, e.g. my-gateway")
+    if not name:
+        print_warning("Cancelled")
+        pause()
+        return
+    name = name.strip()
+    if name in existing:
+        print_warning(f"Provider '{name}' already exists")
+        pause()
+        return
+
+    base_url = ask("Base URL", hint="e.g. https://api.example.com/v1")
+    if not base_url:
+        print_warning("Cancelled")
+        pause()
+        return
+    endpoint_path = ask("Endpoint path", default="/chat/completions", hint="Chat-completions path relative to the Base URL")
+    endpoint_path = (endpoint_path or "/chat/completions").strip()
+    if not endpoint_path.startswith("/"):
+        endpoint_path = "/" + endpoint_path
+
+    auth_labels = ["Bearer token (Authorization: Bearer <key>)", "Custom header (e.g. x-api-key)", "No authentication"]
+    auth_idx = choose(auth_labels, title="Authentication type", default=0)
+    auth_type = ["bearer", "header", "none"][auth_idx]
+    auth_header_name = None
+    if auth_type == "header":
+        auth_header_name = ask("Header name", default="x-api-key", hint="Header that carries the API key")
+        auth_header_name = (auth_header_name or "x-api-key").strip()
+
+    api_key = ""
+    if auth_type != "none":
+        api_key = ask_secret("API key", hint="Leave empty to set it later")
+        api_key = api_key or None
+
+    record = ProviderRecord(
+        name=name,
+        api_key=api_key,
+        base_url=base_url.strip(),
+        endpoint_path=endpoint_path,
+        models={},
+        headers_template={},
+        auth_type=auth_type,
+        auth_header_name=auth_header_name,
+        body_template=DEFAULT_BODY_TEMPLATE,
+        response_content_path="choices.0.message.content",
+        response_usage_input_path="usage.prompt_tokens",
+        response_usage_output_path="usage.completion_tokens",
+    )
+    try:
+        from endpoint.providers import validate_provider_target
+        validate_provider_target(record.base_url, record.endpoint_path)
+    except ValueError as exc:
+        print_error(f"Invalid provider target: {exc}")
+        pause()
+        return
+    tracker.save_provider(record)
+    print_success(f"Added provider: {name}")
+    print_hint("Next: 'Manage models' to add models, or 'Set API key' if you left it empty")
+    pause()
 
 
 def _format_price(value) -> str:
@@ -346,11 +451,12 @@ def cmd_providers_menu() -> None:
             )
         else:
             print_warning("No providers configured")
-            print_hint("Run 'Initialize database' from main menu first")
+            print_hint("Choose 'Add provider' below to add or restore providers")
 
         print_empty()
         choice = choose(
             [
+                "Add provider",
                 "Show details",
                 "Set API key",
                 "Sync models & pricing",
@@ -360,14 +466,18 @@ def cmd_providers_menu() -> None:
                 "Back to main menu",
             ],
             title="Select an action",
-            default=6,
+            default=(7 if providers else 0),
             hint="Manage or configure providers for LLM access",
         )
 
-        if choice == 6:
+        if choice == 7:
             return
 
         if choice == 0:
+            _add_provider_menu(tracker)
+            continue
+
+        if choice == 1:
             selected, _ = _pick_providers(tracker, "Select provider(s) to inspect")
             if not selected:
                 continue
@@ -397,7 +507,7 @@ def cmd_providers_menu() -> None:
                 ))
             pause()
 
-        elif choice == 1:
+        elif choice == 2:
             p, name = _pick_provider(tracker, "Select provider to set API key")
             if not p:
                 continue
@@ -414,7 +524,7 @@ def cmd_providers_menu() -> None:
                 _sync_provider_with_ui(tracker, p, api_key=key)
                 pause()
 
-        elif choice == 2:
+        elif choice == 3:
             selected, _ = _pick_providers(tracker, "Select provider(s) to sync models & pricing")
             if not selected:
                 continue
@@ -422,13 +532,13 @@ def cmd_providers_menu() -> None:
                 _sync_provider_with_ui(tracker, p)
             pause()
 
-        elif choice == 3:
+        elif choice == 4:
             p, name = _pick_provider(tracker, "Select provider to manage models")
             if not p:
                 continue
             cmd_models_menu(tracker, p)
 
-        elif choice == 4:
+        elif choice == 5:
             p, name = _pick_provider(tracker, "Select provider to test")
             if not p:
                 continue
@@ -478,7 +588,7 @@ def cmd_providers_menu() -> None:
 
             pause()
 
-        elif choice == 5:
+        elif choice == 6:
             selected, selected_names = _pick_providers(tracker, "Select provider(s) to DELETE")
             if not selected:
                 continue
