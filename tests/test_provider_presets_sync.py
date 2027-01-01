@@ -17,6 +17,7 @@ from endpoint.provider_sync import (
     parse_models_dev_catalog,
     parse_opencode_catalog,
     provider_record_from_catalog,
+    search_catalog_providers,
     sync_provider_models,
 )
 from endpoint.providers import HttpProvider
@@ -329,6 +330,14 @@ def test_catalog_providers_cover_openai_compatible_and_routed_providers() -> Non
     assert is_syncable("groq")
     assert is_syncable("anthropic")
     assert not is_syncable("google")
+
+
+def test_search_catalog_providers_matches_id_and_label_terms() -> None:
+    specs = catalog_providers(_models_dev_catalog())
+    assert [s["id"] for s in search_catalog_providers(specs, "")] == [s["id"] for s in specs]
+    assert [s["id"] for s in search_catalog_providers(specs, "deep")] == ["deepseek"]
+    assert [s["id"] for s in search_catalog_providers(specs, "vercel gateway")] == ["vercel"]
+    assert search_catalog_providers(specs, "no-such-provider") == []
 
 
 def test_parse_models_dev_catalog_models_pricing_and_routes() -> None:

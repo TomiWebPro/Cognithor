@@ -285,6 +285,17 @@ def catalog_providers(models_dev: Any) -> list[dict[str, Any]]:
     return specs
 
 
+def search_catalog_providers(specs: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
+    """Filter catalog specs by whitespace-separated terms matched on id or label."""
+    terms = [term for term in str(query or "").strip().lower().split() if term]
+    if not terms:
+        return list(specs)
+    return [
+        spec for spec in specs
+        if all(term in f"{spec['id']} {spec['label']}".lower() for term in terms)
+    ]
+
+
 def fetch_models_dev(
     fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
     timeout: float = 30.0,

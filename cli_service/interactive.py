@@ -259,6 +259,109 @@ def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
     return selected, [p.name for p in selected]
 
 
+def _catalog_pick(specs, existing, *, page_size: int = 20):
+    """Pick a catalog provider by number, with inline text search and paging.
+
+    Typing a number selects an entry (or page navigation); typing any other
+    text filters the catalog right at the prompt. Returns the selected spec
+    dict, or None when the user goes back / cancels.
+    """
+    from endpoint.provider_sync import search_catalog_providers
+
+    query = ""
+    page = 0
+    while True:
+        matches = search_catalog_providers(specs, query)
+        page_count = max(1, (len(matches) + page_size - 1) // page_size)
+        page = max(0, min(page, page_count - 1))
+        start = page * page_size
+        shown = matches[start:start + page_size]
+
+        labels = []
+        for spec in shown:
+            env = ", ".join(spec["env"][:2]) if spec["env"] else "no key needed / set later"
+            added = "  (already added)" if spec["id"] in existing else ""
+            labels.append(
+                f"{spec['label']} ({spec['id']}) - {spec['models_count']} models - "
+                f"{spec['protocol']} - {env}{added}"
+            )
+        nav = []
+        if page + 1 < page_count:
+            nav.append(("next", f"Next page ({page + 2}/{page_count})"))
+        if page > 0:
+            nav.append(("prev", f"Previous page ({page}/{page_count})"))
+        if query:
+            nav.append(("all", "Show all providers (clear search)"))
+        nav.append(("back", "Back"))
+
+        print_empty()
+        if query:
+            title = f"Provider catalog - search '{query}' - {len(matches)} matches"
+        else:
+            title = f"Provider catalog - {len(matches)} providers"
+        if page_count > 1:
+            title += f" - page {page + 1}/{page_count}"
+        console.print(Text(f"  {title}", style="bold"))
+        console.print()
+        for i, label in enumerate(labels):
+            console.print(Text.assemble(
+                ("  ", ""), (f"{i + 1}.", "cyan"), (f" {label}", ""),
+            ))
+        for j, (_, label) in enumerate(nav):
+            console.print(Text.assemble(
+                ("  ", ""), (f"{len(shown) + j + 1}.", "cyan"), (f" {label}", "dim"),
+            ))
+        print_empty()
+        print_hint("Type a number to select, or type text to search (e.g. deepseek, groq)")
+        if query:
+            print_hint("Type 'all' to clear the search, or press Enter for the next page")
+        elif page_count > 1:
+            print_hint("Press Enter for the next page")
+        try:
+            raw = input("  > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print()
+            print_warning("Cancelled")
+            return None
+
+        if raw.isdigit():
+            idx = int(raw) - 1
+            if 0 <= idx < len(shown):
+                return shown[idx]
+            nav_idx = idx - len(shown)
+            if 0 <= nav_idx < len(nav):
+                action = nav[nav_idx][0]
+                if action == "next":
+                    page += 1
+                elif action == "prev":
+                    page -= 1
+                elif action == "all":
+                    query = ""
+                    page = 0
+                elif action == "back":
+                    return None
+            else:
+                print_error(f"Enter a number 1-{len(shown) + len(nav)}")
+            continue
+
+        if not raw:
+            if page + 1 < page_count:
+                page += 1
+            continue
+
+        q = raw.lower()
+        if q in ("all", "*", "clear", "reset"):
+            query = ""
+            page = 0
+            continue
+        if not search_catalog_providers(specs, q):
+            print_warning(f"No catalog providers match '{raw}'")
+            print_hint("Try a shorter term, or type 'all' to clear the search")
+            continue
+        query = q
+        page = 0
+
+
 def _add_from_catalog_menu(tracker) -> None:
     """Pick a provider from the public models.dev catalog and add it with key + models."""
     from endpoint.provider_sync import (
@@ -284,114 +387,45 @@ def _add_from_catalog_menu(tracker) -> None:
         pause()
         return
     existing = {p.name for p in tracker.list_providers()}
-    page_size = 20
 
-    while True:
-        query = ask(
-            "Search providers by name or id",
-            default="",
-            hint="Leave empty to list all providers, or type to filter (e.g. 'deep', 'groq')",
-        )
-        q = (query or "").strip().lower()
-        if q:
-            matches = [
-                spec for spec in specs
-                if all(term in f"{spec['id']} {spec['label']}".lower() for term in q.split())
-            ]
-            if not matches:
-                print_warning(f"No catalog providers match '{query}'")
-                print_hint("Try a different name, or leave empty to list all providers")
-                continue
-        else:
-            matches = specs
+    spec = _catalog_pick(specs, existing)
+    if spec is None:
+        return
 
-        page = 0
-        page_count = max(1, (len(matches) + page_size - 1) // page_size)
-        chosen = None
-        while chosen is None:
-            page = max(0, min(page, page_count - 1))
-            start = page * page_size
-            shown = matches[start:start + page_size]
-
-            labels = []
-            nav = []
-            for spec in shown:
-                env = ", ".join(spec["env"][:2]) if spec["env"] else "no key needed / set later"
-                added = "  (already added)" if spec["id"] in existing else ""
-                labels.append(
-                    f"{spec['label']} ({spec['id']}) - {spec['models_count']} models - "
-                    f"{spec['protocol']} - {env}{added}"
-                )
-            if page + 1 < page_count:
-                nav.append(("next", f"Next page ({page + 2}/{page_count})"))
-            if page > 0:
-                nav.append(("prev", f"Previous page ({page}/{page_count})"))
-            nav.append(("search", "Search again"))
-            labels.extend(label for _, label in nav)
-
-            title = "Select provider from catalog"
-            if page_count > 1:
-                title += f" - page {page + 1}/{page_count}"
-            idx = choose(
-                labels,
-                title=title,
-                default=0,
-                hint=(
-                    f"Showing {start + 1}-{start + len(shown)} of {len(matches)} matches "
-                    f"({len(specs)} providers available from models.dev)"
-                ),
-            )
-            if idx < len(shown):
-                chosen = shown[idx]
-                break
-            nav_idx = idx - len(shown)
-            action = nav[nav_idx][0] if 0 <= nav_idx < len(nav) else "search"
-            if action == "next":
-                page += 1
-                continue
-            if action == "prev":
-                page -= 1
-                continue
-            break
-
-        if chosen is None:
-            continue
-        spec = chosen
-        if spec["id"] in existing:
-            existing_record = tracker.get_provider(spec["id"])
-            if existing_record and confirm(
-                f"'{spec['id']}' is already configured. Sync its models & pricing now?",
-                default=True,
-            ):
-                _sync_provider_with_ui(tracker, existing_record)
-            pause()
-            return
-
-        env_hint = ", ".join(spec["env"]) if spec["env"] else "Stored in the database"
-        api_key = ask_secret(f"{spec['label']} API key", hint=f"Leave empty to set later - env name: {env_hint}")
-        api_key = (api_key or "").strip() or None
-        try:
-            record = provider_record_from_catalog(spec["id"], models_dev, api_key=api_key)
-            tracker.save_provider(record)
-        except ValueError as exc:
-            print_error(str(exc))
-            pause()
-            return
-
-        priced = sum(
-            1 for entry in record.model_pricing.values()
-            if entry.get("input") or entry.get("output")
-        )
-        print_success(
-            f"Added {spec['label']} ({record.name}): "
-            f"{len(record.models)} models, {priced} with pricing"
-        )
-        print_info(f"Endpoint: {record.base_url}{record.endpoint_path} ({spec['protocol']})")
-        if not api_key:
-            print_hint("No API key set yet - use 'Set API key' when ready")
-        print_hint("Pricing is saved and used automatically to calculate usage cost")
+    if spec["id"] in existing:
+        existing_record = tracker.get_provider(spec["id"])
+        if existing_record and confirm(
+            f"'{spec['id']}' is already configured. Sync its models & pricing now?",
+            default=True,
+        ):
+            _sync_provider_with_ui(tracker, existing_record)
         pause()
         return
+
+    env_hint = ", ".join(spec["env"]) if spec["env"] else "Stored in the database"
+    api_key = ask_secret(f"{spec['label']} API key", hint=f"Leave empty to set later - env name: {env_hint}")
+    api_key = (api_key or "").strip() or None
+    try:
+        record = provider_record_from_catalog(spec["id"], models_dev, api_key=api_key)
+        tracker.save_provider(record)
+    except ValueError as exc:
+        print_error(str(exc))
+        pause()
+        return
+
+    priced = sum(
+        1 for entry in record.model_pricing.values()
+        if entry.get("input") or entry.get("output")
+    )
+    print_success(
+        f"Added {spec['label']} ({record.name}): "
+        f"{len(record.models)} models, {priced} with pricing"
+    )
+    print_info(f"Endpoint: {record.base_url}{record.endpoint_path} ({spec['protocol']})")
+    if not api_key:
+        print_hint("No API key set yet - use 'Set API key' when ready")
+    print_hint("Pricing is saved and used automatically to calculate usage cost")
+    pause()
 
 
 def _add_provider_menu(tracker) -> None:
