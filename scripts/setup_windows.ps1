@@ -110,15 +110,15 @@ function Write-Banner {
     Write-Host ''
     Write-Host ('  ╔' + ('═' * $inner) + '╗') -ForegroundColor Cyan
     foreach ($line in $logo) {
-        Write-Host '  ║' -ForegroundColor Cyan -NoNewline
-        Write-Host (' ' + $line.PadRight($width) + ' ') -ForegroundColor Cyan -NoNewline
-        Write-Host ('║') -ForegroundColor Cyan
+        Write-Host '  ║  ' -ForegroundColor Cyan -NoNewline
+        Write-Host $line.PadRight($width) -ForegroundColor Cyan -NoNewline
+        Write-Host '  ║' -ForegroundColor Cyan
     }
-    $gap = $inner - $tagline.Length - $badge.Length - 4
+    $gap = $width - $tagline.Length - $badge.Length
     if ($gap -lt 1) { $gap = 1 }
-    Write-Host '  ║' -ForegroundColor Cyan -NoNewline
-    Write-Host ('  ' + $tagline + (' ' * $gap) + $badge + '  ') -ForegroundColor DarkGray -NoNewline
-    Write-Host '║' -ForegroundColor Cyan
+    Write-Host '  ║  ' -ForegroundColor Cyan -NoNewline
+    Write-Host ($tagline + (' ' * $gap) + $badge) -ForegroundColor DarkGray -NoNewline
+    Write-Host '  ║' -ForegroundColor Cyan
     Write-Host ('  ╚' + ('═' * $inner) + '╝') -ForegroundColor Cyan
     Write-Host ''
 }
