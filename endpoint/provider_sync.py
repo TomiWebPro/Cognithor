@@ -118,33 +118,6 @@ _CHAT_NPM = frozenset({
 })
 _RESPONSES_NPM = frozenset({"@ai-sdk/openai", "@ai-sdk/azure", "@ai-sdk/xai"})
 
-# Shown first in the catalog picker when the user gives no search term.
-POPULAR_CATALOG_PROVIDERS = (
-    "openai",
-    "anthropic",
-    "openrouter",
-    "deepseek",
-    "groq",
-    "xai",
-    "fireworks-ai",
-    "togetherai",
-    "cerebras",
-    "deepinfra",
-    "cohere",
-    "moonshotai",
-    "minimax",
-    "zai",
-    "vercel",
-    "baseten",
-    "nvidia",
-    "sambanova",
-    "nebius",
-    "siliconflow",
-    "chutes",
-    "venice",
-    "lmstudio",
-)
-
 # Built-in live-catalog presets. Only ``opencode`` and ``commandcode`` are
 # seeded into a fresh database; ``opencode-go`` is available via the catalog.
 # Every other provider is synced through models.dev (see below).

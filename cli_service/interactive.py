@@ -262,7 +262,6 @@ def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
 def _add_from_catalog_menu(tracker) -> None:
     """Pick a provider from the public models.dev catalog and add it with key + models."""
     from endpoint.provider_sync import (
-        POPULAR_CATALOG_PROVIDERS,
         catalog_providers,
         fetch_models_dev,
         provider_record_from_catalog,
@@ -284,14 +283,14 @@ def _add_from_catalog_menu(tracker) -> None:
         print_warning("Provider catalog is empty or unreachable")
         pause()
         return
-    by_id = {spec["id"]: spec for spec in specs}
     existing = {p.name for p in tracker.list_providers()}
+    page_size = 20
 
     while True:
         query = ask(
             "Search providers by name or id",
             default="",
-            hint="Leave empty for popular providers (e.g. type 'deep' or 'groq')",
+            hint="Leave empty to list all providers, or type to filter (e.g. 'deep', 'groq')",
         )
         q = (query or "").strip().lower()
         if q:
@@ -301,33 +300,63 @@ def _add_from_catalog_menu(tracker) -> None:
             ]
             if not matches:
                 print_warning(f"No catalog providers match '{query}'")
-                print_hint("Try a different name, or leave empty to see popular providers")
+                print_hint("Try a different name, or leave empty to list all providers")
                 continue
-            shown = matches[:40]
-            if len(matches) > len(shown):
-                print_hint(f"Showing first {len(shown)} of {len(matches)} matches - refine the search to narrow it down")
         else:
-            shown = [by_id[pid] for pid in POPULAR_CATALOG_PROVIDERS if pid in by_id]
+            matches = specs
 
-        labels = []
-        for spec in shown:
-            env = ", ".join(spec["env"][:2]) if spec["env"] else "no key needed / set later"
-            added = "  (already added)" if spec["id"] in existing else ""
-            labels.append(
-                f"{spec['label']} ({spec['id']}) - {spec['models_count']} models - "
-                f"{spec['protocol']} - {env}{added}"
+        page = 0
+        page_count = max(1, (len(matches) + page_size - 1) // page_size)
+        chosen = None
+        while chosen is None:
+            page = max(0, min(page, page_count - 1))
+            start = page * page_size
+            shown = matches[start:start + page_size]
+
+            labels = []
+            nav = []
+            for spec in shown:
+                env = ", ".join(spec["env"][:2]) if spec["env"] else "no key needed / set later"
+                added = "  (already added)" if spec["id"] in existing else ""
+                labels.append(
+                    f"{spec['label']} ({spec['id']}) - {spec['models_count']} models - "
+                    f"{spec['protocol']} - {env}{added}"
+                )
+            if page + 1 < page_count:
+                nav.append(("next", f"Next page ({page + 2}/{page_count})"))
+            if page > 0:
+                nav.append(("prev", f"Previous page ({page}/{page_count})"))
+            nav.append(("search", "Search again"))
+            labels.extend(label for _, label in nav)
+
+            title = "Select provider from catalog"
+            if page_count > 1:
+                title += f" - page {page + 1}/{page_count}"
+            idx = choose(
+                labels,
+                title=title,
+                default=0,
+                hint=(
+                    f"Showing {start + 1}-{start + len(shown)} of {len(matches)} matches "
+                    f"({len(specs)} providers available from models.dev)"
+                ),
             )
-        labels.append("Search again")
-        idx = choose(
-            labels,
-            title="Select provider from catalog",
-            default=0,
-            hint=f"{len(specs)} providers available from models.dev",
-        )
-        if idx >= len(shown):
-            continue
+            if idx < len(shown):
+                chosen = shown[idx]
+                break
+            nav_idx = idx - len(shown)
+            action = nav[nav_idx][0] if 0 <= nav_idx < len(nav) else "search"
+            if action == "next":
+                page += 1
+                continue
+            if action == "prev":
+                page -= 1
+                continue
+            break
 
-        spec = shown[idx]
+        if chosen is None:
+            continue
+        spec = chosen
         if spec["id"] in existing:
             existing_record = tracker.get_provider(spec["id"])
             if existing_record and confirm(
