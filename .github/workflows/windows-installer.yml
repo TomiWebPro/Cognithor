@@ -71,22 +71,25 @@ jobs:
           }
           if ($failed) { exit 1 }
 
-      - name: Fresh install through the iex-style launcher (piped input)
+      - name: Fresh install through the iex-style launcher
+        env:
+          COGNITHOR_SETUP_NONINTERACTIVE: "1"
         run: |
           # Simulate `irm ... | iex` without depending on raw.githubusercontent.com
           # still propagating this commit: run the exact launcher text via iex
-          # from a temp script file, then feed the interactive prompts on stdin.
+          # from a temp script file. The script runs in non-interactive mode
+          # (env var above) so no prompts are needed in CI.
           $repo = (Get-Location).Path
           $launcher = Join-Path $env:TEMP 'cognithor-iex-ci.ps1'
           Set-Content -Path $launcher -Encoding ASCII -Value "Get-Content -Raw '$repo\scripts\install.ps1' | Invoke-Expression"
           try {
-            $raw = "`nq`n" | powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher 2>&1
+            $raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher 2>&1
           } finally {
             Remove-Item $launcher -Force -ErrorAction SilentlyContinue
           }
           $text = ($raw | Out-String)
           Write-Host $text
-          foreach ($needle in @('[1/6]', 'Checking your system', 'Locating Cognithor', 'Setting up the virtual environment', 'Installing dependencies', 'Preparing databases', 'Admin account created', 'You are ready', 'What next?')) {
+          foreach ($needle in @('[1/6]', 'Checking your system', 'Locating Cognithor', 'Setting up the virtual environment', 'Installing dependencies', 'Preparing databases', 'Admin account created', 'One-time password file deleted', 'You are ready', 'What next?', 'Non-interactive mode - setup complete')) {
             if ($text -notmatch [regex]::Escape($needle)) {
               Write-Host "::error::installer output missing expected marker: $needle"
               exit 1
@@ -148,11 +151,13 @@ jobs:
           }
 
       - name: Idempotent re-run via local launcher keeps existing data
+        env:
+          COGNITHOR_SETUP_NONINTERACTIVE: "1"
         run: |
-          $raw = "y`nq`n" | powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 2>&1
+          $raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 2>&1
           $text = ($raw | Out-String)
           Write-Host $text
-          foreach ($needle in @('Virtual environment already exists', 'Existing Cognithor data found', 'Keeping existing databases', 'You are ready')) {
+          foreach ($needle in @('Virtual environment already exists', 'Existing Cognithor data found', 'Non-interactive mode: keeping existing databases', 'You are ready', 'Non-interactive mode - setup complete')) {
             if ($text -notmatch [regex]::Escape($needle)) {
               Write-Host "::error::re-run output missing expected marker: $needle"
               exit 1

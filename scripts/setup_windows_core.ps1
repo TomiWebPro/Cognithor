@@ -34,6 +34,7 @@ $script:PythonExe = $null
 $script:VenvPython = $null
 $script:GitExe = $null
 $script:LogFile = Join-Path $env:TEMP 'cognithor-setup.log'
+$script:NonInteractive = ($env:COGNITHOR_SETUP_NONINTERACTIVE -in @('1', 'true', 'yes', 'on'))
 
 function Write-Plain([string]$Text, [ConsoleColor]$Color = 'Gray') {
     Write-Host $Text -ForegroundColor $Color
@@ -285,6 +286,10 @@ function Install-With-Winget {
         Write-Hint "Install it manually: $ManualUrl"
         return $false
     }
+    if ($script:NonInteractive) {
+        Write-Warn "$Name is missing — install it manually: $ManualUrl"
+        return $false
+    }
     Write-Host ''
     $answer = Read-Host "  $Name is missing. Install it now with winget? [Y/n]"
     if ($answer -match '^\s*(n|no)\s*$') { return $false }
@@ -411,6 +416,23 @@ function Invoke-Onboarding {
     }
 }
 
+function Remove-CredentialFile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $true }
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
+        try {
+            try { [System.IO.File]::SetAttributes($Path, [System.IO.FileAttributes]::Normal) } catch { }
+            Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+        } catch {
+            Start-Sleep -Milliseconds 300
+        }
+        if (-not (Test-Path -LiteralPath $Path)) { return $true }
+    }
+    try {
+        [System.IO.File]::Delete($Path)
+    } catch { }
+    return (-not (Test-Path -LiteralPath $Path))
+}
+
 function Show-CredentialsIfAny {
     $credFile = Get-BootstrapFile
     if (-not (Test-Path -LiteralPath $credFile)) { return }
@@ -429,28 +451,19 @@ function Show-CredentialsIfAny {
     Write-Ok 'Admin account created'
     Show-CredentialsCard -Username $username -Password $password -FilePath $credFile
 
+    if ($script:NonInteractive) {
+        if (Remove-CredentialFile $credFile) {
+            Write-Ok 'One-time password file deleted'
+        } else {
+            Write-Warn "Could not delete $credFile - remove it manually."
+        }
+        return
+    }
+
     while ($true) {
         $answer = Read-Host '  Press Enter once you have saved the password (deletes the one-time file)'
         if ($null -eq $answer) { return }
-        $deleted = $false
-        for ($attempt = 0; $attempt -lt 5 -and -not $deleted; $attempt++) {
-            try {
-                if (Test-Path -LiteralPath $credFile) {
-                    try { [System.IO.File]::SetAttributes($credFile, [System.IO.FileAttributes]::Normal) } catch { }
-                    Remove-Item -LiteralPath $credFile -Force -ErrorAction Stop
-                }
-                $deleted = -not (Test-Path -LiteralPath $credFile)
-            } catch {
-                Start-Sleep -Milliseconds 300
-            }
-        }
-        if (-not $deleted) {
-            try {
-                [System.IO.File]::Delete($credFile)
-                $deleted = -not (Test-Path -LiteralPath $credFile)
-            } catch { }
-        }
-        if ($deleted) {
+        if (Remove-CredentialFile $credFile) {
             Write-Ok 'One-time password file deleted'
         } else {
             Write-Warn "Could not delete $credFile - remove it manually."
@@ -523,6 +536,18 @@ function Show-ConnectionDetails {
 }
 
 function Show-NextStepsMenu {
+    if ($script:NonInteractive) {
+        Write-Host ''
+        Show-Panel -Title 'What next?' -Lines @(
+            '[1]  Start the API server now',
+            '[2]  Create your first agent (interactive menu)',
+            '[3]  Start the simulator',
+            '[4]  Show connection details & commands',
+            '[q]  Quit'
+        )
+        Write-Hint 'Non-interactive mode - setup complete.'
+        return
+    }
     while ($true) {
         Write-Host ''
         Show-Panel -Title 'What next?' -Lines @(
@@ -673,13 +698,17 @@ function Invoke-Setup {
     try {
         if (Test-Path -LiteralPath $dbPath) {
             Write-Ok 'Existing Cognithor data found'
-            $answer = Read-Host '  Keep existing data? [Y/n]  (n = wipe everything and start fresh)'
-            if ($null -eq $answer) { throw 'cancelled' }
-            if ($answer -match '^\s*(n|no)\s*$') {
-                Invoke-Onboarding -Mode reset
-                Write-Ok 'Databases reset and freshly initialised'
+            if ($script:NonInteractive) {
+                Write-Info 'Non-interactive mode: keeping existing databases'
             } else {
-                Write-Ok 'Keeping existing databases'
+                $answer = Read-Host '  Keep existing data? [Y/n]  (n = wipe everything and start fresh)'
+                if ($null -eq $answer) { throw 'cancelled' }
+                if ($answer -match '^\s*(n|no)\s*$') {
+                    Invoke-Onboarding -Mode reset
+                    Write-Ok 'Databases reset and freshly initialised'
+                } else {
+                    Write-Ok 'Keeping existing databases'
+                }
             }
         } else {
             Invoke-Onboarding -Mode init
