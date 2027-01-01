@@ -42,6 +42,25 @@ def test_installer_keeps_existing_data_and_backs_up_before_reset() -> None:
     assert "COGNITHOR_SETUP_NONINTERACTIVE" in text
 
 
+def test_windows_installer_defaults_to_encrypted_databases() -> None:
+    reqs = (ROOT / "requirements-windows.txt").read_text(encoding="utf-8")
+    assert "sqlcipher3==" in reqs
+    core = (ROOT / "scripts" / "setup_windows_core.ps1").read_bytes().decode("utf-8-sig")
+    assert "function Ensure-SqlCipherDriver" in core
+    assert "sqlcipher3.dbapi2" in core
+    assert "sqlcipher3==0.7.0" in core
+    assert "SQLCipher encryption driver installed" in core
+    assert "Encrypted databases created in data\\" in core
+    # Interactive/server launch commands must not force plain-text.
+    assert "cli_service.server --no-encrypt" not in core
+    assert "cli_service.server -i --no-encrypt" not in core
+    assert "onboarding reset --force --no-encrypt" not in core
+    assert "onboarding init --no-encrypt" not in core
+    # The CLI probe accepts both SQLCipher drivers.
+    interactive_src = (ROOT / "cli_service" / "interactive.py").read_text(encoding="utf-8")
+    assert "from sqlcipher3 import dbapi2" in interactive_src
+
+
 def test_credential_file_deletion_needs_two_step_exact_confirmation() -> None:
     text = (ROOT / "scripts" / "setup_windows_core.ps1").read_bytes().decode("utf-8-sig")
     assert 'Keep the one-time password file? [Y/n]' in text

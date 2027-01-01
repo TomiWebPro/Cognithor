@@ -35,6 +35,7 @@ $script:VenvPython = $null
 $script:GitExe = $null
 $script:LogFile = Join-Path $env:TEMP 'cognithor-setup.log'
 $script:NonInteractive = ($env:COGNITHOR_SETUP_NONINTERACTIVE -in @('1', 'true', 'yes', 'on'))
+$script:HasSqlCipher = $false
 
 function Write-Plain([string]$Text, [ConsoleColor]$Color = 'Gray') {
     Write-Host $Text -ForegroundColor $Color
@@ -397,13 +398,52 @@ function Get-BootstrapFile {
     return (Join-Path $HOME '.config\cognithor\bootstrap-admin-password')
 }
 
+function Test-SqlCipherDriver {
+    $cipherCode = '-c "import sqlcipher3.dbapi2 as d; c = d.connect('':memory:''); assert c.execute(''PRAGMA cipher_version'').fetchone()[0]"'
+    $log = Join-Path $env:TEMP 'cognithor-setup-cipher.log'
+    $code = Invoke-Process -Label 'Checking SQLCipher driver' -FilePath $script:VenvPython `
+        -Arguments $cipherCode -WorkingDirectory $script:RepoDir -LogPath $log
+    return ($code -eq 0)
+}
+
+function Ensure-SqlCipherDriver {
+    if (Test-SqlCipherDriver) { return $true }
+    $log = Join-Path $env:TEMP 'cognithor-setup-cipher.log'
+    $null = Invoke-Process -Label 'Installing SQLCipher driver' -FilePath $script:VenvPython `
+        -Arguments '-m pip install --disable-pip-version-check --no-input sqlcipher3==0.7.0' `
+        -WorkingDirectory $script:RepoDir -LogPath $log
+    return (Test-SqlCipherDriver)
+}
+
+function Test-DatabaseEncrypted {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $buffer = New-Object byte[] 16
+            $read = $stream.Read($buffer, 0, 16)
+            if ($read -lt 16) { return $false }
+            $magic = [System.Text.Encoding]::ASCII.GetString($buffer)
+            return (-not $magic.StartsWith('SQLite format 3'))
+        } finally {
+            $stream.Close()
+        }
+    } catch {
+        return $false
+    }
+}
+
 function Invoke-Onboarding {
     param([ValidateSet('init', 'reset')] [string]$Mode)
 
+    # Default: SQLCipher-encrypted databases. Fall back to plain-text only if
+    # the SQLCipher driver could not be installed on this machine.
+    $encFlag = if ($script:HasSqlCipher) { '' } else { ' --no-encrypt' }
     $arguments = if ($Mode -eq 'reset') {
-        '-m cli_service.onboarding reset --force --no-encrypt'
+        "-m cli_service.onboarding reset --force$encFlag"
     } else {
-        '-m cli_service.onboarding init --no-encrypt'
+        "-m cli_service.onboarding init$encFlag"
     }
     $log = Join-Path $env:TEMP 'cognithor-setup-onboarding.log'
     $label = if ($Mode -eq 'reset') { 'Resetting databases' } else { 'Preparing databases' }
@@ -493,7 +533,7 @@ function Start-ApiServer {
     Write-Host ''
     Push-Location -LiteralPath $script:RepoDir
     try {
-        & $script:VenvPython -m cli_service.server --no-encrypt
+        & $script:VenvPython -m cli_service.server
     } finally {
         Pop-Location
     }
@@ -508,7 +548,7 @@ function Start-InteractiveCli {
     Write-Host ''
     Push-Location -LiteralPath $script:RepoDir
     try {
-        & $script:VenvPython -m cli_service.server -i --no-encrypt
+        & $script:VenvPython -m cli_service.server -i
     } finally {
         Pop-Location
     }
@@ -537,8 +577,8 @@ function Show-ConnectionDetails {
         "Install dir  $($script:RepoDir)",
         "Databases    $($script:RepoDir)\data",
         '',
-        'Start the server:   .\.venv\Scripts\python.exe -m cli_service.server --no-encrypt',
-        'Management CLI:     .\.venv\Scripts\python.exe -m cli_service.server -i --no-encrypt',
+        'Start the server:   .\.venv\Scripts\python.exe -m cli_service.server',
+        'Management CLI:     .\.venv\Scripts\python.exe -m cli_service.server -i',
         'Simulator:          .\.venv\Scripts\python.exe -m cli_service.server -s',
         'Re-run this setup:  .\scripts\setup_windows.ps1'
     )
@@ -702,12 +742,27 @@ function Invoke-Setup {
     }
     Write-Ok 'Dependencies installed'
 
+    # SQLCipher is installed and verified by default so new databases are encrypted.
+    $script:HasSqlCipher = Ensure-SqlCipherDriver
+    if ($script:HasSqlCipher) {
+        Write-Ok 'SQLCipher encryption driver installed'
+    } else {
+        Write-Warn 'SQLCipher driver could not be installed - databases will stay plain-text'
+        Write-Hint "Install manually: .\.venv\Scripts\python.exe -m pip install sqlcipher3==0.7.0"
+    }
+
     # --- 5/6 databases -------------------------------------------------------
     Write-Step 5 6 'Preparing databases'
     $dbPath = Join-Path $script:RepoDir 'data\cognithor.db'
     try {
         if (Test-Path -LiteralPath $dbPath) {
             Write-Ok 'Existing Cognithor data found'
+            if (Test-DatabaseEncrypted $dbPath) {
+                Write-Ok 'Existing databases are encrypted (SQLCipher)'
+            } else {
+                Write-Warn 'Existing databases are plain-text SQLite'
+                Write-Hint 'Encrypt them from the management CLI: Database Management -> Encrypt database'
+            }
             if ($script:NonInteractive) {
                 Write-Info 'Non-interactive mode: keeping existing databases'
             } else {
@@ -738,6 +793,11 @@ function Invoke-Setup {
                         }
                         Invoke-Onboarding -Mode reset
                         Write-Ok 'Databases reset and freshly initialised'
+                        if ($script:HasSqlCipher) {
+                            Write-Ok 'New databases are encrypted with SQLCipher'
+                        } else {
+                            Write-Warn 'New databases are plain-text (SQLCipher driver unavailable)'
+                        }
                         Write-Dim "Previous databases were backed up to $backupDir"
                     } else {
                         Write-Ok 'Reset not confirmed — keeping existing databases'
@@ -748,7 +808,11 @@ function Invoke-Setup {
             }
         } else {
             Invoke-Onboarding -Mode init
-            Write-Ok 'Databases created in data\'
+            if ($script:HasSqlCipher) {
+                Write-Ok 'Encrypted databases created in data\ (SQLCipher)'
+            } else {
+                Write-Warn 'Plain-text databases created in data\ (SQLCipher driver unavailable)'
+            }
         }
     } catch {
         if ("$($_.Exception.Message)" -eq 'cancelled') {

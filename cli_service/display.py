@@ -247,7 +247,7 @@ def print_encryption_status_panel(
     )
     driver_line = Text.assemble(
         ("  Driver:  ", ""),
-        ("pysqlcipher3 ", ""),
+        ("SQLCipher ", ""),
         ("✓ installed" if pysqlcipher_available else "✗ NOT installed",
          "bold green" if pysqlcipher_available else "bold red"),
     )

@@ -50,10 +50,14 @@ def db_exists() -> bool:
 
 PYSQLCIPHER_AVAILABLE = False
 try:
-    from pysqlcipher3 import dbapi2 as _pysqlcipher
+    from pysqlcipher3 import dbapi2 as _pysqlcipher  # noqa: F401
     PYSQLCIPHER_AVAILABLE = True
 except ImportError:
-    pass
+    try:
+        from sqlcipher3 import dbapi2 as _pysqlcipher  # noqa: F401
+        PYSQLCIPHER_AVAILABLE = True
+    except ImportError:
+        pass
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "cognithor.db"
@@ -2195,8 +2199,8 @@ def _copy_to_clipboard(text: str) -> bool:
 
 def _do_encrypt() -> None:
     if not PYSQLCIPHER_AVAILABLE:
-        print_error("pysqlcipher3 is not installed. Cannot encrypt.")
-        print_info("Install: pip install pysqlcipher3")
+        print_error("No SQLCipher driver is installed. Cannot encrypt.")
+        print_info("Install: pip install sqlcipher3")
         pause()
         return
 
@@ -2274,9 +2278,9 @@ def cmd_database_menu() -> None:
             print_empty()
             console.print(Panel(
                 Text(
-                    "pysqlcipher3 is required to enable encryption.\n\n"
-                    "  sudo apt install libsqlcipher-dev\n"
-                    "  pip install pysqlcipher3",
+                    "A SQLCipher driver is required to enable encryption.\n\n"
+                    "  pip install sqlcipher3\n"
+                    "  (on Linux, pysqlcipher3 + libsqlcipher-dev also works)",
                     style="yellow",
                 ),
                 title="[bold yellow]Encryption unavailable[/bold yellow]",

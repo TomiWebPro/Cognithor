@@ -92,7 +92,7 @@ jobs:
           }
           $text = ($raw | Out-String)
           Write-Host $text
-          foreach ($needle in @('[1/6]', 'Checking your system', 'Locating Cognithor', 'Setting up the virtual environment', 'Installing dependencies', 'Preparing databases', 'Admin account created', 'One-time password file deleted', 'You are ready', 'What next?', 'Non-interactive mode - setup complete')) {
+          foreach ($needle in @('[1/6]', 'Checking your system', 'Locating Cognithor', 'Setting up the virtual environment', 'Installing dependencies', 'SQLCipher encryption driver installed', 'Preparing databases', 'Encrypted databases created in data\', 'Admin account created', 'One-time password file deleted', 'You are ready', 'What next?', 'Non-interactive mode - setup complete')) {
             if ($text -notmatch [regex]::Escape($needle)) {
               Write-Host "::error::installer output missing expected marker: $needle"
               exit 1
@@ -107,20 +107,26 @@ jobs:
       - name: Verify seeded providers, schema version and model columns
         run: |
           @'
-          import sqlite3, sys
-          db = sqlite3.connect("data/cognithor.db")
-          names = {r[0] for r in db.execute("select name from providers")}
+          import sys
+          from pathlib import Path
+          # The installer defaults to SQLCipher-encrypted databases.
+          head = Path("data/cognithor.db").read_bytes()[:16]
+          if head.startswith(b"SQLite format 3"):
+              sys.exit("database is plain-text; installer default must be encrypted")
+          from secure_db_service import SecureDbService
+          svc = SecureDbService(db_path=Path("data/cognithor.db"), use_encryption=True)
+          names = {r["name"] for r in svc.query("select name from providers")}
           required = {"opencode", "commandcode"}
           if not required <= names:
               sys.exit(f"missing seeded provider rows: {sorted(required - names)}")
-          cols = {r[1] for r in db.execute("pragma table_info(providers)")}
+          cols = {r["name"] for r in svc.query("pragma table_info(providers)")}
           for col in ("model_pricing", "model_routes"):
               if col not in cols:
                   sys.exit(f"missing providers.{col}")
-          version = db.execute("select max(version) from schema_version").fetchone()[0]
+          version = svc.query_one("select max(version) as v from schema_version")["v"]
           if version != 3:
               sys.exit(f"unexpected schema version: {version}")
-          print("database seed OK:", sorted(names))
+          print("encrypted database seed OK:", sorted(names))
           '@ | .\.venv\Scripts\python.exe -
           if ($LASTEXITCODE -ne 0) { Write-Host '::error::database seed verification failed'; exit 1 }
 
@@ -129,7 +135,7 @@ jobs:
           $python = Join-Path (Get-Location).Path '.venv\Scripts\python.exe'
           $out = Join-Path $env:TEMP 'cognithor-ci-server.out'
           $err = Join-Path $env:TEMP 'cognithor-ci-server.err'
-          $proc = Start-Process -FilePath $python -ArgumentList @('-m', 'cli_service.server', '--no-encrypt') -WorkingDirectory (Get-Location).Path -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+          $proc = Start-Process -FilePath $python -ArgumentList @('-m', 'cli_service.server') -WorkingDirectory (Get-Location).Path -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
           $healthy = $false
           try {
             for ($i = 0; $i -lt 60; $i++) {
@@ -162,7 +168,7 @@ jobs:
           $raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 2>&1
           $text = ($raw | Out-String)
           Write-Host $text
-          foreach ($needle in @('Virtual environment already exists', 'Existing Cognithor data found', 'Non-interactive mode: keeping existing databases', 'You are ready', 'Non-interactive mode - setup complete')) {
+          foreach ($needle in @('Virtual environment already exists', 'Existing Cognithor data found', 'Existing databases are encrypted (SQLCipher)', 'Non-interactive mode: keeping existing databases', 'You are ready', 'Non-interactive mode - setup complete')) {
             if ($text -notmatch [regex]::Escape($needle)) {
               Write-Host "::error::re-run output missing expected marker: $needle"
               exit 1
