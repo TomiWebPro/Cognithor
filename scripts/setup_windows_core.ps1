@@ -465,8 +465,8 @@ function Show-CredentialsIfAny {
     $keepAnswer = Read-Host '  Keep the one-time password file? [Y/n]  (n = delete it now)'
     if ($null -eq $keepAnswer) { return }
     if ($keepAnswer -match '^\s*(n|no)\s*$') {
-        $confirmDelete = Read-Host '  Type "No, I want it deleted" exactly to delete the one-time file, or press Enter to keep it'
-        if ($null -ne $confirmDelete -and $confirmDelete.Trim() -ceq 'No, I want it deleted') {
+        $confirmDelete = Read-Host '  Type "Confirm, I want it deleted" exactly to delete the one-time file, or press Enter to keep it'
+        if ($null -ne $confirmDelete -and $confirmDelete.Trim() -ceq 'Confirm, I want it deleted') {
             if (Remove-CredentialFile $credFile) {
                 Write-Ok 'One-time password file deleted'
             } else {
