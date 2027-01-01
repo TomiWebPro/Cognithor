@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from app_check import dispatch, install_app, make_services, stop_services
+from apps.cron_job.handler import generate_cron_job_interface
 from core.time.alarm_service import ALARM_MSG_CAP
 from log_service import DbLogHandler
 
@@ -110,34 +111,20 @@ def test_reminder_tab_renders_a_bounded_preview() -> None:
 def test_cron_job_fired_message_is_rendered_capped() -> None:
     """FIXED (#266): a fired job's message renders as a bounded preview.
 
-    Drive the same ``generate_cron_job_interface`` path the simulator uses by
-    opening a tab whose params hold a fired result (what execute's _update_tabs
-    stores), then read the rebuilt interface. Structural only: the whole long
-    message is absent and the bounded preview with its marker is present.
+    Drive ``generate_cron_job_interface`` with the fired result execute's
+    _update_tabs stores (open params may not seed it, #364). Structural only:
+    the whole long message is absent and the bounded preview with its marker
+    is present.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        services, aid = make_services(Path(tmp))
-        try:
-            services["alarm_scheduler"].stop()
-            install_app(services, aid, "cron_job")
+    interfaces = {}
+    for label, message in (("brief", SHORT_MESSAGE), ("long", LONG_MESSAGE)):
+        fired = {"name": "job", "message": message,
+                 "fired_at": "now", "next_run": "later", "run_count": 1}
+        interfaces[label] = generate_cron_job_interface(
+            {"result": {"fired": [fired]}}, tab_label=label)
 
-            tab_ids = []
-            interfaces = {}
-            for label, message in (("brief", SHORT_MESSAGE),
-                                   ("long", LONG_MESSAGE)):
-                fired = {"name": "job", "message": message,
-                         "fired_at": "now", "next_run": "later", "run_count": 1}
-                tab_id, _ = services["app_tab_mgr"].open_app(
-                    aid, "cron_job", tab_label=label,
-                    params={"result": {"fired": [fired]}})
-                tab_ids.append(tab_id)
-                interfaces[label] = services["app_tab_mgr"].refresh_interface(
-                    tab_id, agent_id=aid) or ""
-
-            assert SHORT_MESSAGE in interfaces["brief"]
-            assert LONG_MESSAGE not in interfaces["long"]
-            assert "chars)" in interfaces["long"]
-            # The capped render no longer grows with the stored message.
-            assert len(interfaces["long"]) < len(LONG_MESSAGE)
-        finally:
-            stop_services(services)
+    assert SHORT_MESSAGE in interfaces["brief"]
+    assert LONG_MESSAGE not in interfaces["long"]
+    assert "chars)" in interfaces["long"]
+    # The capped render no longer grows with the stored message.
+    assert len(interfaces["long"]) < len(LONG_MESSAGE)

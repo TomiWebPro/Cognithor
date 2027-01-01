@@ -18,29 +18,11 @@ rendered subset plus counts), never wording. These assertions pin the fixed
 from __future__ import annotations
 
 import json
-import logging
-import tempfile
-from pathlib import Path
 
-import pytest
-
-from app_check import install_app, make_services, stop_services
-from log_service import DbLogHandler
+from apps.memory_search.handler import generate_memory_search_interface
 
 LONG_SNIPPET = "S" * 600
 SHORT_SNIPPET = "brief"
-
-
-@pytest.fixture(autouse=True)
-def _isolate_db_log_handlers():
-    """Detach accumulated root DbLogHandlers (shared harness artifact)."""
-    root = logging.getLogger()
-    saved = root.handlers[:]
-    root.handlers = [h for h in saved if not isinstance(h, DbLogHandler)]
-    try:
-        yield
-    finally:
-        root.handlers = saved
 
 
 def _result(snippet: str) -> dict:
@@ -59,43 +41,34 @@ def _result(snippet: str) -> dict:
     }
 
 
-def test_long_snippets_render_uncapped_at_a_fixed_line_count() -> None:
-    """FIXED (#278): rendered snippets stay under a fixed character budget."""
-    with tempfile.TemporaryDirectory() as tmp:
-        services, aid = make_services(Path(tmp))
-        try:
-            services["alarm_scheduler"].stop()
-            install_app(services, aid, "memory_search")
-            mgr = services["app_tab_mgr"]
+def test_long_snippets_render_capped_at_a_fixed_line_count() -> None:
+    """#278: rendered snippets stay under a fixed character budget."""
+    # Rendered directly: open params may not seed ``result`` (#364).
+    interfaces = {
+        label: generate_memory_search_interface(
+            {"result": _result(snippet)}, tab_label=label
+        )
+        for label, snippet in (("short", SHORT_SNIPPET), ("long", LONG_SNIPPET))
+    }
 
-            interfaces = {}
-            for label, snippet in (("short", SHORT_SNIPPET), ("long", LONG_SNIPPET)):
-                tab_id, _ = mgr.open_app(
-                    aid, "memory_search", tab_label=label,
-                    params={"result": _result(snippet)},
-                )
-                interfaces[label] = mgr.refresh_interface(tab_id, agent_id=aid) or ""
-
-            # Both results have 30 matches. The long snippets are capped per
-            # line with a hidden-length marker, so the interface no longer
-            # grows with the model-controlled snippet width.
-            assert LONG_SNIPPET not in interfaces["long"]
-            assert "chars)" in interfaces["long"]
-            assert len(interfaces["long"]) <= 8000 + 200
-        finally:
-            stop_services(services)
+    # Both results have 30 matches. The long snippets are capped per line with
+    # a hidden-length marker, so the interface no longer grows with the
+    # model-controlled snippet width.
+    assert SHORT_SNIPPET in interfaces["short"]
+    assert LONG_SNIPPET not in interfaces["long"]
+    assert "chars)" in interfaces["long"]
+    assert len(interfaces["long"]) <= 8000 + 200
 
 
-def test_execute_persists_the_full_matches_list() -> None:
+def test_execute_persists_only_the_rendered_matches() -> None:
     """FIXED (#278): only the rendered subset of matches is persisted."""
     from apps.memory_search.handler import MemorySearchHandler
 
     class _FakeCtx:
         def get_memory_tiers(self, agent_id, tier, cap):
             if tier != "notes":
-                return
-            for i in range(30):
-                yield (f"n{i}", "zebra " + "S" * 700, "now")
+                return []
+            return [(f"n{i}", "zebra " + "S" * 700, "now") for i in range(30)]
 
     handler = MemorySearchHandler(context=_FakeCtx())
     result = handler.execute({
