@@ -5,6 +5,13 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from endpoint import EndpointManager, ProviderRecord
+from endpoint.local_services import (
+    SERVICES,
+    find_local_services,
+    local_provider,
+    provider_of,
+)
+from endpoint.model_catalog import change_models, provider_offer
 from endpoint.provider_sync import sync_provider_models
 from endpoint.providers import DEFAULT_BODY_TEMPLATE, validate_provider_target
 
@@ -230,6 +237,94 @@ async def sync_provider(
     except Exception as e:
         raise HTTPException(status_code=502, detail=sanitize_provider_error(e))
     return {"provider": _redact_provider(existing), **summary}
+
+
+def _model_ids(payload: dict, key: str) -> list[str]:
+    ids = payload.get(key) or []
+    if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+        raise HTTPException(status_code=422, detail=f"Field '{key}' must be a list of model names")
+    return list(dict.fromkeys(ids))
+
+
+async def _outside(work):
+    """Runs work that asks a provider, in a thread, with readable errors."""
+    try:
+        return await run_in_threadpool(work)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=sanitize_provider_error(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=sanitize_provider_error(e))
+
+
+@router.get("/providers/{name}/catalog", dependencies=[Depends(require_admin)])
+async def provider_catalog(
+    name: str,
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Every model the provider offers, described; nothing is stored."""
+    existing = endpoint_mgr.tracker.get_provider(name)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    return await _outside(lambda: provider_offer(existing))
+
+
+@router.post("/providers/{name}/models", dependencies=[Depends(require_admin)])
+async def change_provider_models(
+    name: str,
+    payload: dict,
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Add and remove single models: ``{"add": [...], "remove": [...]}``."""
+    add, remove = _model_ids(payload, "add"), _model_ids(payload, "remove")
+    if endpoint_mgr.tracker.get_provider(name) is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    def _run():
+        record = endpoint_mgr.tracker.get_provider(name)
+        changed = change_models(record, add, remove)
+        endpoint_mgr.register_provider(record)
+        return {"provider": _redact_provider(record), **changed}
+
+    return await _outside(_run)
+
+
+@router.get("/local-services", dependencies=[Depends(require_admin)])
+async def local_services(
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Model servers that answer on this computer right now."""
+    return await run_in_threadpool(
+        lambda: find_local_services(endpoint_mgr.tracker.list_providers())
+    )
+
+
+@router.post("/local-services/{service_id}/connect", dependencies=[Depends(require_admin)])
+async def connect_local_service(
+    service_id: str,
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Make a local service a provider, or add the models it has got since."""
+    if service_id not in SERVICES:
+        raise HTTPException(status_code=404, detail="Unknown local service")
+
+    def _run():
+        fresh = local_provider(service_id)
+        record = provider_of(service_id, endpoint_mgr.tracker.list_providers())
+        if record is None:
+            if endpoint_mgr.tracker.get_provider(service_id) is not None:
+                raise ValueError(f"Another provider is already called '{service_id}'")
+            record = fresh
+        for model_id in fresh.models:
+            record.models.setdefault(model_id, model_id)
+            record.model_pricing.setdefault(model_id, fresh.model_pricing[model_id])
+        endpoint_mgr.register_provider(record)
+        return _redact_provider(record)
+
+    return await _outside(_run)
 
 
 @router.post("/providers/{name}/test", dependencies=[Depends(require_admin)])

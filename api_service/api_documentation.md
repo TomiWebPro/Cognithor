@@ -217,10 +217,32 @@ replaying a stored key.
 | `DELETE` | `/providers/{name}` | Delete provider |
 | `POST` | `/providers/{name}/test` | Test provider connectivity (or specific model if `model` in body) |
 | `POST` | `/providers/{name}/test-model/{model}` | Test a specific model by name |
+| `GET` | `/providers/{name}/catalog` | What the provider offers right now (admin) |
+| `POST` | `/providers/{name}/models` | Add and remove models, `{"add": [...], "remove": [...]}` (admin) |
+| `GET` | `/local-services` | Programs for models, pictures, voices and more that answer on this computer (admin) |
+| `POST` | `/local-services/{id}/connect` | Make a local service a provider, or add its new models to the one that already talks to it (admin) |
+
+`catalog` asks live and keeps the answer for at most ten minutes. The list comes
+from OpenRouter, the provider's own server or models.dev, whichever knows the
+provider; `source` names it. Each model has `id`, `name`, `description`, `kind`
+(`chat`, `image`, `video`, `audio`, `embedding`, `other`), `tier` (`flagship`,
+`second`, `flash`, `flash-lite`, read from the name), prices in US dollars per
+million tokens, `context`, `max_output`, `released`, `rank` (1 is the most used),
+`free`, `open_weights`, `added` and `usable`. Agents can only use `chat` models.
+
+`POST .../models` changes nothing but the lists it was given: the key, the
+address and all other models stay as they are. Adding a model also stores its
+prices, its context, and whether it refuses a temperature.
+
+`local-services` asks the usual ports of this computer, never another one. Each
+entry has `id`, `label`, `kind` (`chat`, `image`, `voice`, `search`, `memory`,
+`code`, `automation`), `models`, `connectable` (its models can answer agents),
+`provider` and `added` (the provider that talks to it and the models it has),
+and `app` with `tasks` (what agents can have it do, and through which app).
 
 ### Agents
 
-All agent endpoints require authentication and use encrypted payloads. Each agent is identified by a unique 6-character alphanumeric ID (`agent_id`). Models are linked via `model_ref` in the format `provider::model_name` (e.g. `openai::gpt-4o`).
+All agent endpoints require authentication and use encrypted payloads. Each agent is identified by a unique 6-character alphanumeric ID (`agent_id`). Models are linked via `model_ref` in the format `provider::model_name` (e.g. `openai::gpt-6.2-sol`).
 
 Agents are owned by the JWT user that created them (`agents.owner`). Every
 per-agent route — agents, notes, diary, alarms, apps and tab persistence —
@@ -247,8 +269,8 @@ caller's agents (admin: all).
 {
   "name": "MyAgent",
   "context_window": 8192,
-  "model_ref": "openai::gpt-4o",
-  "backup_model_ref": "anthropic::claude-sonnet-4-20250514",
+  "model_ref": "openai::gpt-6.2-sol",
+  "backup_model_ref": "anthropic::claude-sonnet-5-6",
   "show_notes": true,
   "show_diary": true
 }
@@ -261,8 +283,8 @@ caller's agents (admin: all).
   "agent_id": "aB3xK9",
   "name": "MyAgent",
   "context_window": 8192,
-  "model_ref": "openai::gpt-4o",
-  "backup_model_ref": "anthropic::claude-sonnet-4-20250514",
+  "model_ref": "openai::gpt-6.2-sol",
+  "backup_model_ref": "anthropic::claude-sonnet-5-6",
   "show_notes": true,
   "show_diary": true,
   "created_at": "...",
@@ -275,7 +297,7 @@ caller's agents (admin: all).
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | string | required | Friendly agent name |
-| `context_window` | int | 4096 | Max token limit for context |
+| `context_window` | int | 1000000 | Max token limit for context |
 | `model_ref` | string | null | Primary model in `provider::model` format |
 | `backup_model_ref` | string | null | Fallback model |
 | `max_past_actions` | int | 15 | Number of past actions in context (min 3) |
@@ -352,7 +374,7 @@ or the run is cancelled.
   "turns": [
     {"response": "", "command_results": [{"command": "execute", "data": {...}}]}
   ],
-  "usage": {"input_tokens": 0, "output_tokens": 0, "cost": 0.0, "model": "gpt-4o"},
+  "usage": {"input_tokens": 0, "output_tokens": 0, "cost": 0.0, "model": "gpt-6.2-sol"},
   "elapsed_seconds": 3.4
 }
 ```

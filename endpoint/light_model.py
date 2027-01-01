@@ -18,6 +18,10 @@ _TINY = frozenset({"nano", "micro", "lite", "tiny"})
 _LIGHT = frozenset({
     "haiku", "luna", "mini", "flash", "small", "instant", "air", "turbo",
 })
+_MIDDLE = frozenset({"sonnet", "medium", "plus", "sol", "terra"})
+_LARGE = frozenset({
+    "opus", "fable", "mythos", "astra", "pro", "ultra", "large", "max", "prime",
+})
 # Models for something else than a conversation.
 _NOT_CHAT = frozenset({
     "embed", "embedding", "embeddings", "rerank", "reranker", "tts", "stt",
@@ -45,6 +49,31 @@ def _maker(model_id: str) -> str:
         return name.rsplit("/", 2)[-2]
     match = re.match(r"[a-z]+", name)
     return match.group(0) if match else name
+
+
+def model_words(model_id: str) -> set[str]:
+    """The words of a model name, lower case."""
+    return set(_words(model_id))
+
+
+def model_maker(model_id: str) -> str:
+    return _maker(model_id)
+
+
+def name_size(model_id: str) -> Optional[int]:
+    """Size class as the name tells it: 0 (lightest) to 3, None if it does not.
+
+    The Orbit view of the frontend draws its strands by the same words.
+    """
+    words = set(_words(model_id.rsplit("/", 1)[-1]))
+    for size, known in ((0, _TINY), (1, _LIGHT), (3, _LARGE), (2, _MIDDLE)):
+        if words & known:
+            return size
+    billions = [int(m.group(1)) for m in map(_BILLIONS.match, sorted(words)) if m]
+    if not billions:
+        return None
+    most = max(billions)
+    return 0 if most <= 4 else 1 if most <= 14 else 2 if most < 200 else 3
 
 
 def is_light(model_id: str) -> bool:
