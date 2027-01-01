@@ -21,12 +21,21 @@ DB_NAME = "cognithor.db"
 DB_PATH = DB_DIR / DB_NAME
 
 
+# 2026-era Anthropic defaults. Claude 4.7 and later reject the `temperature`
+# parameter with HTTP 400, so each seeded model carries the catalog's
+# `temperature: False` mark; HttpProvider then omits it from the request.
+_ANTHROPIC_DEFAULT_MODELS = {
+    "claude-opus-5-6": "claude-opus-5-6",
+    "claude-sonnet-5-6": "claude-sonnet-5-6",
+    "claude-haiku-5-5": "claude-haiku-5-5",
+}
+
 DEFAULT_PROVIDERS: list[ProviderRecord] = [
     ProviderRecord(
         name="openai",
         base_url="https://api.openai.com/v1",
         endpoint_path="/chat/completions",
-        models={"gpt-4o": "gpt-4o", "gpt-4o-mini": "gpt-4o-mini", "text-embedding-3-small": "text-embedding-3-small"},
+        models={"gpt-6.1-terra": "gpt-6.1-terra", "gpt-5.4-mini": "gpt-5.4-mini"},
         headers_template={},
         auth_type="bearer",
         body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
@@ -38,7 +47,14 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         name="openrouter",
         base_url="https://openrouter.ai/api/v1",
         endpoint_path="/chat/completions",
-        models={"openai/gpt-4o-mini": "openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet": "anthropic/claude-3.5-sonnet", "openai/gpt-4o": "openai/gpt-4o"},
+        models={
+            "anthropic/claude-opus-5.6": "anthropic/claude-opus-5.6",
+            "anthropic/claude-sonnet-5.6": "anthropic/claude-sonnet-5.6",
+            "anthropic/claude-haiku-5.5": "anthropic/claude-haiku-5.5",
+            "openai/gpt-6.1-terra": "openai/gpt-6.1-terra",
+            "google/gemini-4-neon": "google/gemini-4-neon",
+            "deepseek/deepseek-v4.1-flash-1214": "deepseek/deepseek-v4.1-flash-1214",
+        },
         headers_template={"HTTP-Referer": "https://github.com/tomi/cognithor"},
         auth_type="bearer",
         body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
@@ -50,7 +66,7 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         name="ollama",
         base_url="http://localhost:11434",
         endpoint_path="/api/chat",
-        models={"llama3": "llama3", "llava": "llava"},
+        models={"llama4": "llama4", "qwen3": "qwen3"},
         headers_template={},
         auth_type="none",
         body_template='{"model": "${model}", "messages": ${messages_json}, "options": {"temperature": ${temperature}, "num_predict": ${max_tokens}}}',
@@ -63,7 +79,8 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         name="anthropic",
         base_url="https://api.anthropic.com/v1",
         endpoint_path="/messages",
-        models={"claude-haiku-3-5-20241022": "claude-haiku-3-5-20241022", "claude-sonnet-4-20250514": "claude-sonnet-4-20250514"},
+        models=dict(_ANTHROPIC_DEFAULT_MODELS),
+        model_pricing={m: {"temperature": False} for m in _ANTHROPIC_DEFAULT_MODELS},
         headers_template={"anthropic-version": "2023-06-01"},
         auth_type="header",
         auth_header_name="x-api-key",

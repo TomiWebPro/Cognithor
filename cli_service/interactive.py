@@ -1718,7 +1718,7 @@ def cmd_models_menu(tracker, provider) -> None:
         if choice == 0:
             mname = ask(
                 "Model name",
-                hint="e.g. gpt-4o, claude-sonnet-4-20250514",
+                hint="e.g. gpt-6-astra, claude-sonnet-5-6",
             )
             if not mname:
                 print_warning("Cancelled")
