@@ -1,17 +1,12 @@
-"""web_search validates DNS for validation but re-resolves at connect (#268).
+"""web_search connects to the address it validated, not a re-resolved one (#268).
 
-``apps/web_search/handler.py`` is the last network app without a pinned
-connection. ``_check_redirect_target`` resolves a hop with
-``_getaddrinfo_bounded`` and requires every address to be public, but
-``_SafeRedirectHandler.redirect_request`` hands the *hostname* back to
-urllib, whose default handlers call ``getaddrinfo`` again at connect. The
-initial POST to ``_SEARCH_URL`` is never policy-checked, and the final
-``resp.geturl()`` check deliberately passes ``resolve=False``. Siblings
-(fetch_url/http_api/feed_reader/notify) already reuse the pinned pattern.
+``_SafeRedirectHandler.redirect_request`` still hands the *hostname* back to
+urllib, so the protection is the shared pinned opener
+(``apps/_lib/net.py``): every request, the initial POST included, resolves and
+checks once and then dials that address. The file keeps its original name.
 
 Observation smokes: structural facts plus one real redirect-hop observation,
-never wording. Pinned as a KNOWN BASELINE so a fix that reuses the sibling
-pinned-request pattern flips these assertions. No app/core edits.
+never wording.
 """
 
 from __future__ import annotations
@@ -67,8 +62,11 @@ def test_search_request_uses_pinned_opener_with_initial_check() -> None:
     assert "_build_pinned_opener(" in src
     assert "with opener.open(req, timeout=timeout_seconds) as resp:" in src
     assert "_check_redirect_target(resp.geturl(), resolve=False)" in src
-    for helper in ("_PinnedHTTPSConnection", "_PinnedHTTPSHandler", "_pinned_ip_for"):
-        assert helper in src, helper
+    assert "from apps._lib.net import build_pinned_opener as _build_pinned_opener" in src
+    assert "lambda u: _pinned_ip_for(u, timeout_seconds)" in src
+    mod = _module()
+    ip, error = mod._pinned_ip_for("https://127.0.0.1/")
+    assert ip is None and error
 
 
 def test_redirect_hands_hostname_back_for_second_resolution_known_baseline() -> None:

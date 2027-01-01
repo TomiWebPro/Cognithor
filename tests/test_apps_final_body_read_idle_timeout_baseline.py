@@ -1,23 +1,24 @@
-"""Final 2xx body reads are byte-capped but not wall-clock bounded (#472).
+"""Final 2xx body reads are byte-capped and deadline-checked (#472).
 
-Every network app computes a per-call monotonic ``deadline`` (#208/#218/#471),
-but the terminal ``resp.read(cap + 1)`` is one bulk read guarded only by
-urllib's per-``recv`` idle timeout. Because that idle clock resets on every
-byte, a 200 that trickles forever reaches neither the byte cap nor the
-deadline: the execute call hangs on the agent/simulator thread with no result
-and no ``_update_tabs`` failure a human could observe.
+Every network app computes a per-call monotonic ``deadline``
+(#208/#218/#471). The terminal read used to be one bulk ``resp.read(cap + 1)``
+guarded only by urllib's per-``recv`` idle timeout; it now goes through a local
+``_read_bounded`` that reads in chunks and checks the deadline between them.
+The file keeps its original name.
 
-Observation smokes (agent.md rule 1: observe, don't assert wording): a structural
-read of each of the five final-body read sites (one bulk read of the full cap,
-no time check after it) plus a functional drive of ``execute_http_api`` with a
-recording stub opener — no sockets — showing the whole cap requested in a
-single ``read`` call. Pinned as a KNOWN BASELINE so chunked, deadline-checked
-reads flip these. No app, core or shared-lib edits.
+Limit of that guard: one ``read(8192)`` on a real ``HTTPResponse`` returns only
+when 8192 bytes or EOF arrive, so a slow enough sender delays the check. These
+tests cover the chunked loop, not that case.
+
+Observation smokes (agent.md rule 1: observe, don't assert wording): a
+structural read of each of the five final-body read sites plus functional
+drives of ``execute_http_api`` with a stub opener — no sockets.
 """
 
 from __future__ import annotations
 
 import inspect
+import time
 
 from apps.fetch_url.handler import execute_fetch_url
 from apps.feed_reader.handler import execute_feed_reader
@@ -26,13 +27,13 @@ from apps.http_api.handler import execute_http_api
 from apps.notify.handler import _flush as notify_flush
 from apps.web_search.handler import execute_web_search
 
-# (function, exact one-shot final read line) for each affected app.
+# (function, the deadline-checked final read) for each affected app.
 READ_SITES = (
-    (execute_fetch_url, "body_bytes = resp.read(max_bytes + 1)"),
-    (execute_http_api, "raw = resp.read(max_bytes + 1)"),
-    (execute_feed_reader, "raw = resp.read(max_bytes + 1)"),
-    (execute_web_search, "raw = resp.read(_MAX_BODY_BYTES + 1)"),
-    (notify_flush, "raw = resp.read(max_body + 1)"),
+    (execute_fetch_url, "_read_bounded(resp, max_bytes, deadline)"),
+    (execute_http_api, "_read_bounded(resp, max_bytes, call_deadline)"),
+    (execute_feed_reader, "_read_bounded(resp, max_bytes, call_deadline)"),
+    (execute_web_search, "_read_bounded(resp, _MAX_BODY_BYTES, call_deadline)"),
+    (notify_flush, "_read_bounded(resp, max_body, deadline)"),
 )
 
 
@@ -53,7 +54,8 @@ class _Resp:
 
     def read(self, n: int) -> bytes:
         self.reads.append(n)
-        return self.payload[:n]
+        chunk, self.payload = self.payload[:n], self.payload[n:]
+        return chunk
 
     def __enter__(self):
         return self
@@ -70,19 +72,12 @@ class _Opener:
         return self.resp
 
 
-def test_final_body_reads_are_one_bulk_cap_read_known_baseline() -> None:
-    """KNOWN BASELINE (#472): the whole cap is requested in one read, no time guard."""
+def test_final_body_reads_go_through_the_deadline_checked_reader() -> None:
+    """#472: no execute path reads the whole cap in one unchecked call."""
     for fn, fragment in READ_SITES:
         src = inspect.getsource(fn)
-        lines = src.splitlines()
-        read_lines = [ln.strip() for ln in lines if "resp.read(" in ln]
-        assert read_lines == [fragment]
-        at = next(i for i, ln in enumerate(lines) if ln.strip() == fragment)
-        # No deadline/monotonic check in the lines consuming the final read.
-        assert not any(
-            "monotonic" in ln or "deadline" in ln
-            for ln in lines[at + 1 : at + 7]
-        )
+        assert "resp.read(" not in src, fn.__name__
+        assert fragment in src, fn.__name__
 
 
 def test_deadline_exists_in_each_execute_path_control() -> None:
@@ -91,35 +86,53 @@ def test_deadline_exists_in_each_execute_path_control() -> None:
         assert "deadline" in inspect.getsource(fn)
 
 
-def test_http_api_requests_the_whole_cap_in_one_read_known_baseline(
-    monkeypatch,
-) -> None:
-    """KNOWN BASELINE (#472): a stubbed 200 records a single read of cap+1."""
-    reads: list = []
-    payload = b"A" * 40
-    resp = _Resp(reads, payload)
+def _stub_http_api(monkeypatch, resp) -> None:
     monkeypatch.setattr(http_api, "_validate_destination", lambda *a, **k: None)
     monkeypatch.setattr(
         http_api, "_build_pinned_opener", lambda resolve, *extra: _Opener(resp)
     )
 
+
+def test_http_api_reads_the_body_in_bounded_chunks(monkeypatch) -> None:
+    """#472: a large cap is never requested in one call."""
+    reads: list = []
+    payload = b"A" * 20_000
+    _stub_http_api(monkeypatch, _Resp(reads, payload))
+
+    result = http_api.execute_http_api(
+        "https://public.example.invalid/base", max_bytes=30_000, timeout_seconds=5
+    )
+
+    assert len(reads) > 1 and max(reads) <= 8192
+    assert result["success"] is True
+    assert result["body_bytes_read"] == len(payload)
+
+
+def test_http_api_stops_a_dripping_body_at_the_deadline(monkeypatch) -> None:
+    """#472: chunks that keep arriving do not extend the per-call budget."""
+
+    class _Drip(_Resp):
+        def read(self, n: int) -> bytes:
+            self.reads.append(n)
+            time.sleep(0.3)
+            return b"x"
+
+    reads: list = []
+    _stub_http_api(monkeypatch, _Drip(reads, b""))
+
     result = http_api.execute_http_api(
         "https://public.example.invalid/base", max_bytes=64, timeout_seconds=1
     )
 
-    assert reads == [65]  # one bulk read of max_bytes + 1, not chunked
-    assert result["success"] is True
-    assert result["body_bytes_read"] == len(payload)
+    assert result["success"] is False
+    assert len(reads) < 10
 
 
 def test_byte_cap_still_truncates_an_overlong_body_control(monkeypatch) -> None:
     """Control (#472): the byte cap — not time — is the only active bound."""
     reads: list = []
     resp = _Resp(reads, b"B" * 100)
-    monkeypatch.setattr(http_api, "_validate_destination", lambda *a, **k: None)
-    monkeypatch.setattr(
-        http_api, "_build_pinned_opener", lambda resolve, *extra: _Opener(resp)
-    )
+    _stub_http_api(monkeypatch, resp)
 
     result = http_api.execute_http_api(
         "https://public.example.invalid/base", max_bytes=64, timeout_seconds=1

@@ -1,13 +1,11 @@
-"""The apps/_lib shared-helper pipeline is stalled (#299).
+"""The apps/_lib shared-helper pipeline (#299).
 
 COORDINATION.md:19 makes the gate the sole editor of `apps/_lib/`, and
-issues/README.md defines the audit -> builder channel. This observation pins
-the systemic state reported in #299: only the original four helper modules
-exist, none of the 37 filed request helpers is defined there, every request
-status is still unbuilt (open / pending gate / "accepted ... queued"), and
-dozens of app handlers still carry "local stand-in / gate-owned" markers. The
-`done` helper issues' builder notes admit no helper and no consumer migration
-happened. Pinned as KNOWN BASELINE so landing a helper flips these assertions.
+issues/README.md defines the audit -> builder channel. #299 reported that
+pipeline as stalled. Shared modules have since landed and been adopted, so
+this tracks the module set and that the new modules have consumers. The other
+observations (names still undefined, request statuses, stand-in markers) are
+unchanged. The file keeps its original name.
 No `apps/_lib/` edit (gate-owned) and no issue status flips.
 """
 
@@ -42,13 +40,13 @@ def _lib_source() -> str:
 
 
 def test_lib_module_set_tracks_landed_shared_helpers() -> None:
-    """#299/#333: the shared network guard landed as `net_guard.py`."""
+    """#299: the shared helper modules that have landed so far."""
     names = sorted(p.name for p in LIB.glob("*.py"))
     assert names == [
-        "__init__.py", "ast_utils.py", "diff.py", "fs.py", "interface.py",
-        "net_guard.py", "output.py", "params.py", "path_guard.py",
-        "records.py", "results.py", "scan.py", "schedule.py", "snippet.py",
-        "state.py",
+        "__init__.py", "ast_utils.py", "dates.py", "diff.py", "fs.py",
+        "interface.py", "net.py", "net_guard.py", "output.py", "params.py",
+        "path_guard.py", "records.py", "regex.py", "results.py", "scan.py",
+        "schedule.py", "snippet.py", "state.py",
     ], names
     for promised in ("text.py",):
         assert not (LIB / promised).exists(), promised
@@ -94,13 +92,14 @@ def test_handlers_still_carry_local_standin_markers_known_baseline() -> None:
     assert marker_count >= 50, marker_count
 
 
-def test_done_helper_issue_notes_admit_no_helper_landed_known_baseline() -> None:
-    """KNOWN BASELINE (#299): a `done` helper issue explicitly records that no
-    _lib edit and no consumer migration occurred, so its status is misleading.
+def test_landed_helper_modules_have_consumers() -> None:
+    """#299: a landed helper is adopted, not just added. This used to read the
+    issue file that admitted no migration; the issue files have been cleared.
     """
-    issue_106 = ROOT / "issues" / "106-shared-output-clean-str-helper.md"
-    if not issue_106.exists():
-        issue_106 = next((ROOT / "issues").glob("106-*.md"))
-    text = issue_106.read_text(encoding="utf-8", errors="replace")
-    assert "- Status: done" in text
-    assert re.search(r"no\s+`?_lib/?`?\s*edit", text, re.IGNORECASE), text
+    handlers = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in (ROOT / "apps").glob("*/*.py")
+        if p.parent != LIB
+    )
+    for module in ("dates", "net", "net_guard", "records", "regex"):
+        assert f"from apps._lib.{module} import" in handlers, module
