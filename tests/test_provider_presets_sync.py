@@ -25,6 +25,12 @@ from endpoint.provider_sync import (
     sync_provider_models,
 )
 from endpoint.providers import HttpProvider
+from log_service import LogDatabase, LogService
+
+
+def _local_log(tmp_path):
+    """Keep provider tests independent of the repo data/ encryption state."""
+    return LogService(database=LogDatabase(db_path=tmp_path / "logs.db"))
 
 
 def _opencode_catalog() -> dict:
@@ -150,7 +156,7 @@ def test_sync_uses_injected_fetcher_and_sets_session_header() -> None:
     assert "claude-sonnet-5-6" in record.model_routes
 
 
-def test_http_provider_routes_protocols_and_estimates_cost() -> None:
+def test_http_provider_routes_protocols_and_estimates_cost(tmp_path) -> None:
     record = ProviderRecord(
         name="opencode",
         api_key="k",
@@ -197,7 +203,7 @@ def test_http_provider_routes_protocols_and_estimates_cost() -> None:
             "usage": {"prompt_tokens": 500, "completion_tokens": 50},
         })
 
-    provider = HttpProvider(record)
+    provider = HttpProvider(record, log_service=_local_log(tmp_path))
     transport = httpx.MockTransport(handler)
     provider._build_client = lambda: httpx.Client(base_url=record.base_url, transport=transport)
 
@@ -488,7 +494,7 @@ def test_opencode_go_preset_adds_session_header_idempotently() -> None:
     assert other.headers_template == {}
 
 
-def test_responses_request_clamps_min_and_caps_to_model_output_limit() -> None:
+def test_responses_request_clamps_min_and_caps_to_model_output_limit(tmp_path) -> None:
     record = ProviderRecord(
         name="opencode-go",
         api_key="k",
@@ -514,7 +520,7 @@ def test_responses_request_clamps_min_and_caps_to_model_output_limit() -> None:
             "usage": {"input_tokens": 5, "output_tokens": 16},
         })
 
-    provider = HttpProvider(record)
+    provider = HttpProvider(record, log_service=_local_log(tmp_path))
     provider._build_client = lambda: httpx.Client(
         base_url=record.base_url, transport=httpx.MockTransport(handler)
     )
@@ -528,7 +534,7 @@ def test_responses_request_clamps_min_and_caps_to_model_output_limit() -> None:
     assert bodies[-1]["max_output_tokens"] == 32
 
 
-def test_provider_http_error_includes_sanitized_response_body() -> None:
+def test_provider_http_error_includes_sanitized_response_body(tmp_path) -> None:
     record = ProviderRecord(
         name="opencode-go",
         api_key="super-secret-key",
@@ -547,7 +553,7 @@ def test_provider_http_error_includes_sanitized_response_body() -> None:
             },
         })
 
-    provider = HttpProvider(record)
+    provider = HttpProvider(record, log_service=_local_log(tmp_path))
     provider._build_client = lambda: httpx.Client(
         base_url=record.base_url, transport=httpx.MockTransport(handler)
     )
