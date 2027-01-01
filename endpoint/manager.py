@@ -43,6 +43,12 @@ class EndpointManager:
             record = self.tracker.get_provider(name)
             if record is None:
                 raise ValueError(f"Unknown provider: {name}")
+            try:
+                from endpoint.provider_sync import ensure_session_headers
+                if ensure_session_headers(record):
+                    self.tracker.save_provider(record)
+            except Exception:
+                pass
             # Issue #300: the provider must share the manager's logger.
             # A default-constructed LogService opens the same path WITHOUT
             # encryption and its _init_db unlinks ("recovers") the encrypted
@@ -184,7 +190,7 @@ class EndpointManager:
                 max_tokens=1,
             )
             status.latency_ms = (time.perf_counter() - start) * 1000
-            status.available = usage.output_tokens == 1
+            status.available = usage.output_tokens > 0
             if status.available:
                 self.log.normal_operation(
                     f"Health check passed provider={name} latency={status.latency_ms:.0f}ms",
@@ -218,7 +224,7 @@ class EndpointManager:
                 max_tokens=1,
             )
             latency_ms = (time.perf_counter() - start) * 1000
-            passed = usage.output_tokens == 1
+            passed = usage.output_tokens > 0
             result = {"available": passed, "latency_ms": latency_ms, "output_tokens": usage.output_tokens}
             if not passed:
                 result["error"] = f"Expected 1 token, got {usage.output_tokens}"

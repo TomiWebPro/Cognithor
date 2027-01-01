@@ -10,8 +10,10 @@ from endpoint.models import Message, ProviderRecord
 from endpoint.provider_sync import (
     MODELS_DEV_URL,
     PRESETS,
+    apply_preset,
     catalog_provider_spec,
     catalog_providers,
+    ensure_session_headers,
     is_syncable,
     parse_commandcode_catalog,
     parse_models_dev_catalog,
@@ -206,6 +208,8 @@ def test_http_provider_routes_protocols_and_estimates_cost() -> None:
     assert content == "resp answer"
     assert seen["url"] == "https://opencode.ai/inference/openai/v1/responses"
     assert seen["body"]["input"] == "hi"
+    assert seen["body"]["store"] is False
+    assert seen["body"]["max_output_tokens"] == 65536
     assert abs(usage.cost - (1000 * 3.0 + 100 * 15.0) / 1_000_000) < 1e-12
 
     content, usage = provider.chat(
@@ -457,3 +461,100 @@ def test_sync_provider_models_uses_catalog_for_non_preset_providers() -> None:
         assert "not-in-catalog" in str(exc)
     else:
         raise AssertionError("expected ValueError for a provider missing from models.dev")
+
+def test_opencode_go_preset_adds_session_header_idempotently() -> None:
+    assert PRESETS["opencode-go"]["session_header"] == "x-opencode-session"
+    record = ProviderRecord(name="opencode-go", api_key="go-key")
+    apply_preset(record)
+    first = record.headers_template.get("x-opencode-session", "")
+    assert first.startswith("ses_")
+    assert ensure_session_headers(record) is False
+    assert record.headers_template["x-opencode-session"] == first
+    # Existing records without the header get one lazily.
+    legacy = ProviderRecord(
+        name="opencode-go",
+        base_url="https://opencode.ai/inference/go/openai/v1",
+        headers_template={},
+    )
+    assert ensure_session_headers(legacy) is True
+    assert legacy.headers_template["x-opencode-session"].startswith("ses_")
+    # A renamed record pointing at the Go endpoint also gets one.
+    aliased = ProviderRecord(name="my-go", base_url="https://opencode.ai/inference/go/openai/v1")
+    assert ensure_session_headers(aliased) is True
+    # Unrelated providers are untouched.
+    other = ProviderRecord(name="deepseek", base_url="https://api.deepseek.com", headers_template={})
+    assert ensure_session_headers(other) is False
+    assert other.headers_template == {}
+
+
+def test_responses_request_clamps_min_and_caps_to_model_output_limit() -> None:
+    record = ProviderRecord(
+        name="opencode-go",
+        api_key="k",
+        base_url="https://opencode.ai/inference/go/openai/v1",
+        endpoint_path="/chat/completions",
+        auth_type="bearer",
+        body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
+        model_pricing={"muse-ember-1.1": {"input": 0.07, "output": 0.35, "max_output": 32}},
+        model_routes={
+            "muse-ember-1.1": {
+                "protocol": "responses",
+                "base_url": "https://opencode.ai/inference/go/openai/v1",
+                "endpoint_path": "/responses",
+            },
+        },
+    )
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "output": [{"content": [{"type": "output_text", "text": "ok"}]}],
+            "usage": {"input_tokens": 5, "output_tokens": 16},
+        })
+
+    provider = HttpProvider(record)
+    provider._build_client = lambda: httpx.Client(
+        base_url=record.base_url, transport=httpx.MockTransport(handler)
+    )
+    # A 1-token probe must still meet the Responses minimum of 16.
+    _, usage = provider.chat([Message(role="user", content="hi")], model="muse-ember-1.1", max_tokens=1)
+    assert bodies[-1]["max_output_tokens"] == 16
+    assert bodies[-1]["store"] is False
+    assert usage.output_tokens == 16
+    # Large requests are capped by the synced model output limit.
+    provider.chat([Message(role="user", content="hi")], model="muse-ember-1.1", max_tokens=1000)
+    assert bodies[-1]["max_output_tokens"] == 32
+
+
+def test_provider_http_error_includes_sanitized_response_body() -> None:
+    record = ProviderRecord(
+        name="opencode-go",
+        api_key="super-secret-key",
+        base_url="https://opencode.ai/inference/go/openai/v1",
+        endpoint_path="/chat/completions",
+        auth_type="bearer",
+        body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={
+            "type": "error",
+            "error": {
+                "type": "MissingSessionID",
+                "message": "Request is missing x-opencode-session (key super-secret-key)",
+            },
+        })
+
+    provider = HttpProvider(record)
+    provider._build_client = lambda: httpx.Client(
+        base_url=record.base_url, transport=httpx.MockTransport(handler)
+    )
+    try:
+        provider.chat([Message(role="user", content="hi")], model="m")
+    except httpx.HTTPStatusError as exc:
+        text = str(exc)
+        assert "MissingSessionID" in text
+        assert "super-secret-key" not in text
+    else:
+        raise AssertionError("expected HTTPStatusError")

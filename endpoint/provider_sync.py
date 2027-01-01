@@ -155,6 +155,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "catalog_url": "https://opencode.ai/inference/go/v1/models",
         "pricing_provider": "opencode-go",
         "catalog_format": "opencode",
+        "session_header": "x-opencode-session",
         "seeded": False,
     },
     "commandcode": {
@@ -367,6 +368,16 @@ def _empty_price() -> dict[str, float]:
     return {"input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0}
 
 
+def _apply_limit_metadata(entry: dict, limit: Any) -> None:
+    """Copy context window / max output tokens from a catalog limit object."""
+    if not isinstance(limit, dict):
+        return
+    if limit.get("context"):
+        entry["context"] = int(_num(limit.get("context")))
+    if limit.get("output"):
+        entry["max_output"] = int(_num(limit.get("output")))
+
+
 def _normalise_live_cost(cost: Any) -> dict[str, float]:
     """Parse OpenCode's nested cost object: cost.text.input.price etc."""
     price = _empty_price()
@@ -422,9 +433,7 @@ def parse_models_dev(data: Any, provider_id: str) -> dict[str, dict]:
             continue
         entry = _normalise_live_cost(model.get("cost"))
         entry["name"] = model.get("name") or model_id
-        limit = model.get("limit")
-        if isinstance(limit, dict) and limit.get("context"):
-            entry["context"] = int(_num(limit.get("context")))
+        _apply_limit_metadata(entry, model.get("limit"))
         result[str(model_id)] = entry
     return result
 
@@ -446,9 +455,7 @@ def _global_price_index(models_dev: Any) -> tuple[dict[str, dict], dict[str, dic
                 continue
             entry = _normalise_live_cost(model.get("cost"))
             entry["name"] = model.get("name") or model_id
-            limit = model.get("limit")
-            if isinstance(limit, dict) and limit.get("context"):
-                entry["context"] = int(_num(limit.get("context")))
+            _apply_limit_metadata(entry, model.get("limit"))
             mid = str(model_id)
             exact.setdefault(mid, entry)
             if "/" in mid:
@@ -502,11 +509,11 @@ def parse_opencode_catalog(
         else:
             entry = {k: _num(md.get(mid, {}).get(k)) for k in ("input", "output", "cache_read", "cache_write")}
         entry["name"] = m.get("name") or md.get(mid, {}).get("name") or mid
-        limit = m.get("limit")
-        if isinstance(limit, dict) and limit.get("context"):
-            entry["context"] = int(_num(limit.get("context")))
-        elif md.get(mid, {}).get("context"):
+        _apply_limit_metadata(entry, m.get("limit"))
+        if "context" not in entry and md.get(mid, {}).get("context"):
             entry["context"] = int(_num(md[mid]["context"]))
+        if "max_output" not in entry and md.get(mid, {}).get("max_output"):
+            entry["max_output"] = int(_num(md[mid]["max_output"]))
         pricing[mid] = entry
 
         if protocol != "chat-completions" or base != default_base:
@@ -640,9 +647,7 @@ def parse_models_dev_catalog(
             models[mid] = mid
             entry = _normalise_live_cost(model.get("cost"))
             entry["name"] = str(model.get("name") or mid)
-            limit = model.get("limit")
-            if isinstance(limit, dict) and limit.get("context"):
-                entry["context"] = int(_num(limit.get("context")))
+            _apply_limit_metadata(entry, model.get("limit"))
             pricing[mid] = entry
             if proto != default_proto or base != default_base:
                 routes[mid] = {
@@ -796,8 +801,33 @@ def apply_preset(record: ProviderRecord, preset_name: Optional[str] = None) -> d
     headers = dict(record.headers_template or {})
     if preset.get("needs_session_id") and not headers.get("CommandCode-Session-Id"):
         headers["CommandCode-Session-Id"] = str(uuid.uuid4())
+    session_header = preset.get("session_header")
+    if session_header and not headers.get(session_header):
+        headers[session_header] = "ses_" + uuid.uuid4().hex
     record.headers_template = headers
     return preset
+
+
+def ensure_session_headers(record: ProviderRecord) -> bool:
+    """Add required request-session headers to a provider record in place.
+
+    OpenCode Go rejects requests without ``x-opencode-session`` (HTTP 400
+    MissingSessionID). Returns True when headers_template changed.
+    """
+    header = None
+    preset = PRESETS.get(record.name)
+    if preset:
+        header = preset.get("session_header")
+    if not header and "opencode.ai/inference/go" in (record.base_url or ""):
+        header = "x-opencode-session"
+    if not header:
+        return False
+    headers = dict(record.headers_template or {})
+    if headers.get(header):
+        return False
+    headers[header] = "ses_" + uuid.uuid4().hex
+    record.headers_template = headers
+    return True
 
 
 def sync_provider_models(

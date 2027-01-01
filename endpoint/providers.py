@@ -253,6 +253,14 @@ class HttpProvider:
         model = model or ""
         if not max_tokens:
             max_tokens = DEFAULT_MAX_TOKENS
+        entry = (self.record.model_pricing or {}).get(model)
+        if isinstance(entry, dict):
+            try:
+                model_max_output = int(entry.get("max_output") or 0)
+            except (TypeError, ValueError):
+                model_max_output = 0
+            if model_max_output > 0 and max_tokens > model_max_output:
+                max_tokens = model_max_output
 
         route = (self.record.model_routes or {}).get(model) or {}
         if not isinstance(route, dict):
@@ -285,9 +293,10 @@ class HttpProvider:
             # OpenAI Responses wire format (GPT-5/6 family on OpenCode /
             # Command Code). Keep it simple: one combined input string.
             input_text = "\n\n".join(m.content for m in messages if m.content)
-            body = {"model": model, "input": input_text}
+            body = {"model": model, "input": input_text, "store": False}
             if max_tokens:
-                body["max_output_tokens"] = max_tokens
+                # Responses endpoints (e.g. OpenCode Go) reject max_output_tokens < 16.
+                body["max_output_tokens"] = max(16, int(max_tokens))
         else:
             messages_json, system_prompt = _prepare_messages(messages, self.record.body_template)
 
@@ -349,6 +358,26 @@ class HttpProvider:
         reasoning_content = ""
         try:
             with client.stream("POST", url, json=body, headers=headers) as resp:
+                if getattr(resp, "is_error", False):
+                    # Surface the provider's error body (e.g. MissingSessionID)
+                    # instead of a bare status line, without leaking secrets.
+                    import httpx
+                    detail = ""
+                    try:
+                        raw = resp.read()
+                        detail = raw[:600].decode("utf-8", errors="replace").strip()
+                    except Exception:
+                        detail = ""
+                    if detail and self.record.api_key:
+                        detail = detail.replace(self.record.api_key, _REDACTED)
+                    if detail:
+                        detail = redact_url_credentials(detail)
+                    try:
+                        resp.raise_for_status()
+                    except httpx.HTTPStatusError as err:
+                        if detail:
+                            err.args = (f"{err} | {detail}",)
+                        raise
                 resp.raise_for_status()
                 elapsed = (time.perf_counter() - start) * 1000
                 if use_streaming:
