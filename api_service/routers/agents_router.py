@@ -34,6 +34,7 @@ from ..world_audit import (
 from ..auth import get_current_user, require_agent_scope
 from ..database import ApiConfigManager
 from ..dependencies import get_config_mgr
+from ..plain_words import MAX_TEXTS, NoLightModel, reword
 from ..run_events import RunEventLog
 from ..encryption import encrypt_payload
 
@@ -430,6 +431,46 @@ async def stream_agent_run_events(
         generate(), media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/agents/{agent_id}/plain-words")
+async def reword_agent_thoughts(
+    agent_id: str,
+    payload: dict,
+    request: Request,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Put an agent's thoughts into plain words with a light model.
+
+    Used by the frontend's Orbit view, only when its user switched it on,
+    because it spends tokens on the agent's provider. Reads and changes nothing
+    of the agent's own memory.
+    """
+    agent = agent_mgr.get_agent(agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    texts = payload.get("texts")
+    if (
+        not isinstance(texts, list)
+        or not 1 <= len(texts) <= MAX_TEXTS
+        or not all(isinstance(t, str) and t.strip() for t in texts)
+    ):
+        raise HTTPException(
+            status_code=400, detail=f"texts must be 1 to {MAX_TEXTS} non-empty strings")
+    language, model = payload.get("language") or "en", payload.get("model") or None
+    if not isinstance(language, str) or not (model is None or isinstance(model, str)):
+        raise HTTPException(status_code=400, detail="language and model must be strings")
+    try:
+        return await run_in_threadpool(
+            reword, request.app.state.endpoint_mgr, agent, texts, language, model)
+    except NoLightModel:
+        # Not an error: the caller keeps its own fixed wording.
+        return {"model": None, "items": []}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 @router.post("/agents/{agent_id}/runs/{run_id}/cancel")
