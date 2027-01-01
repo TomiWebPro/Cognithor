@@ -257,8 +257,8 @@ def _sync_provider_with_ui(tracker, provider, api_key: Optional[str] = None) -> 
     from endpoint.provider_sync import is_syncable, sync_provider_models
 
     if not is_syncable(provider.name):
-        print_warning(f"'{provider.name}' has no auto-sync preset")
-        print_hint("Auto-sync is available for: OpenCode, OpenCode Go, Command Code")
+        print_warning(f"'{provider.name}' has no automatic catalog sync")
+        print_hint("Automatic sync is available for providers with a built-in catalog")
         return False
     if not (api_key or provider.api_key):
         print_warning("Set an API key first")
@@ -307,44 +307,6 @@ def _sync_provider_with_ui(tracker, provider, api_key: Optional[str] = None) -> 
     return True
 
 
-def _quick_add_provider(tracker) -> None:
-    from endpoint.models import ProviderRecord
-    from endpoint.provider_sync import PRESETS, apply_preset
-
-    names = list(PRESETS.keys())
-    labels = [
-        f"{PRESETS[name]['label']} — {PRESETS[name]['description']}"
-        for name in names
-    ]
-    idx = choose(
-        labels,
-        title="Choose a provider to add",
-        hint="Paste the API key once — models, pricing and routing sync automatically",
-    )
-    name = names[idx]
-    preset = PRESETS[name]
-    print_empty()
-    key = ask_secret(f"{preset['label']} API key", hint=preset["key_hint"])
-    if not key:
-        print_warning("Cancelled")
-        pause()
-        return
-
-    provider = tracker.get_provider(name) or ProviderRecord(name=name)
-    provider.api_key = key
-    ok = _sync_provider_with_ui(tracker, provider, api_key=key)
-    if not ok:
-        # Keep the key so the user can retry with 'Sync models & pricing'.
-        try:
-            apply_preset(provider, name)
-            tracker.save_provider(provider)
-            print_hint(f"API key saved for {name} — choose 'Sync models & pricing' to retry")
-        except Exception:
-            pass
-    else:
-        print_hint(f"Link an agent to {name}::<model> from Agent Management")
-    pause()
-
 
 def cmd_providers_menu() -> None:
     tracker = CONFIG["tracker"]
@@ -373,28 +335,23 @@ def cmd_providers_menu() -> None:
         print_empty()
         choice = choose(
             [
-                "Quick add provider — OpenCode / Command Code (paste key, auto-sync)",
                 "Show details",
-                "Set API key  (auto-syncs models & pricing for OpenCode / Command Code)",
-                "Sync models & pricing now",
+                "Set API key",
+                "Sync models & pricing",
                 "Manage models",
                 "Test model",
                 "Delete provider",
                 "Back to main menu",
             ],
             title="Select an action",
-            default=7,
+            default=6,
             hint="Manage or configure providers for LLM access",
         )
 
-        if choice == 7:
+        if choice == 6:
             return
 
         if choice == 0:
-            _quick_add_provider(tracker)
-            continue
-
-        if choice == 1:
             p, _ = _pick_provider(tracker, "Select provider to inspect")
             if not p:
                 continue
@@ -423,39 +380,37 @@ def cmd_providers_menu() -> None:
             ))
             pause()
 
-        elif choice == 2:
+        elif choice == 1:
             p, name = _pick_provider(tracker, "Select provider to set API key")
             if not p:
                 continue
 
-            from endpoint.provider_sync import PRESETS
-            preset = PRESETS.get(name)
-            hint = preset["key_hint"] if preset else "This key is stored in the database"
-            key = ask_secret("API Key", hint=hint)
+            key = ask_secret("API Key", hint="This key is stored in the database")
             if not key:
                 print_warning("Cancelled")
                 continue
             p.api_key = key
             tracker.save_provider(p)
             print_success(f"API key set for {name}")
-            if preset:
+            from endpoint.provider_sync import is_syncable
+            if is_syncable(name):
                 _sync_provider_with_ui(tracker, p, api_key=key)
                 pause()
 
-        elif choice == 3:
+        elif choice == 2:
             p, name = _pick_provider(tracker, "Select provider to sync models & pricing")
             if not p:
                 continue
             _sync_provider_with_ui(tracker, p)
             pause()
 
-        elif choice == 4:
+        elif choice == 3:
             p, name = _pick_provider(tracker, "Select provider to manage models")
             if not p:
                 continue
             cmd_models_menu(tracker, p)
 
-        elif choice == 5:
+        elif choice == 4:
             p, name = _pick_provider(tracker, "Select provider to test")
             if not p:
                 continue
@@ -505,7 +460,7 @@ def cmd_providers_menu() -> None:
 
             pause()
 
-        elif choice == 6:
+        elif choice == 5:
             p, name = _pick_provider(tracker, "Select provider to DELETE")
             if not p:
                 continue
