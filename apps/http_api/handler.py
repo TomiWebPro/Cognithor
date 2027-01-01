@@ -45,12 +45,15 @@ def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
     ``TimeoutError`` when the budget is exhausted so the caller can return
     its bounded failure shape instead of hanging the turn.
     """
+    # HTTPResponse.read(n) blocks until n bytes or EOF; read1 returns what has
+    # arrived, so a trickling sender cannot hold off the deadline check.
+    read = getattr(resp, "read1", None) or resp.read
     buf = bytearray()
     while len(buf) <= max_bytes:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Response read timed out (per-call deadline exhausted)")
         try:
-            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+            chunk = read(min(8192, max_bytes + 1 - len(buf)))
         except TimeoutError:
             raise
         except Exception:
@@ -489,7 +492,7 @@ def execute_http_api(
             return result
     except urllib.error.HTTPError as e:
         try:
-            err_body = e.read(max_bytes) or b""
+            err_body = _read_bounded(e, max_bytes, call_deadline)[:max_bytes]
         except Exception:
             err_body = b""
         text = _decode_body(err_body, e.headers.get("Content-Type", "") if e.headers else "")

@@ -6,25 +6,36 @@ guarded only by urllib's per-``recv`` idle timeout; it now goes through a local
 ``_read_bounded`` that reads in chunks and checks the deadline between them.
 The file keeps its original name.
 
-Limit of that guard: one ``read(8192)`` on a real ``HTTPResponse`` returns only
-when 8192 bytes or EOF arrive, so a slow enough sender delays the check. These
-tests cover the chunked loop, not that case.
+``read(n)`` on a real ``HTTPResponse`` returns only when n bytes or EOF arrive,
+so the loop uses ``read1``, which returns whatever has arrived. A read that
+gets no bytes at all is still bounded only by the socket's idle timeout.
 
 Observation smokes (agent.md rule 1: observe, don't assert wording): a
-structural read of each of the five final-body read sites plus functional
-drives of ``execute_http_api`` with a stub opener — no sockets.
+structural read of each of the five final-body read sites, functional drives
+of ``execute_http_api`` with a stub opener, and a loopback server that
+trickles a body into a real ``HTTPResponse``.
 """
 
 from __future__ import annotations
 
+import http.client
 import inspect
+import socket
+import threading
 import time
+import urllib.request
 
-from apps.fetch_url.handler import execute_fetch_url
+import pytest
+
+from apps.feed_reader import handler as feed_reader
 from apps.feed_reader.handler import execute_feed_reader
+from apps.fetch_url import handler as fetch_url
+from apps.fetch_url.handler import execute_fetch_url
 from apps.http_api import handler as http_api
 from apps.http_api.handler import execute_http_api
+from apps.notify import handler as notify
 from apps.notify.handler import _flush as notify_flush
+from apps.web_search import handler as web_search
 from apps.web_search.handler import execute_web_search
 
 # (function, the deadline-checked final read) for each affected app.
@@ -141,3 +152,68 @@ def test_byte_cap_still_truncates_an_overlong_body_control(monkeypatch) -> None:
     assert reads == [65]
     assert result["truncated"] is True
     assert result["body_bytes_read"] == 64
+
+
+@pytest.fixture
+def trickle_port(request):
+    """Loopback server: headers at once, then one body byte every 0.1s for 3s."""
+    status = getattr(request, "param", b"200 OK")
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def trickle(conn: socket.socket) -> None:
+        with conn:
+            try:
+                conn.recv(65536)
+                conn.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Length: 100000\r\n\r\n")
+                for _ in range(30):
+                    conn.sendall(b"x")
+                    time.sleep(0.1)
+            except OSError:
+                pass  # the client hung up, which is the expected end
+
+    def accept() -> None:
+        while True:
+            try:
+                conn, _addr = server.accept()
+            except OSError:
+                return
+            threading.Thread(target=trickle, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    yield server.getsockname()[1]
+    server.close()
+
+
+def test_deadline_holds_against_a_trickling_server(trickle_port) -> None:
+    """#472: a real response is cut off at the deadline, not when the sender stops."""
+    for mod in (fetch_url, http_api, feed_reader, web_search, notify):
+        conn = http.client.HTTPConnection("127.0.0.1", trickle_port, timeout=1)
+        try:
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                mod._read_bounded(resp, 65536, started + 0.5)
+            assert time.monotonic() - started < 2.0, mod.__name__
+            resp.close()
+        finally:
+            conn.close()
+
+
+@pytest.mark.parametrize("trickle_port", [b"500 Server Error"], indirect=True)
+def test_http_api_error_body_holds_the_deadline(trickle_port, monkeypatch) -> None:
+    """#472: a trickling 4xx/5xx body is cut off too, and the status survives."""
+    monkeypatch.setattr(http_api, "_validate_destination", lambda *a, **k: None)
+    monkeypatch.setattr(
+        http_api,
+        "_build_pinned_opener",
+        lambda resolve, *extra: urllib.request.build_opener(*extra),
+    )
+
+    started = time.monotonic()
+    result = http_api.execute_http_api(
+        f"http://127.0.0.1:{trickle_port}/", timeout_seconds=1
+    )
+
+    assert time.monotonic() - started < 2.5
+    assert result["status"] == 500

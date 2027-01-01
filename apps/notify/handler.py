@@ -339,12 +339,15 @@ def _read_bounded(resp, max_bytes: int, deadline) -> bytes:
     so chunk the read and check the shared flush ``deadline`` after each
     chunk. Raises ``TimeoutError`` on exhaustion.
     """
+    # HTTPResponse.read(n) blocks until n bytes or EOF; read1 returns what has
+    # arrived, so a trickling sender cannot hold off the deadline check.
+    read = getattr(resp, "read1", None) or resp.read
     buf = bytearray()
     while len(buf) <= max_bytes:
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("Response read timed out (flush deadline exhausted)")
         try:
-            chunk = resp.read(min(8192, max_bytes + 1 - len(buf)))
+            chunk = read(min(8192, max_bytes + 1 - len(buf)))
         except TimeoutError:
             raise
         except Exception:
