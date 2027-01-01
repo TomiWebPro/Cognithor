@@ -254,35 +254,70 @@ class HttpProvider:
         if not max_tokens:
             max_tokens = DEFAULT_MAX_TOKENS
 
-        messages_json, system_prompt = _prepare_messages(messages, self.record.body_template)
+        route = (self.record.model_routes or {}).get(model) or {}
+        if not isinstance(route, dict):
+            route = {}
+        protocol = str(route.get("protocol") or "chat-completions").lower()
+        if protocol not in ("chat-completions", "messages", "responses"):
+            protocol = "chat-completions"
+        route_base = route.get("base_url") or self.record.base_url
+        route_endpoint = route.get("endpoint_path") or self.record.endpoint_path
 
-        substitutions = {
-            "model": model,
-            "messages_json": messages_json,
-            "temperature": str(temperature),
-            "max_tokens": str(max_tokens),
-            "system_prompt": system_prompt,
-        }
-        body_str = Template(self.record.body_template).substitute(substitutions)
-
-        try:
-            body = json.loads(body_str)
-        except json.JSONDecodeError as exc:
-            self.log.error(
-                f"Failed to parse body template for provider={self.record.name}: {exc}",
-                folder="endpoint/providers", file=__file__,
+        if protocol == "messages":
+            # Anthropic Messages wire format (Claude models on OpenCode /
+            # Command Code). System prompt is a top-level field.
+            api_messages = [
+                {"role": m.role, "content": m.content}
+                for m in messages if m.role != "system"
+            ]
+            system_text = "\n\n".join(
+                m.content for m in messages if m.role == "system" and m.content
             )
-            raise
+            body = {
+                "model": model,
+                "messages": api_messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+            }
+            if system_text:
+                body["system"] = system_text
+        elif protocol == "responses":
+            # OpenAI Responses wire format (GPT-5/6 family on OpenCode /
+            # Command Code). Keep it simple: one combined input string.
+            input_text = "\n\n".join(m.content for m in messages if m.content)
+            body = {"model": model, "input": input_text}
+            if max_tokens:
+                body["max_output_tokens"] = max_tokens
+        else:
+            messages_json, system_prompt = _prepare_messages(messages, self.record.body_template)
+
+            substitutions = {
+                "model": model,
+                "messages_json": messages_json,
+                "temperature": str(temperature),
+                "max_tokens": str(max_tokens),
+                "system_prompt": system_prompt,
+            }
+            body_str = Template(self.record.body_template).substitute(substitutions)
+
+            try:
+                body = json.loads(body_str)
+            except json.JSONDecodeError as exc:
+                self.log.error(
+                    f"Failed to parse body template for provider={self.record.name}: {exc}",
+                    folder="endpoint/providers", file=__file__,
+                )
+                raise
 
         client = self._get_client()
-        url = self.record.endpoint_path
         max_bytes = DEFAULT_MAX_RESPONSE_BYTES
         # Issue #183: the stored endpoint_path is a free-form string and an
         # absolute URL would override base_url entirely (blind SSRF through
         # the provider-test route). Reject off-host absolute paths and
-        # blocked literals before any request is sent.
+        # blocked literals before any request is sent. Per-model routes use
+        # their own base_url/path and get the same validation.
         try:
-            url = validate_provider_target(self.record.base_url, url)
+            url = validate_provider_target(route_base, route_endpoint)
         except ValueError as exc:
             raise RuntimeError(f"Blocked provider target: {exc}") from exc
         # Issue #227: httpx timeouts are per-operation idle timeouts — a
@@ -300,11 +335,12 @@ class HttpProvider:
             headers[header_name] = self.record.api_key or ""
 
         start = time.perf_counter()
-        use_streaming = bool(self.record.is_streaming)
+        use_streaming = bool(self.record.is_streaming) and protocol == "chat-completions"
         if (
             on_delta is not None
             and not use_streaming
-            and (self.record.endpoint_path or "").rstrip("/").endswith("/chat/completions")
+            and protocol == "chat-completions"
+            and (route_endpoint or "").rstrip("/").endswith("/chat/completions")
         ):
             body["stream"] = True
             body.setdefault("stream_options", {"include_usage": True})
@@ -321,10 +357,18 @@ class HttpProvider:
                     )
                 else:
                     data, response_bytes = self._read_json_body(resp, max_bytes, deadline)
-                    content, usage_data = self._parse_json(data)
-                    reasoning_content = self._extract_reasoning(data)
-                    if on_delta is not None and reasoning_content:
-                        on_delta("reasoning", reasoning_content)
+                    if protocol == "messages":
+                        content = self._extract_messages_content(data)
+                        reasoning_content = self._extract_thinking_content(data)
+                        usage_data = data
+                    elif protocol == "responses":
+                        content = self._extract_responses_content(data)
+                        usage_data = data
+                    else:
+                        content, usage_data = self._parse_json(data)
+                        reasoning_content = self._extract_reasoning(data)
+                        if on_delta is not None and reasoning_content:
+                            on_delta("reasoning", reasoning_content)
         except Exception as exc:
             self.log.error(
                 f"HTTP request failed provider={self.record.name} url={redact_url_credentials(self._request_target(url))}: {redact_url_credentials(str(exc))}",
@@ -338,11 +382,17 @@ class HttpProvider:
             content = content[:MAX_CONTENT_CHARS] + "\n...[truncated]"
             content_truncated = True
 
+        if protocol in ("messages", "responses"):
+            input_path, output_path = "usage.input_tokens", "usage.output_tokens"
+        else:
+            input_path = self.record.response_usage_input_path
+            output_path = self.record.response_usage_output_path
+
         info = UsageInfo(
             # Issue #581: usage leaves are provider-controlled; never let a
             # non-numeric value raise out of accounting and kill the turn.
-            input_tokens=_as_count(_navigate(usage_data, self.record.response_usage_input_path)),
-            output_tokens=_as_count(_navigate(usage_data, self.record.response_usage_output_path)),
+            input_tokens=_as_count(_navigate(usage_data, input_path)),
+            output_tokens=_as_count(_navigate(usage_data, output_path)),
             duration_ms=elapsed,
             model=model,
             response_bytes=response_bytes,
@@ -352,8 +402,86 @@ class HttpProvider:
         )
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
+        if info.cost <= 0:
+            info.cost = self._estimate_cost(model, info.input_tokens, info.output_tokens)
 
         return content, info
+
+    def _estimate_cost(self, model: str, input_tokens: int, output_tokens: int) -> float:
+        """Compute USD cost from synced per-1M-token prices when provider omits it."""
+        entry = (self.record.model_pricing or {}).get(model)
+        if not isinstance(entry, dict):
+            return 0.0
+        input_price = _as_cost(entry.get("input"))
+        output_price = _as_cost(entry.get("output"))
+        if input_price <= 0 and output_price <= 0:
+            return 0.0
+        return (
+            max(0, input_tokens) * input_price
+            + max(0, output_tokens) * output_price
+        ) / 1_000_000.0
+
+    @staticmethod
+    def _extract_messages_content(data: dict) -> str:
+        if not isinstance(data, dict):
+            return ""
+        blocks = data.get("content")
+        if isinstance(blocks, str):
+            return blocks
+        parts: list[str] = []
+        if isinstance(blocks, list):
+            for block in blocks:
+                if isinstance(block, dict):
+                    text = block.get("text")
+                    if isinstance(text, str) and block.get("type") in (None, "text", "output_text"):
+                        parts.append(text)
+        return "".join(parts)
+
+    @staticmethod
+    def _extract_thinking_content(data: dict) -> str:
+        if not isinstance(data, dict):
+            return ""
+        blocks = data.get("content")
+        parts: list[str] = []
+        if isinstance(blocks, list):
+            for block in blocks:
+                if isinstance(block, dict) and block.get("type") in ("thinking", "reasoning"):
+                    text = block.get("thinking") or block.get("text")
+                    if isinstance(text, str):
+                        parts.append(text)
+        return "".join(parts)
+
+    @staticmethod
+    def _extract_responses_content(data: dict) -> str:
+        if not isinstance(data, dict):
+            return ""
+        output_text = data.get("output_text")
+        if isinstance(output_text, str) and output_text:
+            return output_text
+        parts: list[str] = []
+        output = data.get("output")
+        if isinstance(output, list):
+            for item in output:
+                if not isinstance(item, dict):
+                    continue
+                content = item.get("content")
+                if isinstance(content, str):
+                    parts.append(content)
+                elif isinstance(content, list):
+                    for block in content:
+                        if isinstance(block, dict):
+                            text = block.get("text")
+                            if isinstance(text, str) and block.get("type") in (None, "output_text", "text"):
+                                parts.append(text)
+                elif isinstance(item.get("text"), str):
+                    parts.append(item["text"])
+        if not parts:
+            # Some compatible gateways flatten to the chat-completions shape.
+            try:
+                return str(data["choices"][0]["message"]["content"] or "")
+            except (KeyError, IndexError, TypeError):
+                return ""
+        return "".join(parts)
 
     def _resolved_timeout_seconds(self) -> int:
         try:

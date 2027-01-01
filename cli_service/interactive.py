@@ -40,7 +40,7 @@ from cli_service.display import (
     spinner,
     print_empty,
 )
-from cli_service.prompts import ask, ask_secret, confirm, choose, pause
+from cli_service.prompts import ask, ask_secret, confirm, choose, choose_many, pause
 from cli_service.server import detect_db_encryption
 from cli_service.onboarding import cmd_init
 
@@ -241,6 +241,111 @@ def _pick_provider(tracker, title: str = "Select provider") -> tuple:
     return providers[idx], names[idx]
 
 
+def _format_price(value) -> str:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        number = 0.0
+    if number <= 0:
+        return "free"
+    text = f"${number:.4f}".rstrip("0").rstrip(".")
+    return text
+
+
+def _sync_provider_with_ui(tracker, provider, api_key: Optional[str] = None) -> bool:
+    """Fetch models + pricing for a preset provider and show a summary."""
+    from endpoint.provider_sync import is_syncable, sync_provider_models
+
+    if not is_syncable(provider.name):
+        print_warning(f"'{provider.name}' has no auto-sync preset")
+        print_hint("Auto-sync is available for: OpenCode, OpenCode Go, Command Code")
+        return False
+    if not (api_key or provider.api_key):
+        print_warning("Set an API key first")
+        return False
+
+    print_empty()
+    try:
+        with spinner(f"Syncing models & pricing for {provider.name}") as progress:
+            progress.add_task("", total=None)
+            summary = sync_provider_models(provider, api_key=api_key or provider.api_key)
+    except Exception as exc:
+        print_error(f"Sync failed: {exc}")
+        print_hint("Check the API key and connection, then choose 'Sync models & pricing' to retry")
+        return False
+
+    tracker.save_provider(provider)
+    print_success(
+        f"Synced {summary['models']} models for {summary['label']} "
+        f"({summary['priced']} with pricing)"
+    )
+    if summary.get("routes"):
+        print_info(
+            f"{summary['routes']} model(s) use automatic responses/messages routing"
+        )
+
+    rows = []
+    for sample in summary.get("sample", []):
+        in_price = _format_price(sample.get("input"))
+        out_price = _format_price(sample.get("output"))
+        rows.append([
+            sample.get("id", ""),
+            in_price,
+            out_price,
+            sample.get("protocol", "chat-completions"),
+        ])
+    if rows:
+        print_table(
+            ["Model", "In $/M", "Out $/M", "Route"],
+            rows,
+            title="Synced models (sample)",
+        )
+        remaining = summary["models"] - len(rows)
+        if remaining > 0:
+            print_hint(f"... and {remaining} more — browse them in 'Manage models'")
+    print_hint("Pricing is saved and used automatically to calculate usage cost")
+    return True
+
+
+def _quick_add_provider(tracker) -> None:
+    from endpoint.models import ProviderRecord
+    from endpoint.provider_sync import PRESETS, apply_preset
+
+    names = list(PRESETS.keys())
+    labels = [
+        f"{PRESETS[name]['label']} — {PRESETS[name]['description']}"
+        for name in names
+    ]
+    idx = choose(
+        labels,
+        title="Choose a provider to add",
+        hint="Paste the API key once — models, pricing and routing sync automatically",
+    )
+    name = names[idx]
+    preset = PRESETS[name]
+    print_empty()
+    key = ask_secret(f"{preset['label']} API key", hint=preset["key_hint"])
+    if not key:
+        print_warning("Cancelled")
+        pause()
+        return
+
+    provider = tracker.get_provider(name) or ProviderRecord(name=name)
+    provider.api_key = key
+    ok = _sync_provider_with_ui(tracker, provider, api_key=key)
+    if not ok:
+        # Keep the key so the user can retry with 'Sync models & pricing'.
+        try:
+            apply_preset(provider, name)
+            tracker.save_provider(provider)
+            print_hint(f"API key saved for {name} — choose 'Sync models & pricing' to retry")
+        except Exception:
+            pass
+    else:
+        print_hint(f"Link an agent to {name}::<model> from Agent Management")
+    pause()
+
+
 def cmd_providers_menu() -> None:
     tracker = CONFIG["tracker"]
 
@@ -268,32 +373,46 @@ def cmd_providers_menu() -> None:
         print_empty()
         choice = choose(
             [
+                "Quick add provider — OpenCode / Command Code (paste key, auto-sync)",
                 "Show details",
-                "Set API key",
+                "Set API key  (auto-syncs models & pricing for OpenCode / Command Code)",
+                "Sync models & pricing now",
                 "Manage models",
                 "Test model",
                 "Delete provider",
                 "Back to main menu",
             ],
             title="Select an action",
-            default=5,
+            default=7,
             hint="Manage or configure providers for LLM access",
         )
 
-        if choice == 5:
+        if choice == 7:
             return
 
         if choice == 0:
+            _quick_add_provider(tracker)
+            continue
+
+        if choice == 1:
             p, _ = _pick_provider(tracker, "Select provider to inspect")
             if not p:
                 continue
 
             active_m = ', '.join(m for m, ok in p.active_models.items() if ok) if p.active_models else 'none'
+            registered = ', '.join(p.models) if p.models else 'none'
+            if len(registered) > 400:
+                registered = f"{len(p.models)} models (use Manage models to browse)"
+            priced = sum(
+                1 for entry in (getattr(p, "model_pricing", None) or {}).values()
+                if isinstance(entry, dict) and (entry.get("input") or entry.get("output"))
+            )
             console.print(Panel(
                 Text(f"  URL:            {p.base_url}{p.endpoint_path}\n"
                      f"  Auth type:      {p.auth_type}\n"
                      f"  API key set:    {'Yes' if p.api_key else 'No'}\n"
-                     f"  Registered:     {', '.join(p.models) if p.models else 'none'}\n"
+                     f"  Registered:     {registered}\n"
+                     f"  Pricing synced: {priced} model(s)\n"
                      f"  Active models:  {active_m}\n"
                      f"  Streaming:      {'Yes' if p.is_streaming else 'No'}\n"
                      f"  Active:         {'Yes' if p.is_active else 'No'}"),
@@ -304,26 +423,39 @@ def cmd_providers_menu() -> None:
             ))
             pause()
 
-        elif choice == 1:
+        elif choice == 2:
             p, name = _pick_provider(tracker, "Select provider to set API key")
             if not p:
                 continue
 
-            key = ask_secret("API Key", hint="This key is stored in the database")
+            from endpoint.provider_sync import PRESETS
+            preset = PRESETS.get(name)
+            hint = preset["key_hint"] if preset else "This key is stored in the database"
+            key = ask_secret("API Key", hint=hint)
             if not key:
                 print_warning("Cancelled")
                 continue
             p.api_key = key
             tracker.save_provider(p)
             print_success(f"API key set for {name}")
+            if preset:
+                _sync_provider_with_ui(tracker, p, api_key=key)
+                pause()
 
-        elif choice == 2:
+        elif choice == 3:
+            p, name = _pick_provider(tracker, "Select provider to sync models & pricing")
+            if not p:
+                continue
+            _sync_provider_with_ui(tracker, p)
+            pause()
+
+        elif choice == 4:
             p, name = _pick_provider(tracker, "Select provider to manage models")
             if not p:
                 continue
             cmd_models_menu(tracker, p)
 
-        elif choice == 3:
+        elif choice == 5:
             p, name = _pick_provider(tracker, "Select provider to test")
             if not p:
                 continue
@@ -373,7 +505,7 @@ def cmd_providers_menu() -> None:
 
             pause()
 
-        elif choice == 4:
+        elif choice == 6:
             p, name = _pick_provider(tracker, "Select provider to DELETE")
             if not p:
                 continue
@@ -392,6 +524,10 @@ def cmd_agents_menu() -> None:
     agent_mgr = CONFIG["agent_mgr"]
     tracker = CONFIG["tracker"]
     from agents_service import build_model_ref, parse_model_ref
+
+    def _pick_agents(agents, alist, title: str):
+        indices = choose_many(alist, title=title)
+        return [agents[i] for i in indices if 0 <= i < len(agents)]
 
     def _pick_model_ref(prompt_title: str = "Select model") -> Optional[str]:
         providers = tracker.list_providers()
@@ -505,23 +641,26 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (cw={a.context_window})" for a in agents]
-            aidx = choose(alist, title="Select agent to edit context window")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to edit context window")
+            if not selected:
+                continue
             cw_input = ask(
                 "Context window",
-                default=str(agent.context_window),
-                hint="Max tokens for this agent's context (e.g. 128K, 1M, 1.5M or plain 4096)",
+                default=str(selected[0].context_window),
+                hint="Max tokens for these agents' context (e.g. 128K, 1M, 1.5M or plain 4096)",
             )
             try:
                 cw = _parse_token_count(cw_input)
             except ValueError:
                 print_error("Invalid number")
                 continue
-            agent_mgr.update_agent(agent.agent_id, context_window=cw)
-            _cli_record(agent.agent_id, "__context_window__", "flags_set",
-                        "Agent context_window changed via operator console",
-                        extra={"type": "agent", "fields": ["context_window"]})
-            print_success(f"Updated {agent.agent_id} context window → {cw}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, context_window=cw)
+                _cli_record(agent.agent_id, "__context_window__", "flags_set",
+                            "Agent context_window changed via operator console",
+                            extra={"type": "agent", "fields": ["context_window"]})
+            suffix = f" ({len(selected)} agent(s))" if len(selected) > 1 else ""
+            print_success(f"Updated context window → {cw}{suffix}")
 
         elif choice == 2:
             agents = agent_mgr.list_agents()
@@ -530,11 +669,12 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (past_actions={a.max_past_actions})" for a in agents]
-            aidx = choose(alist, title="Select agent to edit past actions limit")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to edit past actions limit")
+            if not selected:
+                continue
             mpa_input = ask(
                 "Past actions limit",
-                default=str(agent.max_past_actions),
+                default=str(selected[0].max_past_actions),
                 hint="Number of past actions kept in context (minimum 3)",
             )
             try:
@@ -545,11 +685,13 @@ def cmd_agents_menu() -> None:
             if mpa < 3:
                 print_warning("Minimum is 3, using 3")
                 mpa = 3
-            agent_mgr.update_agent(agent.agent_id, max_past_actions=mpa)
-            _cli_record(agent.agent_id, "__past_actions__", "flags_set",
-                        "Agent max_past_actions changed via operator console",
-                        extra={"type": "agent", "fields": ["max_past_actions"]})
-            print_success(f"Updated {agent.agent_id} past actions limit → {mpa}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, max_past_actions=mpa)
+                _cli_record(agent.agent_id, "__past_actions__", "flags_set",
+                            "Agent max_past_actions changed via operator console",
+                            extra={"type": "agent", "fields": ["max_past_actions"]})
+            suffix = f" ({len(selected)} agent(s))" if len(selected) > 1 else ""
+            print_success(f"Updated past actions limit → {mpa}{suffix}")
 
         elif choice == 3:
             agents = agent_mgr.list_agents()
@@ -558,15 +700,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (tab={'ON' if a.show_context_window else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle context window tab")
-            agent = agents[aidx]
-            new_val = not agent.show_context_window
-            agent_mgr.update_agent(agent.agent_id, show_context_window=new_val)
-            _cli_record(agent.agent_id, "__context_window__", "flags_set",
-                        f"Agent show_context_window set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_context_window"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Context window tab for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle context window tab")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.show_context_window
+                agent_mgr.update_agent(agent.agent_id, show_context_window=new_val)
+                _cli_record(agent.agent_id, "__context_window__", "flags_set",
+                            f"Agent show_context_window set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_context_window"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Context window tab for '{agent.name}' → {status}")
 
         elif choice == 4:
             agents = agent_mgr.list_agents()
@@ -575,15 +719,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (edit={'YES' if a.agent_can_change_max_past_actions else 'no'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle can change past actions")
-            agent = agents[aidx]
-            new_val = not agent.agent_can_change_max_past_actions
-            agent_mgr.update_agent(agent.agent_id, agent_can_change_max_past_actions=new_val)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        f"Agent agent_can_change_max_past_actions set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["agent_can_change_max_past_actions"]})
-            status = "YES" if new_val else "no"
-            print_success(f"Agent '{agent.name}' can change past actions limit → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle can change past actions")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.agent_can_change_max_past_actions
+                agent_mgr.update_agent(agent.agent_id, agent_can_change_max_past_actions=new_val)
+                _cli_record(agent.agent_id, None, "flags_set",
+                            f"Agent agent_can_change_max_past_actions set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["agent_can_change_max_past_actions"]})
+                status = "YES" if new_val else "no"
+                print_success(f"Agent '{agent.name}' can change past actions limit → {status}")
 
         elif choice == 5:
             agents = agent_mgr.list_agents()
@@ -592,15 +738,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (notes={'ON' if a.show_notes else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle notes tab")
-            agent = agents[aidx]
-            new_val = not agent.show_notes
-            agent_mgr.update_agent(agent.agent_id, show_notes=new_val)
-            _cli_record(agent.agent_id, "__notes__", "flags_set",
-                        f"Agent show_notes set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_notes"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Notes tab for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle notes tab")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.show_notes
+                agent_mgr.update_agent(agent.agent_id, show_notes=new_val)
+                _cli_record(agent.agent_id, "__notes__", "flags_set",
+                            f"Agent show_notes set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_notes"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Notes tab for '{agent.name}' → {status}")
 
         elif choice == 6:
             agents = agent_mgr.list_agents()
@@ -609,15 +757,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (diary={'ON' if a.show_diary else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle diary feature")
-            agent = agents[aidx]
-            new_val = not agent.show_diary
-            agent_mgr.update_agent(agent.agent_id, show_diary=new_val)
-            _cli_record(agent.agent_id, "__diary__", "flags_set",
-                        f"Agent show_diary set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_diary"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Diary feature for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle diary feature")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.show_diary
+                agent_mgr.update_agent(agent.agent_id, show_diary=new_val)
+                _cli_record(agent.agent_id, "__diary__", "flags_set",
+                            f"Agent show_diary set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_diary"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Diary feature for '{agent.name}' → {status}")
 
         elif choice == 7:
             agents = agent_mgr.list_agents()
@@ -626,15 +776,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (time={'ON' if getattr(a, 'show_time', True) else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle time tab")
-            agent = agents[aidx]
-            new_val = not getattr(agent, "show_time", True)
-            agent_mgr.update_agent(agent.agent_id, show_time=new_val)
-            _cli_record(agent.agent_id, "__time__", "flags_set",
-                        f"Agent show_time set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_time"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Time tab for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle time tab")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not getattr(agent, "show_time", True)
+                agent_mgr.update_agent(agent.agent_id, show_time=new_val)
+                _cli_record(agent.agent_id, "__time__", "flags_set",
+                            f"Agent show_time set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_time"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Time tab for '{agent.name}' → {status}")
 
         elif choice == 8:
             agents = agent_mgr.list_agents()
@@ -643,23 +795,24 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to view diary")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to view diary")
+            if not selected:
+                continue
             diary_svc = CONFIG.get("diary_svc")
             if not diary_svc:
                 print_warning("Diary service not initialized")
                 pause()
                 continue
-            entries = diary_svc.list_entries(agent.agent_id)
-            if not entries:
-                print_warning("No diary entries for this agent")
-                pause()
-                continue
             from cli_service.display import print_table as _pt
-            rows = []
-            for e in entries:
-                rows.append([e.date, e.content[:80] + ("..." if len(e.content) > 80 else ""), e.updated_at or ""])
-            _pt(["Date", "Content", "Updated"], rows, title=f"Diary — {agent.name}")
+            for agent in selected:
+                entries = diary_svc.list_entries(agent.agent_id)
+                if not entries:
+                    print_warning(f"No diary entries for {agent.name}")
+                    continue
+                rows = []
+                for e in entries:
+                    rows.append([e.date, e.content[:80] + ("..." if len(e.content) > 80 else ""), e.updated_at or ""])
+                _pt(["Date", "Content", "Updated"], rows, title=f"Diary — {agent.name}")
             pause()
 
         elif choice == 9:
@@ -669,16 +822,18 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to link primary model")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to link primary model")
+            if not selected:
+                continue
             ref = _pick_model_ref("Primary model")
             if ref is None:
                 continue
-            agent_mgr.update_agent(agent.agent_id, model_ref=ref)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        "Agent primary model changed via operator console",
-                        extra={"type": "agent", "fields": ["model_ref"]})
-            print_success(f"Linked {agent.agent_id} primary → {ref}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, model_ref=ref)
+                _cli_record(agent.agent_id, None, "flags_set",
+                            "Agent primary model changed via operator console",
+                            extra={"type": "agent", "fields": ["model_ref"]})
+                print_success(f"Linked {agent.agent_id} primary → {ref}")
 
         elif choice == 10:
             agents = agent_mgr.list_agents()
@@ -687,16 +842,18 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to link backup model")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to link backup model")
+            if not selected:
+                continue
             ref = _pick_model_ref("Backup model")
             if ref is None:
                 continue
-            agent_mgr.update_agent(agent.agent_id, backup_model_ref=ref)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        "Agent backup model changed via operator console",
-                        extra={"type": "agent", "fields": ["backup_model_ref"]})
-            print_success(f"Linked {agent.agent_id} backup → {ref}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, backup_model_ref=ref)
+                _cli_record(agent.agent_id, None, "flags_set",
+                            "Agent backup model changed via operator console",
+                            extra={"type": "agent", "fields": ["backup_model_ref"]})
+                print_success(f"Linked {agent.agent_id} backup → {ref}")
 
         elif choice == 11:
             agents = agent_mgr.list_agents()
@@ -705,16 +862,19 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to DELETE")
-            agent = agents[aidx]
-            if confirm(f"DELETE agent '{agent.name}' ({agent.agent_id}) permanently?", default=False):
+            selected = _pick_agents(agents, alist, "Select agent(s) to DELETE")
+            if not selected:
+                continue
+            names = ", ".join(f"{a.name} ({a.agent_id})" for a in selected)
+            if confirm(f"DELETE {len(selected)} agent(s) permanently? {names}", default=False):
                 # Issue #514: same shared cascade as the REST route — remove
                 # the whole agent-scoped world, not just the agents row.
-                _cli_record(agent.agent_id, None, "deleted",
-                            "Agent deleted via operator console",
-                            extra={"type": "agent"})
-                agent_mgr.delete_agent_cascade(agent.agent_id)
-                print_success(f"Deleted agent: {agent.agent_id}")
+                for agent in selected:
+                    _cli_record(agent.agent_id, None, "deleted",
+                                "Agent deleted via operator console",
+                                extra={"type": "agent"})
+                    agent_mgr.delete_agent_cascade(agent.agent_id)
+                    print_success(f"Deleted agent: {agent.agent_id}")
             else:
                 print_warning("Cancelled")
 
@@ -1101,17 +1261,32 @@ def cmd_models_menu(tracker, provider) -> None:
         )
 
         items = list(provider.models.items())
+        pricing = getattr(provider, "model_pricing", None) or {}
         if items:
             rows = []
             for i, (mname, mid) in enumerate(items):
                 flag = "●" if provider.active_models.get(mname) else "○"
-                rows.append([flag, mname, mid])
+                if pricing:
+                    price_entry = pricing.get(mname) or {}
+                    rows.append([
+                        flag,
+                        mname,
+                        mid,
+                        _format_price(price_entry.get("input")),
+                        _format_price(price_entry.get("output")),
+                    ])
+                else:
+                    rows.append([flag, mname, mid])
             status_w = max(cell_len(r[0]) for r in rows)
+            headers = ["", "Name", "Model ID"]
+            if pricing:
+                headers += ["In $/M", "Out $/M"]
             print_table(
-                ["", "Name", "Model ID"],
+                headers,
                 rows,
                 col_widths=[status_w],
                 justify=["center"],
+                title=f"{provider.name}: {len(items)} model(s)",
             )
         else:
             print_warning("No models configured")

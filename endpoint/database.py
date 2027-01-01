@@ -1,6 +1,7 @@
 from __future__ import annotations
 import datetime
 import json
+import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -71,6 +72,32 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         response_usage_input_path="usage.input_tokens",
         response_usage_output_path="usage.output_tokens",
     ),
+    ProviderRecord(
+        name="opencode",
+        base_url="https://opencode.ai/inference/openai/v1",
+        endpoint_path="/chat/completions",
+        models={},
+        headers_template={},
+        auth_type="bearer",
+        body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
+        response_content_path="choices.0.message.content",
+        response_usage_input_path="usage.prompt_tokens",
+        response_usage_output_path="usage.completion_tokens",
+        response_usage_cost_path="usage.cost",
+    ),
+    ProviderRecord(
+        name="commandcode",
+        base_url="https://api.commandcode.ai/provider/v1",
+        endpoint_path="/chat/completions",
+        models={},
+        headers_template={"CommandCode-Session-Id": str(uuid.uuid4())},
+        auth_type="bearer",
+        body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
+        response_content_path="choices.0.message.content",
+        response_usage_input_path="usage.prompt_tokens",
+        response_usage_output_path="usage.completion_tokens",
+        response_usage_cost_path=None,
+    ),
 ]
 
 
@@ -128,6 +155,8 @@ class Tracker:
                 endpoint_path           TEXT DEFAULT '/chat/completions',
                 models                  TEXT,
                 active_models           TEXT DEFAULT '{}',
+                model_pricing           TEXT DEFAULT '{}',
+                model_routes            TEXT DEFAULT '{}',
                 headers_template        TEXT DEFAULT '{}',
                 auth_type               TEXT DEFAULT 'bearer',
                 auth_header_name        TEXT,
@@ -264,18 +293,48 @@ class Tracker:
 
             self._svc.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (2)")
 
+        if version < 3:
+            # Version 3: per-model pricing + protocol routes, and the two
+            # API-key-paste providers (OpenCode, Command Code) for existing DBs.
+            for column, default in (
+                ("model_pricing", "'{}'"),
+                ("model_routes", "'{}'"),
+            ):
+                try:
+                    self._svc.execute(
+                        f"ALTER TABLE providers ADD COLUMN {column} TEXT DEFAULT {default}"
+                    )
+                except Exception:
+                    pass
+
+            for rec in DEFAULT_PROVIDERS:
+                existing = self._svc.query_one(
+                    "SELECT id FROM providers WHERE name = ?", (rec.name,)
+                )
+                if existing:
+                    continue
+                self._insert_provider(rec)
+                self.log.notify(
+                    f"Seeded default provider: {rec.name}",
+                    folder="endpoint/database", file=__file__,
+                )
+
+            self._svc.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (3)")
+
     def _insert_provider(self, rec: ProviderRecord) -> int:
         cur = self._svc.execute(
             """INSERT INTO providers
                 (name, api_key, base_url, endpoint_path, models, active_models,
+                 model_pricing, model_routes,
                  headers_template, auth_type, auth_header_name, body_template,
                  response_content_path, response_usage_input_path,
                  response_usage_output_path, response_usage_cost_path,
                  is_streaming, is_active, max_retries, timeout_seconds, max_concurrent)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 rec.name, rec.api_key, rec.base_url, rec.endpoint_path,
                 json.dumps(rec.models), json.dumps(rec.active_models),
+                json.dumps(rec.model_pricing), json.dumps(rec.model_routes),
                 json.dumps(rec.headers_template), rec.auth_type,
                 rec.auth_header_name, rec.body_template,
                 rec.response_content_path, rec.response_usage_input_path,
@@ -371,6 +430,8 @@ class Tracker:
                     endpoint_path = COALESCE(?, endpoint_path),
                     models = COALESCE(?, models),
                     active_models = COALESCE(?, active_models),
+                    model_pricing = COALESCE(?, model_pricing),
+                    model_routes = COALESCE(?, model_routes),
                     headers_template = COALESCE(?, headers_template),
                     auth_type = COALESCE(?, auth_type),
                     auth_header_name = COALESCE(?, auth_header_name),
@@ -389,6 +450,7 @@ class Tracker:
                 (
                     rec.api_key, rec.base_url, rec.endpoint_path,
                     json.dumps(rec.models), json.dumps(rec.active_models),
+                    json.dumps(rec.model_pricing), json.dumps(rec.model_routes),
                     json.dumps(rec.headers_template), rec.auth_type,
                     rec.auth_header_name, rec.body_template,
                     rec.response_content_path, rec.response_usage_input_path,
@@ -431,10 +493,30 @@ class Tracker:
                 except (json.JSONDecodeError, TypeError):
                     pass
             return {}
+        def _json_dict(val):
+            if val is None:
+                return {}
+            if isinstance(val, str) and val.strip():
+                try:
+                    parsed = json.loads(val)
+                    if isinstance(parsed, dict):
+                        return parsed
+                except (json.JSONDecodeError, TypeError):
+                    pass
+            return {}
+
         try:
             _active = _jb(row["active_models"])
         except (KeyError, IndexError):
             _active = {}
+        try:
+            _pricing = _json_dict(row["model_pricing"])
+        except (KeyError, IndexError):
+            _pricing = {}
+        try:
+            _routes = _json_dict(row["model_routes"])
+        except (KeyError, IndexError):
+            _routes = {}
         return ProviderRecord(
             id=row["id"],
             name=row["name"],
@@ -443,6 +525,8 @@ class Tracker:
             endpoint_path=row["endpoint_path"],
             models=_jd(row["models"]),
             active_models=_active,
+            model_pricing=_pricing,
+            model_routes=_routes,
             headers_template=_j(row["headers_template"]),
             auth_type=row["auth_type"],
             auth_header_name=row["auth_header_name"],

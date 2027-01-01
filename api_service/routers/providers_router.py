@@ -5,6 +5,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 from endpoint import EndpointManager, ProviderRecord
+from endpoint.provider_sync import is_syncable, sync_provider_models
 from endpoint.providers import DEFAULT_BODY_TEMPLATE, validate_provider_target
 
 from ..auth import get_current_user, require_admin
@@ -108,6 +109,8 @@ async def create_provider(
         endpoint_path=payload.get("endpoint_path", "/chat/completions"),
         models=payload.get("models", {}),
         active_models=payload.get("active_models", {}),
+        model_pricing=payload.get("model_pricing", {}),
+        model_routes=payload.get("model_routes", {}),
         headers_template=payload.get("headers_template", {}),
         auth_type=payload.get("auth_type", "bearer"),
         auth_header_name=payload.get("auth_header_name"),
@@ -158,6 +161,8 @@ async def update_provider(
         endpoint_path=payload.get("endpoint_path", existing.endpoint_path),
         models=payload.get("models", existing.models),
         active_models=payload.get("active_models", existing.active_models),
+        model_pricing=payload.get("model_pricing", existing.model_pricing),
+        model_routes=payload.get("model_routes", existing.model_routes),
         headers_template=payload.get("headers_template", existing.headers_template),
         auth_type=payload.get("auth_type", existing.auth_type),
         auth_header_name=payload.get("auth_header_name", existing.auth_header_name),
@@ -189,6 +194,41 @@ async def delete_provider(
     if not endpoint_mgr.delete_provider(name):
         raise HTTPException(status_code=404, detail="Provider not found")
     return {"deleted": True}
+
+
+@router.post("/providers/{name}/sync", dependencies=[Depends(require_admin)])
+async def sync_provider(
+    name: str,
+    payload: dict | None = None,
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Fetch the provider's live model catalog + pricing and persist it."""
+    existing = endpoint_mgr.tracker.get_provider(name)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    if not is_syncable(name):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Provider '{name}' has no auto-sync preset (supported: OpenCode, OpenCode Go, Command Code)",
+        )
+    payload = payload or {}
+    incoming_key = payload.get("api_key")
+    if incoming_key in (None, "", REDACTED):
+        incoming_key = None
+
+    def _run():
+        summary = sync_provider_models(existing, api_key=incoming_key)
+        endpoint_mgr.register_provider(existing)
+        return summary
+
+    try:
+        summary = await run_in_threadpool(_run)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=sanitize_provider_error(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=sanitize_provider_error(e))
+    return {"provider": _redact_provider(existing), **summary}
 
 
 @router.post("/providers/{name}/test", dependencies=[Depends(require_admin)])

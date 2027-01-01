@@ -18,6 +18,13 @@ class ProviderRecord:
     endpoint_path: str = "/chat/completions"
     models: dict[str, str] = field(default_factory=dict)
     active_models: dict[str, bool] = field(default_factory=dict)
+    # Per-model pricing in USD per 1M tokens:
+    #   {"model-id": {"input": 0.15, "output": 0.6, "cache_read": ..., "cache_write": ...,
+    #                 "context": 200000, "name": "Display Name"}}
+    model_pricing: dict[str, dict] = field(default_factory=dict)
+    # Per-model protocol overrides for catalogs that mix wire protocols:
+    #   {"model-id": {"protocol": "messages", "base_url": "...", "endpoint_path": "/messages"}}
+    model_routes: dict[str, dict] = field(default_factory=dict)
     headers_template: dict[str, str] = field(default_factory=dict)
     auth_type: str = "bearer"
     auth_header_name: Optional[str] = None

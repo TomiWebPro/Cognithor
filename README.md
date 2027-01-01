@@ -91,6 +91,17 @@ Choose **Agent Management → Create agent**, give it a name, accept the context
 window / past-actions defaults, then **Back to main menu → Quit**. The same
 agent can also be created by the frontend once the API is up.
 
+### 4b. Add OpenCode or Command Code (one paste)
+
+Fresh databases ship with `opencode` and `commandcode` provider rows. In the
+interactive CLI open **Provider Management → Set API key** (or **Quick add
+provider** for OpenCode, OpenCode Go, or Command Code), paste the API key once
+and press Enter: Cognithor fetches the live model catalog and pricing, stores
+per-model USD-per-1M-token prices, and automatically routes models that use
+the Responses or Anthropic Messages wire format. Usage cost is calculated from
+the synced pricing when the provider does not report it. Re-sync any time with
+**Sync models & pricing now**, or call `POST /providers/{name}/sync`.
+
 ### 5. Start the simulator
 
 ```bash
