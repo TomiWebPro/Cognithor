@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -108,7 +109,10 @@ def test_bwrap_jail_hides_host_files_network_binaries_and_writes() -> None:
         "  'host_file': denied(lambda: open('/etc/passwd').read()),\n"
         "  'repo_tree': denied(lambda: open('/home/tomi/Cognithor-p0/exec/README.md').read()),\n"
         "  'host_binary': denied(lambda: os.execv('/bin/echo', ['echo', 'x'])),\n"
-        "  'host_write': denied(lambda: open('/opt/p0-288-probe', 'w').write('x')),\n"
+        # A read-only bound host directory. The jail's own root is a private
+        # tmpfs, so a write elsewhere (e.g. /opt on a CI runner whose Python
+        # lives there) can succeed without reaching the host.
+        "  'host_write': denied(lambda: open(sys.base_prefix + '/lib/p0-288-probe', 'w').write('x')),\n"
         "  'tmp_write': not denied(lambda: open('/tmp/p0-362-probe', 'w').write('x')),\n"
         "}\n"
         "print(checks)\n"
@@ -123,3 +127,4 @@ def test_bwrap_jail_hides_host_files_network_binaries_and_writes() -> None:
     assert "'host_binary': True" in proc.stdout
     assert "'host_write': True" in proc.stdout
     assert "'tmp_write': True" in proc.stdout
+    assert not Path(sys.base_prefix, "lib", "p0-288-probe").exists()
