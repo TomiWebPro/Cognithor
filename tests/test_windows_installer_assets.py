@@ -33,6 +33,15 @@ def test_core_script_exists_and_defines_banner() -> None:
     assert "setup_windows_core.ps1" in (ROOT / "scripts" / "install.ps1").read_text(encoding="ascii")
 
 
+def test_installer_keeps_existing_data_and_backs_up_before_reset() -> None:
+    text = (ROOT / "scripts" / "setup_windows_core.ps1").read_bytes().decode("utf-8-sig")
+    assert "Existing Cognithor data found" in text
+    assert "Keeping existing databases" in text
+    assert "Type RESET (exact uppercase)" in text
+    assert "pre-reset-" in text
+    assert "COGNITHOR_SETUP_NONINTERACTIVE" in text
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [

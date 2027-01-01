@@ -701,11 +701,37 @@ function Invoke-Setup {
             if ($script:NonInteractive) {
                 Write-Info 'Non-interactive mode: keeping existing databases'
             } else {
-                $answer = Read-Host '  Keep existing data? [Y/n]  (n = wipe everything and start fresh)'
+                $answer = Read-Host '  Keep existing data? [Y/n]  (your agents, providers, notes and runs are preserved)'
                 if ($null -eq $answer) { throw 'cancelled' }
                 if ($answer -match '^\s*(n|no)\s*$') {
-                    Invoke-Onboarding -Mode reset
-                    Write-Ok 'Databases reset and freshly initialised'
+                    Write-Host ''
+                    Write-Warn 'Starting fresh will erase agents, providers, notes, runs and settings.'
+                    $confirmReset = Read-Host "  Type RESET (exact uppercase) to wipe everything, or press Enter to keep your data"
+                    if ($null -eq $confirmReset) { throw 'cancelled' }
+                    if ($confirmReset -ceq 'RESET') {
+                        $backupDir = Join-Path $script:RepoDir ('data\backups\pre-reset-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+                        try {
+                            New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+                            $backedUp = 0
+                            foreach ($fileName in @('cognithor.db', 'cognithor_logs.db')) {
+                                $source = Join-Path $script:RepoDir ('data\' + $fileName)
+                                if (Test-Path -LiteralPath $source) {
+                                    Copy-Item -LiteralPath $source -Destination (Join-Path $backupDir $fileName) -Force -ErrorAction Stop
+                                    $backedUp++
+                                }
+                            }
+                            Write-Ok "Backed up $backedUp database file(s) to $backupDir"
+                        } catch {
+                            Write-Warn "Could not back up the existing databases — reset cancelled."
+                            Write-Hint "Backup failed: $($_.Exception.Message)"
+                            throw 'cancelled'
+                        }
+                        Invoke-Onboarding -Mode reset
+                        Write-Ok 'Databases reset and freshly initialised'
+                        Write-Dim "Previous databases were backed up to $backupDir"
+                    } else {
+                        Write-Ok 'Reset not confirmed — keeping existing databases'
+                    }
                 } else {
                     Write-Ok 'Keeping existing databases'
                 }

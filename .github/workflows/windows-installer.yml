@@ -75,6 +75,9 @@ jobs:
         env:
           COGNITHOR_SETUP_NONINTERACTIVE: "1"
         run: |
+          # Steps run with ErrorActionPreference=Stop under GitHub's powershell
+          # wrapper; child processes can write to stderr, so relax it locally.
+          $ErrorActionPreference = 'Continue'
           # Simulate `irm ... | iex` without depending on raw.githubusercontent.com
           # still propagating this commit: run the exact launcher text via iex
           # from a temp script file. The script runs in non-interactive mode
@@ -154,6 +157,8 @@ jobs:
         env:
           COGNITHOR_SETUP_NONINTERACTIVE: "1"
         run: |
+          $ErrorActionPreference = 'Continue'
+          $before = (Get-FileHash 'data\cognithor.db' -Algorithm SHA256).Hash
           $raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 2>&1
           $text = ($raw | Out-String)
           Write-Host $text
@@ -163,7 +168,12 @@ jobs:
               exit 1
             }
           }
-          Write-Host 'Idempotent re-run OK'
+          $after = (Get-FileHash 'data\cognithor.db' -Algorithm SHA256).Hash
+          if ($before -ne $after) {
+            Write-Host "::error::data\cognithor.db changed during the idempotent re-run"
+            exit 1
+          }
+          Write-Host "Idempotent re-run OK (database unchanged: $after)"
 
       - name: Pillow + QR code dependency guard
         run: |
