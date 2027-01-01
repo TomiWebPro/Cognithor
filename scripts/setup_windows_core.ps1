@@ -233,10 +233,13 @@ function Refresh-Path {
 
 function Find-Python {
     $probes = @()
-    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
-    if ($pyLauncher) { $probes += ,@($pyLauncher.Source, @('-3')) }
+    # Prefer the `python` already on PATH (e.g. an activated/setup-python
+    # toolchain) over `py -3`, which picks the newest registered Python and
+    # may be a version without wheels for Pillow / sqlcipher3.
     $pyCmd = Get-Command python -ErrorAction SilentlyContinue
     if ($pyCmd) { $probes += ,@($pyCmd.Source, @()) }
+    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyLauncher) { $probes += ,@($pyLauncher.Source, @('-3')) }
     if ($env:LOCALAPPDATA) {
         $base = Join-Path $env:LOCALAPPDATA 'Programs\Python'
         if (Test-Path -LiteralPath $base) {
