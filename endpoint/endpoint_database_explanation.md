@@ -44,10 +44,10 @@ On first database creation, four providers are automatically seeded (only if no 
 
 | name | base_url | auth_type | auth_header_name | endpoint_path | models (dict) | headers_template | body_template special |
 |------|----------|-----------|-----------------|---------------|---------------|-----------------|----------------------|
-| openai | https://api.openai.com/v1 | bearer | — | /chat/completions | gpt-4o → gpt-4o, gpt-4o-mini → gpt-4o-mini, text-embedding-3-small → text-embedding-3-small | `{}` | Standard OpenAI format |
-| openrouter | https://openrouter.ai/api/v1 | bearer | — | /chat/completions | openai/gpt-4o-mini → openai/gpt-4o-mini, anthropic/claude-3.5-sonnet → anthropic/claude-3.5-sonnet, openai/gpt-4o → openai/gpt-4o | `{"HTTP-Referer": "..."}` | Standard OpenAI format |
-| ollama | http://localhost:11434 | none | — | /api/chat | llama3 → llama3, llava → llava | `{}` | Uses `options` nesting, streaming enabled |
-| anthropic | https://api.anthropic.com/v1 | header | x-api-key | /messages | claude-haiku-3-5-20241022 → claude-haiku-3-5-20241022, claude-sonnet-4-20250514 → claude-sonnet-4-20250514 | `{"anthropic-version": "2023-06-01"}` | Uses `${system_prompt}` extraction |
+| openai | https://api.openai.com/v1 | bearer | — | /chat/completions | gpt-6.1-terra → gpt-6.1-terra, gpt-5.4-mini → gpt-5.4-mini | `{}` | Standard OpenAI format |
+| openrouter | https://openrouter.ai/api/v1 | bearer | — | /chat/completions | anthropic/claude-opus-5.6 → anthropic/claude-opus-5.6, anthropic/claude-sonnet-5.6 → anthropic/claude-sonnet-5.6, anthropic/claude-haiku-5.5 → anthropic/claude-haiku-5.5, openai/gpt-6.1-terra → openai/gpt-6.1-terra, google/gemini-4-neon → google/gemini-4-neon, deepseek/deepseek-v4.1-flash-1214 → deepseek/deepseek-v4.1-flash-1214 | `{"HTTP-Referer": "..."}` | Standard OpenAI format |
+| ollama | http://localhost:11434 | none | — | /api/chat | llama4 → llama4, qwen3 → qwen3 | `{}` | Uses `options` nesting, streaming enabled |
+| anthropic | https://api.anthropic.com/v1 | header | x-api-key | /messages | claude-opus-5-6 → claude-opus-5-6, claude-sonnet-5-6 → claude-sonnet-5-6, claude-haiku-5-5 → claude-haiku-5-5 | `{"anthropic-version": "2023-06-01"}` | Uses `${system_prompt}` extraction; seeded models carry `temperature: False` (Claude 4.7+ rejects it) |
 
 ### How the body template works
 
