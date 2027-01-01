@@ -1,26 +1,19 @@
-"""A REST ``status`` write freezes a whole agent world with no tab or cause (#335).
+"""A REST ``status`` write freezes an agent world and now records why (#335).
 
-``PUT /agents/{id}`` (``api_service/routers/agents_router.py:259-269``) forwards a
-model/operator-supplied ``status`` straight to ``agent_mgr.update_agent``. That
-field is authoritative: ``AgentRunner.run`` refuses the entire turn when
-``is_paused(agent)`` (``core/agent/runner.py:125``), so no context is built, no
-tab is opened and no provider call happens. Yet ``api_service/`` contains zero
-``record_action`` calls, no tab represents ``status``, and neither dispatch path
-accepts a ``set_status`` command — a human rehearsing in
-``python -m cli_service.server -s`` sees a working agent while production is
-frozen, with no cause line or command that explains/reproduces the freeze.
+``PUT /agents/{id}`` forwards an operator-supplied ``status`` to
+``agent_mgr.update_agent``. That field is authoritative: ``AgentRunner.run``
+refuses the entire turn when ``is_paused(agent)``. The route now leaves one
+cause row through ``api_service/world_audit.py``, so the freeze is visible in
+``__past_actions__``. There is still no status tab and no ``set_status``
+command on either dispatch path; those facts stay pinned as a KNOWN BASELINE.
+The file keeps its original name.
 
-COORDINATION.md:23 freezes ``api_service`` and ``core`` for builders and the
-issue's suggested fix lives there, so this file only *observes* the shipped
-route/services — no code under those paths is edited. Observation smokes, no
-wording snapshots: structural facts (status passed through, no cause writer,
-no status tab, no replayable command) plus one functional flip showing the
-world freezes with an unchanged past-action ledger. Pinned as a KNOWN BASELINE
-so a fix that adds a cause row / status line / ``set_status`` command flips it.
+Observation smokes, no wording snapshots.
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import tempfile
@@ -77,26 +70,30 @@ def _runner(services: dict) -> AgentRunner:
     )
 
 
-def _api_py_files() -> list[Path]:
-    return sorted((Path(ROOT) / "api_service").rglob("*.py"))
+def test_status_write_through_the_route_records_a_cause() -> None:
+    """#335: the REST route mutates status and leaves one cause row."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        try:
+            services["alarm_scheduler"].stop()
+            past_svc = services["past_actions_svc"]
+            before = past_svc.count_actions(aid)
 
+            record = asyncio.run(agents_router.update_agent(
+                agent_id=aid,
+                payload={"status": "paused"},
+                agent_mgr=services["agent_mgr"],
+                past_actions_svc=past_svc,
+                time_svc=services["time_svc"],
+                _="tester",
+            ))
 
-def test_status_write_has_no_cause_writer() -> None:
-    """KNOWN BASELINE (#335): the REST route mutates status, records nothing."""
-    src = inspect.getsource(agents_router.update_agent)
-    assert 'status = payload.get("status")' in src
-    assert "status=status," in src
-    assert "record_action" not in src
-    assert "past_actions_svc" not in src
-    assert "record_past_action" not in src
-
-    hits = [str(p) for p in _api_py_files()
-            if "record_action" in p.read_text(encoding="utf-8")]
-    assert hits == []
-
-    # The field is persisted and authoritative, not a transient UI flag.
-    db_src = (Path(ROOT) / "agents_service" / "database.py").read_text(encoding="utf-8")
-    assert "status = COALESCE(?, status)" in db_src
+            assert record["status"] == "paused"
+            assert past_svc.count_actions(aid) == before + 1
+            newest = past_svc.get_recent_actions(aid, max_count=1)[0]
+            assert "status" in newest.summary
+        finally:
+            stop_services(services)
 
 
 def test_pause_gate_has_no_replayable_command() -> None:
@@ -124,8 +121,8 @@ def test_no_system_tab_represents_status() -> None:
         assert token not in mgr_src
 
 
-def test_pause_freezes_world_without_a_cause_or_past_action() -> None:
-    """KNOWN BASELINE (#335): a bare status flip freezes yet records nothing."""
+def test_direct_status_flip_freezes_the_world_silently() -> None:
+    """KNOWN BASELINE (#335): the cause row comes from the route, not the manager."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -135,7 +132,7 @@ def test_pause_freezes_world_without_a_cause_or_past_action() -> None:
             past_svc = services["past_actions_svc"]
             count_before = past_svc.count_actions(aid)
 
-            # The REST route's only effect (api_service is frozen): a bare flip.
+            # A bare manager write, bypassing the route and its cause row.
             updated = agent_mgr.update_agent(agent_id=aid, status="paused")
             assert updated is not None and updated.status == "paused"
             assert is_paused(agent_mgr.get_agent(aid))
