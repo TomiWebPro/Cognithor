@@ -50,7 +50,7 @@ ROUTER = {"data": [
 DEV = {"maker": {
     "name": "Maker", "npm": "@ai-sdk/openai-compatible", "api": "https://api.maker.test/v1",
     "models": {
-        "big": {"name": "Big", "description": "The best one", "release_date": _NEW.date().isoformat(),
+        "big": {"name": "Big", "description": "The [best](https://x.test/a) `one`", "release_date": _NEW.date().isoformat(),
                 "modalities": {"output": ["text"]}, "cost": {"input": 3, "output": 15},
                 "limit": {"context": 200000, "output": 8000}},
         "claude-like": {"name": "Other wire", "modalities": {"output": ["text"]},

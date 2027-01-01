@@ -11,6 +11,7 @@ any other OpenAI-compatible server its own ``/models``.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import urllib.parse
@@ -75,6 +76,8 @@ def is_local(record: ProviderRecord) -> bool:
 
 def _shorten(text: Any) -> str:
     text = " ".join(str(text or "").split())
+    # Links and code marks are written for a web page.
+    text = re.sub(r"\[([^\]]+)\]\([^)\s]*\)", r"\1", text).replace("`", "")
     if len(text) <= MAX_DESCRIPTION:
         return text
     cut = text[:MAX_DESCRIPTION]
