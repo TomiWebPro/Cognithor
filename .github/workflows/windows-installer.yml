@@ -129,7 +129,7 @@ jobs:
               if col not in cols:
                   sys.exit(f"missing providers.{col}")
           version = svc.query_one("select max(version) as v from schema_version")["v"]
-          if version != 3:
+          if version != 4:
               sys.exit(f"unexpected schema version: {version}")
           print("encrypted database seed OK:", sorted(names))
           '@ | .\.venv\Scripts\python.exe -
