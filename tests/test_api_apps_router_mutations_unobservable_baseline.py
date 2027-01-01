@@ -78,9 +78,9 @@ def test_no_tab_represents_app_mutations_known_baseline() -> None:
         assert token not in mgr_src
 
     catalog = (Path(ROOT) / "core" / "app" / "list_apps.py").read_text(encoding="utf-8")
-    assert "list_enabled_agent_apps" in catalog  # the effect: which apps are on
+    assert "list_enabled_agent_app_ids" in catalog  # the effect: which apps are on
     assert "app_count" in catalog
-    assert "open_app" in catalog
+    assert '"command": "open"' in catalog
     for token in ("record_action", "config_set", "Cause:", "set_app_config"):
         assert token not in catalog
 
