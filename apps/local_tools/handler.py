@@ -332,7 +332,9 @@ class LocalToolsHandler(AppHandler):
         lines = [app_header("local_tools", tab_label)]
         result = tab_result(params)
         if not result:
-            lines.append(not_executed("execute with action list, draw, collect or speak"))
+            lines.append(not_executed(
+                'execute with {"action": "list"} to see what runs here, then '
+                '{"action": "draw", "prompt": "..."} or {"action": "speak", "text": "..."}'))
         elif not result.get("success"):
             lines.append(error_line(result))
         elif result.get("action") == "list":

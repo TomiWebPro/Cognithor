@@ -75,15 +75,17 @@ class _Programs:
 
 
 @pytest.fixture
-def programs(monkeypatch):
+def programs():
     server = _Programs()
-    here = {i: {**local_services.SERVICES[i], "at": server.at} for i in ("comfyui", "sdwebui", "kokoro")}
-    for service_id in list(local_services.SERVICES):
-        if service_id in here:
-            monkeypatch.setitem(local_services.SERVICES, service_id, here[service_id])
-        else:
-            monkeypatch.delitem(local_services.SERVICES, service_id)
+    known = dict(local_services.SERVICES)
+    here = {i: {**known[i], "at": server.at} for i in ("comfyui", "sdwebui", "kokoro")}
+    # Emptied and filled again as a whole, because the order of the services
+    # is the order in which they are listed.
+    local_services.SERVICES.clear()
+    local_services.SERVICES.update(here)
     yield server
+    local_services.SERVICES.clear()
+    local_services.SERVICES.update(known)
     server.server.shutdown()
 
 
@@ -113,6 +115,8 @@ def test_through_the_protocol(programs, tmp_path) -> None:
         path = Path(drawn["files"][0])
         assert path.read_bytes() == PNG and path.name == "a-quiet-orbit.png"
         assert path.is_relative_to(tmp_path)
+        closed = result_of(dispatch(services, agent_id, {"command": "close", "tab_id": opened["tab_id"]}), "close")
+        assert closed["status"] == "closed"
     finally:
         stop_services(services)
 
