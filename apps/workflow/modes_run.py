@@ -369,8 +369,7 @@ def _preflight_step(
             return f"app '{app_id}' is not installed for this agent"
         if not record.is_enabled:
             return f"app '{app_id}' is disabled for this agent"
-    handlers = getattr(app_tab_mgr, "_handlers", {})
-    handler = handlers.get(app_id) if isinstance(handlers, dict) else None
+    handler = app_tab_mgr.get_handler(app_id)
     if handler is None:
         return f"no handler registered for app '{app_id}'"
     if not callable(getattr(handler, "execute", None)):
@@ -577,8 +576,7 @@ def _execute_run(
 
         result = None
         handler_error = ""
-        handlers = getattr(app_tab_mgr, "_handlers", None)
-        handler = handlers.get(step["app_id"]) if isinstance(handlers, dict) else None
+        handler = app_tab_mgr.get_handler(step["app_id"])
         action = dict(bound_params)
         action["agent_id"] = agent_id or ""
         if agent_app_mgr is not None:

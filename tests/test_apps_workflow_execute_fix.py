@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from app_check import check_manifest, dispatch, install_app, make_services, result_of, stop_services
+from app_check import ROOT, check_manifest, dispatch, install_app, make_services, result_of, stop_services
 
 
 def _execute(services: dict, agent_id: str, action: dict) -> dict:
@@ -103,6 +103,28 @@ def test_run_three_step_pipeline_binds_earlier_outputs(tmp_path: Path) -> None:
         for row in res["steps"]:
             assert row["duration_ms"] >= 0
             assert isinstance(row["result_summary"], str) and row["result_summary"]
+    finally:
+        stop_services(services)
+
+
+def test_run_loads_handlers_that_were_registered_lazily(tmp_path: Path) -> None:
+    """The API server registers handlers lazily; a step's app may not be loaded yet."""
+    services, agent_id = make_services(tmp_path)
+    try:
+        for app_id in ("workflow", "read_from_file", "write_to_file"):
+            install_app(services, agent_id, app_id)
+        manager = services["app_tab_mgr"]
+        for app_id in ("read_from_file", "write_to_file"):
+            del manager._handlers[app_id]
+        manager.scan_app_handlers(str(ROOT / "apps"), lazy=True)
+        out, steps = _seed_pipeline(tmp_path)
+
+        res = _execute(services, agent_id, {
+            "mode": "run", "recipe": "custom", "stepsJson": steps,
+        })
+
+        assert res["success"] is True, res
+        assert out.read_text(encoding="utf-8") == "alpha\nbeta\n"
     finally:
         stop_services(services)
 
