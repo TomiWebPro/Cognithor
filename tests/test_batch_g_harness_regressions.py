@@ -161,8 +161,12 @@ def test_budget_drops_whole_sections_behind_marker() -> None:
                 ctx = _ctx_text(dispatch(services, aid, {"command": "context"}))
             finally:
                 mgr.context_char_budget = 32000
-            assert len(ctx) <= 2500
-            assert "hidden by context budget" in ctx
+            # The budget covers the tabs; the Context Window meter comes after
+            # them and lists at most 8 tabs, so it has its own bound.
+            tabs, meter = ctx.split("[Context Window]")
+            assert len(tabs) <= 2200
+            assert len(meter) <= 600
+            assert "hidden by context budget" in tabs
         finally:
             stop_services(services)
 
