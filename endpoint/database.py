@@ -21,12 +21,53 @@ DB_NAME = "cognithor.db"
 DB_PATH = DB_DIR / DB_NAME
 
 
+def _model(name: str, context: int, price_in: float, price_out: float,
+           cache_read: float = 0.0, cache_write: float = 0.0,
+           temperature: bool = True) -> dict:
+    entry = {"name": name, "context": context, "input": price_in, "output": price_out,
+             "cache_read": cache_read, "cache_write": cache_write}
+    return entry if temperature else {**entry, "temperature": False}
+
+
+# What a fresh installation starts with, as of 2027-01-01 (models.dev). The
+# catalog of a provider always shows what is current.
+_OPENAI = {
+    "gpt-6.3-astra": _model("GPT-6.3 Astra", 1_050_000, 8, 40, .4, 10, temperature=False),
+    "gpt-6.2-sol": _model("GPT-6.2 Sol", 1_050_000, 2, 10, .1, 2.5, temperature=False),
+    "gpt-6-luna": _model("GPT-6 Luna", 1_050_000, .1, .5, .01, .125),
+}
+_ANTHROPIC = {
+    "claude-opus-5-6": _model("Claude Opus 5.6", 1_000_000, 4, 20, .2, 5, temperature=False),
+    "claude-sonnet-5-6": _model("Claude Sonnet 5.6", 1_000_000, 2, 10, .1, 2.5, temperature=False),
+    "claude-haiku-5-5": _model("Claude Haiku 5.5", 1_000_000, .1, .5, .01, .125, temperature=False),
+}
+_OPENROUTER = {
+    "anthropic/claude-opus-5.6": _ANTHROPIC["claude-opus-5-6"],
+    "anthropic/claude-sonnet-5.6": _ANTHROPIC["claude-sonnet-5-6"],
+    "anthropic/claude-haiku-5.5": _ANTHROPIC["claude-haiku-5-5"],
+    "openai/gpt-6.3-astra": _OPENAI["gpt-6.3-astra"],
+    "openai/gpt-6-luna": _OPENAI["gpt-6-luna"],
+    "moonshotai/kimi-k3.1-pro": _model("Kimi K3.1 Pro", 1_048_576, .3, 8, .15),
+    "deepseek/deepseek-v4.1-flash-1214": _model("DeepSeek V4.1 Flash", 1_048_576, .15, .6, .003),
+}
+
+# What earlier versions started with. A provider that still has exactly these
+# was never changed by anybody.
+_FORMER_MODELS: dict[str, set[str]] = {
+    "openai": {"gpt-4o", "gpt-4o-mini", "text-embedding-3-small"},
+    "openrouter": {"openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "openai/gpt-4o"},
+    "ollama": {"llama3", "llava"},
+    "anthropic": {"claude-haiku-3-5-20241022", "claude-sonnet-4-20250514"},
+}
+
+
 DEFAULT_PROVIDERS: list[ProviderRecord] = [
     ProviderRecord(
         name="openai",
         base_url="https://api.openai.com/v1",
         endpoint_path="/chat/completions",
-        models={"gpt-4o": "gpt-4o", "gpt-4o-mini": "gpt-4o-mini", "text-embedding-3-small": "text-embedding-3-small"},
+        models={m: m for m in _OPENAI},
+        model_pricing=_OPENAI,
         headers_template={},
         auth_type="bearer",
         body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
@@ -38,7 +79,8 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         name="openrouter",
         base_url="https://openrouter.ai/api/v1",
         endpoint_path="/chat/completions",
-        models={"openai/gpt-4o-mini": "openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet": "anthropic/claude-3.5-sonnet", "openai/gpt-4o": "openai/gpt-4o"},
+        models={m: m for m in _OPENROUTER},
+        model_pricing=_OPENROUTER,
         headers_template={"HTTP-Referer": "https://github.com/tomi/cognithor"},
         auth_type="bearer",
         body_template='{"model": "${model}", "messages": ${messages_json}, "temperature": ${temperature}, "max_tokens": ${max_tokens}}',
@@ -50,7 +92,8 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         name="ollama",
         base_url="http://localhost:11434",
         endpoint_path="/api/chat",
-        models={"llama3": "llama3", "llava": "llava"},
+        # What is installed on this computer is found by asking Ollama.
+        models={},
         headers_template={},
         auth_type="none",
         body_template='{"model": "${model}", "messages": ${messages_json}, "options": {"temperature": ${temperature}, "num_predict": ${max_tokens}}}',
@@ -63,7 +106,8 @@ DEFAULT_PROVIDERS: list[ProviderRecord] = [
         name="anthropic",
         base_url="https://api.anthropic.com/v1",
         endpoint_path="/messages",
-        models={"claude-haiku-3-5-20241022": "claude-haiku-3-5-20241022", "claude-sonnet-4-20250514": "claude-sonnet-4-20250514"},
+        models={m: m for m in _ANTHROPIC},
+        model_pricing=_ANTHROPIC,
         headers_template={"anthropic-version": "2023-06-01"},
         auth_type="header",
         auth_header_name="x-api-key",
@@ -320,6 +364,46 @@ class Tracker:
                 )
 
             self._svc.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (3)")
+
+        if version < 4:
+            self._renew_presets()
+            self._svc.execute("INSERT OR REPLACE INTO schema_version (version) VALUES (4)")
+
+    def _renew_presets(self) -> None:
+        """Version 4: today's models in place of the ones from 2024.
+
+        Only where the list is still the one that was seeded. Models that were
+        tested or used, or belong to a provider with a key, stay beside the new
+        ones.
+        """
+        for rec in DEFAULT_PROVIDERS:
+            row = self._svc.query_one(
+                "SELECT id, api_key, models, active_models, model_pricing FROM providers WHERE name = ?",
+                (rec.name,),
+            )
+            former = _FORMER_MODELS.get(rec.name)
+            if row is None or former is None:
+                continue
+            try:
+                models = json.loads(row["models"] or "{}")
+                active = json.loads(row["active_models"] or "{}")
+                pricing = json.loads(row["model_pricing"] or "{}")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if set(models) != former:
+                continue
+            used = {r["model"] for r in self._svc.query(
+                "SELECT DISTINCT model FROM usage_log WHERE provider = ?", (rec.name,))}
+            kept = {
+                name: model for name, model in models.items()
+                if row["api_key"] or active or name in used
+            }
+            self._svc.execute(
+                "UPDATE providers SET models = ?, model_pricing = ? WHERE id = ?",
+                (json.dumps({**rec.models, **kept}),
+                 json.dumps({**rec.model_pricing, **pricing}), row["id"]),
+            )
+            self._cache.invalidate(f"provider:{rec.name}")
 
     def _insert_provider(self, rec: ProviderRecord) -> int:
         cur = self._svc.execute(

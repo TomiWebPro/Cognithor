@@ -15,8 +15,8 @@ Columns include:
 - **api_key**: API key for authentication (text, nullable). Stored here so it can be set via environment variables or config file, rather than hardcoded.
 - **base_url**: Base URL for the provider's API, e.g. "https://api.openai.com/v1" (text, not null). Swappable without modifying code.
 - **endpoint_path**: The path appended to base_url for chat completions, e.g. "/chat/completions", "/api/chat", "/messages" (text, default "/chat/completions").
-- **models**: JSON object mapping model display names to model IDs, e.g. `{"gpt-4o": "gpt-4o", "gpt-4o-mini": "gpt-4o-mini"}` (text, nullable). Previously a JSON array — a migration converts old list-format rows to dicts automatically on schema version 1.
-- **active_models**: JSON object tracking which models have been tested and are reachable, e.g. `{"gpt-4o": true, "gpt-4o-mini": false}` (text, default "{}").
+- **models**: JSON object mapping model display names to model IDs, e.g. `{"gpt-6.2-sol": "gpt-6.2-sol", "gpt-6-luna": "gpt-6-luna"}` (text, nullable). Previously a JSON array — a migration converts old list-format rows to dicts automatically on schema version 1.
+- **active_models**: JSON object tracking which models have been tested and are reachable, e.g. `{"gpt-6.2-sol": true, "gpt-4o-mini": false}` (text, default "{}").
 - **headers_template**: JSON string of extra HTTP headers to send with every request, e.g. `{"HTTP-Referer": "https://github.com/tomi/cognithor"}` (text, default "{}").
 - **auth_type**: Authentication method. One of "bearer" (sends `Authorization: Bearer <api_key>`), "header" (sends `<auth_header_name>: <api_key>`), or "none" (no auth) (text, default "bearer").
 - **auth_header_name**: Header name used when `auth_type` is "header", e.g. "x-api-key" for Anthropic (text, nullable).
@@ -44,10 +44,10 @@ On first database creation, four providers are automatically seeded (only if no 
 
 | name | base_url | auth_type | auth_header_name | endpoint_path | models (dict) | headers_template | body_template special |
 |------|----------|-----------|-----------------|---------------|---------------|-----------------|----------------------|
-| openai | https://api.openai.com/v1 | bearer | — | /chat/completions | gpt-4o → gpt-4o, gpt-4o-mini → gpt-4o-mini, text-embedding-3-small → text-embedding-3-small | `{}` | Standard OpenAI format |
-| openrouter | https://openrouter.ai/api/v1 | bearer | — | /chat/completions | openai/gpt-4o-mini → openai/gpt-4o-mini, anthropic/claude-3.5-sonnet → anthropic/claude-3.5-sonnet, openai/gpt-4o → openai/gpt-4o | `{"HTTP-Referer": "..."}` | Standard OpenAI format |
-| ollama | http://localhost:11434 | none | — | /api/chat | llama3 → llama3, llava → llava | `{}` | Uses `options` nesting, streaming enabled |
-| anthropic | https://api.anthropic.com/v1 | header | x-api-key | /messages | claude-haiku-3-5-20241022 → claude-haiku-3-5-20241022, claude-sonnet-4-20250514 → claude-sonnet-4-20250514 | `{"anthropic-version": "2023-06-01"}` | Uses `${system_prompt}` extraction |
+| openai | https://api.openai.com/v1 | bearer | — | /chat/completions | gpt-6.3-astra, gpt-6.2-sol, gpt-6-luna | `{}` | Standard OpenAI format |
+| openrouter | https://openrouter.ai/api/v1 | bearer | — | /chat/completions | anthropic/claude-opus-5.6, claude-sonnet-5.6, claude-haiku-5.5, openai/gpt-6.3-astra, gpt-6-luna, moonshotai/kimi-k3.1-pro, deepseek/deepseek-v4.1-flash-1214 | `{"HTTP-Referer": "..."}` | Standard OpenAI format |
+| ollama | http://localhost:11434 | none | — | /api/chat | none; what is installed is found by asking Ollama | `{}` | Uses `options` nesting, streaming enabled |
+| anthropic | https://api.anthropic.com/v1 | header | x-api-key | /messages | claude-opus-5-6, claude-sonnet-5-6, claude-haiku-5-5 | `{"anthropic-version": "2023-06-01"}` | Uses `${system_prompt}` extraction |
 
 ### How the body template works
 
@@ -88,7 +88,7 @@ Columns include:
 
 - **id**: Primary key for each usage record (integer, auto-incremented).
 - **provider**: Name of the provider used, e.g. "openai", "ollama", "openrouter" (text, not null).
-- **model**: The specific model used for this call, e.g. "gpt-4o", "llama3" (text, not null).
+- **model**: The specific model used for this call, e.g. "gpt-6.2-sol", "qwen3:8b" (text, not null).
 - **input_tokens**: Number of input (prompt) tokens consumed (integer, default 0).
 - **output_tokens**: Number of output (completion) tokens generated (integer, default 0).
 - **cost**: Calculated cost for this API call in USD (real, default 0.0). This can be populated by the caller based on token counts and known pricing, or by the `response_usage_cost_path` if the API returns it directly.
@@ -111,7 +111,7 @@ Columns include:
 
 Tracks the current schema version for database migrations. Stored as a single-row table:
 
-- **version**: Integer version number. Starts at 0 (no version). Migration to version 1 converts any `models` column values from JSON arrays to JSON dicts (e.g. `["gpt-4o"]` → `{"gpt-4o": "gpt-4o"}`).
+- **version**: Integer version number. Starts at 0 (no version). Migration to version 1 converts any `models` column values from JSON arrays to JSON dicts (e.g. `["gpt-4o"]` → `{"gpt-4o": "gpt-4o"}`). Version 4 replaces the models that were seeded before 2027 with the current ones, but only in providers whose list nobody changed; models that were used, tested, or belong to a provider with a key stay beside the new ones. Agents are never touched.
 
 ## 4. health_checks
 
