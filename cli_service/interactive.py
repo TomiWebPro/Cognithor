@@ -1195,7 +1195,7 @@ def cmd_apps_menu() -> None:
                 "Back to main menu",
             ],
             title="Select an action",
-            default=7,
+            default=8,
             hint="Manage agent applications and tools",
         )
 
