@@ -7,6 +7,7 @@ Breadcrumb navigation, step guidance, and context-sensitive hints.
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -207,6 +208,26 @@ def cmd_status() -> None:
 
     print_empty()
     print_info("Auth: POST /token with username + password to receive JWT")
+
+
+def _parse_token_count(raw: str) -> int:
+    """Parse a token count that may use K/M shorthand (128K, 1M, 1.5M)."""
+    text = (raw or "").strip().replace(",", "").replace("_", "")
+    if not text:
+        raise ValueError("empty")
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kKmM])?\s*(?:tokens?)?", text)
+    if not match:
+        raise ValueError(f"not a number: {raw!r}")
+    value = float(match.group(1))
+    suffix = (match.group(2) or "").lower()
+    if suffix == "k":
+        value *= 1_000
+    elif suffix == "m":
+        value *= 1_000_000
+    result = int(value)
+    if result <= 0:
+        raise ValueError("must be positive")
+    return result
 
 
 def _pick_provider(tracker, title: str = "Select provider") -> tuple:
@@ -448,9 +469,13 @@ def cmd_agents_menu() -> None:
             if not name:
                 print_warning("Cancelled")
                 continue
-            cw_input = ask("Context window", default="4096", hint="Max tokens for context")
+            cw_input = ask(
+                "Context window",
+                default="4096",
+                hint="Max tokens for context (e.g. 128K, 1M, 1.5M or plain 4096)",
+            )
             try:
-                cw = int(cw_input)
+                cw = _parse_token_count(cw_input)
             except ValueError:
                 print_error("Invalid number, using 4096")
                 cw = 4096
@@ -485,10 +510,10 @@ def cmd_agents_menu() -> None:
             cw_input = ask(
                 "Context window",
                 default=str(agent.context_window),
-                hint="Max tokens for this agent's context",
+                hint="Max tokens for this agent's context (e.g. 128K, 1M, 1.5M or plain 4096)",
             )
             try:
-                cw = int(cw_input)
+                cw = _parse_token_count(cw_input)
             except ValueError:
                 print_error("Invalid number")
                 continue
