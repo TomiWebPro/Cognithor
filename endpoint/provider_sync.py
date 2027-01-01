@@ -290,20 +290,20 @@ def _catalog_tokens(text: str) -> list[str]:
     return [token for token in re.split(r"[^a-z0-9]+", text.lower()) if token]
 
 
-def _catalog_term_matches(term: str, spec: dict[str, Any]) -> bool:
-    """Match a search term against a provider id/label at word starts, not inside words."""
+def _catalog_term_score(term: str, spec: dict[str, Any]) -> Optional[int]:
+    """Relevance tier for one search term: 0 = starts the name, 1 = word start, 2 = substring."""
     provider_id = str(spec.get("id") or "").lower()
     label = str(spec.get("label") or "").lower()
     if provider_id.startswith(term) or label.startswith(term):
-        return True
-    # Single-character queries must start the provider name/id (typing "q"
-    # should list Qiniu/QiHang, not every provider containing a "q").
-    if len(term) < 2:
-        return False
-    return any(
+        return 0
+    if any(
         token.startswith(term)
         for token in _catalog_tokens(provider_id) + _catalog_tokens(label)
-    )
+    ):
+        return 1
+    if term in provider_id or term in label:
+        return 2
+    return None
 
 
 def rank_catalog_providers(
@@ -311,28 +311,33 @@ def rank_catalog_providers(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return ``(matches, others)`` with every provider kept.
 
-    Prefix matches come first (most likely pick), the remaining providers
-    follow in their original order instead of disappearing.
+    Matches are ordered by relevance: providers whose name/id starts with the
+    query come first, then word-start matches, then providers that merely
+    contain the query (e.g. SubQ for "q" ranks below QiHang). The remaining
+    providers follow in their original order instead of disappearing.
     """
     terms = [term for term in str(query or "").strip().lower().split() if term]
     if not terms:
         return list(specs), []
-    matches: list[dict[str, Any]] = []
+    scored: list[tuple[int, int, dict[str, Any]]] = []
     others: list[dict[str, Any]] = []
-    for spec in specs:
-        if all(_catalog_term_matches(term, spec) for term in terms):
-            matches.append(spec)
+    for index, spec in enumerate(specs):
+        total = 0
+        for term in terms:
+            score = _catalog_term_score(term, spec)
+            if score is None:
+                break
+            total += score
         else:
-            others.append(spec)
-    return matches, others
+            scored.append((total, index, spec))
+            continue
+        others.append(spec)
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in scored], others
 
 
 def search_catalog_providers(specs: list[dict[str, Any]], query: str) -> list[dict[str, Any]]:
-    """Filter catalog specs by whitespace-separated prefix terms on id or label.
-
-    Terms match the start of the provider id/label or the start of a word in
-    them (hyphens/spaces split words). Substrings inside words do not match.
-    """
+    """Matching catalog specs ordered by relevance (prefix first, substring last)."""
     matches, _ = rank_catalog_providers(specs, query)
     return matches
 

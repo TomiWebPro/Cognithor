@@ -341,21 +341,24 @@ def test_search_catalog_providers_matches_id_and_label_terms() -> None:
     assert search_catalog_providers(specs, "no-such-provider") == []
 
 
-def test_search_catalog_providers_matches_word_prefixes_not_substrings() -> None:
+def test_search_catalog_providers_ranks_prefix_before_substring() -> None:
     specs = [
         {"id": "liquid", "label": "Architect Inference (liquid)"},
         {"id": "groq", "label": "Groq"},
         {"id": "qiniu-ai", "label": "Qiniu"},
         {"id": "qihang-ai", "label": "QiHang"},
+        {"id": "subq", "label": "SubQ"},
         {"id": "vercel", "label": "Vercel AI Gateway"},
         {"id": "requesty", "label": "Requesty"},
     ]
-    # "q" lists only providers whose name/id starts with q.
-    assert [s["id"] for s in search_catalog_providers(specs, "q")] == ["qiniu-ai", "qihang-ai"]
+    # Name-start matches come first, then word-start, then substring matches.
+    assert [s["id"] for s in search_catalog_providers(specs, "q")] == [
+        "qiniu-ai", "qihang-ai", "liquid", "groq", "subq", "requesty",
+    ]
     assert [s["id"] for s in search_catalog_providers(specs, "gr")] == ["groq"]
-    assert search_catalog_providers(specs, "oq") == []
+    assert [s["id"] for s in search_catalog_providers(specs, "oq")] == ["groq"]
     assert search_catalog_providers(specs, "qy") == []
-    # Longer terms also match the start of words in the id/label.
+    # Word-start matches work for longer terms.
     assert [s["id"] for s in search_catalog_providers(specs, "gateway")] == ["vercel"]
     assert [s["id"] for s in search_catalog_providers(specs, "inference")] == ["liquid"]
     assert [s["id"] for s in search_catalog_providers(specs, "ai")] == ["qiniu-ai", "qihang-ai", "vercel"]
@@ -367,14 +370,15 @@ def test_rank_catalog_providers_keeps_non_matches_after_matches() -> None:
         {"id": "groq", "label": "Groq"},
         {"id": "qiniu-ai", "label": "Qiniu"},
         {"id": "qihang-ai", "label": "QiHang"},
+        {"id": "subq", "label": "SubQ"},
         {"id": "deepseek", "label": "DeepSeek"},
     ]
     matches, others = rank_catalog_providers(specs, "q")
-    assert [s["id"] for s in matches] == ["qiniu-ai", "qihang-ai"]
-    # Everything still present, non-matches follow in their original order.
-    assert [s["id"] for s in others] == ["liquid", "groq", "deepseek"]
+    # Prefix matches first, then substring matches; non-matches stay after.
+    assert [s["id"] for s in matches] == ["qiniu-ai", "qihang-ai", "liquid", "groq", "subq"]
+    assert [s["id"] for s in others] == ["deepseek"]
     assert [s["id"] for s in matches + others] == [
-        "qiniu-ai", "qihang-ai", "liquid", "groq", "deepseek",
+        "qiniu-ai", "qihang-ai", "liquid", "groq", "subq", "deepseek",
     ]
 
 
