@@ -24,6 +24,7 @@ KNOWN BASELINE so a fix that removes the constant flips these observations.
 
 from __future__ import annotations
 
+import datetime
 import inspect
 import logging
 import tempfile
@@ -38,6 +39,7 @@ from core.diary import diary_handler
 from core.notes import notes_handler
 from core.past_action import handler as past_action_handler
 from core.past_action import past_actions
+from core.time.time_service import TimeService
 from log_service import DbLogHandler
 
 
@@ -91,8 +93,11 @@ def test_budget_exempts_the_tabs_that_pay_it() -> None:
     assert True
 
 
-def test_rebuilt_context_shows_status_for_every_open_tab() -> None:
+def test_rebuilt_context_shows_status_for_every_open_tab(monkeypatch) -> None:
     """FIXED (#331): a real context rebuild carries no tautology."""
+    # The Time tab shows seconds: stop the clock so both builds read the same one.
+    fixed = datetime.datetime(2027, 1, 1, 9, 45, 37, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(TimeService, "now", lambda self: fixed)
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:

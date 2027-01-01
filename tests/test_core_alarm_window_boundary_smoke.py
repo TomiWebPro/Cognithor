@@ -47,8 +47,12 @@ def test_three_previous_alarms_stay_all_visible() -> None:
 
             reminder = collect_alarm_notification(services["alarm_svc"], aid)
             assert all(alarm_id in reminder for alarm_id in ids)
-            # No fourth id is invented by the bounded reminder.
-            assert not any(f"m{i}" in reminder for i in range(3, 6))
+            # No fourth id is invented by the bounded reminder. The random ids
+            # can contain "m3" themselves, so look at the text around them.
+            rest = reminder
+            for alarm_id in ids:
+                rest = rest.replace(alarm_id, "")
+            assert not any(f"m{i}" in rest for i in range(3, 6))
             assert {a["id"] for a in services["alarm_svc"].get_triggered_alarms(aid)} == set(ids)
         finally:
             stop_services(services)

@@ -17,6 +17,7 @@ interface wording or compaction marker prose.
 
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import tempfile
@@ -27,6 +28,7 @@ import pytest
 from app_check import install_app, make_services, stop_services
 from core.app import app_manager as app_manager_mod
 from core.app.app_manager import AppHandler
+from core.time.time_service import TimeService
 from log_service import DbLogHandler
 
 APP = "list_directory"
@@ -124,8 +126,11 @@ def test_rebuild_adopts_new_cap_and_re_finalizes_count() -> None:
             stop_services(services)
 
 
-def test_compacted_rebuild_stable_and_leaves_stored_text_untouched() -> None:
+def test_compacted_rebuild_stable_and_leaves_stored_text_untouched(monkeypatch) -> None:
     """A repeat compacted build returns identical text/params and writes no tab text."""
+    # The Time tab shows seconds: stop the clock so both builds read the same one.
+    fixed = datetime.datetime(2027, 1, 1, 9, 45, 37, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(TimeService, "now", lambda self: fixed)
     with tempfile.TemporaryDirectory() as tmp:
         services, aid, mgr, tab_ids, stored = _setup(Path(tmp))
         try:
