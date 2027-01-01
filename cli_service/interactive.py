@@ -1549,6 +1549,17 @@ def cmd_apps_menu() -> None:
 
 
 def cmd_models_menu(tracker, provider) -> None:
+    def _drop_model(name: str) -> Optional[str]:
+        removed_id = provider.models.pop(name, None)
+        provider.active_models.pop(name, None)
+        pricing_map = getattr(provider, "model_pricing", None)
+        if isinstance(pricing_map, dict):
+            pricing_map.pop(name, None)
+        routes_map = getattr(provider, "model_routes", None)
+        if isinstance(routes_map, dict):
+            routes_map.pop(name, None)
+        return removed_id
+
     while True:
         print_header(
             f"Models for {provider.name}",
@@ -1588,13 +1599,19 @@ def cmd_models_menu(tracker, provider) -> None:
 
         print_empty()
         choice = choose(
-            ["Add model", "Remove model", "Back"],
+            [
+                "Add model",
+                "Remove models",
+                "Keep only selected models (remove the rest)",
+                "Toggle active models",
+                "Back",
+            ],
             title="Model management",
-            default=2,
-            hint="Add, remove, or toggle models for this provider",
+            default=4,
+            hint="Add, remove, keep-only, or toggle models for this provider",
         )
 
-        if choice == 2:
+        if choice == 4:
             tracker.save_provider(provider)
             return
 
@@ -1628,17 +1645,98 @@ def cmd_models_menu(tracker, provider) -> None:
                 pause()
                 continue
 
-            model_choices = [f"{mname} ({mid})" for mname, mid in items]
-            idx = choose(
+            model_choices = [
+                f"{mname} ({mid}){' [active]' if provider.active_models.get(mname) else ''}"
+                for mname, mid in items
+            ]
+            indices = choose_many(
                 model_choices,
-                title="Select model to remove",
-                hint="This removes the model configuration",
+                title="Select model(s) to remove",
+                hint="Enter numbers like 20,21,22 - ranges (20-22) and 'all' work",
             )
-            removed_name, removed_id = items[idx]
-            del provider.models[removed_name]
-            provider.active_models.pop(removed_name, None)
+            if not indices:
+                continue
+            names = [items[i][0] for i in indices if 0 <= i < len(items)]
+            preview = ", ".join(names[:8]) + (" ..." if len(names) > 8 else "")
+            if confirm(
+                f"Remove {len(names)} model(s) permanently? {preview}",
+                default=False,
+            ):
+                for name in names:
+                    removed_id = _drop_model(name)
+                    print_success(f"Removed {name} ({removed_id})")
+                tracker.save_provider(provider)
+            else:
+                print_warning("Cancelled")
+            pause()
+
+        elif choice == 2:
+            items = list(provider.models.items())
+            if not items:
+                print_warning("No models to keep")
+                pause()
+                continue
+
+            model_choices = [
+                f"{mname} ({mid}){' [active]' if provider.active_models.get(mname) else ''}"
+                for mname, mid in items
+            ]
+            indices = choose_many(
+                model_choices,
+                title="Select model(s) to KEEP (all others will be removed)",
+                hint="Enter numbers like 20,21,22 - ranges (20-22) and 'all' work",
+            )
+            if not indices:
+                continue
+            keep = {items[i][0] for i in indices if 0 <= i < len(items)}
+            to_remove = [mname for mname, _ in items if mname not in keep]
+            if not to_remove:
+                print_info("Nothing to remove - all models are already kept")
+                pause()
+                continue
+            preview = ", ".join(sorted(keep)[:8]) + (" ..." if len(keep) > 8 else "")
+            if confirm(
+                f"Keep {len(keep)} model(s) ({preview}) and remove the other {len(to_remove)}?",
+                default=False,
+            ):
+                for name in to_remove:
+                    _drop_model(name)
+                tracker.save_provider(provider)
+                print_success(f"Kept {len(keep)} model(s); removed {len(to_remove)}")
+            else:
+                print_warning("Cancelled")
+            pause()
+
+        elif choice == 3:
+            items = list(provider.models.items())
+            if not items:
+                print_warning("No models to toggle")
+                pause()
+                continue
+
+            model_choices = [
+                f"{mname} ({mid}){' [active]' if provider.active_models.get(mname) else ''}"
+                for mname, mid in items
+            ]
+            indices = choose_many(
+                model_choices,
+                title="Select model(s) to toggle active/inactive",
+                hint="Enter numbers like 1,3,5 - ranges (2-4) and 'all' work",
+            )
+            if not indices:
+                continue
+            for i in indices:
+                if not (0 <= i < len(items)):
+                    continue
+                name = items[i][0]
+                if provider.active_models.get(name):
+                    provider.active_models.pop(name, None)
+                    print_info(f"{name}: inactive")
+                else:
+                    provider.active_models[name] = True
+                    print_success(f"{name}: active")
             tracker.save_provider(provider)
-            print_success(f"Removed {removed_name} ({removed_id})")
+            pause()
 
 
 def _display_host(raw_host: str) -> str:
