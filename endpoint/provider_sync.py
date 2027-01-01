@@ -26,7 +26,7 @@ import uuid
 from typing import Any, Callable, Optional
 
 from .models import ProviderRecord
-from .providers import DEFAULT_BODY_TEMPLATE
+from .providers import DEFAULT_BODY_TEMPLATE, endpoint_protocol
 
 MODELS_DEV_URL = "https://models.dev/api.json"
 
@@ -648,6 +648,8 @@ def parse_models_dev_catalog(
             entry = _normalise_live_cost(model.get("cost"))
             entry["name"] = str(model.get("name") or mid)
             _apply_limit_metadata(entry, model.get("limit"))
+            if model.get("temperature") is False:
+                entry["temperature"] = False
             pricing[mid] = entry
             if proto != default_proto or base != default_base:
                 routes[mid] = {
@@ -697,12 +699,7 @@ def provider_record_from_catalog(
 
 
 def _record_protocol(record: ProviderRecord) -> str:
-    endpoint = (record.endpoint_path or "").rstrip("/").lower()
-    if endpoint.endswith("/messages"):
-        return "messages"
-    if endpoint.endswith("/responses"):
-        return "responses"
-    return "chat-completions"
+    return endpoint_protocol(record.endpoint_path)
 
 
 def _keep_known_active_models(record: ProviderRecord) -> None:

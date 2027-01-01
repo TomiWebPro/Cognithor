@@ -28,6 +28,12 @@ DEFAULT_BODY_TEMPLATE = (
     '{"model": "${model}", "messages": ${messages_json}, '
     '"temperature": ${temperature}, "max_tokens": ${max_tokens}}'
 )
+# Body of the built-in Anthropic provider.
+MESSAGES_BODY_TEMPLATE = (
+    '{"model": "${model}", "messages": ${messages_json}, '
+    '"temperature": ${temperature}, "max_tokens": ${max_tokens}, '
+    '"system": "${system_prompt}"}'
+)
 
 # Issue #307: endpoint_path is free-form and commonly carries a credential in
 # the query string (e.g. ?api_key=...). httpx echoes the full URL in
@@ -263,6 +269,28 @@ def _set_nested(obj: dict, path: str, value) -> None:
     current[parts[-1]] = value
 
 
+def endpoint_protocol(endpoint_path: Optional[str]) -> str:
+    """Name the wire protocol an endpoint path stands for."""
+    endpoint = (endpoint_path or "").rstrip("/").lower()
+    if endpoint.endswith("/messages"):
+        return "messages"
+    if endpoint.endswith("/responses"):
+        return "responses"
+    return "chat-completions"
+
+
+def _unrouted_protocol(record: ProviderRecord, endpoint_path: Optional[str]) -> str:
+    """Wire protocol of a model whose route does not name one.
+
+    The catalog sync stores no route for models that use the provider's own
+    endpoint, so that endpoint decides. A provider with its own body template
+    or reply path keeps them: they describe the protocol by hand.
+    """
+    stock_body = (record.body_template or "") in ("", DEFAULT_BODY_TEMPLATE, MESSAGES_BODY_TEMPLATE)
+    stock_reply = record.response_content_path in ("choices.0.message.content", "content.0.text")
+    return endpoint_protocol(endpoint_path) if stock_body and stock_reply else "chat-completions"
+
+
 def _prepare_messages(
     messages: list[Message], body_template: str
 ) -> tuple[str, str]:
@@ -293,6 +321,8 @@ class HttpProvider:
         self._client = None
         self._client_key = None
         self._client_lock = threading.Lock()
+        # Models that answered a request with "temperature" by refusing it.
+        self._no_temperature: set[str] = set()
 
     def chat(
         self,
@@ -317,11 +347,13 @@ class HttpProvider:
         route = (self.record.model_routes or {}).get(model) or {}
         if not isinstance(route, dict):
             route = {}
-        protocol = str(route.get("protocol") or "chat-completions").lower()
-        if protocol not in ("chat-completions", "messages", "responses"):
-            protocol = "chat-completions"
         route_base = route.get("base_url") or self.record.base_url
         route_endpoint = route.get("endpoint_path") or self.record.endpoint_path
+        protocol = str(
+            route.get("protocol") or _unrouted_protocol(self.record, route_endpoint)
+        ).lower()
+        if protocol not in ("chat-completions", "messages", "responses"):
+            protocol = "chat-completions"
 
         if protocol == "messages":
             # Anthropic Messages wire format (Claude models on OpenCode /
@@ -337,8 +369,12 @@ class HttpProvider:
                 "model": model,
                 "messages": api_messages,
                 "max_tokens": max_tokens,
-                "temperature": temperature,
             }
+            # Claude 4.7 and later answer HTTP 400 to any temperature. The
+            # catalog marks those models; see also the 400 handling below.
+            refuses_temperature = isinstance(entry, dict) and entry.get("temperature") is False
+            if not refuses_temperature and model not in self._no_temperature:
+                body["temperature"] = temperature
             if system_text:
                 body["system"] = system_text
         elif protocol == "responses":
@@ -410,7 +446,8 @@ class HttpProvider:
 
         reasoning_content = ""
         try:
-            for attempt in range(max_retries + 1):
+            attempt = 0
+            while True:
                 with client.stream("POST", url, json=body, headers=headers) as resp:
                     if resp.status_code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
                         remaining = deadline - time.monotonic()
@@ -430,6 +467,7 @@ class HttpProvider:
                             )
                             if sleep_for > 0:
                                 time.sleep(sleep_for)
+                            attempt += 1
                             continue
                     if getattr(resp, "is_error", False):
                         # Surface the provider's error body (e.g. MissingSessionID)
@@ -441,6 +479,17 @@ class HttpProvider:
                             detail = raw[:600].decode("utf-8", errors="replace").strip()
                         except Exception:
                             detail = ""
+                        if (
+                            protocol == "messages"
+                            and resp.status_code == 400
+                            and "temperature" in body
+                            and "temperature" in detail.lower()
+                        ):
+                            # A model added by hand or synced earlier carries
+                            # no catalog mark: ask again without the setting.
+                            del body["temperature"]
+                            self._no_temperature.add(model)
+                            continue
                         if detail and self.record.api_key:
                             detail = detail.replace(self.record.api_key, _REDACTED)
                         if detail:
