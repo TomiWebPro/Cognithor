@@ -1,20 +1,13 @@
-"""Shared ``AppRecordStore`` is re-initialised and fully decoded per load (#296).
+"""Shared ``AppRecordStore`` setup and load counts (#296).
 
 ``AppHandlerContext.app_store()`` builds a fresh ``AppRecordStore`` on every
-handler execute, and the constructor re-runs the two DDL statements each time.
-``AppRecordStore._rows()`` is a plain ``SELECT ... WHERE agent_id = ? AND app_id = ?``
-with **no LIMIT**, and ``all()`` json-decodes every row in the bucket. The two
-messaging apps deliberately use the ``__shared__`` bucket with only
-per-recipient caps, so rows addressed to a never-polled recipient are never
-pruned and every later read re-parses the whole history just to render a
-capped tab preview. ``agent_mail`` loads the whole store once up front and a
-second time inside ``done()`` on every single op.
+handler execute. The DDL now runs once per database service, and
+``agent_mail`` loads the bucket once per op. ``all()`` still decodes the whole
+bucket with no LIMIT, which is pinned below as a KNOWN BASELINE. The file keeps
+its original name.
 
-Observation smokes: structural facts only (no LIMIT on the read, every full
-body surviving ``all()``, one DDL pass per store construction, two full loads
-per ``agent_mail`` op), never message wording, ids or timestamps. The waste is
-pinned as a KNOWN BASELINE so a bounded-load / capped-store fix flips these
-assertions.
+Observation smokes: structural facts only, never message wording, ids or
+timestamps.
 """
 
 from __future__ import annotations
@@ -87,12 +80,8 @@ def test_all_loads_every_full_row_with_no_limit(monkeypatch) -> None:
             stop_services(services)
 
 
-def test_each_app_store_call_re_runs_ddl(monkeypatch) -> None:
-    """KNOWN BASELINE (#296): a fresh store re-runs DDL on every execute.
-
-    A fix that caches/reuses the store (or skips DDL after first init) drops the
-    count and flips this assertion.
-    """
+def test_repeated_app_store_calls_run_the_ddl_once(monkeypatch) -> None:
+    """#296: a fresh store per execute does not re-run its DDL."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -114,18 +103,16 @@ def test_each_app_store_call_re_runs_ddl(monkeypatch) -> None:
 
             assert first is not None and second is not None
             assert first is not second
-            assert len(ddl) == 2
-            assert all("CREATE TABLE IF NOT EXISTS agent_app_records" in s for s in ddl)
+            assert len(ddl) <= 1
+            # The table exists for both stores.
+            first.put("k", {"v": 1})
+            assert len(second.all()) == 1
         finally:
             stop_services(services)
 
 
-def test_agent_mail_op_loads_the_whole_store_twice(monkeypatch) -> None:
-    """KNOWN BASELINE (#296): one full load up front, a second inside ``done()``.
-
-    A fix that threads the already-loaded rows into ``done`` halves the count
-    and flips this assertion.
-    """
+def test_agent_mail_op_loads_the_whole_store_once(monkeypatch) -> None:
+    """#296: the rows loaded up front are reused by ``done()``."""
     from apps.agent_mail.handler import execute_agent_mail
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -150,7 +137,7 @@ def test_agent_mail_op_loads_the_whole_store_twice(monkeypatch) -> None:
             )
 
             assert result["success"] is True
-            # Structural fact: two full-store reads for a single successful op.
-            assert len(loads) == 2
+            # Structural fact: one full-store read for a single successful op.
+            assert len(loads) == 1
         finally:
             stop_services(services)
