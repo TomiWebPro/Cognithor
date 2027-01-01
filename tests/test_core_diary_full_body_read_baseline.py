@@ -12,7 +12,7 @@ paid on every rebuild while only a ~1.2 KB tail is rendered.
 Observation smokes, no DB or network: (1) structural — inspect the handler's
 fetch call, the service's full-body SQL and the absent ``get_entry_tail``
 helper; (2) functional — drive the real ``generate_interface`` with a recording
-diary stand-in holding a 40 KB body and watch the entire body be fetched on
+diary stand-in holding a 70 KB body and watch the entire body be fetched on
 each render while only the tail survives into the interface, plus drive the
 real ``get_entry`` with a recording DB stand-in and see the full body returned
 with no ``LIMIT``. Pinned as a KNOWN BASELINE (agent.md: observe, don't assert)
@@ -34,7 +34,7 @@ ANCHOR = "ANCHOR-LINE-ONLY-IN-FULL-BODY"
 TAIL = ["tail-alpha", "tail-beta", "tail-omega"]
 BODY = "\n".join(
     [ANCHOR]
-    + [f"filler-{i:03d}-" + "x" * 90 for i in range(400)]
+    + [f"filler-{i:03d}-" + "x" * 90 for i in range(700)]
     + TAIL
 )
 
@@ -97,7 +97,7 @@ def test_get_entry_sql_reads_the_full_body_without_a_limit() -> None:
 
 
 def test_real_get_entry_returns_the_whole_unbounded_body() -> None:
-    """KNOWN BASELINE (#326): the service materializes all 40 KB for the tab."""
+    """KNOWN BASELINE (#326): the service materializes the whole day for the tab."""
     svc = _Svc(BODY)
     ds = DiaryService.__new__(DiaryService)
     ds._svc = svc  # type: ignore[assignment]

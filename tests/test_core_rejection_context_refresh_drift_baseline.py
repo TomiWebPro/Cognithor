@@ -30,9 +30,9 @@ from app_check import dispatch, make_services, stop_services
 from core.agent.runner import AgentRunner
 from log_service import DbLogHandler
 
-PAYLOAD = {"command": "config", "max_past_actions": 999}
+PAYLOAD = {"command": "config", "max_past_actions": 99999}
 RAW = json.dumps(PAYLOAD)
-MARK = "999"  # the out-of-range value carried by the bounded error payload
+MARK = "99999"  # the out-of-range value carried by the bounded error payload
 
 
 @pytest.fixture(autouse=True)

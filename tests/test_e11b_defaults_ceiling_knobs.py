@@ -69,11 +69,11 @@ def test_diary_tab_caps_invalid_fall_back(monkeypatch):
 
 def test_goal_clamp_default_and_raised(monkeypatch):
     monkeypatch.delenv("COGNITHOR_MAX_GOAL_CHARS", raising=False)
-    assert agent_runs.max_goal_chars() == 16000
+    assert agent_runs.max_goal_chars() == 262144
     monkeypatch.setenv("COGNITHOR_MAX_GOAL_CHARS", "32000")
     assert agent_runs.max_goal_chars() == 32000
 
 
 def test_goal_clamp_invalid_falls_back(monkeypatch):
     monkeypatch.setenv("COGNITHOR_MAX_GOAL_CHARS", "nope")
-    assert agent_runs.max_goal_chars() == 16000
+    assert agent_runs.max_goal_chars() == 262144

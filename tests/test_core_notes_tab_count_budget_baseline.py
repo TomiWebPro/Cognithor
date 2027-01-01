@@ -78,14 +78,20 @@ def test_few_bounded_notes_render_inside_the_budget() -> None:
             stop_services(services)
 
 
-def test_unbounded_note_tabs_defeat_the_context_budget() -> None:
+def test_unbounded_note_tabs_defeat_the_context_budget(monkeypatch) -> None:
     """FIXED (#258): note lifetimes clamp and per-note tabs render capped.
 
     The shared choke points clamp ``max_interactions`` (even for direct
-    manager writes), at most 25 note tabs render per rebuild, and compacted
+    manager writes), a capped number of note tabs render per rebuild, and compacted
     note bodies count toward the budget — the context stays under budget
     with a visible hidden-notes marker.
     """
+    from core.agent.command_input import NOTE_MAX_INTERACTIONS_CAP
+    from core.app import app_manager, context_render
+
+    shown = 50  # below NOTE_COUNT, so the cap has something to hide
+    for module in (app_manager, context_render):
+        monkeypatch.setattr(module, "_MAX_NOTE_TABS_PER_CONTEXT", shown)
     with tempfile.TemporaryDirectory() as tmp:
         services, _ = make_services(Path(tmp))
         try:
@@ -109,13 +115,12 @@ def test_unbounded_note_tabs_defeat_the_context_budget() -> None:
 
             notes = services["notes_manager"].list_notes(aid)
             assert len(notes) == NOTE_COUNT
-            assert all(n["max_interactions"] == 1000 for n in notes)
+            assert all(n["max_interactions"] == NOTE_MAX_INTERACTIONS_CAP for n in notes)
 
             assert _note_tab_count(services, aid) == NOTE_COUNT
             context = _context(services, aid)
             budget = services["app_tab_mgr"].context_char_budget
             assert len(context) <= budget + 500
-            from core.app.context_render import _MAX_NOTE_TABS_PER_CONTEXT
-            assert f"+{NOTE_COUNT - _MAX_NOTE_TABS_PER_CONTEXT} more notes" in context
+            assert f"+{NOTE_COUNT - shown} more notes" in context
         finally:
             stop_services(services)

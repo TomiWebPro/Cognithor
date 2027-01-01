@@ -95,7 +95,7 @@ def test_create_and_edit_note_same_state() -> None:
                 })
                 observed[path] = (_note_rows(services, aid), _note_tab_count(services, aid))
             assert observed["sim"] == observed["run"]
-            assert observed["run"] == ([("T2", "C2", 10)], 1)
+            assert observed["run"] == ([("T2", "C2", 1000)], 1)
         finally:
             stop_services(services)
 

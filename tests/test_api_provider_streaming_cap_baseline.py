@@ -113,7 +113,10 @@ def test_unterminated_line_is_counted_and_capped() -> None:
 
 def test_streaming_read_loop_checks_raw_bytes() -> None:
     """REGRESSION (#216): the streaming path now counts the raw byte stream."""
-    stream_src = inspect.getsource(HttpProvider._parse_streaming)
+    stream_src = (
+        inspect.getsource(HttpProvider._parse_streaming)
+        + inspect.getsource(HttpProvider._parse_streaming_ex)
+    )
     bounded_src = inspect.getsource(HttpProvider._read_bounded_bytes)
     assert "iter_bytes" in stream_src
     assert "resp.iter_lines()" not in stream_src

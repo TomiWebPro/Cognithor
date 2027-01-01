@@ -72,6 +72,7 @@ class _EndpointMgr:
 
 class _Resp:
     encoding = "utf-8"
+    status_code = 200
 
     def __init__(self) -> None:
         payload = {

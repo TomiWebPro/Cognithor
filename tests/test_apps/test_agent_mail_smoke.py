@@ -186,7 +186,7 @@ def test_tabbed_inbox_summary_lists_every_listed_id() -> None:
                 "command": "execute", "app_id": APP, "tab_label": APP,
                 "action": {"op": "inbox", "max_rows": 2},
             }), "execute")
-            assert small["past_action_summary"].count(",") == 1
+            assert sum(mid in small["past_action_summary"] for mid in ids) == 2
         finally:
             stop_services(services)
 

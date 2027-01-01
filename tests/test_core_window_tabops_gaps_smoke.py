@@ -138,7 +138,9 @@ def test_nonpersistent_system_tab_is_not_a_compaction_candidate() -> None:
 
             mgr.context_char_budget = 10 ** 9
             generous_len = len(mgr.get_agent_context(aid, context_window=LARGE_WINDOW))
-            mgr.context_char_budget = generous_len - (8000 - 100)
+            # A compacted section keeps its marker and a 200-char preview, so one
+            # collapsed body saves a little less than its full length.
+            mgr.context_char_budget = generous_len - (8000 - 400)
 
             ctx = mgr.get_agent_context(aid, context_window=LARGE_WINDOW)
             assert "[compacted:" in ctx

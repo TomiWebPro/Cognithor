@@ -168,7 +168,7 @@ def test_two_full_turns_leave_same_world_on_both_paths() -> None:
 
             world = observed["run"]
             assert world["alarms"] == [(500, "agent"), (500, "agent")]
-            assert world["notes"] == [("42", "['a', 'b']", 10)]
+            assert world["notes"] == [("42", "['a', 'b']", 1000)]
             # Diary appends to today's entry; the two coerced values share it.
             assert len(world["diary"]) == 1
             assert "12345" in world["diary"][0]

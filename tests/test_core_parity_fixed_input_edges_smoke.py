@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from app_check import dispatch, make_services, stop_services
+from core.agent.command_input import NOTE_MAX_INTERACTIONS_CAP
 from core.agent.runner import AgentRunner
 from log_service import DbLogHandler
 
@@ -143,7 +144,7 @@ def test_max_interactions_coercion_same_note_state() -> None:
                 seen[path] = _state(services, aid)["notes"]
             assert seen["sim"] == seen["run"]
             assert [(title, max_int) for title, _content, max_int in seen["run"]] == [
-                ("a", 7), ("c", 10)]
+                ("a", 7), ("c", NOTE_MAX_INTERACTIONS_CAP)]
         finally:
             stop_services(services)
 
@@ -165,7 +166,7 @@ def test_note_diary_nonstring_params_same_state() -> None:
                     _drive(services, aid, path, payload)
                 seen[path] = _state(services, aid)
             assert seen["sim"] == seen["run"]
-            assert seen["run"]["notes"] == [("['t']", "{'c': 1}", 10)]
+            assert seen["run"]["notes"] == [("['t']", "{'c': 1}", 1000)]
             assert seen["run"]["diary"] == ["first\n['a', 'b']"]
         finally:
             stop_services(services)

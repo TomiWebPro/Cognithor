@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from app_check import install_app, make_services, stop_services
+from core.app.app_manager import _MAX_TAB_LABEL_CHARS as CAP, _TAB_LABEL_TRUNCATION_SUFFIX as SUFFIX
 from log_service import DbLogHandler
 
 _CTX_HANDLER = '''\
@@ -131,9 +132,9 @@ def test_scan_app_handlers_ignores_non_directory_apps_root() -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("length", [119, 120, 121, 200])
+@pytest.mark.parametrize("length", [CAP - 1, CAP, CAP + 1, CAP + 80])
 def test_open_caps_tab_label_before_persist(length) -> None:
-    """The open choke point stores at most 120 label chars (#242)."""
+    """The open choke point stores at most CAP label chars (#242)."""
     with tempfile.TemporaryDirectory() as tmp:
         services, agent_id = make_services(Path(tmp))
         try:
@@ -143,9 +144,9 @@ def test_open_caps_tab_label_before_persist(length) -> None:
                 agent_id, "list_directory", tab_label=label, params={},
             )
             stored = services["app_tab_mgr"].get_open_app(tab_id, agent_id).tab_label
-            assert len(stored) == min(length, 120)
-            if length > 120:
-                assert stored == "L" * 105 + "... [truncated]"
+            assert len(stored) == min(length, CAP)
+            if length > CAP:
+                assert stored == "L" * (CAP - len(SUFFIX)) + SUFFIX
             else:
                 assert stored == label
             assert stored in interface

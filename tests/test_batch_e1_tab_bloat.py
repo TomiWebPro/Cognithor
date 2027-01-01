@@ -247,13 +247,13 @@ def test_terminal_400_output_capped_per_stream():
 
 def test_code_grep_409_match_preview_capped():
     from apps.code_grep.handler import generate_code_grep_interface
-    matches = [{"path": f"f{i}.py", "line": i, "text": "x = 1"} for i in range(60)]
+    matches = [{"path": f"f{i}.py", "line": i, "text": "x = 1"} for i in range(260)]
     tab = generate_code_grep_interface(
         {"query": "x"}, "t",
-        {"success": True, "query": "x", "match_count": 60, "files_scanned": 5,
+        {"success": True, "query": "x", "match_count": 260, "files_scanned": 5,
          "matches": matches})
-    assert "more matches in execute result" in tab
-    assert "f59.py" not in tab
+    assert "60 more matches hidden by tab display cap" in tab
+    assert "f199.py" in tab and "f200.py" not in tab
     assert "f0.py" in tab
 
 
@@ -278,13 +278,13 @@ def test_csv_table_412_preview_8_rows():
     assert "more rows in execute result" in tab
 
 
-def test_file_search_414_persist_cap_is_5():
+def test_file_search_414_persist_cap():
     from apps.file_search.handler import _PERSIST_MATCH_CAP, _compact_result_for_tab_params
-    assert _PERSIST_MATCH_CAP == 5
+    assert _PERSIST_MATCH_CAP == 200
     stored = _compact_result_for_tab_params(
-        {"success": True, "matches": [{"path": f"f{i}"} for i in range(30)]})
-    assert len(stored["matches"]) == 5
-    assert stored["matches_omitted"] == 25
+        {"success": True, "matches": [{"path": f"f{i}"} for i in range(230)]})
+    assert len(stored["matches"]) == 200
+    assert stored["matches_omitted"] == 30
 
 
 def test_git_427_stdout_preview_capped():
@@ -319,21 +319,21 @@ def test_http_api_429_body_preview_capped():
 def test_list_directory_430_572_display_ceiling_and_compacted_params():
     from apps.list_directory.handler import (
         generate_list_directory_interface, _tab_params_for_result)
-    entries = [{"type": "file", "name": f"f{i}.py", "size": 100} for i in range(60)]
+    entries = [{"type": "file", "name": f"f{i}.py", "size": 100} for i in range(260)]
     tab = generate_list_directory_interface(
         {"path": "/tmp"}, "t",
-        {"success": True, "entries": entries, "entry_count": 60})
-    # P1b: the display is a high ceiling (50 = the tab-params persist cap),
+        {"success": True, "entries": entries, "entry_count": 260})
+    # P1b: the display is a high ceiling (200 = the tab-params persist cap),
     # not a tight 5-row cap that hides an ordinary listing.
-    assert "f59.py" not in tab
-    assert "f0.py" in tab and "f49.py" in tab
-    assert "and 10 more entries in this slice" in tab
-    assert len(tab) < 4000
+    assert "f200.py" not in tab
+    assert "f0.py" in tab and "f199.py" in tab
+    assert "and 60 more entries in this slice" in tab
+    assert len(tab) < 12000
     compacted = _tab_params_for_result({"path": "/tmp"}, {
         "success": True, "entries": [{"type": "file", "name": f"f{i}", "size": 1}
-                                     for i in range(200)]})
-    assert len(compacted["result"]["entries"]) == 50
-    assert compacted["result"]["entries_omitted"] == 150
+                                     for i in range(300)]})
+    assert len(compacted["result"]["entries"]) == 200
+    assert compacted["result"]["entries_omitted"] == 100
 
 
 def test_notify_434_573_outbox_top3_and_count():

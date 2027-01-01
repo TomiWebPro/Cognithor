@@ -22,6 +22,7 @@ import pytest
 
 from app_check import install_app, make_services, stop_services
 from core.app.app_manager import AppHandler, _compact_tab_section
+from core.app.context_render import _COMPACT_PREVIEW_CHARS
 from log_service import DbLogHandler
 
 APP = "list_directory"
@@ -55,13 +56,14 @@ def test_section_without_a_body_is_unchanged(text: str) -> None:
 
 
 def test_section_with_a_body_is_shortened_without_keeping_the_body() -> None:
-    """Control: a real body is dropped, leaving a single header line."""
-    text = HEADER + "\n  " + "b" * 40
+    """Control: a real body folds to the header and one bounded preview line."""
+    text = HEADER + "\n  " + "b" * 2000
     compacted = _compact_tab_section(text)
     assert compacted != text
     assert compacted.startswith(HEADER + "\n")
     assert compacted.count("\n") == 1
-    assert "b" * 40 not in compacted
+    assert "b" * (_COMPACT_PREVIEW_CHARS + 1) not in compacted
+    assert len(compacted) < len(HEADER) + _COMPACT_PREVIEW_CHARS + 60
 
 
 class _BoundaryHandler(AppHandler):

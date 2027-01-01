@@ -38,7 +38,7 @@ def test_numeric_window_params_open_and_build_cleanly() -> None:
         try:
             services["alarm_scheduler"].stop()
             aid = services["agent_mgr"].create_agent(
-                name="window-numeric").agent_id
+                name="window-numeric", context_window=4096).agent_id
 
             results = dispatch(services, aid, {
                 "command": "open", "app_id": "__context_window__",
@@ -48,8 +48,8 @@ def test_numeric_window_params_open_and_build_cleanly() -> None:
                        for r in results)
 
             stored = [json.loads(t.params) for t in _window_tabs(services, aid)]
-            # The build replaces `used_tokens` with the live token count, but
-            # the numeric budget we set survives; both stay plain numbers.
+            # The build replaces `used_tokens` with the live token count and
+            # `max_tokens` with the agent's own window; both stay plain numbers.
             assert any(
                 p.get("max_tokens") == 4096
                 and isinstance(p.get("used_tokens"), (int, float))

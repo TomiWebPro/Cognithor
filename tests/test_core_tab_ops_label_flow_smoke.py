@@ -29,11 +29,12 @@ import pytest
 
 from app_check import dispatch, install_app, make_services, stop_services
 from core.agent.runner import AgentRunner
+from core.app.app_manager import _MAX_TAB_LABEL_CHARS as CAP, _TAB_LABEL_TRUNCATION_SUFFIX as SUFFIX
 from log_service import DbLogHandler
 
 APP = "list_directory"
-OVERLONG = "L" * 121
-CAPPED = "L" * 105 + "... [truncated]"  # _cap_tab_label: 120 - len(suffix)
+OVERLONG = "L" * (CAP + 1)
+CAPPED = "L" * (CAP - len(SUFFIX)) + SUFFIX
 
 
 @pytest.fixture(autouse=True)

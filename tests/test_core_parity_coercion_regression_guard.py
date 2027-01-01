@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from app_check import dispatch, make_services, stop_services
+from core.agent.command_input import NOTE_MAX_INTERACTIONS_CAP
 from core.agent.runner import AgentRunner
 from log_service import DbLogHandler
 
@@ -154,7 +155,9 @@ def test_edit_note_nonstring_content_coerced_on_both_paths() -> None:
             stop_services(services)
 
 
-@pytest.mark.parametrize("raw, expected", [(None, 10), (7.9, 7), ("abc", 10)])
+@pytest.mark.parametrize("raw, expected", [
+    (None, NOTE_MAX_INTERACTIONS_CAP), (7.9, 7), ("abc", NOTE_MAX_INTERACTIONS_CAP),
+])
 def test_create_note_max_interactions_coerced_on_both_paths(raw, expected) -> None:
     """#137: a malformed max_interactions int-coerces with the same fallback."""
     with tempfile.TemporaryDirectory() as tmp:
