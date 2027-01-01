@@ -432,14 +432,30 @@ function Show-CredentialsIfAny {
     while ($true) {
         $answer = Read-Host '  Press Enter once you have saved the password (deletes the one-time file)'
         if ($null -eq $answer) { return }
-        try {
-            Remove-Item -LiteralPath $credFile -Force -ErrorAction Stop
-            Write-Ok 'One-time password file deleted'
-            return
-        } catch {
-            Write-Warn "Could not delete $credFile — remove it manually."
-            return
+        $deleted = $false
+        for ($attempt = 0; $attempt -lt 5 -and -not $deleted; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $credFile) {
+                    try { [System.IO.File]::SetAttributes($credFile, [System.IO.FileAttributes]::Normal) } catch { }
+                    Remove-Item -LiteralPath $credFile -Force -ErrorAction Stop
+                }
+                $deleted = -not (Test-Path -LiteralPath $credFile)
+            } catch {
+                Start-Sleep -Milliseconds 300
+            }
         }
+        if (-not $deleted) {
+            try {
+                [System.IO.File]::Delete($credFile)
+                $deleted = -not (Test-Path -LiteralPath $credFile)
+            } catch { }
+        }
+        if ($deleted) {
+            Write-Ok 'One-time password file deleted'
+        } else {
+            Write-Warn "Could not delete $credFile - remove it manually."
+        }
+        return
     }
 }
 
