@@ -91,6 +91,24 @@ Choose **Agent Management → Create agent**, give it a name, accept the context
 window / past-actions defaults, then **Back to main menu → Quit**. The same
 agent can also be created by the frontend once the API is up.
 
+### 4b. Configure providers (catalog sync)
+
+In the interactive CLI open **Provider Management → Add provider**. You can
+restore the default providers, pick from the public models.dev provider
+catalog (300+ providers: OpenAI-compatible, Anthropic Messages, and
+Responses-API endpoints), or add a custom OpenAI-compatible endpoint. Picking
+from the catalog asks for the API key once (or leave it empty and use **Set
+API key** later) and stores models, context limits, USD-per-1M-token pricing,
+and wire-protocol routes for every chat model.
+
+Live API catalogs are used where available (OpenCode, OpenCode Go, Command
+Code); every other provider syncs from models.dev. Re-sync any time with
+**Sync models & pricing**: you can either update pricing/routes for the models
+you currently keep, or run a full sync that restores every catalog model.
+Manage models → **Add models from catalog** restores only the deleted models
+you pick. Usage cost is calculated from the synced pricing when the provider
+does not report it.
+
 ### 5. Start the simulator
 
 ```bash

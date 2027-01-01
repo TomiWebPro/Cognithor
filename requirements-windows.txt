@@ -30,8 +30,10 @@ PyYAML==6.0.3
 rich>=13.0.0
 pyperclip>=1.9.0
 qrcode==8.2
+pillow==12.2.0
 rsa==4.9.1
 six==1.17.0
+sqlcipher3==0.7.0
 tiktoken>=0.7.0
 starlette==1.0.1
 typing-inspection==0.4.2

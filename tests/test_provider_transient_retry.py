@@ -130,3 +130,69 @@ def test_streamed_deltas_survive_a_retry_and_keep_cache_usage(tmp_path, monkeypa
     assert deltas == [("reasoning", "think"), ("content", "hel"), ("content", "lo")]
     assert usage.reasoning_content == "think"
     assert (usage.input_tokens, usage.output_tokens, usage.cache_read_tokens) == (9, 4, 6)
+
+
+@pytest.mark.parametrize(
+    ("protocol", "reply", "usage_fields", "expected"),
+    [
+        (
+            "messages",
+            {"content": [{"type": "text", "text": "routed"}]},
+            {"input_tokens": 9, "output_tokens": 4,
+             "cache_read_input_tokens": 6, "cache_creation_input_tokens": 2},
+            (9, 4, 6, 2),
+        ),
+        (
+            "responses",
+            {"output": [{"content": [{"type": "output_text", "text": "routed"}]}]},
+            {"input_tokens": 9, "output_tokens": 4, "input_tokens_details": {"cached_tokens": 6}},
+            (9, 4, 6, 0),
+        ),
+    ],
+)
+def test_routed_protocols_are_retried_and_keep_cache_usage(
+    tmp_path, monkeypatch, protocol, reply, usage_fields, expected,
+) -> None:
+    """Per-model protocol routes use the same retry loop and cache accounting as chat."""
+    urls: list[str] = []
+    monkeypatch.setattr("endpoint.providers.time.sleep", lambda _s: None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        if len(urls) == 1:
+            return httpx.Response(503, text="upstream busy")
+        return httpx.Response(200, json={**reply, "usage": usage_fields})
+
+    provider = _make_provider(tmp_path, monkeypatch, handler)
+    # Usage of a routed model lives where its protocol says, not where the
+    # provider's own chat paths point.
+    provider.record.response_usage_input_path = "meta.prompt_tokens"
+    provider.record.model_routes = {
+        "m1": {"protocol": protocol, "endpoint_path": f"/v1/{protocol}"},
+    }
+    content, usage = provider.chat([Message(role="user", content="hi")], model="m1")
+
+    assert urls == [f"https://llm.example.test/v1/{protocol}"] * 2
+    assert content == "routed"
+    assert (
+        usage.input_tokens, usage.output_tokens,
+        usage.cache_read_tokens, usage.cache_write_tokens,
+    ) == expected
+
+
+def test_error_body_is_surfaced_once_retries_are_exhausted(tmp_path, monkeypatch) -> None:
+    calls = 0
+    monkeypatch.setattr("endpoint.providers.time.sleep", lambda _s: None)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503, text="pool drained for secret-key")
+
+    provider = _make_provider(tmp_path, monkeypatch, handler, max_retries=1)
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        provider.chat([Message(role="user", content="hi")], model="m1")
+
+    assert calls == 2
+    assert "pool drained for" in str(caught.value)
+    assert "secret-key" not in str(caught.value)

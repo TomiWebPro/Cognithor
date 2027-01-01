@@ -7,6 +7,7 @@ Breadcrumb navigation, step guidance, and context-sensitive hints.
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -39,7 +40,7 @@ from cli_service.display import (
     spinner,
     print_empty,
 )
-from cli_service.prompts import ask, ask_secret, confirm, choose, pause
+from cli_service.prompts import ask, ask_secret, confirm, choose, choose_many, pause
 from cli_service.server import detect_db_encryption
 from cli_service.onboarding import cmd_init
 
@@ -49,10 +50,14 @@ def db_exists() -> bool:
 
 PYSQLCIPHER_AVAILABLE = False
 try:
-    from pysqlcipher3 import dbapi2 as _pysqlcipher
+    from pysqlcipher3 import dbapi2 as _pysqlcipher  # noqa: F401
     PYSQLCIPHER_AVAILABLE = True
 except ImportError:
-    pass
+    try:
+        from sqlcipher3 import dbapi2 as _pysqlcipher  # noqa: F401
+        PYSQLCIPHER_AVAILABLE = True
+    except ImportError:
+        pass
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "cognithor.db"
@@ -209,15 +214,423 @@ def cmd_status() -> None:
     print_info("Auth: POST /token with username + password to receive JWT")
 
 
+def _parse_token_count(raw: str) -> int:
+    """Parse a token count that may use K/M shorthand (128K, 1M, 1.5M)."""
+    text = (raw or "").strip().replace(",", "").replace("_", "")
+    if not text:
+        raise ValueError("empty")
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([kKmM])?\s*(?:tokens?)?", text)
+    if not match:
+        raise ValueError(f"not a number: {raw!r}")
+    value = float(match.group(1))
+    suffix = (match.group(2) or "").lower()
+    if suffix == "k":
+        value *= 1_000
+    elif suffix == "m":
+        value *= 1_000_000
+    result = int(value)
+    if result <= 0:
+        raise ValueError("must be positive")
+    return result
+
+
 def _pick_provider(tracker, title: str = "Select provider") -> tuple:
     providers = tracker.list_providers()
     if not providers:
         print_warning("No providers configured")
+        print_hint("Choose 'Add provider' from the Provider Management menu to add one")
         pause()
         return None, None
     names = [p.name for p in providers]
     idx = choose(names, title=title)
     return providers[idx], names[idx]
+
+
+def _pick_providers(tracker, title: str = "Select provider(s)") -> tuple:
+    providers = tracker.list_providers()
+    if not providers:
+        print_warning("No providers configured")
+        print_hint("Choose 'Add provider' from the Provider Management menu to add one")
+        pause()
+        return [], []
+    names = [p.name for p in providers]
+    indices = choose_many(
+        names,
+        title=title,
+        hint="Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+    )
+    selected = [providers[i] for i in indices if 0 <= i < len(providers)]
+    return selected, [p.name for p in selected]
+
+
+def _catalog_pick(specs, existing, *, page_size: int = 20):
+    """Pick a catalog provider by number, with inline text search and paging.
+
+    Typing a number selects an entry (or page navigation); typing any other
+    text moves matching providers to the top of the list while keeping the
+    rest below. Returns the selected spec dict, or None when the user goes
+    back / cancels.
+    """
+    from endpoint.provider_sync import rank_catalog_providers
+
+    query = ""
+    page = 0
+    while True:
+        if query:
+            matches, others = rank_catalog_providers(specs, query)
+            ordered = matches + others
+            match_count = len(matches)
+        else:
+            ordered = list(specs)
+            match_count = len(specs)
+        page_count = max(1, (len(ordered) + page_size - 1) // page_size)
+        page = max(0, min(page, page_count - 1))
+        start = page * page_size
+        shown = ordered[start:start + page_size]
+        match_in_shown = max(0, min(match_count - start, len(shown))) if query else 0
+
+        labels = []
+        for spec in shown:
+            env = ", ".join(spec["env"][:2]) if spec["env"] else "no key needed / set later"
+            added = "  (already added)" if spec["id"] in existing else ""
+            labels.append(
+                f"{spec['label']} ({spec['id']}) - {spec['models_count']} models - "
+                f"{spec['protocol']} - {env}{added}"
+            )
+        nav = []
+        if page + 1 < page_count:
+            nav.append(("next", f"Next page ({page + 2}/{page_count})"))
+        if page > 0:
+            nav.append(("prev", f"Previous page ({page}/{page_count})"))
+        if query:
+            nav.append(("all", "Show all providers (clear search)"))
+        nav.append(("back", "Back"))
+
+        print_empty()
+        if query:
+            plural = "es" if match_count != 1 else ""
+            title = (
+                f"Provider catalog - search '{query}' - {match_count} match{plural} "
+                f"at top ({len(ordered)} providers)"
+            )
+        else:
+            title = f"Provider catalog - {len(ordered)} providers"
+        if page_count > 1:
+            title += f" - page {page + 1}/{page_count}"
+        console.print(Text(f"  {title}", style="bold"))
+        console.print()
+        for i, label in enumerate(labels):
+            if query and 0 < match_in_shown < len(labels) and i == match_in_shown:
+                console.print(Text("  --- other providers ---", style="dim"))
+            console.print(Text.assemble(
+                ("  ", ""), (f"{i + 1}.", "cyan"), (f" {label}", ""),
+            ))
+        for j, (_, label) in enumerate(nav):
+            console.print(Text.assemble(
+                ("  ", ""), (f"{len(shown) + j + 1}.", "cyan"), (f" {label}", "dim"),
+            ))
+        print_empty()
+        print_hint("Type a number to select, or type text to move matching providers to the top (e.g. deepseek, groq)")
+        if query:
+            print_hint("Type 'all' to clear the search, or press Enter for the next page")
+        elif page_count > 1:
+            print_hint("Press Enter for the next page")
+        try:
+            raw = input("  > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print()
+            print_warning("Cancelled")
+            return None
+
+        if raw.isdigit():
+            idx = int(raw) - 1
+            if 0 <= idx < len(shown):
+                return shown[idx]
+            nav_idx = idx - len(shown)
+            if 0 <= nav_idx < len(nav):
+                action = nav[nav_idx][0]
+                if action == "next":
+                    page += 1
+                elif action == "prev":
+                    page -= 1
+                elif action == "all":
+                    query = ""
+                    page = 0
+                elif action == "back":
+                    return None
+            else:
+                print_error(f"Enter a number 1-{len(shown) + len(nav)}")
+            continue
+
+        if not raw:
+            if page + 1 < page_count:
+                page += 1
+            continue
+
+        q = raw.lower()
+        if q in ("all", "*", "clear", "reset"):
+            query = ""
+            page = 0
+            continue
+        if not rank_catalog_providers(specs, q)[0]:
+            print_warning(f"No catalog providers match '{raw}'")
+            print_hint("Try a shorter term, or type 'all' to clear the search")
+            continue
+        query = q
+        page = 0
+
+
+def _add_from_catalog_menu(tracker) -> None:
+    """Pick a provider from the public models.dev catalog and add it with key + models."""
+    from endpoint.provider_sync import (
+        catalog_providers,
+        fetch_models_dev,
+        provider_record_from_catalog,
+    )
+
+    print_empty()
+    try:
+        with spinner("Loading provider catalog (models.dev)") as progress:
+            progress.add_task("", total=None)
+            models_dev = fetch_models_dev()
+    except Exception as exc:
+        print_error(f"Could not load provider catalog: {exc}")
+        print_hint("Check your connection and try again")
+        pause()
+        return
+
+    specs = catalog_providers(models_dev)
+    if not specs:
+        print_warning("Provider catalog is empty or unreachable")
+        pause()
+        return
+    existing = {p.name for p in tracker.list_providers()}
+
+    spec = _catalog_pick(specs, existing)
+    if spec is None:
+        return
+
+    if spec["id"] in existing:
+        existing_record = tracker.get_provider(spec["id"])
+        if existing_record and confirm(
+            f"'{spec['id']}' is already configured. Sync its models & pricing now?",
+            default=True,
+        ):
+            _sync_provider_with_ui(tracker, existing_record)
+        pause()
+        return
+
+    env_hint = ", ".join(spec["env"]) if spec["env"] else "Stored in the database"
+    api_key = ask_secret(f"{spec['label']} API key", hint=f"Leave empty to set later - env name: {env_hint}")
+    api_key = (api_key or "").strip() or None
+    try:
+        record = provider_record_from_catalog(spec["id"], models_dev, api_key=api_key)
+        tracker.save_provider(record)
+    except ValueError as exc:
+        print_error(str(exc))
+        pause()
+        return
+
+    priced = sum(
+        1 for entry in record.model_pricing.values()
+        if entry.get("input") or entry.get("output")
+    )
+    print_success(
+        f"Added {spec['label']} ({record.name}): "
+        f"{len(record.models)} models, {priced} with pricing"
+    )
+    print_info(f"Endpoint: {record.base_url}{record.endpoint_path} ({spec['protocol']})")
+    if not api_key:
+        print_hint("No API key set yet - use 'Set API key' when ready")
+    print_hint("Pricing is saved and used automatically to calculate usage cost")
+    pause()
+
+
+def _add_provider_menu(tracker) -> None:
+    """Add a custom provider or restore deleted built-in providers."""
+    import copy
+    from endpoint.database import DEFAULT_PROVIDERS
+    from endpoint.models import ProviderRecord
+    from endpoint.providers import DEFAULT_BODY_TEMPLATE
+
+    existing = {p.name for p in tracker.list_providers()}
+    missing_defaults = [rec for rec in DEFAULT_PROVIDERS if rec.name not in existing]
+
+    actions = []
+    if missing_defaults:
+        actions.append("restore")
+    actions.append("catalog")
+    actions.append("custom")
+    actions.append("back")
+
+    labels = []
+    if missing_defaults:
+        names = ", ".join(rec.name for rec in missing_defaults)
+        labels.append(f"Restore missing default providers ({len(missing_defaults)}): {names}")
+    labels.append("Add from provider catalog (models.dev)")
+    labels.append("Add custom provider")
+    labels.append("Back")
+    idx = choose(
+        labels,
+        title="Add provider",
+        default=len(labels) - 1,  # Enter goes Back instead of running the first action
+        hint="Restore built-in providers, pick from the provider catalog, or add a custom endpoint",
+    )
+    action = actions[idx]
+
+    if action == "back":
+        return
+
+    if action == "catalog":
+        _add_from_catalog_menu(tracker)
+        return
+
+    if action == "restore":
+        restored = 0
+        for rec in missing_defaults:
+            fresh = copy.deepcopy(rec)
+            fresh.id = None
+            tracker.save_provider(fresh)
+            restored += 1
+            print_success(f"Added provider: {fresh.name}")
+        print_success(f"Restored {restored} default provider(s)")
+        print_hint("Use 'Set API key' to configure a provider")
+        pause()
+        return
+
+    # Custom provider
+    name = ask("Provider name", hint="Short unique name, e.g. my-gateway")
+    if not name:
+        print_warning("Cancelled")
+        pause()
+        return
+    name = name.strip()
+    if name in existing:
+        print_warning(f"Provider '{name}' already exists")
+        pause()
+        return
+
+    base_url = ask("Base URL", hint="e.g. https://api.example.com/v1")
+    if not base_url:
+        print_warning("Cancelled")
+        pause()
+        return
+    endpoint_path = ask("Endpoint path", default="/chat/completions", hint="Chat-completions path relative to the Base URL")
+    endpoint_path = (endpoint_path or "/chat/completions").strip()
+    if not endpoint_path.startswith("/"):
+        endpoint_path = "/" + endpoint_path
+
+    auth_labels = ["Bearer token (Authorization: Bearer <key>)", "Custom header (e.g. x-api-key)", "No authentication"]
+    auth_idx = choose(auth_labels, title="Authentication type", default=0)
+    auth_type = ["bearer", "header", "none"][auth_idx]
+    auth_header_name = None
+    if auth_type == "header":
+        auth_header_name = ask("Header name", default="x-api-key", hint="Header that carries the API key")
+        auth_header_name = (auth_header_name or "x-api-key").strip()
+
+    api_key = ""
+    if auth_type != "none":
+        api_key = ask_secret("API key", hint="Leave empty to set it later")
+        api_key = api_key or None
+
+    record = ProviderRecord(
+        name=name,
+        api_key=api_key,
+        base_url=base_url.strip(),
+        endpoint_path=endpoint_path,
+        models={},
+        headers_template={},
+        auth_type=auth_type,
+        auth_header_name=auth_header_name,
+        body_template=DEFAULT_BODY_TEMPLATE,
+        response_content_path="choices.0.message.content",
+        response_usage_input_path="usage.prompt_tokens",
+        response_usage_output_path="usage.completion_tokens",
+    )
+    try:
+        from endpoint.providers import validate_provider_target
+        validate_provider_target(record.base_url, record.endpoint_path)
+    except ValueError as exc:
+        print_error(f"Invalid provider target: {exc}")
+        pause()
+        return
+    tracker.save_provider(record)
+    print_success(f"Added provider: {name}")
+    print_hint("Next: 'Manage models' to add models, or 'Set API key' if you left it empty")
+    pause()
+
+
+def _format_price(value) -> str:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        number = 0.0
+    if number <= 0:
+        return "free"
+    text = f"${number:.4f}".rstrip("0").rstrip(".")
+    return text
+
+
+def _sync_provider_with_ui(
+    tracker, provider, api_key: Optional[str] = None, mode: str = "full"
+) -> bool:
+    """Fetch models + pricing (live catalog or models.dev) and show a summary.
+
+    ``mode="existing"`` keeps the provider's current model selection and only
+    refreshes pricing/routes for models still in the catalog.
+    """
+    from endpoint.provider_sync import PRESETS, sync_provider_models
+
+    if provider.name in PRESETS and not (api_key or provider.api_key):
+        print_warning("Set an API key first")
+        return False
+
+    print_empty()
+    try:
+        with spinner(f"Syncing models & pricing for {provider.name}") as progress:
+            progress.add_task("", total=None)
+            summary = sync_provider_models(
+                provider, api_key=api_key or provider.api_key, mode=mode
+            )
+    except Exception as exc:
+        print_error(f"Sync failed: {exc}")
+        print_hint("Check the API key and connection, then choose 'Sync models & pricing' to retry")
+        return False
+
+    tracker.save_provider(provider)
+    if mode == "existing":
+        print_info("Kept your current model selection - updated pricing & routes only")
+    print_success(
+        f"Synced {summary['models']} models for {summary['label']} "
+        f"({summary['priced']} with pricing)"
+    )
+    if summary.get("routes"):
+        print_info(
+            f"{summary['routes']} model(s) use automatic responses/messages routing"
+        )
+
+    rows = []
+    for sample in summary.get("sample", []):
+        in_price = _format_price(sample.get("input"))
+        out_price = _format_price(sample.get("output"))
+        rows.append([
+            sample.get("id", ""),
+            in_price,
+            out_price,
+            sample.get("protocol", "chat-completions"),
+        ])
+    if rows:
+        print_table(
+            ["Model", "In $/M", "Out $/M", "Route"],
+            rows,
+            title="Synced models (sample)",
+        )
+        remaining = summary["models"] - len(rows)
+        if remaining > 0:
+            print_hint(f"... and {remaining} more — browse them in 'Manage models'")
+    print_hint("Pricing is saved and used automatically to calculate usage cost")
+    return True
+
 
 
 def cmd_providers_menu() -> None:
@@ -242,48 +655,63 @@ def cmd_providers_menu() -> None:
             )
         else:
             print_warning("No providers configured")
-            print_hint("Run 'Initialize database' from main menu first")
+            print_hint("Choose 'Add provider' below to add or restore providers")
 
         print_empty()
         choice = choose(
             [
+                "Add provider",
                 "Show details",
                 "Set API key",
+                "Sync models & pricing",
                 "Manage models",
                 "Test model",
                 "Delete provider",
                 "Back to main menu",
             ],
             title="Select an action",
-            default=5,
+            default=(7 if providers else 0),
             hint="Manage or configure providers for LLM access",
         )
 
-        if choice == 5:
+        if choice == 7:
             return
 
         if choice == 0:
-            p, _ = _pick_provider(tracker, "Select provider to inspect")
-            if not p:
+            _add_provider_menu(tracker)
+            continue
+
+        if choice == 1:
+            selected, _ = _pick_providers(tracker, "Select provider(s) to inspect")
+            if not selected:
                 continue
 
-            active_m = ', '.join(m for m, ok in p.active_models.items() if ok) if p.active_models else 'none'
-            console.print(Panel(
-                Text(f"  URL:            {p.base_url}{p.endpoint_path}\n"
-                     f"  Auth type:      {p.auth_type}\n"
-                     f"  API key set:    {'Yes' if p.api_key else 'No'}\n"
-                     f"  Registered:     {', '.join(p.models) if p.models else 'none'}\n"
-                     f"  Active models:  {active_m}\n"
-                     f"  Streaming:      {'Yes' if p.is_streaming else 'No'}\n"
-                     f"  Active:         {'Yes' if p.is_active else 'No'}"),
-                title=f"[bold cyan]{p.name}[/bold cyan]",
-                box=rich_box.ROUNDED,
-                border_style="cyan",
-                padding=(1, 2),
-            ))
+            for p in selected:
+                active_m = ', '.join(m for m, ok in p.active_models.items() if ok) if p.active_models else 'none'
+                registered = ', '.join(p.models) if p.models else 'none'
+                if len(registered) > 400:
+                    registered = f"{len(p.models)} models (use Manage models to browse)"
+                priced = sum(
+                    1 for entry in (getattr(p, "model_pricing", None) or {}).values()
+                    if isinstance(entry, dict) and (entry.get("input") or entry.get("output"))
+                )
+                console.print(Panel(
+                    Text(f"  URL:            {p.base_url}{p.endpoint_path}\n"
+                         f"  Auth type:      {p.auth_type}\n"
+                         f"  API key set:    {'Yes' if p.api_key else 'No'}\n"
+                         f"  Registered:     {registered}\n"
+                         f"  Pricing synced: {priced} model(s)\n"
+                         f"  Active models:  {active_m}\n"
+                         f"  Streaming:      {'Yes' if p.is_streaming else 'No'}\n"
+                         f"  Active:         {'Yes' if p.is_active else 'No'}"),
+                    title=f"[bold cyan]{p.name}[/bold cyan]",
+                    box=rich_box.ROUNDED,
+                    border_style="cyan",
+                    padding=(1, 2),
+                ))
             pause()
 
-        elif choice == 1:
+        elif choice == 2:
             p, name = _pick_provider(tracker, "Select provider to set API key")
             if not p:
                 continue
@@ -295,14 +723,41 @@ def cmd_providers_menu() -> None:
             p.api_key = key
             tracker.save_provider(p)
             print_success(f"API key set for {name}")
+            from endpoint.provider_sync import is_syncable
+            if is_syncable(name):
+                _sync_provider_with_ui(tracker, p, api_key=key)
+                pause()
 
-        elif choice == 2:
+        elif choice == 3:
+            selected, _ = _pick_providers(tracker, "Select provider(s) to sync models & pricing")
+            if not selected:
+                continue
+            for p in selected:
+                mode = "full"
+                if p.models:
+                    mode_idx = choose(
+                        [
+                            "Update my current models only (keep selection)",
+                            "Full sync (add every catalog model back)",
+                            "Cancel",
+                        ],
+                        title=f"Sync {p.name} - {len(p.models)} model(s) kept",
+                        default=0,
+                        hint="Full sync replaces your current model selection with the catalog",
+                    )
+                    if mode_idx == 2:
+                        continue
+                    mode = "existing" if mode_idx == 0 else "full"
+                _sync_provider_with_ui(tracker, p, mode=mode)
+            pause()
+
+        elif choice == 4:
             p, name = _pick_provider(tracker, "Select provider to manage models")
             if not p:
                 continue
             cmd_models_menu(tracker, p)
 
-        elif choice == 3:
+        elif choice == 5:
             p, name = _pick_provider(tracker, "Select provider to test")
             if not p:
                 continue
@@ -352,16 +807,18 @@ def cmd_providers_menu() -> None:
 
             pause()
 
-        elif choice == 4:
-            p, name = _pick_provider(tracker, "Select provider to DELETE")
-            if not p:
+        elif choice == 6:
+            selected, selected_names = _pick_providers(tracker, "Select provider(s) to DELETE")
+            if not selected:
                 continue
 
-            if confirm(f"DELETE '{name}' permanently?", default=False):
-                tracker._svc.execute(
-                    "DELETE FROM providers WHERE name = ?", (name,)
-                )
-                print_success(f"Deleted provider: {name}")
+            names_label = ", ".join(selected_names)
+            if confirm(f"DELETE {len(selected_names)} provider(s) permanently? {names_label}", default=False):
+                for name in selected_names:
+                    if tracker.delete_provider(name):
+                        print_success(f"Deleted provider: {name}")
+                    else:
+                        print_warning(f"Provider not found: {name}")
             else:
                 print_warning("Cancelled")
             pause()
@@ -371,6 +828,10 @@ def cmd_agents_menu() -> None:
     agent_mgr = CONFIG["agent_mgr"]
     tracker = CONFIG["tracker"]
     from agents_service import build_model_ref, parse_model_ref
+
+    def _pick_agents(agents, alist, title: str):
+        indices = choose_many(alist, title=title)
+        return [agents[i] for i in indices if 0 <= i < len(agents)]
 
     def _pick_model_ref(prompt_title: str = "Select model") -> Optional[str]:
         providers = tracker.list_providers()
@@ -448,9 +909,13 @@ def cmd_agents_menu() -> None:
             if not name:
                 print_warning("Cancelled")
                 continue
-            cw_input = ask("Context window", default="4096", hint="Max tokens for context")
+            cw_input = ask(
+                "Context window",
+                default="4096",
+                hint="Max tokens for context (e.g. 128K, 1M, 1.5M or plain 4096)",
+            )
             try:
-                cw = int(cw_input)
+                cw = _parse_token_count(cw_input)
             except ValueError:
                 print_error("Invalid number, using 4096")
                 cw = 4096
@@ -480,23 +945,26 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (cw={a.context_window})" for a in agents]
-            aidx = choose(alist, title="Select agent to edit context window")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to edit context window")
+            if not selected:
+                continue
             cw_input = ask(
                 "Context window",
-                default=str(agent.context_window),
-                hint="Max tokens for this agent's context",
+                default=str(selected[0].context_window),
+                hint="Max tokens for these agents' context (e.g. 128K, 1M, 1.5M or plain 4096)",
             )
             try:
-                cw = int(cw_input)
+                cw = _parse_token_count(cw_input)
             except ValueError:
                 print_error("Invalid number")
                 continue
-            agent_mgr.update_agent(agent.agent_id, context_window=cw)
-            _cli_record(agent.agent_id, "__context_window__", "flags_set",
-                        "Agent context_window changed via operator console",
-                        extra={"type": "agent", "fields": ["context_window"]})
-            print_success(f"Updated {agent.agent_id} context window → {cw}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, context_window=cw)
+                _cli_record(agent.agent_id, "__context_window__", "flags_set",
+                            "Agent context_window changed via operator console",
+                            extra={"type": "agent", "fields": ["context_window"]})
+            suffix = f" ({len(selected)} agent(s))" if len(selected) > 1 else ""
+            print_success(f"Updated context window → {cw}{suffix}")
 
         elif choice == 2:
             agents = agent_mgr.list_agents()
@@ -505,11 +973,12 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (past_actions={a.max_past_actions})" for a in agents]
-            aidx = choose(alist, title="Select agent to edit past actions limit")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to edit past actions limit")
+            if not selected:
+                continue
             mpa_input = ask(
                 "Past actions limit",
-                default=str(agent.max_past_actions),
+                default=str(selected[0].max_past_actions),
                 hint="Number of past actions kept in context (minimum 3)",
             )
             try:
@@ -520,11 +989,13 @@ def cmd_agents_menu() -> None:
             if mpa < 3:
                 print_warning("Minimum is 3, using 3")
                 mpa = 3
-            agent_mgr.update_agent(agent.agent_id, max_past_actions=mpa)
-            _cli_record(agent.agent_id, "__past_actions__", "flags_set",
-                        "Agent max_past_actions changed via operator console",
-                        extra={"type": "agent", "fields": ["max_past_actions"]})
-            print_success(f"Updated {agent.agent_id} past actions limit → {mpa}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, max_past_actions=mpa)
+                _cli_record(agent.agent_id, "__past_actions__", "flags_set",
+                            "Agent max_past_actions changed via operator console",
+                            extra={"type": "agent", "fields": ["max_past_actions"]})
+            suffix = f" ({len(selected)} agent(s))" if len(selected) > 1 else ""
+            print_success(f"Updated past actions limit → {mpa}{suffix}")
 
         elif choice == 3:
             agents = agent_mgr.list_agents()
@@ -533,15 +1004,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (tab={'ON' if a.show_context_window else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle context window tab")
-            agent = agents[aidx]
-            new_val = not agent.show_context_window
-            agent_mgr.update_agent(agent.agent_id, show_context_window=new_val)
-            _cli_record(agent.agent_id, "__context_window__", "flags_set",
-                        f"Agent show_context_window set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_context_window"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Context window tab for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle context window tab")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.show_context_window
+                agent_mgr.update_agent(agent.agent_id, show_context_window=new_val)
+                _cli_record(agent.agent_id, "__context_window__", "flags_set",
+                            f"Agent show_context_window set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_context_window"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Context window tab for '{agent.name}' → {status}")
 
         elif choice == 4:
             agents = agent_mgr.list_agents()
@@ -550,15 +1023,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (edit={'YES' if a.agent_can_change_max_past_actions else 'no'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle can change past actions")
-            agent = agents[aidx]
-            new_val = not agent.agent_can_change_max_past_actions
-            agent_mgr.update_agent(agent.agent_id, agent_can_change_max_past_actions=new_val)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        f"Agent agent_can_change_max_past_actions set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["agent_can_change_max_past_actions"]})
-            status = "YES" if new_val else "no"
-            print_success(f"Agent '{agent.name}' can change past actions limit → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle can change past actions")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.agent_can_change_max_past_actions
+                agent_mgr.update_agent(agent.agent_id, agent_can_change_max_past_actions=new_val)
+                _cli_record(agent.agent_id, None, "flags_set",
+                            f"Agent agent_can_change_max_past_actions set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["agent_can_change_max_past_actions"]})
+                status = "YES" if new_val else "no"
+                print_success(f"Agent '{agent.name}' can change past actions limit → {status}")
 
         elif choice == 5:
             agents = agent_mgr.list_agents()
@@ -567,15 +1042,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (notes={'ON' if a.show_notes else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle notes tab")
-            agent = agents[aidx]
-            new_val = not agent.show_notes
-            agent_mgr.update_agent(agent.agent_id, show_notes=new_val)
-            _cli_record(agent.agent_id, "__notes__", "flags_set",
-                        f"Agent show_notes set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_notes"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Notes tab for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle notes tab")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.show_notes
+                agent_mgr.update_agent(agent.agent_id, show_notes=new_val)
+                _cli_record(agent.agent_id, "__notes__", "flags_set",
+                            f"Agent show_notes set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_notes"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Notes tab for '{agent.name}' → {status}")
 
         elif choice == 6:
             agents = agent_mgr.list_agents()
@@ -584,15 +1061,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (diary={'ON' if a.show_diary else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle diary feature")
-            agent = agents[aidx]
-            new_val = not agent.show_diary
-            agent_mgr.update_agent(agent.agent_id, show_diary=new_val)
-            _cli_record(agent.agent_id, "__diary__", "flags_set",
-                        f"Agent show_diary set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_diary"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Diary feature for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle diary feature")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not agent.show_diary
+                agent_mgr.update_agent(agent.agent_id, show_diary=new_val)
+                _cli_record(agent.agent_id, "__diary__", "flags_set",
+                            f"Agent show_diary set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_diary"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Diary feature for '{agent.name}' → {status}")
 
         elif choice == 7:
             agents = agent_mgr.list_agents()
@@ -601,15 +1080,17 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name} (time={'ON' if getattr(a, 'show_time', True) else 'OFF'})" for a in agents]
-            aidx = choose(alist, title="Select agent to toggle time tab")
-            agent = agents[aidx]
-            new_val = not getattr(agent, "show_time", True)
-            agent_mgr.update_agent(agent.agent_id, show_time=new_val)
-            _cli_record(agent.agent_id, "__time__", "flags_set",
-                        f"Agent show_time set to {new_val} via operator console",
-                        extra={"type": "agent", "fields": ["show_time"]})
-            status = "ON" if new_val else "OFF"
-            print_success(f"Time tab for '{agent.name}' → {status}")
+            selected = _pick_agents(agents, alist, "Select agent(s) to toggle time tab")
+            if not selected:
+                continue
+            for agent in selected:
+                new_val = not getattr(agent, "show_time", True)
+                agent_mgr.update_agent(agent.agent_id, show_time=new_val)
+                _cli_record(agent.agent_id, "__time__", "flags_set",
+                            f"Agent show_time set to {new_val} via operator console",
+                            extra={"type": "agent", "fields": ["show_time"]})
+                status = "ON" if new_val else "OFF"
+                print_success(f"Time tab for '{agent.name}' → {status}")
 
         elif choice == 8:
             agents = agent_mgr.list_agents()
@@ -618,23 +1099,24 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to view diary")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to view diary")
+            if not selected:
+                continue
             diary_svc = CONFIG.get("diary_svc")
             if not diary_svc:
                 print_warning("Diary service not initialized")
                 pause()
                 continue
-            entries = diary_svc.list_entries(agent.agent_id)
-            if not entries:
-                print_warning("No diary entries for this agent")
-                pause()
-                continue
             from cli_service.display import print_table as _pt
-            rows = []
-            for e in entries:
-                rows.append([e.date, e.content[:80] + ("..." if len(e.content) > 80 else ""), e.updated_at or ""])
-            _pt(["Date", "Content", "Updated"], rows, title=f"Diary — {agent.name}")
+            for agent in selected:
+                entries = diary_svc.list_entries(agent.agent_id)
+                if not entries:
+                    print_warning(f"No diary entries for {agent.name}")
+                    continue
+                rows = []
+                for e in entries:
+                    rows.append([e.date, e.content[:80] + ("..." if len(e.content) > 80 else ""), e.updated_at or ""])
+                _pt(["Date", "Content", "Updated"], rows, title=f"Diary — {agent.name}")
             pause()
 
         elif choice == 9:
@@ -644,16 +1126,18 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to link primary model")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to link primary model")
+            if not selected:
+                continue
             ref = _pick_model_ref("Primary model")
             if ref is None:
                 continue
-            agent_mgr.update_agent(agent.agent_id, model_ref=ref)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        "Agent primary model changed via operator console",
-                        extra={"type": "agent", "fields": ["model_ref"]})
-            print_success(f"Linked {agent.agent_id} primary → {ref}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, model_ref=ref)
+                _cli_record(agent.agent_id, None, "flags_set",
+                            "Agent primary model changed via operator console",
+                            extra={"type": "agent", "fields": ["model_ref"]})
+                print_success(f"Linked {agent.agent_id} primary → {ref}")
 
         elif choice == 10:
             agents = agent_mgr.list_agents()
@@ -662,16 +1146,18 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to link backup model")
-            agent = agents[aidx]
+            selected = _pick_agents(agents, alist, "Select agent(s) to link backup model")
+            if not selected:
+                continue
             ref = _pick_model_ref("Backup model")
             if ref is None:
                 continue
-            agent_mgr.update_agent(agent.agent_id, backup_model_ref=ref)
-            _cli_record(agent.agent_id, None, "flags_set",
-                        "Agent backup model changed via operator console",
-                        extra={"type": "agent", "fields": ["backup_model_ref"]})
-            print_success(f"Linked {agent.agent_id} backup → {ref}")
+            for agent in selected:
+                agent_mgr.update_agent(agent.agent_id, backup_model_ref=ref)
+                _cli_record(agent.agent_id, None, "flags_set",
+                            "Agent backup model changed via operator console",
+                            extra={"type": "agent", "fields": ["backup_model_ref"]})
+                print_success(f"Linked {agent.agent_id} backup → {ref}")
 
         elif choice == 11:
             agents = agent_mgr.list_agents()
@@ -680,16 +1166,19 @@ def cmd_agents_menu() -> None:
                 pause()
                 continue
             alist = [f"{a.agent_id} — {a.name}" for a in agents]
-            aidx = choose(alist, title="Select agent to DELETE")
-            agent = agents[aidx]
-            if confirm(f"DELETE agent '{agent.name}' ({agent.agent_id}) permanently?", default=False):
+            selected = _pick_agents(agents, alist, "Select agent(s) to DELETE")
+            if not selected:
+                continue
+            names = ", ".join(f"{a.name} ({a.agent_id})" for a in selected)
+            if confirm(f"DELETE {len(selected)} agent(s) permanently? {names}", default=False):
                 # Issue #514: same shared cascade as the REST route — remove
                 # the whole agent-scoped world, not just the agents row.
-                _cli_record(agent.agent_id, None, "deleted",
-                            "Agent deleted via operator console",
-                            extra={"type": "agent"})
-                agent_mgr.delete_agent_cascade(agent.agent_id)
-                print_success(f"Deleted agent: {agent.agent_id}")
+                for agent in selected:
+                    _cli_record(agent.agent_id, None, "deleted",
+                                "Agent deleted via operator console",
+                                extra={"type": "agent"})
+                    agent_mgr.delete_agent_cascade(agent.agent_id)
+                    print_success(f"Deleted agent: {agent.agent_id}")
             else:
                 print_warning("Cancelled")
 
@@ -725,7 +1214,7 @@ def cmd_apps_menu() -> None:
         choice = choose(
             [
                 "Show app details",
-                "Install app for an agent",
+                "Install app(s) for agent(s)",
                 "Uninstall app from an agent",
                 "Toggle enable/disable for an agent",
                 "List apps installed for an agent",
@@ -735,7 +1224,7 @@ def cmd_apps_menu() -> None:
                 "Back to main menu",
             ],
             title="Select an action",
-            default=7,
+            default=8,
             hint="Manage agent applications and tools",
         )
 
@@ -809,21 +1298,46 @@ def cmd_apps_menu() -> None:
                 continue
 
             alist = [f"{a.app_id} — {a.name}" for a in avail_apps]
-            aidx = choose(alist, title="Select app to install")
-            app = avail_apps[aidx]
+            app_indices = choose_many(
+                alist,
+                title="Select app(s) to install",
+                hint="Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+            )
+            if not app_indices:
+                pause()
+                continue
+            selected_apps = [avail_apps[i] for i in app_indices if 0 <= i < len(avail_apps)]
 
             glist = [f"{g.agent_id} — {g.name}" for g in agents]
-            gidx = choose(glist, title=f"Install '{app.name}' on which agent?")
-            agent = agents[gidx]
+            agent_indices = choose_many(
+                glist,
+                title=f"Install {len(selected_apps)} app(s) on which agent(s)?",
+                hint="Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+            )
+            if not agent_indices:
+                pause()
+                continue
+            selected_agents = [agents[i] for i in agent_indices if 0 <= i < len(agents)]
 
-            result = agent_app_mgr.install_app(agent.agent_id, app.app_id)
-            if result is None:
-                print_warning(f"App '{app.app_id}' is already installed for '{agent.name}'")
-            else:
-                _cli_record(agent.agent_id, "__list_apps__", "installed",
-                            f"App installed via operator console ({app.app_id})",
-                            extra={"type": "apps", "app_id": app.app_id})
-                print_success(f"Installed '{app.name}' on '{agent.name}'")
+            print_empty()
+            installed_count = 0
+            already_count = 0
+            for app in selected_apps:
+                for agent in selected_agents:
+                    result = agent_app_mgr.install_app(agent.agent_id, app.app_id)
+                    if result is None:
+                        already_count += 1
+                        print_warning(f"App '{app.app_id}' is already installed for '{agent.name}'")
+                    else:
+                        installed_count += 1
+                        _cli_record(agent.agent_id, "__list_apps__", "installed",
+                                    f"App installed via operator console ({app.app_id})",
+                                    extra={"type": "apps", "app_id": app.app_id})
+                        print_success(f"Installed '{app.name}' on '{agent.name}'")
+            summary = f"Installed {installed_count} app installation(s) across {len(selected_agents)} agent(s)"
+            if already_count:
+                summary += f" — {already_count} already installed"
+            print_success(summary)
             pause()
 
         elif choice == 2:
@@ -1068,7 +1582,82 @@ def cmd_apps_menu() -> None:
             pause()
 
 
+def _add_models_from_catalog_menu(tracker, provider) -> None:
+    """Restore deleted (or add new) models from the provider catalog with pricing/routes."""
+    from endpoint.provider_sync import fetch_provider_catalog
+
+    print_empty()
+    try:
+        with spinner(f"Loading catalog for {provider.name}") as progress:
+            progress.add_task("", total=None)
+            parsed, label = fetch_provider_catalog(provider)
+    except Exception as exc:
+        print_error(f"Could not load catalog: {exc}")
+        print_hint("Check the API key / connection and try again")
+        pause()
+        return
+
+    catalog_models = parsed.get("models") or {}
+    catalog_pricing = parsed.get("model_pricing") or {}
+    catalog_routes = parsed.get("model_routes") or {}
+    missing = [mid for mid in catalog_models if mid not in provider.models]
+    if not missing:
+        print_info(f"All {len(catalog_models)} catalog models for {label} are already configured")
+        pause()
+        return
+
+    labels = []
+    for mid in missing:
+        entry = catalog_pricing.get(mid) or {}
+        protocol = (catalog_routes.get(mid) or {}).get("protocol") or "chat-completions"
+        labels.append(
+            f"{mid} - In {_format_price(entry.get('input'))} / "
+            f"Out {_format_price(entry.get('output'))} - {protocol}"
+        )
+    indices = choose_many(
+        labels,
+        title=f"Select model(s) from {label} catalog to add ({len(missing)} missing)",
+        hint="Enter numbers like 1,3,5 - ranges (2-4) and 'all' work",
+    )
+    if not indices:
+        return
+
+    if not isinstance(provider.model_pricing, dict):
+        provider.model_pricing = {}
+    if not isinstance(provider.model_routes, dict):
+        provider.model_routes = {}
+    added = 0
+    for i in indices:
+        if not (0 <= i < len(missing)):
+            continue
+        mid = missing[i]
+        provider.models[mid] = catalog_models[mid]
+        entry = catalog_pricing.get(mid)
+        if isinstance(entry, dict):
+            provider.model_pricing[mid] = dict(entry)
+        route = catalog_routes.get(mid)
+        if isinstance(route, dict):
+            provider.model_routes[mid] = dict(route)
+        else:
+            provider.model_routes.pop(mid, None)
+        added += 1
+    tracker.save_provider(provider)
+    print_success(f"Added {added} model(s) from {label} catalog with pricing & routing")
+    pause()
+
+
 def cmd_models_menu(tracker, provider) -> None:
+    def _drop_model(name: str) -> Optional[str]:
+        removed_id = provider.models.pop(name, None)
+        provider.active_models.pop(name, None)
+        pricing_map = getattr(provider, "model_pricing", None)
+        if isinstance(pricing_map, dict):
+            pricing_map.pop(name, None)
+        routes_map = getattr(provider, "model_routes", None)
+        if isinstance(routes_map, dict):
+            routes_map.pop(name, None)
+        return removed_id
+
     while True:
         print_header(
             f"Models for {provider.name}",
@@ -1076,30 +1665,52 @@ def cmd_models_menu(tracker, provider) -> None:
         )
 
         items = list(provider.models.items())
+        pricing = getattr(provider, "model_pricing", None) or {}
         if items:
             rows = []
             for i, (mname, mid) in enumerate(items):
                 flag = "●" if provider.active_models.get(mname) else "○"
-                rows.append([flag, mname, mid])
+                if pricing:
+                    price_entry = pricing.get(mname) or {}
+                    rows.append([
+                        flag,
+                        mname,
+                        mid,
+                        _format_price(price_entry.get("input")),
+                        _format_price(price_entry.get("output")),
+                    ])
+                else:
+                    rows.append([flag, mname, mid])
             status_w = max(cell_len(r[0]) for r in rows)
+            headers = ["", "Name", "Model ID"]
+            if pricing:
+                headers += ["In $/M", "Out $/M"]
             print_table(
-                ["", "Name", "Model ID"],
+                headers,
                 rows,
                 col_widths=[status_w],
                 justify=["center"],
+                title=f"{provider.name}: {len(items)} model(s)",
             )
         else:
             print_warning("No models configured")
 
         print_empty()
         choice = choose(
-            ["Add model", "Remove model", "Back"],
+            [
+                "Add model",
+                "Add models from catalog",
+                "Remove models",
+                "Keep only selected models (remove the rest)",
+                "Toggle active models",
+                "Back",
+            ],
             title="Model management",
-            default=2,
-            hint="Add, remove, or toggle models for this provider",
+            default=5,
+            hint="Add, restore from catalog, remove, keep-only, or toggle models",
         )
 
-        if choice == 2:
+        if choice == 5:
             tracker.save_provider(provider)
             return
 
@@ -1127,23 +1738,107 @@ def cmd_models_menu(tracker, provider) -> None:
             print_success(f"Added {mname} → {mid or mname}")
 
         elif choice == 1:
+            _add_models_from_catalog_menu(tracker, provider)
+
+        elif choice == 2:
             items = list(provider.models.items())
             if not items:
                 print_warning("No models to remove")
                 pause()
                 continue
 
-            model_choices = [f"{mname} ({mid})" for mname, mid in items]
-            idx = choose(
+            model_choices = [
+                f"{mname} ({mid}){' [active]' if provider.active_models.get(mname) else ''}"
+                for mname, mid in items
+            ]
+            indices = choose_many(
                 model_choices,
-                title="Select model to remove",
-                hint="This removes the model configuration",
+                title="Select model(s) to remove",
+                hint="Enter numbers like 20,21,22 - ranges (20-22) and 'all' work",
             )
-            removed_name, removed_id = items[idx]
-            del provider.models[removed_name]
-            provider.active_models.pop(removed_name, None)
+            if not indices:
+                continue
+            names = [items[i][0] for i in indices if 0 <= i < len(items)]
+            preview = ", ".join(names[:8]) + (" ..." if len(names) > 8 else "")
+            if confirm(
+                f"Remove {len(names)} model(s) permanently? {preview}",
+                default=False,
+            ):
+                for name in names:
+                    removed_id = _drop_model(name)
+                    print_success(f"Removed {name} ({removed_id})")
+                tracker.save_provider(provider)
+            else:
+                print_warning("Cancelled")
+            pause()
+
+        elif choice == 3:
+            items = list(provider.models.items())
+            if not items:
+                print_warning("No models to keep")
+                pause()
+                continue
+
+            model_choices = [
+                f"{mname} ({mid}){' [active]' if provider.active_models.get(mname) else ''}"
+                for mname, mid in items
+            ]
+            indices = choose_many(
+                model_choices,
+                title="Select model(s) to KEEP (all others will be removed)",
+                hint="Enter numbers like 20,21,22 - ranges (20-22) and 'all' work",
+            )
+            if not indices:
+                continue
+            keep = {items[i][0] for i in indices if 0 <= i < len(items)}
+            to_remove = [mname for mname, _ in items if mname not in keep]
+            if not to_remove:
+                print_info("Nothing to remove - all models are already kept")
+                pause()
+                continue
+            preview = ", ".join(sorted(keep)[:8]) + (" ..." if len(keep) > 8 else "")
+            if confirm(
+                f"Keep {len(keep)} model(s) ({preview}) and remove the other {len(to_remove)}?",
+                default=False,
+            ):
+                for name in to_remove:
+                    _drop_model(name)
+                tracker.save_provider(provider)
+                print_success(f"Kept {len(keep)} model(s); removed {len(to_remove)}")
+            else:
+                print_warning("Cancelled")
+            pause()
+
+        elif choice == 4:
+            items = list(provider.models.items())
+            if not items:
+                print_warning("No models to toggle")
+                pause()
+                continue
+
+            model_choices = [
+                f"{mname} ({mid}){' [active]' if provider.active_models.get(mname) else ''}"
+                for mname, mid in items
+            ]
+            indices = choose_many(
+                model_choices,
+                title="Select model(s) to toggle active/inactive",
+                hint="Enter numbers like 1,3,5 - ranges (2-4) and 'all' work",
+            )
+            if not indices:
+                continue
+            for i in indices:
+                if not (0 <= i < len(items)):
+                    continue
+                name = items[i][0]
+                if provider.active_models.get(name):
+                    provider.active_models.pop(name, None)
+                    print_info(f"{name}: inactive")
+                else:
+                    provider.active_models[name] = True
+                    print_success(f"{name}: active")
             tracker.save_provider(provider)
-            print_success(f"Removed {removed_name} ({removed_id})")
+            pause()
 
 
 def _display_host(raw_host: str) -> str:
@@ -1246,6 +1941,59 @@ def cmd_connection_info() -> None:
         _start_qr_server(raw_host, port, username, password, display_host, lan_ip)
 
 
+def _ensure_pillow() -> bool:
+    """Make sure Pillow (PIL) is importable, offering an on-demand install.
+
+    qrcode renders PNGs through Pillow; without it the connection-info QR
+    option crashed with ModuleNotFoundError. The Windows requirements include
+    Pillow, but existing environments may predate that pin, so we offer a
+    one-shot pip install instead of failing.
+    """
+    try:
+        from PIL import Image  # noqa: F401
+        return True
+    except ImportError:
+        pass
+
+    print_warning("QR codes need Pillow (PIL), which is not installed.")
+    if not confirm("Install Pillow now with pip?", default=True):
+        print_hint("Install it later with: python -m pip install pillow")
+        return False
+
+    import subprocess
+
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "pillow"]
+    print_empty()
+    with spinner("Installing Pillow") as progress:
+        progress.add_task("", total=None)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        except Exception as exc:
+            print_error(f"Could not run pip: {exc}")
+            print_hint("Install it manually with: python -m pip install pillow")
+            return False
+
+    if result.returncode != 0:
+        print_error("Pillow installation failed")
+        lines = (result.stderr or result.stdout or "").strip().splitlines()
+        if lines:
+            print_hint(lines[-1])
+        print_hint("Install it manually with: python -m pip install pillow")
+        return False
+
+    try:
+        import importlib
+
+        importlib.invalidate_caches()
+        from PIL import Image  # noqa: F401
+    except ImportError:
+        print_error("Pillow was installed but could not be imported — restart Cognithor and try again")
+        return False
+
+    print_success("Pillow installed")
+    return True
+
+
 def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str, display_host: str, lan_ip: str | None) -> None:
     port = int(port_raw)
     import json
@@ -1253,7 +2001,15 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
     import io
     import time
     import secrets
-    import qrcode
+
+    if not _ensure_pillow():
+        return
+    try:
+        import qrcode
+    except ImportError:
+        print_error("The 'qrcode' package is not installed.")
+        print_hint("Install it with: python -m pip install qrcode pillow")
+        return
     from http.server import HTTPServer, BaseHTTPRequestHandler
 
     blob = json.dumps({
@@ -1443,8 +2199,8 @@ def _copy_to_clipboard(text: str) -> bool:
 
 def _do_encrypt() -> None:
     if not PYSQLCIPHER_AVAILABLE:
-        print_error("pysqlcipher3 is not installed. Cannot encrypt.")
-        print_info("Install: pip install pysqlcipher3")
+        print_error("No SQLCipher driver is installed. Cannot encrypt.")
+        print_info("Install: pip install sqlcipher3")
         pause()
         return
 
@@ -1522,9 +2278,9 @@ def cmd_database_menu() -> None:
             print_empty()
             console.print(Panel(
                 Text(
-                    "pysqlcipher3 is required to enable encryption.\n\n"
-                    "  sudo apt install libsqlcipher-dev\n"
-                    "  pip install pysqlcipher3",
+                    "A SQLCipher driver is required to enable encryption.\n\n"
+                    "  pip install sqlcipher3\n"
+                    "  (on Linux, pysqlcipher3 + libsqlcipher-dev also works)",
                     style="yellow",
                 ),
                 title="[bold yellow]Encryption unavailable[/bold yellow]",

@@ -1,0 +1,198 @@
+name: windows-installer
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    name: Windows installer e2e (PowerShell 5.1)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-windows.txt
+            pyproject.toml
+
+      - name: Launcher static guards (ASCII, no BOM, references core)
+        run: |
+          $failed = $false
+          foreach ($file in @('scripts/install.ps1', 'scripts/setup_windows.ps1')) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $file))
+            if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+              Write-Host "::error file=$file::$file must not have a UTF-8 BOM (irm | iex breaks on it)"
+              $failed = $true
+            }
+            try {
+              $text = [Text.Encoding]::ASCII.GetString($bytes)
+              if ($text -match '[^\x00-\x7F]') { throw 'non-ascii' }
+            } catch {
+              Write-Host "::error file=$file::$file must be ASCII-only"
+              $failed = $true
+              continue
+            }
+            if ($text -notmatch 'setup_windows_core\.ps1') {
+              Write-Host "::error file=$file::$file must load setup_windows_core.ps1"
+              $failed = $true
+            }
+            Write-Host "OK: $file is ASCII-only, BOM-free, and points at the core script"
+          }
+          if ($failed) { exit 1 }
+
+      - name: Parse all installer scripts with Windows PowerShell 5.1
+        run: |
+          $failed = $false
+          foreach ($file in @('scripts/install.ps1', 'scripts/setup_windows.ps1', 'scripts/setup_windows_core.ps1')) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              Write-Host "::error file=$file::PowerShell parse errors: $($errors | Out-String)"
+              $failed = $true
+            } else {
+              Write-Host "OK: $file parses under Windows PowerShell $($PSVersionTable.PSVersion)"
+            }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Fresh install through the iex-style launcher
+        env:
+          COGNITHOR_SETUP_NONINTERACTIVE: "1"
+        run: |
+          # Steps run with ErrorActionPreference=Stop under GitHub's powershell
+          # wrapper; child processes can write to stderr, so relax it locally.
+          $ErrorActionPreference = 'Continue'
+          # Simulate `irm ... | iex` without depending on raw.githubusercontent.com
+          # still propagating this commit: run the exact launcher text via iex
+          # from a temp script file. The script runs in non-interactive mode
+          # (env var above) so no prompts are needed in CI.
+          $repo = (Get-Location).Path
+          $launcher = Join-Path $env:TEMP 'cognithor-iex-ci.ps1'
+          Set-Content -Path $launcher -Encoding ASCII -Value "Get-Content -Raw '$repo\scripts\install.ps1' | Invoke-Expression"
+          try {
+            $raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher 2>&1
+          } finally {
+            Remove-Item $launcher -Force -ErrorAction SilentlyContinue
+          }
+          $text = ($raw | Out-String)
+          Write-Host $text
+          $missing = @()
+          foreach ($needle in @('[1/6]', 'Checking your system', 'Locating Cognithor', 'Setting up the virtual environment', 'Installing dependencies', 'SQLCipher encryption driver installed', 'Preparing databases', 'Encrypted databases created in data\', 'Admin account created', 'One-time password file deleted', 'You are ready', 'What next?', 'Non-interactive mode - setup complete')) {
+            if ($text -notmatch [regex]::Escape($needle)) {
+              $missing += $needle
+            }
+          }
+          if ($missing.Count -gt 0) {
+            $diag = (($text -split "`r?`n") | Where-Object { $_ -match 'SQLCipher|cipher|Dependencies|Preparing|failed|Failed|error|Error|warn|Warn|Warning|could not|Traceback' } | Select-Object -Last 18) -join ' | '
+            Write-Host "::error::installer output missing expected markers: $($missing -join ', ') :: $diag"
+            exit 1
+          }
+          if (-not (Test-Path '.venv\Scripts\python.exe')) { Write-Host '::error::.venv\Scripts\python.exe was not created'; exit 1 }
+          if (-not (Test-Path 'data\cognithor.db')) { Write-Host '::error::data\cognithor.db was not created'; exit 1 }
+          if (-not (Test-Path 'data\cognithor_logs.db')) { Write-Host '::error::data\cognithor_logs.db was not created'; exit 1 }
+          if (Test-Path "$env:USERPROFILE\.config\cognithor\bootstrap-admin-password") { Write-Host '::error::one-time password file was not deleted'; exit 1 }
+          Write-Host 'Fresh install via iex-style launcher OK'
+
+      - name: Verify seeded providers, schema version and model columns
+        run: |
+          @'
+          import sys
+          from pathlib import Path
+          # The installer defaults to SQLCipher-encrypted databases.
+          head = Path("data/cognithor.db").read_bytes()[:16]
+          if head.startswith(b"SQLite format 3"):
+              sys.exit("database is plain-text; installer default must be encrypted")
+          from secure_db_service import SecureDbService
+          svc = SecureDbService(db_path=Path("data/cognithor.db"), use_encryption=True)
+          names = {r["name"] for r in svc.query("select name from providers")}
+          required = {"opencode", "commandcode"}
+          if not required <= names:
+              sys.exit(f"missing seeded provider rows: {sorted(required - names)}")
+          cols = {r["name"] for r in svc.query("pragma table_info(providers)")}
+          for col in ("model_pricing", "model_routes"):
+              if col not in cols:
+                  sys.exit(f"missing providers.{col}")
+          version = svc.query_one("select max(version) as v from schema_version")["v"]
+          if version != 3:
+              sys.exit(f"unexpected schema version: {version}")
+          print("encrypted database seed OK:", sorted(names))
+          '@ | .\.venv\Scripts\python.exe -
+          if ($LASTEXITCODE -ne 0) { Write-Host '::error::database seed verification failed'; exit 1 }
+
+      - name: Server starts and /health is healthy
+        run: |
+          $python = Join-Path (Get-Location).Path '.venv\Scripts\python.exe'
+          $out = Join-Path $env:TEMP 'cognithor-ci-server.out'
+          $err = Join-Path $env:TEMP 'cognithor-ci-server.err'
+          $proc = Start-Process -FilePath $python -ArgumentList @('-m', 'cli_service.server') -WorkingDirectory (Get-Location).Path -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+          $healthy = $false
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:4464/health' -TimeoutSec 2
+                if ($health.status -eq 'healthy') { $healthy = $true; break }
+              } catch { }
+              if ($proc.HasExited) { break }
+            }
+            if (-not $healthy) {
+              Write-Host '--- server stdout ---'
+              Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+              Write-Host '--- server stderr ---'
+              Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 40 | ForEach-Object { Write-Host $_ }
+              Write-Host '::error::API server did not become healthy on 127.0.0.1:4464'
+              exit 1
+            }
+            Write-Host "Health OK: $($health | ConvertTo-Json -Compress)"
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Idempotent re-run via local launcher keeps existing data
+        env:
+          COGNITHOR_SETUP_NONINTERACTIVE: "1"
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $before = (Get-FileHash 'data\cognithor.db' -Algorithm SHA256).Hash
+          $raw = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 2>&1
+          $text = ($raw | Out-String)
+          Write-Host $text
+          foreach ($needle in @('Virtual environment already exists', 'Existing Cognithor data found', 'Existing databases are encrypted (SQLCipher)', 'Non-interactive mode: keeping existing databases', 'You are ready', 'Non-interactive mode - setup complete')) {
+            if ($text -notmatch [regex]::Escape($needle)) {
+              Write-Host "::error::re-run output missing expected marker: $needle"
+              exit 1
+            }
+          }
+          $after = (Get-FileHash 'data\cognithor.db' -Algorithm SHA256).Hash
+          if ($before -ne $after) {
+            Write-Host "::error::data\cognithor.db changed during the idempotent re-run"
+            exit 1
+          }
+          Write-Host "Idempotent re-run OK (database unchanged: $after)"
+
+      - name: Pillow + QR code dependency guard
+        run: |
+          .\.venv\Scripts\python.exe -c "from PIL import Image; import qrcode; img = qrcode.make('cognithor-ci'); assert img is not None; print('Pillow + qrcode OK:', type(img).__name__)"
+          if ($LASTEXITCODE -ne 0) { Write-Host '::error::Pillow/qrcode guard failed'; exit 1 }
+
+      - name: CLI prompt + provider sync unit tests
+        run: |
+          .\.venv\Scripts\python.exe -m pip install --quiet pytest pytest-timeout
+          .\.venv\Scripts\python.exe -m pytest -q tests/test_windows_installer_assets.py tests/test_provider_presets_sync.py
+          if ($LASTEXITCODE -ne 0) { Write-Host '::error::Windows helper tests failed'; exit 1 }

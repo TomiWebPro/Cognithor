@@ -43,6 +43,12 @@ class EndpointManager:
             record = self.tracker.get_provider(name)
             if record is None:
                 raise ValueError(f"Unknown provider: {name}")
+            try:
+                from endpoint.provider_sync import ensure_session_headers
+                if ensure_session_headers(record):
+                    self.tracker.save_provider(record)
+            except Exception:
+                pass
             # Issue #300: the provider must share the manager's logger.
             # A default-constructed LogService opens the same path WITHOUT
             # encryption and its _init_db unlinks ("recovers") the encrypted

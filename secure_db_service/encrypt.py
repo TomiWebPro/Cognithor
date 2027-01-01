@@ -67,9 +67,9 @@ def _detect_encryption() -> bool | None:
 
 def _pysqlcipher_available() -> bool:
     try:
-        import pysqlcipher3
-        return True
-    except ImportError:
+        from secure_db_service.service import _import_cipher_driver
+        return _import_cipher_driver() is not None
+    except Exception:
         return False
 
 
@@ -78,7 +78,7 @@ def main():
     sys.path.insert(0, str(PROJECT_ROOT))
 
     if not _pysqlcipher_available():
-        print("pysqlcipher3 is not installed. Cannot encrypt.")
+        print("No SQLCipher driver is installed (pysqlcipher3 or sqlcipher3). Cannot encrypt.")
         sys.exit(1)
 
     from api_service.database import ApiConfigManager

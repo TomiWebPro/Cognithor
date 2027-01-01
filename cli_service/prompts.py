@@ -192,6 +192,94 @@ def _choose_numeric(
 # ── Other prompts ──────────────────────────────────────────────────
 
 
+def choose_many(
+    options: list[str],
+    *,
+    title: str = "",
+    hint: str = "Enter numbers like 1,3,5 — ranges (2-4) and 'all' work",
+) -> list[int]:
+    """Let the user pick several numbered options at once.
+
+    Accepts comma/space separated numbers, ranges (2-4), and ``all`` / ``*``.
+    Returns a list of zero-based indices in the order entered. Returns ``[]``
+    on Ctrl+C / EOF.
+    """
+    import re
+
+    console.print()
+    if title:
+        console.print(Text(f"  {title}", style="bold"))
+    for i, opt in enumerate(options):
+        console.print(
+            Text.assemble(
+                ("  ", ""),
+                (f"{i + 1}.", "cyan"),
+                (f" {opt}", ""),
+            )
+        )
+    console.print()
+    console.print(Text(f"    {hint}", style="dim italic"))
+
+    total = len(options)
+    while True:
+        try:
+            raw = input("  > ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print()
+            print_warning("Cancelled")
+            return []
+        if not raw:
+            console.print(Text(f"  Enter numbers 1-{total} (e.g. 1,3 or all)", style="red"))
+            continue
+
+        lowered = raw.lower()
+        if lowered in ("all", "*", "a"):
+            return list(range(total))
+
+        selected: list[int] = []
+        invalid = False
+        for token in re.split(r"[,\s;]+", raw):
+            if not token:
+                continue
+            if token.lower() in ("all", "*", "a"):
+                return list(range(total))
+            if "-" in token:
+                left, _, right = token.partition("-")
+                if not left.isdigit() or not right.isdigit():
+                    invalid = True
+                    break
+                start, end = int(left), int(right)
+                if start > end:
+                    start, end = end, start
+                for number in range(start, end + 1):
+                    if 1 <= number <= total:
+                        index = number - 1
+                        if index not in selected:
+                            selected.append(index)
+                    else:
+                        invalid = True
+                        break
+                if invalid:
+                    break
+                continue
+            if not token.isdigit():
+                invalid = True
+                break
+            number = int(token)
+            if not (1 <= number <= total):
+                invalid = True
+                break
+            index = number - 1
+            if index not in selected:
+                selected.append(index)
+
+        if invalid or not selected:
+            console.print(Text(f"  Enter numbers 1-{total} (e.g. 1,3,5 or all)", style="red"))
+            console.print()
+            continue
+        return selected
+
+
 def ask(
     message: str,
     *,
