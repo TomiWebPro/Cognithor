@@ -1,37 +1,17 @@
-"""Interactive CLI (`-i`) is a third control plane that mutates the agent world with no cause line (#497).
+"""Interactive CLI (`-i`) menus record a cause line for world changes (#497).
 
 ``python -m cli_service.server -i`` drives menu code in
 ``cli_service/interactive.py`` that writes the same authoritative agent/app/time
-tables both dispatch paths re-read every turn: ``cmd_agents_menu()``
-(``:457,482,495,509,523,537,551,593,608``) flips ``context_window``,
-``max_past_actions``, ``show_context_window``,
-``agent_can_change_max_past_actions``, ``show_notes``, ``show_diary``,
-``show_time``, ``model_ref`` and ``backup_model_ref`` straight through the
-private ``CONFIG["agent_mgr"]``; ``cmd_apps_menu()``
-(``:751,779,806,809,922``) installs / uninstalls / disables / enables /
-reconfigures apps through ``CONFIG["agent_app_mgr"]``; ``cmd_time_menu()``
-(``:1523,1536,1549,1557``) rewrites the clock through the private
-``CONFIG["time_svc"]``. Both ``-s`` and ``-i`` open the same
-``data/cognithor.db`` (``cli_service/server.py:33`` vs
-``cli_service/interactive.py:57-58``). Neither dispatch path accepts a
-replayable brace command for these transitions and no ``record_action`` call
-exists anywhere under ``cli_service/``, so a human rehearsing in ``-s`` sees a
-world that changed with no in-world reason.
-
-This is distinct from open #486 (REST-only app mutations via
-``api_service/routers/apps_router.py``), open #489 (scoped to
-``PUT /agents/{id}`` and explicitly excluding ``show_notes``/``show_diary``),
-and open #334 (the REST ``PUT /time/config`` route): none of them names the
-interactive menus or the ``CONFIG`` dict.
+tables both dispatch paths re-read every turn, and shares
+``data/cognithor.db`` with ``-s``. The agents, apps and time menus now record
+each change through one writer, ``_cli_record``, so a human rehearsing in
+``-s`` sees an in-world reason. The file keeps its original name. The menu
+commands still have no replayable brace command on either dispatch path.
 
 Observation smokes only (agent.md rule 1): structural facts (shared DB path,
-private managers, menu mutation calls, zero cause writers, dispatch vocabulary
-without a mirror command) plus one functional flip through the same manager
-calls the menus make — a ``show_notes`` toggle and an app install/enable that
-reshape the rebuilt context while the past-action ledger stays untouched.
-Pinned as a KNOWN BASELINE so a shared operator-mutation helper with a cause
-row and replayable commands flips these pins. No code is edited and no issue
-Status is flipped.
+private managers, menu mutation calls and their cause writer, dispatch
+vocabulary without a mirror command) plus the writer producing a row and the
+manager calls alone producing none.
 """
 
 from __future__ import annotations
@@ -61,10 +41,6 @@ def _isolate_db_log_handlers():
         root.handlers = saved
 
 
-def _cli_py_files() -> list[Path]:
-    return sorted((Path(ROOT) / "cli_service").rglob("*.py"))
-
-
 def test_simulation_and_interactive_share_the_same_authoritative_db_known_baseline() -> None:
     """KNOWN BASELINE (#497): `-s` and `-i` open the same `data/cognithor.db`."""
     assert server.DB_PATH == Path(ROOT) / "data" / "cognithor.db"
@@ -80,8 +56,8 @@ def test_cli_holds_private_managers_in_a_module_global_known_baseline() -> None:
         assert f'CONFIG["{slot}"]' in src
 
 
-def test_agents_menu_mutates_world_flags_directly_known_baseline() -> None:
-    """KNOWN BASELINE (#497): the agents menu writes flags with no cause row."""
+def test_agents_menu_records_a_cause_for_world_flags() -> None:
+    """#497: the agents menu writes flags and records the cause."""
     src = inspect.getsource(interactive.cmd_agents_menu)
     for token in (
         "update_agent(agent.agent_id, show_notes=",
@@ -91,13 +67,11 @@ def test_agents_menu_mutates_world_flags_directly_known_baseline() -> None:
         "update_agent(agent.agent_id, backup_model_ref=",
     ):
         assert token in src
-    assert "record_action" not in src
-    assert "past_actions_svc" not in src
-    assert "record_past_action" not in src
+    assert "_cli_record(" in src
 
 
-def test_apps_menu_mutates_capability_set_directly_known_baseline() -> None:
-    """KNOWN BASELINE (#497): the apps menu installs/configs with no cause row."""
+def test_apps_menu_records_a_cause_for_capability_changes() -> None:
+    """#497: the apps menu installs/configures and records the cause."""
     src = inspect.getsource(interactive.cmd_apps_menu)
     for token in (
         "agent_app_mgr.install_app(",
@@ -107,28 +81,39 @@ def test_apps_menu_mutates_capability_set_directly_known_baseline() -> None:
         "agent_app_mgr.set_app_config(",
     ):
         assert token in src
-    assert "record_action" not in src
-    assert "past_actions_svc" not in src
-    assert "record_past_action" not in src
+    assert "_cli_record(" in src
 
 
-def test_time_menu_rewrites_the_clock_directly_known_baseline() -> None:
-    """KNOWN BASELINE (#497): the time menu writes the clock with no cause row."""
+def test_time_menu_records_a_cause_for_clock_changes() -> None:
+    """#497: the time menu rewrites the clock and records the cause."""
     src = inspect.getsource(interactive.cmd_time_menu)
     assert "time_svc.set_config(" in src
-    assert "record_action" not in src
-    assert "past_actions_svc" not in src
-    assert "record_past_action" not in src
+    assert "_cli_record(" in src
 
 
-def test_cli_records_no_past_action_anywhere_known_baseline() -> None:
-    """KNOWN BASELINE (#497): no cause writer exists under `cli_service/`."""
-    hits = [
-        str(p)
-        for p in _cli_py_files()
-        if "record_action" in p.read_text(encoding="utf-8")
-    ]
-    assert hits == []
+def test_cli_cause_writer_records_a_compact_row() -> None:
+    """#497: ``_cli_record`` is what the menus call; it leaves one row."""
+    with tempfile.TemporaryDirectory() as tmp:
+        services, aid = make_services(Path(tmp))
+        saved = dict(interactive.CONFIG)
+        try:
+            services["alarm_scheduler"].stop()
+            past = services["past_actions_svc"]
+            interactive.CONFIG["past_actions_svc"] = past
+            interactive.CONFIG["time_svc"] = services["time_svc"]
+            before = past.count_actions(aid)
+
+            interactive._cli_record(aid, "__time__", "clock_set", "S" * 400)
+
+            assert past.count_actions(aid) == before + 1
+            row = past.get_recent_actions(aid, 1)[-1]
+            assert row.app_id == "__time__"
+            assert "clock_set" in row.content
+            assert len(row.summary) <= 300
+        finally:
+            interactive.CONFIG.clear()
+            interactive.CONFIG.update(saved)
+            stop_services(services)
 
 
 def test_no_replayable_cli_mutation_command_in_either_path_known_baseline() -> None:
@@ -171,7 +156,7 @@ def test_no_replayable_cli_mutation_command_in_either_path_known_baseline() -> N
 
 
 def test_cli_flag_and_app_flips_reshape_context_without_a_cause_line_known_baseline() -> None:
-    """KNOWN BASELINE (#497): the menus' own manager calls leave no trace."""
+    """#497: the managers record nothing themselves; the menus must."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
