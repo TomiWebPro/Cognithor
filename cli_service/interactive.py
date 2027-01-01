@@ -567,8 +567,14 @@ def _format_price(value) -> str:
     return text
 
 
-def _sync_provider_with_ui(tracker, provider, api_key: Optional[str] = None) -> bool:
-    """Fetch models + pricing (live catalog or models.dev) and show a summary."""
+def _sync_provider_with_ui(
+    tracker, provider, api_key: Optional[str] = None, mode: str = "full"
+) -> bool:
+    """Fetch models + pricing (live catalog or models.dev) and show a summary.
+
+    ``mode="existing"`` keeps the provider's current model selection and only
+    refreshes pricing/routes for models still in the catalog.
+    """
     from endpoint.provider_sync import PRESETS, sync_provider_models
 
     if provider.name in PRESETS and not (api_key or provider.api_key):
@@ -579,13 +585,17 @@ def _sync_provider_with_ui(tracker, provider, api_key: Optional[str] = None) -> 
     try:
         with spinner(f"Syncing models & pricing for {provider.name}") as progress:
             progress.add_task("", total=None)
-            summary = sync_provider_models(provider, api_key=api_key or provider.api_key)
+            summary = sync_provider_models(
+                provider, api_key=api_key or provider.api_key, mode=mode
+            )
     except Exception as exc:
         print_error(f"Sync failed: {exc}")
         print_hint("Check the API key and connection, then choose 'Sync models & pricing' to retry")
         return False
 
     tracker.save_provider(provider)
+    if mode == "existing":
+        print_info("Kept your current model selection - updated pricing & routes only")
     print_success(
         f"Synced {summary['models']} models for {summary['label']} "
         f"({summary['priced']} with pricing)"
@@ -719,7 +729,22 @@ def cmd_providers_menu() -> None:
             if not selected:
                 continue
             for p in selected:
-                _sync_provider_with_ui(tracker, p)
+                mode = "full"
+                if p.models:
+                    mode_idx = choose(
+                        [
+                            "Update my current models only (keep selection)",
+                            "Full sync (add every catalog model back)",
+                            "Cancel",
+                        ],
+                        title=f"Sync {p.name} - {len(p.models)} model(s) kept",
+                        default=0,
+                        hint="Full sync replaces your current model selection with the catalog",
+                    )
+                    if mode_idx == 2:
+                        continue
+                    mode = "existing" if mode_idx == 0 else "full"
+                _sync_provider_with_ui(tracker, p, mode=mode)
             pause()
 
         elif choice == 4:
@@ -1553,6 +1578,70 @@ def cmd_apps_menu() -> None:
             pause()
 
 
+def _add_models_from_catalog_menu(tracker, provider) -> None:
+    """Restore deleted (or add new) models from the provider catalog with pricing/routes."""
+    from endpoint.provider_sync import fetch_provider_catalog
+
+    print_empty()
+    try:
+        with spinner(f"Loading catalog for {provider.name}") as progress:
+            progress.add_task("", total=None)
+            parsed, label = fetch_provider_catalog(provider)
+    except Exception as exc:
+        print_error(f"Could not load catalog: {exc}")
+        print_hint("Check the API key / connection and try again")
+        pause()
+        return
+
+    catalog_models = parsed.get("models") or {}
+    catalog_pricing = parsed.get("model_pricing") or {}
+    catalog_routes = parsed.get("model_routes") or {}
+    missing = [mid for mid in catalog_models if mid not in provider.models]
+    if not missing:
+        print_info(f"All {len(catalog_models)} catalog models for {label} are already configured")
+        pause()
+        return
+
+    labels = []
+    for mid in missing:
+        entry = catalog_pricing.get(mid) or {}
+        protocol = (catalog_routes.get(mid) or {}).get("protocol") or "chat-completions"
+        labels.append(
+            f"{mid} - In {_format_price(entry.get('input'))} / "
+            f"Out {_format_price(entry.get('output'))} - {protocol}"
+        )
+    indices = choose_many(
+        labels,
+        title=f"Select model(s) from {label} catalog to add ({len(missing)} missing)",
+        hint="Enter numbers like 1,3,5 - ranges (2-4) and 'all' work",
+    )
+    if not indices:
+        return
+
+    if not isinstance(provider.model_pricing, dict):
+        provider.model_pricing = {}
+    if not isinstance(provider.model_routes, dict):
+        provider.model_routes = {}
+    added = 0
+    for i in indices:
+        if not (0 <= i < len(missing)):
+            continue
+        mid = missing[i]
+        provider.models[mid] = catalog_models[mid]
+        entry = catalog_pricing.get(mid)
+        if isinstance(entry, dict):
+            provider.model_pricing[mid] = dict(entry)
+        route = catalog_routes.get(mid)
+        if isinstance(route, dict):
+            provider.model_routes[mid] = dict(route)
+        else:
+            provider.model_routes.pop(mid, None)
+        added += 1
+    tracker.save_provider(provider)
+    print_success(f"Added {added} model(s) from {label} catalog with pricing & routing")
+    pause()
+
+
 def cmd_models_menu(tracker, provider) -> None:
     def _drop_model(name: str) -> Optional[str]:
         removed_id = provider.models.pop(name, None)
@@ -1606,17 +1695,18 @@ def cmd_models_menu(tracker, provider) -> None:
         choice = choose(
             [
                 "Add model",
+                "Add models from catalog",
                 "Remove models",
                 "Keep only selected models (remove the rest)",
                 "Toggle active models",
                 "Back",
             ],
             title="Model management",
-            default=4,
-            hint="Add, remove, keep-only, or toggle models for this provider",
+            default=5,
+            hint="Add, restore from catalog, remove, keep-only, or toggle models",
         )
 
-        if choice == 4:
+        if choice == 5:
             tracker.save_provider(provider)
             return
 
@@ -1644,6 +1734,9 @@ def cmd_models_menu(tracker, provider) -> None:
             print_success(f"Added {mname} → {mid or mname}")
 
         elif choice == 1:
+            _add_models_from_catalog_menu(tracker, provider)
+
+        elif choice == 2:
             items = list(provider.models.items())
             if not items:
                 print_warning("No models to remove")
@@ -1675,7 +1768,7 @@ def cmd_models_menu(tracker, provider) -> None:
                 print_warning("Cancelled")
             pause()
 
-        elif choice == 2:
+        elif choice == 3:
             items = list(provider.models.items())
             if not items:
                 print_warning("No models to keep")
@@ -1712,7 +1805,7 @@ def cmd_models_menu(tracker, provider) -> None:
                 print_warning("Cancelled")
             pause()
 
-        elif choice == 3:
+        elif choice == 4:
             items = list(provider.models.items())
             if not items:
                 print_warning("No models to toggle")

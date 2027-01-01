@@ -719,6 +719,7 @@ def _build_sync_summary(record: ProviderRecord, label: str, source: str) -> dict
         if _num(p.get("input")) > 0 or _num(p.get("output")) > 0
     )
     sample = []
+    default_protocol = _record_protocol(record)
     for model_id in list(record.models)[:8]:
         p = record.model_pricing.get(model_id, {})
         sample.append({
@@ -726,7 +727,7 @@ def _build_sync_summary(record: ProviderRecord, label: str, source: str) -> dict
             "name": p.get("name", model_id),
             "input": p.get("input", 0.0),
             "output": p.get("output", 0.0),
-            "protocol": record.model_routes.get(model_id, {}).get("protocol", "chat-completions"),
+            "protocol": record.model_routes.get(model_id, {}).get("protocol", default_protocol),
         })
     return {
         "provider": record.name,
@@ -739,12 +740,108 @@ def _build_sync_summary(record: ProviderRecord, label: str, source: str) -> dict
     }
 
 
+def _apply_catalog_to_record(record: ProviderRecord, parsed: dict, mode: str = "full") -> None:
+    """Apply parsed catalog data to ``record``.
+
+    ``mode="existing"`` keeps the user's current model selection (including
+    manually added models) and only refreshes pricing/routes for models that
+    are still present in the catalog. ``mode="full"`` replaces the selection
+    with every catalog model.
+    """
+    if mode == "existing" and record.models:
+        models = dict(record.models)
+        pricing = dict(record.model_pricing or {})
+        routes = dict(record.model_routes or {})
+        updated = 0
+        for model_id in list(models):
+            if model_id not in parsed["models"]:
+                continue
+            models[model_id] = parsed["models"][model_id]
+            pricing[model_id] = parsed["model_pricing"][model_id]
+            route = parsed["model_routes"].get(model_id)
+            if route:
+                routes[model_id] = route
+            else:
+                routes.pop(model_id, None)
+            updated += 1
+        if not updated:
+            raise ValueError(
+                f"None of the current models for '{record.name}' were found in the catalog"
+            )
+        record.models = models
+        record.model_pricing = pricing
+        record.model_routes = routes
+    else:
+        record.models = parsed["models"]
+        record.model_pricing = parsed["model_pricing"]
+        record.model_routes = parsed["model_routes"]
+    _keep_known_active_models(record)
+
+
+def _fetch_live_preset_catalog(
+    preset: dict[str, Any],
+    api_key: str,
+    fetcher: Callable[[str, Optional[dict], float], Any],
+    timeout: float,
+) -> dict:
+    auth_headers = {"Authorization": f"Bearer {api_key}"}
+    catalog = fetcher(preset["catalog_url"], auth_headers, timeout)
+    if preset.get("catalog_format") == "commandcode":
+        models_dev = fetcher(MODELS_DEV_URL, None, timeout)
+        parsed = parse_commandcode_catalog(catalog, models_dev)
+    else:
+        parsed = parse_opencode_catalog(catalog, preset["base_url"])
+    if not parsed["models"]:
+        raise ValueError(
+            f"{preset['label']} returned no usable chat models - check the API key / subscription"
+        )
+    return parsed
+
+
+def fetch_provider_catalog(
+    record: ProviderRecord,
+    api_key: Optional[str] = None,
+    *,
+    fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
+    timeout: float = 30.0,
+) -> tuple[dict, str]:
+    """Fetch the parsed catalog for a provider without changing ``record``.
+
+    Returns ``(parsed, label)`` where parsed holds ``models``,
+    ``model_pricing`` and ``model_routes``.
+    """
+    fetcher = fetch_json or _http_get_json
+    key = record.name
+    if key in PRESETS:
+        preset = PRESETS[key]
+        api_key = api_key or record.api_key
+        if not api_key:
+            raise ValueError(f"{preset['label']} API key is required to sync models")
+        return _fetch_live_preset_catalog(preset, api_key, fetcher, timeout), preset["label"]
+
+    catalog = fetcher(MODELS_DEV_URL, None, timeout)
+    spec = catalog_provider_spec(key, catalog)
+    if spec is None:
+        raise ValueError(f"Provider '{key}' is not available in the models.dev catalog")
+    base = (record.base_url or spec["base_url"]).rstrip("/")
+    parsed = parse_models_dev_catalog(
+        catalog,
+        key,
+        default_base_url=base,
+        default_protocol=_record_protocol(record),
+    )
+    if not parsed or not parsed["models"]:
+        raise ValueError(f"models.dev has no usable chat models for '{key}'")
+    return parsed, spec["label"]
+
+
 def sync_provider_from_catalog(
     record: ProviderRecord,
     models_dev: Any = None,
     *,
     fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
     timeout: float = 30.0,
+    mode: str = "full",
 ) -> dict:
     """Sync an existing provider from the public models.dev catalog."""
     fetcher = fetch_json or _http_get_json
@@ -765,10 +862,7 @@ def sync_provider_from_catalog(
         raise ValueError(
             f"models.dev has no usable chat models for '{record.name}'"
         )
-    record.models = parsed["models"]
-    record.model_pricing = parsed["model_pricing"]
-    record.model_routes = parsed["model_routes"]
-    _keep_known_active_models(record)
+    _apply_catalog_to_record(record, parsed, mode)
     return _build_sync_summary(record, spec["label"], source="models.dev")
 
 
@@ -837,12 +931,17 @@ def sync_provider_models(
     preset_name: Optional[str] = None,
     fetch_json: Optional[Callable[[str, Optional[dict], float], Any]] = None,
     timeout: float = 30.0,
+    mode: str = "full",
 ) -> dict:
     """Fetch models + pricing for a provider and update ``record``.
 
     Providers with a live preset (OpenCode / OpenCode Go / Command Code) use
     the live API catalog. Every other provider is looked up in the public
     models.dev catalog.
+
+    ``mode="full"`` replaces the model selection with the whole catalog;
+    ``mode="existing"`` keeps the current selection and only refreshes
+    pricing/routes for models still in the catalog.
 
     Returns a summary: ``{"provider", "label", "models", "priced", "routes",
     "sample", "source"}``. Raises ValueError for missing keys / unknown
@@ -853,28 +952,14 @@ def sync_provider_models(
     if key not in PRESETS:
         if preset_name is not None:
             raise ValueError(f"Provider '{key}' has no auto-sync preset")
-        return sync_provider_from_catalog(record, fetch_json=fetcher, timeout=timeout)
+        return sync_provider_from_catalog(
+            record, fetch_json=fetcher, timeout=timeout, mode=mode
+        )
     preset = apply_preset(record, key)
     api_key = api_key or record.api_key
     if not api_key:
         raise ValueError(f"{preset['label']} API key is required to sync models")
 
-    auth_headers = {"Authorization": f"Bearer {api_key}"}
-    catalog = fetcher(preset["catalog_url"], auth_headers, timeout)
-
-    if preset.get("catalog_format") == "commandcode":
-        models_dev = fetcher(MODELS_DEV_URL, None, timeout)
-        parsed = parse_commandcode_catalog(catalog, models_dev)
-    else:
-        parsed = parse_opencode_catalog(catalog, preset["base_url"])
-
-    if not parsed["models"]:
-        raise ValueError(
-            f"{preset['label']} returned no usable chat models — check the API key / subscription"
-        )
-
-    record.models = parsed["models"]
-    record.model_pricing = parsed["model_pricing"]
-    record.model_routes = parsed["model_routes"]
-    _keep_known_active_models(record)
+    parsed = _fetch_live_preset_catalog(preset, api_key, fetcher, timeout)
+    _apply_catalog_to_record(record, parsed, mode)
     return _build_sync_summary(record, preset["label"], source="live")

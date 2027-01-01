@@ -203,7 +203,12 @@ async def sync_provider(
     endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
     _: str = Depends(get_current_user),
 ):
-    """Fetch the provider's live model catalog + pricing and persist it."""
+    """Fetch the provider's live model catalog + pricing and persist it.
+
+    Optional body: ``api_key`` (override) and ``mode``: ``full`` (default,
+    replace model selection with the whole catalog) or ``existing`` (keep the
+    current model selection, refresh pricing/routes for those models only).
+    """
     existing = endpoint_mgr.tracker.get_provider(name)
     if existing is None:
         raise HTTPException(status_code=404, detail="Provider not found")
@@ -211,9 +216,10 @@ async def sync_provider(
     incoming_key = payload.get("api_key")
     if incoming_key in (None, "", REDACTED):
         incoming_key = None
+    mode = "existing" if str(payload.get("mode") or "").lower() == "existing" else "full"
 
     def _run():
-        summary = sync_provider_models(existing, api_key=incoming_key)
+        summary = sync_provider_models(existing, api_key=incoming_key, mode=mode)
         endpoint_mgr.register_provider(existing)
         return summary
 

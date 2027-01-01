@@ -14,6 +14,7 @@ from endpoint.provider_sync import (
     catalog_provider_spec,
     catalog_providers,
     ensure_session_headers,
+    fetch_provider_catalog,
     is_syncable,
     parse_commandcode_catalog,
     parse_models_dev_catalog,
@@ -558,3 +559,57 @@ def test_provider_http_error_includes_sanitized_response_body() -> None:
         assert "super-secret-key" not in text
     else:
         raise AssertionError("expected HTTPStatusError")
+
+def test_sync_existing_mode_keeps_curated_selection_and_custom_models() -> None:
+    catalog = _models_dev_catalog()
+    record = ProviderRecord(
+        name="deepseek",
+        base_url="https://api.deepseek.com",
+        models={"deepseek-v4.1-flash": "deepseek-v4.1-flash", "my-custom": "my-custom"},
+        model_pricing={
+            "deepseek-v4.1-flash": {"input": 99.0, "output": 99.0},
+            "my-custom": {"input": 9.0, "output": 9.0},
+        },
+        model_routes={"my-custom": {"protocol": "responses", "endpoint_path": "/responses"}},
+    )
+    summary = sync_provider_models(
+        record, fetch_json=lambda url, headers, timeout: catalog, mode="existing"
+    )
+    assert summary["models"] == 2
+    # Curated selection kept: removed catalog models do not come back.
+    assert set(record.models) == {"deepseek-v4.1-flash", "my-custom"}
+    # Pricing/routes refreshed for the kept catalog model, custom untouched.
+    assert record.model_pricing["deepseek-v4.1-flash"]["input"] == 0.15
+    assert record.model_pricing["my-custom"]["input"] == 9.0
+    assert record.model_routes["my-custom"]["protocol"] == "responses"
+
+    # Previewing the catalog for selective restore does not mutate the record.
+    parsed, _ = fetch_provider_catalog(
+        record, fetch_json=lambda url, headers, timeout: catalog
+    )
+    assert "deepseek-messages" in parsed["models"]
+    assert "deepseek-messages" not in record.models
+
+
+def test_sync_existing_mode_live_preset_keeps_selection() -> None:
+    record = ProviderRecord(
+        name="opencode-go",
+        api_key="go-key",
+        models={"deepseek-v4.1-flash": "deepseek-v4.1-flash", "my-custom": "my-custom"},
+    )
+
+    def fake_fetch(url, headers, timeout):
+        assert url == PRESETS["opencode-go"]["catalog_url"]
+        return _opencode_catalog()
+
+    summary = sync_provider_models(record, fetch_json=fake_fetch, mode="existing")
+    assert summary["models"] == 2
+    assert set(record.models) == {"deepseek-v4.1-flash", "my-custom"}
+    assert "gpt-5.2" not in record.models
+    assert record.model_pricing["deepseek-v4.1-flash"]["input"] == 0.12
+    assert record.headers_template.get("x-opencode-session", "").startswith("ses_")
+
+    # Full sync (default) still restores every catalog model.
+    summary_full = sync_provider_models(record, fetch_json=fake_fetch)
+    assert summary_full["models"] == 3
+    assert set(record.models) == {"deepseek-v4.1-flash", "gpt-5.2", "claude-sonnet-4-6"}

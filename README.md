@@ -103,8 +103,11 @@ and wire-protocol routes for every chat model.
 
 Live API catalogs are used where available (OpenCode, OpenCode Go, Command
 Code); every other provider syncs from models.dev. Re-sync any time with
-**Sync models & pricing**, or call `POST /providers/{name}/sync`. Usage cost
-is calculated from the synced pricing when the provider does not report it.
+**Sync models & pricing**: you can either update pricing/routes for the models
+you currently keep, or run a full sync that restores every catalog model.
+Manage models → **Add models from catalog** restores only the deleted models
+you pick. Usage cost is calculated from the synced pricing when the provider
+does not report it.
 
 ### 5. Start the simulator
 
