@@ -1,20 +1,12 @@
-"""Uncapped model-supplied code echo in the python_sandbox tab (#308).
+"""The python_sandbox tab bounds its echo of model-supplied code (#308).
 
-``generate_python_sandbox_interface`` appends up to eight model-supplied
-``code`` lines verbatim with no per-line character cap
-(``apps/python_sandbox/handler.py:370-378``), then returns the
-``build_interface`` result with no final ``truncate_lines`` guard (``:408-415``).
-Unlike the strictly capped stdout path, a single very long code line therefore
-renders in full. Because state is tabs and not a transcript (agent.md rule 1),
-``generate_interface()`` re-runs on this tab on every context rebuild, so the
-oversized echo is re-sent to the model every turn; the global char budget (#041)
-only collapses the whole tab, making it unobservable exactly when it is largest.
+``generate_python_sandbox_interface`` shows up to eight lines of ``code``.
+State is tabs and not a transcript (agent.md rule 1), so ``generate_interface()``
+re-runs on this tab on every context rebuild and each echoed line must be
+capped. The file keeps its original name.
 
-Observation smokes: structural facts only (a unique long sentinel survives into
-the rendered interface byte-for-byte, and the interface grows with it; eight
-oversized lines are all echoed), never interface wording. The uncapped echo is
-pinned as a KNOWN BASELINE so either a per-line cap or a final render cap flips
-these assertions.
+Structural only (the start of a unique sentinel is shown, the rest is not),
+never interface wording.
 """
 
 from __future__ import annotations
@@ -30,7 +22,7 @@ from log_service import DbLogHandler
 
 LONG_LINE = "Q" * 5000
 SHORT_LINE = "brief"
-LINE_CHARS = 260  # above the ~200-char cap a fix would apply
+LINE_CHARS = 260  # above the 200-char per-line cap
 
 
 @pytest.fixture(autouse=True)
@@ -53,8 +45,8 @@ def _render_code(services, aid, label: str, code: str) -> str:
     return services["app_tab_mgr"].refresh_interface(tab_id, agent_id=aid) or ""
 
 
-def test_long_code_line_is_echoed_verbatim_without_render_cap() -> None:
-    """KNOWN BASELINE (#308): a 5000-char code line reaches the tab in full."""
+def test_long_code_line_is_echoed_capped() -> None:
+    """#308: only the start of a 5000-char code line reaches the tab."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -63,23 +55,16 @@ def test_long_code_line_is_echoed_verbatim_without_render_cap() -> None:
             short = _render_code(services, aid, "short", SHORT_LINE)
             long_ = _render_code(services, aid, "long", LONG_LINE)
 
-            # The whole sentinel survives byte-for-byte: no per-line char cap.
-            assert LONG_LINE in long_
-            # No final render cap collapsed the interface (contrast #041).
-            assert len(long_) > len(short) + 4000
-            # Structural marker: the line count of the rendered tab grows too.
-            assert len(long_.splitlines()) >= len(short.splitlines())
+            assert SHORT_LINE in short
+            assert LONG_LINE[:100] in long_
+            assert LONG_LINE[:201] not in long_
+            assert len(long_) < len(short) + 600
         finally:
             stop_services(services)
 
 
-def test_eight_oversized_code_lines_are_all_echoed_verbatim() -> None:
-    """KNOWN BASELINE (#308): up to 8 lines are echoed with no per-line cap.
-
-    A per-line ``truncate_text`` fix would keep only ~200 chars of each sentinel,
-    flipping the verbatim-presence assertions; a final render cap would drop
-    the longer lines entirely.
-    """
+def test_eight_oversized_code_lines_are_each_capped() -> None:
+    """#308: up to 8 lines are shown, each cut; the 9th is only counted."""
     sentinels = [f"{i:02d}" + ("L" * LINE_CHARS) for i in range(9)]
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
@@ -88,10 +73,11 @@ def test_eight_oversized_code_lines_are_all_echoed_verbatim() -> None:
             install_app(services, aid, "python_sandbox")
             rendered = _render_code(services, aid, "nine", "\n".join(sentinels))
 
-            # Each of the first 8 over-cap lines is echoed in full.
+            # Each of the first 8 over-cap lines is shown, but only its start.
             for sentinel in sentinels[:8]:
-                assert sentinel in rendered
+                assert sentinel[:100] in rendered
+                assert sentinel[:201] not in rendered
             # Only 8 lines are shown; the 9th is summarized, not echoed.
-            assert sentinels[8] not in rendered
+            assert sentinels[8][:100] not in rendered
         finally:
             stop_services(services)

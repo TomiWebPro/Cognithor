@@ -1,18 +1,12 @@
-"""Uncapped model-supplied request echoes in call_site_audit / change_impact (#295).
+"""Request echoes in call_site_audit / change_impact are bounded (#295).
 
-Both ``generate_*_interface`` functions embed the model-supplied ``paths`` value
-straight into ``request_lines`` and hand the result to ``build_interface`` with
-no final ``truncate_lines`` guard — unlike their sibling scanners ``code_scan``
-and ``code_gate``. Because state is tabs and not a transcript, that one
-oversized line is re-sent to the model on every context rebuild; the global char
-budget (#041) only collapses a tab whole, so the oversized request becomes
-unobservable precisely when it is largest. ``call_site_audit`` also persists the
-raw value into tab params via ``_update_tabs``.
+Both ``generate_*_interface`` functions put the model-supplied ``paths`` value
+into ``request_lines``. Because state is tabs and not a transcript, that line
+is re-sent on every context rebuild, so it must be capped; the full value stays
+in tab params. The file keeps its original name.
 
-Observation smokes: structural only (a long sentinel survives into the rendered
-interface byte-for-byte and the interface grows with it), never interface
-wording. The uncapped echo is pinned as a KNOWN BASELINE so a fix that caps the
-rendered request line flips these assertions.
+Structural only (the start of a long sentinel is shown, the rest is not),
+never interface wording.
 """
 
 from __future__ import annotations
@@ -53,8 +47,8 @@ def _render_paths(services, aid, app_id) -> dict[str, str]:
     return out
 
 
-def test_call_site_audit_paths_echo_is_rendered_uncapped() -> None:
-    """KNOWN BASELINE (#295): a 5000-char ``paths`` reaches the tab verbatim."""
+def test_call_site_audit_paths_echo_is_rendered_capped() -> None:
+    """#295: a 5000-char ``paths`` is cut in the tab."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -62,14 +56,15 @@ def test_call_site_audit_paths_echo_is_rendered_uncapped() -> None:
             rendered = _render_paths(services, aid, "call_site_audit")
 
             assert SHORT_PATHS in rendered["short"]
-            assert LONG_PATHS in rendered["long"]
-            assert len(rendered["long"]) > len(rendered["short"]) + 4000
+            assert LONG_PATHS[:100] in rendered["long"]
+            assert LONG_PATHS[:201] not in rendered["long"]
+            assert len(rendered["long"]) < len(rendered["short"]) + 600
         finally:
             stop_services(services)
 
 
-def test_change_impact_paths_echo_is_rendered_uncapped() -> None:
-    """KNOWN BASELINE (#295): the same unbounded echo on the second scanner."""
+def test_change_impact_paths_echo_is_rendered_capped() -> None:
+    """#295: the same cap on the second scanner."""
     with tempfile.TemporaryDirectory() as tmp:
         services, aid = make_services(Path(tmp))
         try:
@@ -77,7 +72,8 @@ def test_change_impact_paths_echo_is_rendered_uncapped() -> None:
             rendered = _render_paths(services, aid, "change_impact")
 
             assert SHORT_PATHS in rendered["short"]
-            assert LONG_PATHS in rendered["long"]
-            assert len(rendered["long"]) > len(rendered["short"]) + 4000
+            assert LONG_PATHS[:100] in rendered["long"]
+            assert LONG_PATHS[:201] not in rendered["long"]
+            assert len(rendered["long"]) < len(rendered["short"]) + 600
         finally:
             stop_services(services)
