@@ -27,7 +27,8 @@ from app_check import install_app, make_services, stop_services
 from core.app.app_manager import AppHandlerContext
 from log_service import DbLogHandler
 
-LONG_SNIPPET = "S" * 600
+# Echoed (capped) in the tab, so the render is comfortably over 100 chars.
+PARAMS = {"query": "zebra " * 100}
 
 
 @pytest.fixture(autouse=True)
@@ -40,21 +41,6 @@ def _isolate_db_log_handlers():
         yield
     finally:
         root.handlers = saved
-
-
-def _result(snippet: str) -> dict:
-    return {
-        "success": True,
-        "query": "zebra",
-        "tiers": "notes",
-        "matches": [
-            {"tier": "notes", "label": f"n{i}", "snippet": snippet, "created": "now"}
-            for i in range(25)
-        ],
-        "match_count": 25,
-        "returned_count": 25,
-        "truncated": False,
-    }
 
 
 def _context(services: dict) -> AppHandlerContext:
@@ -80,14 +66,11 @@ def test_list_open_tabs_omits_full_render_by_default() -> None:
             # accessor has a full render to materialize into its dict.
             tab_id, _ = mgr.open_app(
                 aid, "memory_search", tab_label="Bloat",
-                params={"result": _result(LONG_SNIPPET)},
+                params=PARAMS,
                 is_persistent=True,
             )
             record = mgr.get_open_app(tab_id, agent_id=aid)
             assert record is not None and record.interface_text
-            # NOTE: the stored render is itself snippet-capped by the app
-            # renderer (earlier waste batch), so only its exact length —
-            # not the raw snippet — is asserted below.
 
             tabs = _context(services).list_open_tabs(aid)
             mine = [t for t in tabs if t["id"] == tab_id]
@@ -121,7 +104,7 @@ def test_list_open_tabs_round_trips_fields_and_respects_max_tabs() -> None:
             mgr = services["app_tab_mgr"]
             for label in ("one", "two"):
                 mgr.open_app(aid, "memory_search", tab_label=label,
-                             params={"result": _result("brief")},
+                             params=PARAMS,
                              is_persistent=True)
 
             ctx = _context(services)

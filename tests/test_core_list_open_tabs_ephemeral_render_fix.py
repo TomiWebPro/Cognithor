@@ -38,7 +38,8 @@ def test_ephemeral_tab_reports_rendered_text() -> None:
                 mgr = services["app_tab_mgr"]
                 mgr.open_app(aid, "list_directory", tab_label="ephem",
                              params={"path": str(tmp)})
-                rows = _ctx_for(services).list_open_tabs(aid)
+                # Issue #291: the full render is opt-in.
+                rows = _ctx_for(services).list_open_tabs(aid, include_interface=True)
                 row = next(r for r in rows if r["tab_label"] == "ephem")
                 assert len(row["interface_text"]) > 100
                 # #075 invariant: still NULL in durable storage.
