@@ -1246,6 +1246,59 @@ def cmd_connection_info() -> None:
         _start_qr_server(raw_host, port, username, password, display_host, lan_ip)
 
 
+def _ensure_pillow() -> bool:
+    """Make sure Pillow (PIL) is importable, offering an on-demand install.
+
+    qrcode renders PNGs through Pillow; without it the connection-info QR
+    option crashed with ModuleNotFoundError. The Windows requirements include
+    Pillow, but existing environments may predate that pin, so we offer a
+    one-shot pip install instead of failing.
+    """
+    try:
+        from PIL import Image  # noqa: F401
+        return True
+    except ImportError:
+        pass
+
+    print_warning("QR codes need Pillow (PIL), which is not installed.")
+    if not confirm("Install Pillow now with pip?", default=True):
+        print_hint("Install it later with: python -m pip install pillow")
+        return False
+
+    import subprocess
+
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "pillow"]
+    print_empty()
+    with spinner("Installing Pillow") as progress:
+        progress.add_task("", total=None)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        except Exception as exc:
+            print_error(f"Could not run pip: {exc}")
+            print_hint("Install it manually with: python -m pip install pillow")
+            return False
+
+    if result.returncode != 0:
+        print_error("Pillow installation failed")
+        lines = (result.stderr or result.stdout or "").strip().splitlines()
+        if lines:
+            print_hint(lines[-1])
+        print_hint("Install it manually with: python -m pip install pillow")
+        return False
+
+    try:
+        import importlib
+
+        importlib.invalidate_caches()
+        from PIL import Image  # noqa: F401
+    except ImportError:
+        print_error("Pillow was installed but could not be imported — restart Cognithor and try again")
+        return False
+
+    print_success("Pillow installed")
+    return True
+
+
 def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str, display_host: str, lan_ip: str | None) -> None:
     port = int(port_raw)
     import json
@@ -1253,7 +1306,15 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
     import io
     import time
     import secrets
-    import qrcode
+
+    if not _ensure_pillow():
+        return
+    try:
+        import qrcode
+    except ImportError:
+        print_error("The 'qrcode' package is not installed.")
+        print_hint("Install it with: python -m pip install qrcode pillow")
+        return
     from http.server import HTTPServer, BaseHTTPRequestHandler
 
     blob = json.dumps({
