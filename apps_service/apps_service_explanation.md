@@ -64,6 +64,15 @@ Manages the many-to-many relationship between agents and apps (the `agent_apps` 
 - `set_app_config(agent_id, app_id, config)` — Updates the per-agent configuration JSON for an installed app.
 - `uninstall_all_for_agent(agent_id)` — Removes all app installations for an agent. Called when an agent is deleted to maintain referential integrity.
 
+## File: apps_service/sets.py
+
+App sets are groups of apps that go onto an agent together: `everyday`, `coding` and `research` (`APP_SETS`).
+
+- `install_app_set(app_set, agent_id, registry, manager)` — Adds the apps the agent lacks and returns `installed`, `already_installed` and `unavailable`. Apps the agent already has keep their settings, also when they are switched off.
+- `basics_first(app_ids)` — Puts the basic apps (`BASIC_APPS`) in front. The agent's own list of apps uses it, because that list is bounded.
+
+Over the API: `GET /app-sets` and `POST /agents/{agent_id}/app-sets/{set_id}`.
+
 ## File: apps_service/__init__.py
 
 Exports the public API: `AppRegistry`, `AgentAppManager`, `AppRecord`, `AgentAppRecord`, `AppManifest`, `AppParameter`, `generate_app_id`.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from apps_service import AppRegistry, AgentAppManager
+from apps_service import AppRegistry, AgentAppManager, basics_first
 
 from core.app.app_manager import AppHandler
 
@@ -41,7 +41,9 @@ class ListAppsHandler(AppHandler):
         ]
         shown = 0
         total = 0
-        for app_id in installed:
+        # Basics first: past the bound, an agent must not lose its file, search
+        # and terminal apps to the alphabet.
+        for app_id in basics_first(installed):
             # NOTE (#462 follow-up, deliberately not done): get_app() stays
             # outside the shown-guard — the "+N more" marker counts
             # registry-known apps, which needs the lookup for every id.
@@ -80,5 +82,5 @@ class ListAppsHandler(AppHandler):
             "app_count": len(installed),
             # Issue #200: the tab shows only a bounded head; the full catalog
             # stays observable on demand via execute (human or agent).
-            "apps": list(installed),
+            "apps": basics_first(installed),
         }
