@@ -339,7 +339,7 @@ async def chatgpt_plan_sign_in(
     endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
     _: str = Depends(get_current_user),
 ):
-    """Opens OpenAI's page in a browser on the computer Cognithor runs on."""
+    """Opens OpenAI's page in a browser on the computer Cogito runs on."""
     def _run():
         plan = endpoint_mgr.chatgpt
         page = plan.start(other_account=payload.get("other_account") is True)

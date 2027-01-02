@@ -34,8 +34,8 @@ def create_app(use_encryption: bool | None = None, *, lifespan=None) -> FastAPI:
     )
 
     app = FastAPI(
-        title="Cognithor API",
-        description="REST API for the Cognithor autonomous agent system",
+        title="Cogito API",
+        description="REST API for the Cogito autonomous agent system",
         version="0.1.0",
         lifespan=lifespan if lifespan is not None else partial(
             service_lifespan, use_encryption=use_encryption,

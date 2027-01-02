@@ -51,7 +51,7 @@ _COGNITHOR_LETTERS: dict[str, list[str]] = {
 def _build_logo() -> str:
     lines: list[str] = []
     for row in range(5):
-        parts = [_COGNITHOR_LETTERS[ch][row] for ch in "COGNITHOR"]
+        parts = [_COGNITHOR_LETTERS[ch][row] for ch in "COGITO"]
         lines.append(" ".join(parts))
     return "\n".join(lines)
 

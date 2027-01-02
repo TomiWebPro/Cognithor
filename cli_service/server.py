@@ -167,7 +167,7 @@ def _recovery_prompt(degraded_services: list[tuple[str, str]]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="Cognithor",
-        description="Cognithor Backend - API Server or Interactive CLI",
+        description="Cogito Backend - API Server or Interactive CLI",
     )
     parser.add_argument(
         "-i", "--interactive", "--cli",

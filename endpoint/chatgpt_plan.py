@@ -250,7 +250,7 @@ class ChatGptPlan:
                 try:
                     plan._finish(attempt, asked)
                     plan._problem = None
-                    self._say(200, "Signed in. You can close this page and go back to Cognithor.")
+                    self._say(200, "Signed in. You can close this page and go back to Cogito.")
                 except Exception as exc:
                     # Never show what OpenAI answered: it may hold secrets.
                     plan._problem = (
@@ -264,7 +264,7 @@ class ChatGptPlan:
 
             def _say(self, status: int, text: str) -> None:
                 body = (
-                    "<!doctype html><meta charset=utf-8><title>Cognithor</title>"
+                    "<!doctype html><meta charset=utf-8><title>Cogito</title>"
                     "<body style='font:16px system-ui;margin:20vh auto;max-width:28em'>"
                     f"<p>{html.escape(text)}</p>"
                 ).encode()
