@@ -375,28 +375,6 @@ async def agent_run_history(
     } for run in runs]}
 
 
-@router.get("/agents/{agent_id}/actions")
-async def agent_past_actions(
-    agent_id: str,
-    request: Request,
-    agent_mgr: AgentManager = Depends(_get_agent_mgr),
-    _: str = Depends(get_current_user),
-    limit: int = 100,
-):
-    """The stored past actions in full, oldest first. The runtime view cuts them."""
-    if agent_mgr.get_agent(agent_id) is None:
-        raise HTTPException(status_code=404, detail="Agent not found")
-    service = getattr(request.app.state, "past_actions_svc", None)
-    if service is None:
-        return {"actions": []}
-    records = await run_in_threadpool(
-        service.get_recent_actions, agent_id, max(1, min(limit, 500)))
-    return {"actions": [{
-        "role": r.role, "app_id": r.app_id, "summary": r.summary,
-        "content": r.content, "created_at": r.created_at,
-    } for r in records]}
-
-
 @router.get("/agents/{agent_id}/runs/{run_id}")
 async def get_agent_run(
     agent_id: str,

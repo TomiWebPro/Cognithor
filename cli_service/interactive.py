@@ -1863,9 +1863,8 @@ def _make_passkey(raw_host: str, port: str, username: str, password: str) -> str
     import base64, json
     from api_service.net import reachable_hosts
 
-    hosts = reachable_hosts(raw_host)
     blob = json.dumps({
-        "host": hosts[0], "hosts": hosts, "port": int(port), "username": username,
+        "host": reachable_hosts(raw_host)[0], "port": int(port), "username": username,
         "password": password, "encryption_available": True,
     }, separators=(",", ":"))
     return base64.urlsafe_b64encode(blob.encode()).decode()
