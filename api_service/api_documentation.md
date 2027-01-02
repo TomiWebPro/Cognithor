@@ -240,6 +240,16 @@ entry has `id`, `label`, `kind` (`chat`, `image`, `voice`, `search`, `memory`,
 `provider` and `added` (the provider that talks to it and the models it has),
 and `app` with `tasks` (what agents can have it do, and through which app).
 
+### App sets
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/app-sets` | Groups of apps to install together, each with `id`, `name`, `description` and `app_ids` |
+| `POST` | `/agents/{agent_id}/app-sets/{set_id}` | Install the apps of a set that the agent lacks |
+
+The answer to `POST` lists `installed`, `already_installed` and `unavailable`.
+Apps the agent already has keep their settings, also when they are switched off.
+
 ### Agents
 
 All agent endpoints require authentication and use encrypted payloads. Each agent is identified by a unique 6-character alphanumeric ID (`agent_id`). Models are linked via `model_ref` in the format `provider::model_name` (e.g. `openai::gpt-6.2-sol`).
