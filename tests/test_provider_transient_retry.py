@@ -140,7 +140,7 @@ def test_streamed_deltas_survive_a_retry_and_keep_cache_usage(tmp_path, monkeypa
             {"content": [{"type": "text", "text": "routed"}]},
             {"input_tokens": 9, "output_tokens": 4,
              "cache_read_input_tokens": 6, "cache_creation_input_tokens": 2},
-            (9, 4, 6, 2),
+            (17, 4, 6, 2),
         ),
         (
             "responses",

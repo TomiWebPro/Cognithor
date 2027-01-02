@@ -51,7 +51,7 @@ _INTERFACE_LINES = 50
 
 # Issue #284: shared bounded-regex guard (apps._lib.regex);
 # app-specific error strings and call shapes are unchanged.
-from apps._lib.regex import NESTED_QUANT_RE as _NESTED_QUANT_RE
+from apps._lib.regex import has_nested_quant as _catastrophic_regex
 from apps._lib.regex import bounded_search as _bounded_search
 from apps._lib.regex import RegexTimeout as _RegexTimeout
 
@@ -119,7 +119,7 @@ def _parse_fields(params: dict, state: dict, max_fields: int, max_pattern_chars:
                         f"field '{name}' pattern too long "
                         f"({len(pattern)} chars, max {max_pattern_chars})"
                     ), False
-                if _NESTED_QUANT_RE.search(pattern):
+                if _catastrophic_regex(pattern):
                     return None, (
                         f"field '{name}' pattern has nested quantifiers "
                         "(ReDoS risk); avoid constructs like (a+)+"

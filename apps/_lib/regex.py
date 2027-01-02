@@ -17,8 +17,6 @@ import threading
 import time
 from typing import Optional
 
-NESTED_QUANT_RE = re.compile(r"\([^()]*(\+|\*|\{|\|)[^()]*\)(\+|\*|\{)")
-
 _GROUP_QUANTS = ("+", "*", "{")
 
 
@@ -28,8 +26,7 @@ def has_nested_quant(pattern: str) -> bool:
     Walks the pattern with a per-group stack (skipping escapes and character
     classes), catching ``((a+))+``, ``(((a+)))+``, ``(a+(b+))+`` as well as
     the classic ``(a+)+`` / ``(a|a)*`` shapes, while still allowing ``(a)+``
-    and plain ``a+``. Strictly more precise than :data:`NESTED_QUANT_RE`
-    (escaped quantifiers do not count).
+    and plain ``a+``. Escaped quantifiers do not count.
     """
     body_quant: list[bool] = []
     i = 0

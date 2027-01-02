@@ -386,7 +386,7 @@ def _run_git(
     except subprocess.TimeoutExpired:
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
+        except (AttributeError, ProcessLookupError, PermissionError, OSError):
             proc.kill()
         try:
             proc.wait(timeout=5)

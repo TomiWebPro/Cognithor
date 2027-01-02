@@ -12,6 +12,7 @@ from typing import Optional
 
 from agents_service import AgentManager, parse_model_ref
 from core.app.app_manager import AppTabManager
+from core.app.context_render import cache_cuts
 from core.agent.command_input import (
     agent_identity_line,
     app_not_found_error,
@@ -489,7 +490,7 @@ class AgentRunner:
             else:
                 content = context_text
 
-            messages = [Message(role="user", content=content)]
+            messages = [Message(role="user", content=content, cache_cuts=cache_cuts(content))]
 
             if agent.model_ref:
                 try:

@@ -4,8 +4,7 @@
 keep their own vetter and SIGALRM-backed search, and the copies had drifted.
 The search, the timeout type and the vetters now live in
 ``apps/_lib/regex.py`` (not the ``regex_guard.py`` first proposed).
-``field_extract`` / ``run_diagnose`` still use the simpler ``NESTED_QUANT_RE``
-while ``code_grep`` / ``csv_table`` use the stricter ``has_nested_quant``.
+All four use the same vetter, ``has_nested_quant``.
 The file keeps its original name.
 
 Observation smokes: structural facts plus one benign bounded search per app.
@@ -84,13 +83,15 @@ def test_each_app_uses_the_shared_bounded_search(app_id: str) -> None:
 
 
 def test_two_apps_use_the_same_nested_quantifier_guard() -> None:
-    """#284: field_extract and run_diagnose import one compiled pattern."""
+    """field_extract and run_diagnose let ``((a+))+`` through with their own one."""
     for app_id in NESTED_RE_CARRIERS:
         src = _app_source(app_id)
-        assert "from apps._lib.regex import NESTED_QUANT_RE" in src, app_id
-        assert "_NESTED_QUANT_RE = re.compile(" not in src, app_id
-    assert shared_regex.NESTED_QUANT_RE.search("(a+)+")
-    assert not shared_regex.NESTED_QUANT_RE.search("(a)+")
+        assert "from apps._lib.regex import has_nested_quant" in src, app_id
+        assert "NESTED_QUANT_RE" not in src, app_id
+    for pattern in ("(a+)+", "((a+))+", "((a|b)c)*"):
+        assert shared_regex.has_nested_quant(pattern), pattern
+    for pattern in ("(a)+", r"(\d{4})-(\d{2})", r"(\+)+"):
+        assert not shared_regex.has_nested_quant(pattern), pattern
 
 
 @pytest.mark.parametrize("app_id", STACK_VETTER_CARRIERS)
@@ -128,3 +129,12 @@ def test_benign_bounded_search_returns_a_match(app_id: str) -> None:
     match = search(r"hello", "say hello world", deadline=time.monotonic() + 5)
     assert match is not None
     assert match.group(0) == "hello"
+
+
+def test_field_extract_refuses_a_pattern_nested_in_two_groups() -> None:
+    from apps.field_extract.handler import FieldExtractHandler
+
+    result = FieldExtractHandler().execute({
+        "text": "a" * 40 + "!", "fields_json": '[{"name": "x", "pattern": "((a+))+$"}]',
+    })
+    assert "nested quantifiers" in str(result)

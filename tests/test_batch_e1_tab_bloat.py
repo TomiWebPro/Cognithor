@@ -241,8 +241,9 @@ def test_terminal_400_output_capped_per_stream():
          "_last_exit_code": 0, "_last_stdout_chars": len(out),
          "_last_stderr_chars": 0}, "t")
     assert "more lines in execute result" in tab
-    assert "line 119" not in tab
-    assert "line 0" in tab
+    assert "line 60" not in tab
+    assert "line 0" in tab and "line 119" in tab  # both ends, still 8 lines
+    assert sum("line " in row and "more" not in row for row in tab.splitlines()) == 8
 
 
 def test_code_grep_409_match_preview_capped():
