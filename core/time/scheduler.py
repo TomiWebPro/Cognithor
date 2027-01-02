@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time as _time
 from typing import TYPE_CHECKING, Optional
 
 from core.agent.command_input import scheduler_wake_observation
@@ -53,6 +52,7 @@ class AlarmScheduler:
         # and never kills the scheduler loop.
         self._past_actions_svc = past_actions_svc
         self._running = False
+        self._stopped = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
     def start(self) -> None:
@@ -60,12 +60,22 @@ class AlarmScheduler:
             logger.warning("AlarmScheduler already running")
             return
         self._running = True
+        self._stopped.clear()
         self._thread = threading.Thread(target=self._run, daemon=True, name="alarm-scheduler")
         self._thread.start()
         logger.info("AlarmScheduler started (interval=%.1fs)", self._interval)
 
     def stop(self) -> None:
+        # Wait for a check that is under way: whoever stops the scheduler may
+        # close, move or reopen its database next, and a thread that is still
+        # reading it then can crash the whole process.
         self._running = False
+        self._stopped.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
+            if thread.is_alive():
+                logger.warning("AlarmScheduler is still busy after 5 seconds")
         logger.info("AlarmScheduler stopped")
 
     @property
@@ -78,7 +88,7 @@ class AlarmScheduler:
                 self._tick()
             except Exception:
                 logger.exception("AlarmScheduler tick error")
-            _time.sleep(self._interval)
+            self._stopped.wait(self._interval)
 
     def _tick(self) -> None:
         now = self._time_svc.now().isoformat()
