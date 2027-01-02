@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,3 +78,28 @@ def test_player_writes_and_is_answered() -> None:
             assert [m["body"] for m in player("sent", {})["messages"]] == ["there"]
         finally:
             stop_services(services)
+
+
+def test_a_provider_marked_streaming_is_asked_to_stream(monkeypatch) -> None:
+    import httpx
+    from endpoint.database import ProviderRecord
+    from endpoint.providers import DEFAULT_BODY_TEMPLATE, HttpProvider, Message
+
+    asked = []
+
+    def answer(request):
+        asked.append(json.loads(request.content))
+        chunk = {"choices": [{"delta": {"reasoning_content": "hm", "content": "ok"}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\n")
+
+    real = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda *a, **k: real(
+        *a, **{**k, "transport": httpx.MockTransport(answer)}))
+    record = ProviderRecord(
+        name="p", base_url="http://localhost:9", endpoint_path="/chat/completions",
+        body_template=DEFAULT_BODY_TEMPLATE, is_streaming=True)
+    seen = []
+    HttpProvider(record).chat([Message(role="user", content="hi")], "m",
+                              on_delta=lambda kind, text: seen.append(kind))
+    assert asked[0]["stream"] is True
+    assert seen == ["reasoning", "content"]

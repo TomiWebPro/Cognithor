@@ -532,8 +532,9 @@ class HttpProvider:
         start = time.perf_counter()
         use_streaming = bool(self.record.is_streaming) and protocol == "chat-completions"
         if (
+            # Also when the provider is marked streaming: unless asked to, it
+            # answers whole, and the thinking in that answer is never seen.
             on_delta is not None
-            and not use_streaming
             and protocol == "chat-completions"
             and (route_endpoint or "").rstrip("/").endswith("/chat/completions")
         ):
