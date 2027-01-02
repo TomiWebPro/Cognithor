@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from apps_service import AppRegistry, AgentAppManager, basics_first
+from apps_service import AppRegistry, AgentAppManager, basics_first, group_apps
 
 from core.app.app_manager import AppHandler
 
@@ -39,22 +39,26 @@ class ListAppsHandler(AppHandler):
             '  [{"command": "open", "app_id": "<app_a>"}, {"command": "execute", "app_id": "<app_a>", "action": {"<param>": "<value>"}}, {"command": "execute", "app_id": "<app_b>", "action": {"<param>": "<value>"}}, {"command": "close", "tab_id": "<tab_id>"}]',
             '  Single app call: {"command": "execute", "app_id": "<id>", "action": {"<param>": "<value>"}} (always wrap app calls in "execute", never put an app name or shell command directly in "command").',
         ]
+        # NOTE (#462 follow-up, deliberately not done): get_app() is asked for
+        # every id — the "+N more" marker counts registry-known apps. The cached
+        # registry read is cheap; the removed cost is the per-turn SELECT * +
+        # config decode, which the ids query fixes.
+        known = {
+            app_id: app for app_id in basics_first(installed)
+            if (app := self._app_registry.get_app(app_id)) is not None
+        }
         shown = 0
-        total = 0
         # Basics first: past the bound, an agent must not lose its file, search
         # and terminal apps to the alphabet.
-        for app_id in basics_first(installed):
-            # NOTE (#462 follow-up, deliberately not done): get_app() stays
-            # outside the shown-guard — the "+N more" marker counts
-            # registry-known apps, which needs the lookup for every id.
-            # The cached registry read is cheap; the removed cost is the
-            # per-turn SELECT * + config decode, which the ids query fixes.
-            app = self._app_registry.get_app(app_id)
-            if app is None:
+        for group, app_ids in group_apps(known)[:_CATALOG_MAX_APPS]:
+            shown += len(app_ids)
+            if group is not None:
+                # Apps of one kind share an entry; each is still opened and
+                # executed under its own id.
+                lines.append(f"  {group.name} - {group.description}")
+                lines.extend(f"    {app_id}: {group.apps[app_id]}" for app_id in app_ids)
                 continue
-            total += 1
-            if shown >= _CATALOG_MAX_APPS:
-                continue
+            app = known[app_ids[0]]
             name = " ".join(str(app.name or "").split())
             desc = " ".join(str(app.description or "").split())
             if len(desc) > _DESC_MAX:
@@ -65,7 +69,7 @@ class ListAppsHandler(AppHandler):
             # One line per app; strict valid JSON command stays observable to
             # humans and parseable by the brace parser.
             lines.append(f'  {{"command": "open", "app_id": "{app.app_id}"}}{detail}')
-            shown += 1
+        total = len(known)
         if total > shown:
             lines.append(
                 f'  (+{total - shown} more — execute __list_apps__ for the full catalog)'

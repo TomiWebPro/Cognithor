@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 from agents_service import AgentManager
 from apps_service import (
-    APP_SETS, AppRegistry, AgentAppManager, get_app_set, install_app_set, validate_icon,
+    APP_GROUPS, APP_SETS, AppRegistry, AgentAppManager, get_app_set, install_app_set, validate_icon,
 )
 from core.agent.command_input import error_result, strip_reserved_action_keys
 
@@ -392,6 +392,17 @@ async def install_app(
                           extra={"type": "apps", "app_id": app_id},
                           time_svc=time_svc)
     return _redact_agent_app(result)
+
+
+@router.get("/app-groups")
+def list_app_groups(_: str = Depends(get_current_user)):
+    return [
+        {
+            "id": g.id, "name": g.name, "description": g.description,
+            "apps": [{"app_id": i, "description": d} for i, d in g.apps.items()],
+        }
+        for g in APP_GROUPS
+    ]
 
 
 @router.get("/app-sets")

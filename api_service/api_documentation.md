@@ -244,6 +244,7 @@ and `app` with `tasks` (what agents can have it do, and through which app).
 
 | Method | Path | Description |
 |---|---|---|
+| `GET` | `/app-groups` | Apps of one kind, listed as one entry: `id`, `name`, `description` and `apps` (each `app_id` with a few words on its use). Every app keeps its own id, settings and tabs |
 | `GET` | `/app-sets` | Groups of apps to install together, each with `id`, `name`, `description` and `app_ids` |
 | `POST` | `/agents/{agent_id}/app-sets/{set_id}` | Install the apps of a set that the agent lacks |
 
