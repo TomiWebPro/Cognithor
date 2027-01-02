@@ -1861,9 +1861,12 @@ def _get_lan_ip() -> Optional[str]:
 
 def _make_passkey(raw_host: str, port: str, username: str, password: str) -> str:
     import base64, json
+    from api_service.net import reachable_hosts
+
+    hosts = reachable_hosts(raw_host)
     blob = json.dumps({
-        "host": raw_host, "port": int(port), "username": username, "password": password,
-        "encryption_available": True,
+        "host": hosts[0], "hosts": hosts, "port": int(port), "username": username,
+        "password": password, "encryption_available": True,
     }, separators=(",", ":"))
     return base64.urlsafe_b64encode(blob.encode()).decode()
 
@@ -2013,11 +2016,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
         return
     from http.server import HTTPServer, BaseHTTPRequestHandler
 
-    blob = json.dumps({
-        "host": raw_host, "port": port, "username": username, "password": password,
-        "encryption_available": True,
-    }, separators=(",", ":"))
-    passkey_b64 = base64.urlsafe_b64encode(blob.encode()).decode()
+    passkey_b64 = _make_passkey(raw_host, str(port), username, password)
 
     # The passkey is a live login password (issue #188). Never put it in the
     # served HTML and never serve it from an unguessable-path-free URL: gate

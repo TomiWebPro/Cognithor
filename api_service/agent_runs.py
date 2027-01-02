@@ -28,6 +28,8 @@ from core.agent.command_input import is_paused
 from core.agent.runner import AgentRunner
 from core.time.alarm_service import build_alarm_notification
 
+from .run_events import RunEventLog
+
 logger = logging.getLogger(__name__)
 
 # Q03/08 defaults sweep (iter 268, hy4-flash realworld N=6/arm): 6 turns
@@ -249,14 +251,75 @@ def run_alarm_wake(state, item) -> dict:
         return {"status": "skipped", "reason": "no provider"}
 
     runner = build_agent_runner(state)
-    runner.record_user_event(item.agent_id, alarm_wake_goal(item))
-    return runner.run_loop(
-        item.agent_id,
-        system_prompt=alarm_wake_prompt(item),
-        max_turns=alarm_wake_max_turns(),
-        max_seconds=alarm_wake_max_seconds(),
-        max_total_tokens=alarm_wake_max_tokens(),
-    )
+    goal = alarm_wake_goal(item)
+    # A wake is a run like any other: without a record and events the agent
+    # would act with nothing for the frontend to show.
+    registry = getattr(state, "agent_run_registry", None)
+    run = None
+    extra = {}
+    if registry is not None:
+        event_log = event_log_for(state)
+        try:
+            run = registry.create(agent_id=item.agent_id, goal=goal, on_evict=event_log.discard)
+        except RunCapacityError:
+            logger.warning("Alarm wake for %s is unrecorded: too many active runs", item.agent_id)
+    if run is not None:
+        runner.event_sink = lambda rid, etype, data: event_log.append(
+            rid, item.agent_id, etype, data)
+        extra = {"run_id": run.run_id, "should_cancel": lambda: registry.is_cancelled(run.run_id)}
+    try:
+        runner.record_user_event(item.agent_id, goal)
+        summary = runner.run_loop(
+            item.agent_id,
+            system_prompt=alarm_wake_prompt(item),
+            max_turns=alarm_wake_max_turns(),
+            max_seconds=alarm_wake_max_seconds(),
+            max_total_tokens=alarm_wake_max_tokens(),
+            **extra,
+        )
+    except Exception as exc:
+        if run is not None:
+            registry.finish(run.run_id, "failed", error=f"Agent run failed ({type(exc).__name__})")
+            keep_run_events(registry, event_log, run)
+        raise
+    if run is not None:
+        registry.finish(run.run_id, summary.get("status", "completed"), summary=summary)
+        keep_run_events(registry, event_log, run)
+    return summary
+
+
+def compact_events(events: list[dict]) -> list[dict]:
+    """Join neighbouring text deltas, keeping each chunk at most 2000 chars."""
+    result: list[dict] = []
+    for event in events:
+        previous = result[-1] if result else None
+        if (previous is not None and event["type"] == previous["type"]
+                and event["type"] in ("reasoning_delta", "content_delta")):
+            text = previous["data"].get("text", "") + event["data"].get("text", "")
+            if len(text) <= 2000:
+                result[-1] = {**event, "ts": previous["ts"], "data": {"text": text}}
+                continue
+        result.append(event)
+    return result
+
+
+def event_log_for(state) -> RunEventLog:
+    """The one live run-event log of this app."""
+    log = getattr(state, "agent_run_event_log", None)
+    if log is None:
+        log = state.agent_run_event_log = RunEventLog()
+    return log
+
+
+def keep_run_events(registry, event_log, run) -> None:
+    events: list[dict] = []
+    while True:
+        batch = event_log.read(
+            run.run_id, run.agent_id, events[-1]["seq"] if events else 0, 1000)
+        events += batch
+        if len(batch) < 1000:
+            break
+    registry.keep_events(run.run_id, events)
 
 
 @dataclass
@@ -311,6 +374,7 @@ class RunRecordStore:
     """Durable run records (``api_runs``) backing the in-process registry."""
 
     TABLE = "api_runs"
+    EVENTS_TABLE = "api_run_events"
 
     def __init__(self, svc, max_records: int = MAX_STORED_RUN_RECORDS):
         self._svc = svc
@@ -331,6 +395,12 @@ class RunRecordStore:
                 ON {self.TABLE}(agent_id);
             CREATE INDEX IF NOT EXISTS idx_{self.TABLE}_created
                 ON {self.TABLE}(created_at);
+        """)
+        self._svc.execute_script_once(self.EVENTS_TABLE, f"""
+            CREATE TABLE IF NOT EXISTS {self.EVENTS_TABLE} (
+                run_id TEXT PRIMARY KEY,
+                events TEXT NOT NULL
+            );
         """)
 
     @staticmethod
@@ -375,6 +445,25 @@ class RunRecordStore:
             f"SELECT * FROM {self.TABLE} WHERE agent_id = ? "
             "ORDER BY created_at DESC, rowid DESC LIMIT 1", (agent_id,)))
 
+    def history(self, agent_id: str, limit: int) -> list["AgentRun"]:
+        rows = self._svc.query(
+            f"SELECT * FROM {self.TABLE} WHERE agent_id = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ?", (agent_id, limit))
+        return [self._row_to_run(row) for row in rows]
+
+    def save_events(self, run_id: str, events: list[dict]) -> None:
+        self._svc.execute(
+            f"INSERT OR REPLACE INTO {self.EVENTS_TABLE} (run_id, events) VALUES (?, ?)",
+            (run_id, json.dumps(events)))
+
+    def events(self, run_id: str) -> list[dict]:
+        row = self._svc.query_one(
+            f"SELECT events FROM {self.EVENTS_TABLE} WHERE run_id = ?", (run_id,))
+        try:
+            return json.loads(row["events"]) if row is not None else []
+        except (TypeError, ValueError):
+            return []
+
     def mark_interrupted(self) -> int:
         """Mark every run left ``running`` by a dead process as interrupted.
 
@@ -393,6 +482,9 @@ class RunRecordStore:
             "ORDER BY created_at DESC, rowid DESC LIMIT ?)",
             (self._max_records,),
         )
+        self._svc.execute(
+            f"DELETE FROM {self.EVENTS_TABLE} WHERE run_id NOT IN "
+            f"(SELECT run_id FROM {self.TABLE})")
         return int(cursor.rowcount or 0)
 
 
@@ -418,6 +510,27 @@ class AgentRunRegistry:
             self._store.save(run)
         except Exception:  # durability must never abort the run itself
             logger.exception("Failed to persist run record %s", run.run_id)
+
+    def history(self, agent_id: str, limit: int = 50) -> list[AgentRun]:
+        """Newest first, from memory and the durable store."""
+        with self._lock:
+            runs = {r.run_id: r for r in self._runs.values() if r.agent_id == agent_id}
+        if self._store is not None:
+            for run in self._store.history(agent_id, limit):
+                runs.setdefault(run.run_id, run)
+        return sorted(runs.values(), key=lambda r: r.created_at, reverse=True)[:limit]
+
+    def keep_events(self, run_id: str, events: list[dict]) -> None:
+        """Store a finished run's events so they outlive this process."""
+        if self._store is None or not events:
+            return
+        try:
+            self._store.save_events(run_id, compact_events(events))
+        except Exception:  # durability must never abort the run itself
+            logger.exception("Failed to persist events of run %s", run_id)
+
+    def kept_events(self, run_id: str) -> list[dict]:
+        return [] if self._store is None else self._store.events(run_id)
 
     def create(self, agent_id: str, goal: str, *, on_evict=None) -> AgentRun:
         run = AgentRun(

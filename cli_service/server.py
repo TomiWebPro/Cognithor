@@ -228,6 +228,7 @@ def main() -> None:
     print_banner(subtitle=f"API Server ({'encrypted' if use_encryption else 'plain-text'} DB)")
 
     from api_service.database import ApiConfigManager
+    from api_service.net import connect_hints
 
     config_mgr = ApiConfigManager(use_encryption=use_encryption, key_name="db_key")
 
@@ -246,6 +247,7 @@ def main() -> None:
         ("Status", "Starting server"),
         ("Host", host),
         ("Port", str(port)),
+        *connect_hints(host, port),
         ("Database", str(DB_PATH)),
         ("Encryption", "ENCRYPTED" if use_encryption else "plain-text"),
     ])

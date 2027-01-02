@@ -63,6 +63,50 @@ HUMAN_ACTION_ALLOWLIST = {
     "agent_chat": {"poll", "send"},
 }
 
+# The human's own address on those two buses. The gateway above acts *as an
+# agent*; this one lets a person write to agents, and be answered, as themself.
+PLAYER_ID = "player"
+
+
+@router.post("/player/apps/{app_id}/actions/{action}")
+async def run_player_action(
+    app_id: str,
+    action: str,
+    payload: dict,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    agent_app_mgr: AgentAppManager = Depends(_get_agent_app_mgr),
+    app_tab_mgr=Depends(_get_app_tab_mgr),
+    _: str = Depends(get_current_user),
+):
+    """One communication op under the player's own address."""
+    def execute_action():
+        if action not in HUMAN_ACTION_ALLOWLIST.get(app_id, ()):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Action '{action}' on app '{app_id}' is not human-drivable")
+        handler = app_tab_mgr.get_handler(app_id)
+        if handler is None:
+            raise HTTPException(
+                status_code=404, detail=f"No handler registered for app: {app_id}")
+        params = payload.get("params", payload)
+        params = strip_reserved_action_keys(params if isinstance(params, dict) else {})
+        params["agent_id"] = PLAYER_ID
+        params["op"] = action
+        if action == "send":
+            to = str(params.get("to") or "")
+            record = agent_app_mgr.get_agent_app(to, app_id) if agent_mgr.get_agent(to) else None
+            if record is None or not record.is_enabled:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"'{to}' cannot receive this: no such agent, or the app is not enabled for it")
+        try:
+            return handler.execute(params)
+        except Exception as exc:
+            return {"success": False, "error": f"handler exception: {type(exc).__name__}: {exc}"[:300],
+                    "app_id": app_id, "op": action}
+
+    return await run_in_threadpool(execute_action)
+
 
 @router.post("/agents/{agent_id}/apps/{app_id}/actions/{action}")
 async def run_human_action(

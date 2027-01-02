@@ -78,6 +78,11 @@ curl -s http://127.0.0.1:4464/health
 `/token` accepts `{"username": "admin", "password": "<from step 2>"}` and
 returns the JWT used by the APIs.
 
+To connect a frontend on **another device** on the same network, type the
+"Other devices" address the server printed at startup (or scan the passkey).
+Allow the port in your firewall if it cannot be reached. The connection is
+plain HTTP, so use it on networks you trust, or put a TLS proxy in front.
+
 ### 4. Create an agent
 
 The simulator (and any agent run) needs at least one agent. Use the management
