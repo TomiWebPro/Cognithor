@@ -120,6 +120,14 @@ What a provider offers at this moment, in one shape for all of them: `provider_o
 
 Looks for well-known programs at their usual addresses on this computer, and only there: servers for language models (Ollama, LM Studio, Jan, KoboldCpp, llama.cpp, vLLM, LocalAI, GPT4All and others), for pictures (ComfyUI, Stable Diffusion WebUI, InvokeAI, SwarmUI, Fooocus), for voices (Kokoro, Speaches, AllTalk), and SearXNG, Qdrant, Chroma, Jupyter, Home Assistant and n8n. A server for language models can become a provider with one call. ComfyUI, Stable Diffusion WebUI, Kokoro and Speaches can be used by agents through the app `local_tools`.
 
+## File: endpoint/chatgpt_plan.py
+
+Uses the user's ChatGPT plan the way OpenAI offers it to open-source and locally hosted programs ([their guide](https://developers.openai.com/siwc/token-sharing-open-source)). The user signs in on OpenAI's page; the sign-in is kept in the encrypted provider database, renewed on its own, and only ever sent to OpenAI, whatever the stored provider says. Answers come as a stream from the Responses API. A used-up plan is reported at once and not asked again. To offer Cognithor as a paid or hosted service, OpenAI wants to be asked first.
+
+## File: endpoint/claude_code.py
+
+Anthropic does not let other programs use a Claude subscription themselves, so Cognithor runs the unchanged Claude Code that the user installed and signed in to ([their rules](https://code.claude.com/docs/en/legal-and-compliance)). It never asks for, reads or keeps a sign-in. Each answer is one run of the program in an empty folder, without tools, servers or the user's own additions, because Cognithor has its own. At most three run at a time. `COGNITHOR_CLAUDE_CODE` may name the program if it is not on the `PATH`. Anyone who ships Claude Code inside a product needs Anthropic's Commercial Terms.
+
 ## File: endpoint/__init__.py
 
 Exports the public API: `EndpointSettings`, `Tracker`, `EndpointManager`, `EndpointStatus`, `Message`, `ProviderRecord`, `UsageRecord`, `HttpProvider`, `UsageInfo`.

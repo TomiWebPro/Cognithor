@@ -944,6 +944,8 @@ def sync_provider_models(
     "sample", "source"}``. Raises ValueError for missing keys / unknown
     catalog entries; network errors propagate so the caller can show them.
     """
+    if record.on_plan:
+        raise ValueError(f"'{record.name}' runs on your subscription; choose its models one by one")
     fetcher = fetch_json or _http_get_json
     key = preset_name or record.name
     if key not in PRESETS:

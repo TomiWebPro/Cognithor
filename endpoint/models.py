@@ -39,6 +39,11 @@ class ProviderRecord:
     timeout_seconds: int = 60
     max_concurrent: int = 5
 
+    @property
+    def on_plan(self) -> bool:
+        """Answers come from the user's subscription, so there is no key."""
+        return self.auth_type in ("chatgpt_plan", "claude_code")
+
 
 @dataclass
 class EndpointStatus:
