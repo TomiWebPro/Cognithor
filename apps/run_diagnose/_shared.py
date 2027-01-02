@@ -11,7 +11,7 @@ __all__ = [
     "_APP_ID",
     "_CTRL",
     "_MODES",
-    "_NESTED_QUANT_RE",
+    "_catastrophic_regex",
     "_REGEX_PATTERN_CAP",
     "_RegexTimeout",
     "_STATE",
@@ -59,7 +59,7 @@ _REGEX_PATTERN_CAP = 2000
 
 # Issue #284: shared bounded-regex guard; names stay import-compatible for
 # handler.py / modes_check.py, errors and vet shapes are unchanged.
-from apps._lib.regex import NESTED_QUANT_RE as _NESTED_QUANT_RE
+from apps._lib.regex import has_nested_quant as _catastrophic_regex
 from apps._lib.regex import RegexTimeout as _RegexTimeout
 from apps._lib.regex import bounded_search as _bounded_search
 
@@ -289,7 +289,7 @@ def _rule_ok(value, rule, deadline: float) -> bool:
     pattern = rule.get('pattern')
     if pattern and isinstance(value, str) and len(value) <= 2000:
         pattern = str(pattern)
-        if len(pattern) > _REGEX_PATTERN_CAP or _NESTED_QUANT_RE.search(pattern):
+        if len(pattern) > _REGEX_PATTERN_CAP or _catastrophic_regex(pattern):
             # Refuse the pathological shape before the C engine sees it. The
             # caller turns _RegexTimeout into the structured failure result.
             raise _RegexTimeout()
