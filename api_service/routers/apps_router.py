@@ -92,6 +92,8 @@ async def run_player_action(
         params = strip_reserved_action_keys(params if isinstance(params, dict) else {})
         params["agent_id"] = PLAYER_ID
         params["op"] = action
+        # Mail lists carry their bodies here: a sender cannot `read` what it sent.
+        params["_bodies"] = True
         if action == "send":
             to = str(params.get("to") or "")
             record = agent_app_mgr.get_agent_app(to, app_id) if agent_mgr.get_agent(to) else None

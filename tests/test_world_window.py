@@ -73,6 +73,7 @@ def test_player_writes_and_is_answered() -> None:
             dispatch(services, aid, {"command": "execute", "app_id": "agent_mail",
                      "action": {"op": "send", "to": "player", "subject": "re", "body": "yes"}})
             inbox = player("inbox", {})["messages"]
-            assert [(m["from"], m["subject"]) for m in inbox] == [(aid, "re")]
+            assert [(m["from"], m["body"]) for m in inbox] == [(aid, "yes")]
+            assert [m["body"] for m in player("sent", {})["messages"]] == ["there"]
         finally:
             stop_services(services)
