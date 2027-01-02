@@ -255,6 +255,17 @@ token. For `claude_code` it tells whether the program is `installed` and
 `signed_in`, and whether it is `on_plan` or bills an API key. Cognithor has no
 sign-in for Claude: the user signs in in Claude Code itself.
 
+### App sets
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/app-groups` | Apps of one kind, listed as one entry: `id`, `name`, `description` and `apps` (each `app_id` with a few words on its use). Every app keeps its own id, settings and tabs |
+| `GET` | `/app-sets` | Groups of apps to install together, each with `id`, `name`, `description` and `app_ids` |
+| `POST` | `/agents/{agent_id}/app-sets/{set_id}` | Install the apps of a set that the agent lacks |
+
+The answer to `POST` lists `installed`, `already_installed` and `unavailable`.
+Apps the agent already has keep their settings, also when they are switched off.
+
 ### Agents
 
 All agent endpoints require authentication and use encrypted payloads. Each agent is identified by a unique 6-character alphanumeric ID (`agent_id`). Models are linked via `model_ref` in the format `provider::model_name` (e.g. `openai::gpt-6.2-sol`).

@@ -9,7 +9,9 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 from agents_service import AgentManager
-from apps_service import AppRegistry, AgentAppManager, validate_icon
+from apps_service import (
+    APP_GROUPS, APP_SETS, AppRegistry, AgentAppManager, get_app_set, install_app_set, validate_icon,
+)
 from core.agent.command_input import error_result, strip_reserved_action_keys
 
 from ..auth import get_current_user, require_admin, require_agent_scope
@@ -390,6 +392,51 @@ async def install_app(
                           extra={"type": "apps", "app_id": app_id},
                           time_svc=time_svc)
     return _redact_agent_app(result)
+
+
+@router.get("/app-groups")
+def list_app_groups(_: str = Depends(get_current_user)):
+    return [
+        {
+            "id": g.id, "name": g.name, "description": g.description,
+            "apps": [{"app_id": i, "description": d} for i, d in g.apps.items()],
+        }
+        for g in APP_GROUPS
+    ]
+
+
+@router.get("/app-sets")
+def list_app_sets(_: str = Depends(get_current_user)):
+    return [
+        {"id": s.id, "name": s.name, "description": s.description, "app_ids": list(s.app_ids)}
+        for s in APP_SETS
+    ]
+
+
+@router.post("/agents/{agent_id}/app-sets/{set_id}")
+def install_set(
+    agent_id: str,
+    set_id: str,
+    agent_app_mgr: AgentAppManager = Depends(_get_agent_app_mgr),
+    app_registry: AppRegistry = Depends(_get_app_registry),
+    past_actions_svc=Depends(past_actions_svc_dep),
+    time_svc=Depends(time_svc_dep),
+    _: str = Depends(get_current_user),
+):
+    """Add the apps of a set that the agent lacks. Apps it has stay as they are."""
+    app_set = get_app_set(set_id)
+    if app_set is None:
+        raise HTTPException(status_code=404, detail="App set not found")
+    result = install_app_set(app_set, agent_id, app_registry, agent_app_mgr)
+    if result["installed"]:
+        record_world_mutation(past_actions_svc, agent_id, app_id="__list_apps__",
+                              action="installed",
+                              summary=f"App set installed via API ({set_id}): "
+                                      + ", ".join(result["installed"]),
+                              extra={"type": "apps", "app_set": set_id,
+                                     "count": len(result["installed"])},
+                              time_svc=time_svc)
+    return result
 
 
 @router.get("/agents/{agent_id}/apps/{app_id}")
