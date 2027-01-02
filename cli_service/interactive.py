@@ -197,7 +197,7 @@ def cmd_status() -> None:
         rows = []
         for p in providers:
             status = "●" if (any(p.active_models.values()) or p.is_active) else "○"
-            key = "✓ SET" if p.api_key else "✗ NOT SET"
+            key = "✓ PLAN" if p.on_plan else "✓ SET" if p.api_key else "✗ NOT SET"
             active_m = ', '.join(m for m, ok in p.active_models.items() if ok) if p.active_models else ''
             models_info = active_m if active_m else (', '.join(p.models) if p.models else '-')
             rows.append([status, p.name, models_info, key])
@@ -644,7 +644,7 @@ def cmd_providers_menu() -> None:
             rows = []
             for p in providers:
                 status = "●" if (any(p.active_models.values()) or p.is_active) else "○"
-                key = "SET" if p.api_key else "NO KEY"
+                key = "PLAN" if p.on_plan else "SET" if p.api_key else "NO KEY"
                 rows.append([status, p.name, key])
             status_w = max(cell_len(r[0]) for r in rows)
             print_table(

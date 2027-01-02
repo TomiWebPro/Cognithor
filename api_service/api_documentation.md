@@ -221,6 +221,9 @@ replaying a stored key.
 | `POST` | `/providers/{name}/models` | Add and remove models, `{"add": [...], "remove": [...]}` (admin) |
 | `GET` | `/local-services` | Programs for models, pictures, voices and more that answer on this computer (admin) |
 | `POST` | `/local-services/{id}/connect` | Make a local service a provider, or add its new models to the one that already talks to it (admin) |
+| `GET` | `/plans` | The subscriptions agents can use and how far each is set up (admin) |
+| `POST` | `/plans/chatgpt/sign-in` | OpenAI's page to sign in on, `{"other_account": true}` for another account (admin) |
+| `POST` | `/plans/chatgpt/sign-out` | End the sign-in (admin) |
 
 `catalog` asks live and keeps the answer for at most ten minutes. The list comes
 from OpenRouter, the provider's own server or models.dev, whichever knows the
@@ -239,6 +242,14 @@ entry has `id`, `label`, `kind` (`chat`, `image`, `voice`, `search`, `memory`,
 `code`, `automation`), `models`, `connectable` (its models can answer agents),
 `provider` and `added` (the provider that talks to it and the models it has),
 and `app` with `tasks` (what agents can have it do, and through which app).
+
+`plans` tells for `chatgpt` whether it is `signed_in`, `allowed` to use the plan
+and `waiting` for the browser, the `account`, the last `problem`, and the
+`provider` agents choose it by. `sign-in` answers with `url` and `expires_in`.
+The page has to be opened in a browser on the computer Cognithor runs on,
+because OpenAI sends the browser back to `127.0.0.1`. Once signed in, the
+provider `chatgpt` appears with the models of the account. No route returns a
+token.
 
 ### Agents
 
