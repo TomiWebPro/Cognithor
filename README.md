@@ -1,9 +1,10 @@
-# Cogito
+# Cognithor
 
-Cogito is the backend's name: what is left of **Cog**n**it**h**o**r without the
-n, the h and the r. Its frontend is [Cardo](https://github.com/TomiWebPro/Cognithorin).
-The repository, package, `cognithor` command and `COGNITHOR_` variables keep the
-old name.
+This repository is Cognithor's backend, **Cogito** (what is left of
+**Cog**n**it**h**o**r without the n, the h and the r). The frontend is
+[Cardo](https://github.com/TomiWebPro/Cognithorin). The Python package is
+`cogito`; the `cognithor` command and `COGNITHOR_` variables keep the project's
+name.
 
 Backend API server and CLI for managing and routing requests to multiple LLM providers (OpenAI, Anthropic, OpenRouter, Ollama, and custom endpoints). Provides a unified gateway with encrypted payloads, JWT authentication, and optional SQLCipher-encrypted databases.
 
