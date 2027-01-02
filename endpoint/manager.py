@@ -8,7 +8,7 @@ from log_service import LogService
 
 from secure_db_service import SecureDbService
 
-from . import chatgpt_plan
+from . import chatgpt_plan, claude_code
 from .config import EndpointSettings
 from log_service.database import LogDatabase
 
@@ -56,15 +56,20 @@ class EndpointManager:
             # A default-constructed LogService opens the same path WITHOUT
             # encryption and its _init_db unlinks ("recovers") the encrypted
             # audit log on first use.
-            self._instances[name] = HttpProvider(
-                record, log_service=self.log, plan_token=self.chatgpt.access_token,
-            )
+            if record.auth_type == claude_code.AUTH_TYPE:
+                self._instances[name] = claude_code.ClaudeCodeProvider(record)
+            else:
+                instance = HttpProvider(record, log_service=self.log)
+                instance.plan_token = self.chatgpt.access_token
+                self._instances[name] = instance
         return self._instances[name]
 
     def plan_models(self, record: ProviderRecord) -> Optional[list[dict]]:
         """What the user's plan offers; None for providers without a plan."""
         if record.auth_type == chatgpt_plan.AUTH_TYPE:
             return self.chatgpt.models()
+        if record.auth_type == claude_code.AUTH_TYPE:
+            return claude_code.MODELS
         return None
 
     def plan_provider(self, auth_type: str) -> Optional[ProviderRecord]:

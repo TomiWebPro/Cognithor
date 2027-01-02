@@ -224,6 +224,7 @@ replaying a stored key.
 | `GET` | `/plans` | The subscriptions agents can use and how far each is set up (admin) |
 | `POST` | `/plans/chatgpt/sign-in` | OpenAI's page to sign in on, `{"other_account": true}` for another account (admin) |
 | `POST` | `/plans/chatgpt/sign-out` | End the sign-in (admin) |
+| `POST` | `/plans/claude-code/connect` | Let agents answer through the installed Claude Code (admin) |
 
 `catalog` asks live and keeps the answer for at most ten minutes. The list comes
 from OpenRouter, the provider's own server or models.dev, whichever knows the
@@ -249,7 +250,9 @@ and `waiting` for the browser, the `account`, the last `problem`, and the
 The page has to be opened in a browser on the computer Cognithor runs on,
 because OpenAI sends the browser back to `127.0.0.1`. Once signed in, the
 provider `chatgpt` appears with the models of the account. No route returns a
-token.
+token. For `claude_code` it tells whether the program is `installed` and
+`signed_in`, and whether it is `on_plan` or bills an API key. Cognithor has no
+sign-in for Claude: the user signs in in Claude Code itself.
 
 ### Agents
 

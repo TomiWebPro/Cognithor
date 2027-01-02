@@ -313,15 +313,10 @@ def _prepare_messages(
 
 
 class HttpProvider:
-    def __init__(
-        self,
-        record: ProviderRecord,
-        log_service: Optional[LogService] = None,
-        plan_token: Optional[Callable[[], str]] = None,
-    ):
+    def __init__(self, record: ProviderRecord, log_service: Optional[LogService] = None):
         self.record = record
         # Gives the token of the user's ChatGPT plan (see chatgpt_plan.py).
-        self._plan_token = plan_token
+        self.plan_token: Optional[Callable[[], str]] = None
         self.log = log_service or LogService()
         # One lazily-created, reusable httpx.Client per provider instance. The
         # client is keyed to its immutable connection settings so a changed
@@ -466,9 +461,9 @@ class HttpProvider:
 
         secret = self.record.api_key
         if on_plan:
-            if self._plan_token is None:
+            if self.plan_token is None:
                 raise chatgpt_plan.PlanError("Sign in with ChatGPT first.")
-            secret = self._plan_token()
+            secret = self.plan_token()
             headers = {
                 "Content-Type": "application/json", "Authorization": f"Bearer {secret}",
             }

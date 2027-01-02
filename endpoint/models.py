@@ -42,7 +42,7 @@ class ProviderRecord:
     @property
     def on_plan(self) -> bool:
         """Answers come from the user's subscription, so there is no key."""
-        return self.auth_type == "chatgpt_plan"
+        return self.auth_type in ("chatgpt_plan", "claude_code")
 
 
 @dataclass

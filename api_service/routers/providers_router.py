@@ -4,7 +4,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
-from endpoint import EndpointManager, ProviderRecord, chatgpt_plan
+from endpoint import EndpointManager, ProviderRecord, chatgpt_plan, claude_code
 from endpoint.local_services import (
     SERVICES,
     find_local_services,
@@ -308,7 +308,27 @@ async def plans(
             "chatgpt": {
                 **endpoint_mgr.chatgpt.status(), "provider": name(chatgpt_plan.AUTH_TYPE),
             },
+            "claude_code": {
+                **claude_code.status(), "provider": name(claude_code.AUTH_TYPE),
+            },
         }
+
+    return await _outside(_run)
+
+
+@router.post("/plans/claude-code/connect", dependencies=[Depends(require_admin)])
+async def connect_claude_code(
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Let agents answer through the Claude Code the user is signed in to."""
+    def _run():
+        now = claude_code.status()
+        if not now["installed"]:
+            raise ValueError("Claude Code is not installed on this computer")
+        if not now["signed_in"]:
+            raise ValueError("Sign in to Claude Code first: run 'claude auth login'")
+        return _redact_provider(endpoint_mgr.add_plan(claude_code.provider_record()))
 
     return await _outside(_run)
 
