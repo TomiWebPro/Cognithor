@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Optional
 
@@ -208,6 +209,14 @@ class ChatGptPlan:
             "url": f"{_AUTHORIZE_URL}?{urllib.parse.urlencode(asked)}",
             "expires_in": SIGN_IN_SECONDS,
         }
+
+    @staticmethod
+    def open_page(url: str) -> bool:
+        """Opens the page here, where the browser has to be; False without one."""
+        try:
+            return bool(webbrowser.open(url))
+        except Exception:
+            return False
 
     def _listen(self, attempt: _SignIn) -> None:
         server = attempt.server

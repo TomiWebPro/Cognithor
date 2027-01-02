@@ -38,8 +38,11 @@ def test_every_plan_route_is_for_the_administrator():
 
 def test_chatgpt_signs_in_on_openais_page(api):
     client, manager, _ = api
+    opened = []
+    manager.chatgpt.open_page = lambda url: not opened.append(url)
     page = client.post("/plans/chatgpt/sign-in", json={}).json()
     assert page["url"].startswith("https://auth.openai.com/api/accounts/authorize?")
+    assert page["opened"] and opened == [page["url"]]
     now = client.get("/plans").json()["chatgpt"]
     assert now["waiting"] and not now["signed_in"] and now["provider"] is None
     out = client.post("/plans/chatgpt/sign-out")

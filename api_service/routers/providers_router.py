@@ -339,9 +339,13 @@ async def chatgpt_plan_sign_in(
     endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
     _: str = Depends(get_current_user),
 ):
-    """OpenAI's page to open in a browser on the computer Cognithor runs on."""
-    other = payload.get("other_account") is True
-    return await _outside(lambda: endpoint_mgr.chatgpt.start(other_account=other))
+    """Opens OpenAI's page in a browser on the computer Cognithor runs on."""
+    def _run():
+        plan = endpoint_mgr.chatgpt
+        page = plan.start(other_account=payload.get("other_account") is True)
+        return {**page, "opened": plan.open_page(page["url"])}
+
+    return await _outside(_run)
 
 
 @router.post("/plans/chatgpt/sign-out", dependencies=[Depends(require_admin)])

@@ -222,7 +222,7 @@ replaying a stored key.
 | `GET` | `/local-services` | Programs for models, pictures, voices and more that answer on this computer (admin) |
 | `POST` | `/local-services/{id}/connect` | Make a local service a provider, or add its new models to the one that already talks to it (admin) |
 | `GET` | `/plans` | The subscriptions agents can use and how far each is set up (admin) |
-| `POST` | `/plans/chatgpt/sign-in` | OpenAI's page to sign in on, `{"other_account": true}` for another account (admin) |
+| `POST` | `/plans/chatgpt/sign-in` | Open OpenAI's page to sign in on, `{"other_account": true}` for another account (admin) |
 | `POST` | `/plans/chatgpt/sign-out` | End the sign-in (admin) |
 | `POST` | `/plans/claude-code/connect` | Let agents answer through the installed Claude Code (admin) |
 
@@ -246,9 +246,10 @@ and `app` with `tasks` (what agents can have it do, and through which app).
 
 `plans` tells for `chatgpt` whether it is `signed_in`, `allowed` to use the plan
 and `waiting` for the browser, the `account`, the last `problem`, and the
-`provider` agents choose it by. `sign-in` answers with `url` and `expires_in`.
-The page has to be opened in a browser on the computer Cognithor runs on,
-because OpenAI sends the browser back to `127.0.0.1`. Once signed in, the
+`provider` agents choose it by. `sign-in` opens OpenAI's page in a browser on
+the computer Cognithor runs on, because OpenAI sends the browser back to
+`127.0.0.1`. It answers with `url`, `expires_in`, and `opened`, which is false
+where there is no browser. Once signed in, the
 provider `chatgpt` appears with the models of the account. No route returns a
 token. For `claude_code` it tells whether the program is `installed` and
 `signed_in`, and whether it is `on_plan` or bills an API key. Cognithor has no
