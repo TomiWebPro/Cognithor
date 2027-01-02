@@ -14,6 +14,8 @@ from agents_service.database import MAX_AGENT_NAME_CHARS
 from core.agent.command_input import is_paused, paused_error
 
 from ..agent_runs import (
+    event_log_for,
+    keep_run_events,
     DEFAULT_MAX_TURNS,
     DEFAULT_RUN_PROMPT,
     DEFAULT_TIMEOUT_SECONDS,
@@ -176,11 +178,7 @@ def _run_registry(request: Request) -> AgentRunRegistry:
 
 def _event_log(request: Request) -> RunEventLog:
     """The shared live run-event log (issue #355), lazily attached."""
-    log = getattr(request.app.state, "agent_run_event_log", None)
-    if log is None:
-        log = RunEventLog()
-        request.app.state.agent_run_event_log = log
-    return log
+    return event_log_for(request.app.state)
 
 
 def _bounded_int(payload: dict, key: str, default: int, minimum: int, maximum: int) -> int:
@@ -322,12 +320,14 @@ async def _execute_run(state, registry, run, options, event_log, background):
             run.run_id, "failed",
             error=f"Agent run failed ({type(exc).__name__})",
         )
+        keep_run_events(registry, event_log, run)
         if background:
             return
         raise HTTPException(status_code=500, detail="Agent run failed") from exc
 
     finished = registry.finish(
         run.run_id, summary.get("status", "completed"), summary=summary)
+    keep_run_events(registry, event_log, run)
     if finished is None:  # registry full/evicted while the run executed
         payload = {
             "run_id": run.run_id,
@@ -349,6 +349,30 @@ async def latest_agent_run(agent_id: str, request: Request,
         raise HTTPException(status_code=404, detail="Agent not found")
     run = _run_registry(request).latest(agent_id)
     return {"run": run.as_dict() if run else None}
+
+
+@router.get("/agents/{agent_id}/run-history")
+async def agent_run_history(
+    agent_id: str,
+    request: Request,
+    agent_mgr: AgentManager = Depends(_get_agent_mgr),
+    _: str = Depends(get_current_user),
+    limit: int = 50,
+):
+    """What the agent has run, newest first: enough to list and pick one."""
+    if agent_mgr.get_agent(agent_id) is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    registry = _run_registry(request)
+    runs = await run_in_threadpool(registry.history, agent_id, max(1, min(limit, 200)))
+    return {"runs": [{
+        "run_id": run.run_id,
+        "goal": run.goal[:500],
+        "status": run.status,
+        "created_at": run.created_at,
+        "updated_at": run.updated_at,
+        "turn_count": run.summary.get("turn_count"),
+        "final_response": str(run.summary.get("final_response") or "")[:500],
+    } for run in runs]}
 
 
 @router.get("/agents/{agent_id}/runs/{run_id}")
@@ -401,13 +425,23 @@ async def stream_agent_run_events(
     if key is not None:
         request.state.encrypted_event_stream = True
 
+    # Nothing live for this run (server restarted, or it was evicted from
+    # memory): replay what was stored when it finished.
+    kept = [] if log.latest_seq(run_id) else await run_in_threadpool(registry.kept_events, run_id)
+
+    def read(cursor):
+        if kept:
+            page = max(1, min(limit, 1000))
+            return [e for e in kept if e["seq"] > cursor and e["agent_id"] == agent_id][:page]
+        return log.read(run_id, agent_id, cursor, limit)
+
     async def generate():
         cursor = after
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 15
         heartbeat_at = loop.time() + 5
         while True:
-            events = log.read(run_id, agent_id, cursor, limit)
+            events = read(cursor)
             for event in events:
                 payload = json.dumps(event)
                 if key is not None:

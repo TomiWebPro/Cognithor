@@ -666,3 +666,14 @@ curl -X POST http://localhost:4464/token \
 | Keyring | OS keyring (via `keyring` lib) stores DB encryption key |
 | CLI | Interactive menu for provider CRUD, model testing, passkey generation |
 | Password storage | bcrypt-hashed in `api_users` table |
+
+## Seeing what agents did, and writing as yourself
+
+- `GET /agents/{agent_id}/run-history?limit=` - past runs, newest first (goal, status, times, turn count, answer), alarm wakes included.
+- `GET /agents/{agent_id}/runs/{run_id}/events` - after a restart, replays the events stored when the run finished, reasoning included.
+- `POST /player/apps/{app_id}/actions/{action}` - mail and chat under the human's own address, `player`. Same actions as the per-agent gateway. Sending does not wake the recipient; start a run for that.
+
+## Connecting a frontend on another device
+
+The server prints the address to type when it starts, and the onboarding passkey carries it (`host`). A frontend served to a browser from another origin needs `COGNITHOR_CORS_ORIGINS`, a comma-separated list; it is off by default.
+

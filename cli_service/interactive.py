@@ -1861,9 +1861,11 @@ def _get_lan_ip() -> Optional[str]:
 
 def _make_passkey(raw_host: str, port: str, username: str, password: str) -> str:
     import base64, json
+    from api_service.net import reachable_hosts
+
     blob = json.dumps({
-        "host": raw_host, "port": int(port), "username": username, "password": password,
-        "encryption_available": True,
+        "host": reachable_hosts(raw_host)[0], "port": int(port), "username": username,
+        "password": password, "encryption_available": True,
     }, separators=(",", ":"))
     return base64.urlsafe_b64encode(blob.encode()).decode()
 
@@ -1988,7 +1990,7 @@ def _ensure_pillow() -> bool:
         importlib.invalidate_caches()
         from PIL import Image  # noqa: F401
     except ImportError:
-        print_error("Pillow was installed but could not be imported — restart Cognithor and try again")
+        print_error("Pillow was installed but could not be imported — restart Cogito and try again")
         return False
 
     print_success("Pillow installed")
@@ -2013,11 +2015,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
         return
     from http.server import HTTPServer, BaseHTTPRequestHandler
 
-    blob = json.dumps({
-        "host": raw_host, "port": port, "username": username, "password": password,
-        "encryption_available": True,
-    }, separators=(",", ":"))
-    passkey_b64 = base64.urlsafe_b64encode(blob.encode()).decode()
+    passkey_b64 = _make_passkey(raw_host, str(port), username, password)
 
     # The passkey is a live login password (issue #188). Never put it in the
     # served HTML and never serve it from an unguessable-path-free URL: gate
@@ -2038,7 +2036,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
         return f"""<!DOCTYPE html>
 <html>
 <head>
-  <title>Cognithor — QR Code</title>
+  <title>Cogito — QR Code</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     * {{ margin: 0; padding: 0; box-sizing: border-box; }}
@@ -2060,7 +2058,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
 </head>
 <body>
   <div class="card" id="card">
-    <h1>◈ Cognithor</h1>
+    <h1>◈ Cogito</h1>
     <p class="sub">Scan to connect your frontend</p>
     <div class="qr"><img src="{qr_path}" alt="QR Code" /></div>
     <p class="label">Server</p>
@@ -2074,7 +2072,7 @@ def _start_qr_server(raw_host: str, port_raw: str, username: str, password: str,
       if (!alive) return;
       alive = false;
       var card = document.getElementById('card');
-      card.innerHTML = '<h1>◈ Cognithor</h1><p class="sub" style="color:#f0883e;margin-top:1rem;">⏱ Server has shut down</p><p class="info">The QR server has stopped. Re-run the command to start a new one.</p>';
+      card.innerHTML = '<h1>◈ Cogito</h1><p class="sub" style="color:#f0883e;margin-top:1rem;">⏱ Server has shut down</p><p class="info">The QR server has stopped. Re-run the command to start a new one.</p>';
     }}
     function updateTimer() {{
       var t = document.getElementById('timer');
@@ -2531,7 +2529,7 @@ def interactive_main() -> bool:
                 ],
                 title="Select an option",
                 default=6,
-                hint="Manage Cognithor backend configuration",
+                hint="Manage Cogito backend configuration",
             )
 
             if choice == 0:
@@ -2552,7 +2550,7 @@ def interactive_main() -> bool:
                 print_empty()
                 console.print(
                     Panel(
-                        Text("Thanks for using Cognithor!", style="bold cyan"),
+                        Text("Thanks for using Cogito!", style="bold cyan"),
                         box=rich_box.HEAVY,
                         border_style="cyan",
                         padding=(1, 4),
@@ -2563,7 +2561,7 @@ def interactive_main() -> bool:
         print_empty()
         console.print(
             Panel(
-                Text("Thanks for using Cognithor!", style="bold cyan"),
+                Text("Thanks for using Cogito!", style="bold cyan"),
                 box=rich_box.HEAVY,
                 border_style="cyan",
                 padding=(1, 4),

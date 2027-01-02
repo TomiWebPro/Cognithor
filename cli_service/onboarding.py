@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cognithor onboarding — initialise all three services.
+"""Cogito onboarding — initialise all three services.
 
 Usage (standalone):
     python -m cli_service.onboarding init          # create DBs, tables, seed data
@@ -86,7 +86,7 @@ def cmd_init(use_encryption: bool, verbose: bool) -> None:
 
 def cmd_clear(force: bool) -> None:
     if not force:
-        print("Are you sure? This will delete all Cognithor database files.")
+        print("Are you sure? This will delete all Cogito database files.")
         print("Use --force (or -f) to confirm.")
         return
 
@@ -114,7 +114,7 @@ def cmd_status() -> None:
     logging.getLogger("secure_db_service").setLevel(logging.CRITICAL)
     logging.getLogger("secure_db_service.service").setLevel(logging.CRITICAL)
 
-    print("Cognithor — service status")
+    print("Cogito — service status")
     print()
 
     for fp in DB_FILES:
@@ -183,7 +183,7 @@ def cmd_status() -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Cognithor onboarding — initialise or reset all services")
+    parser = argparse.ArgumentParser(description="Cogito onboarding — initialise or reset all services")
     parser.add_argument(
         "command",
         choices=["init", "clear", "reset", "status"],

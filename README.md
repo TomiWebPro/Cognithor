@@ -1,5 +1,11 @@
 # Cognithor
 
+This repository is Cognithor's backend, **Cogito** (what is left of
+**Cog**n**it**h**o**r without the n, the h and the r). The frontend is
+[Cardo](https://github.com/TomiWebPro/Cognithorin). The Python package is
+`cogito`; the `cognithor` command and `COGNITHOR_` variables keep the project's
+name.
+
 Backend API server and CLI for managing and routing requests to multiple LLM providers (OpenAI, Anthropic, OpenRouter, Ollama, and custom endpoints). Provides a unified gateway with encrypted payloads, JWT authentication, and optional SQLCipher-encrypted databases.
 
 This project is an independent re-implementation of the concepts from the original [Cognithor project](https://github.com/Alex8791-cyber/cognithor), built from a different architecture. No code/implementations were cloned from the original project.
@@ -77,6 +83,11 @@ curl -s http://127.0.0.1:4464/health
 
 `/token` accepts `{"username": "admin", "password": "<from step 2>"}` and
 returns the JWT used by the APIs.
+
+To connect a frontend on **another device** on the same network, type the
+"Other devices" address the server printed at startup (or scan the passkey).
+Allow the port in your firewall if it cannot be reached. The connection is
+plain HTTP, so use it on networks you trust, or put a TLS proxy in front.
 
 ### 4. Create an agent
 

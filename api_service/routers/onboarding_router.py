@@ -12,14 +12,15 @@ from fastapi.responses import Response
 from ..auth import get_current_user
 from ..dependencies import get_config_mgr
 from ..database import ApiConfigManager
+from ..net import reachable_hosts
 
 router = APIRouter(tags=["onboarding"])
 
 
 def _get_passkey_data(config_mgr: ApiConfigManager, current_user: str) -> dict:
     config = config_mgr.get_all_config()
-    host = config.get("api_host", "0.0.0.0")
-    port = config.get("api_port", "8000")
+    host = reachable_hosts(config.get("api_host", "0.0.0.0"))[0]
+    port = config.get("api_port", "4464")
     encryption_available = config_mgr._svc._cipher_available
 
     # Issue #285: the passkey identifies the CALLER's own account and never

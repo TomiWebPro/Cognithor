@@ -26,7 +26,7 @@ DEFAULT_CONFIG: dict[str, Optional[str]] = {
     "secret_key": None,
     "algorithm": "HS256",
     "access_token_expire_minutes": "10",
-    "app_name": "Cognithor",
+    "app_name": "Cogito",
     "app_version": "0.1.0",
     "encryption_key": None,
 }

@@ -270,7 +270,14 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         )
         truncated = len(all_inbox) > max_rows
         inbox = all_inbox[:max_rows]
-        listed = [_summary(r) for r in inbox]
+        listed = [(_full if params.get("_bodies") else _summary)(r) for r in inbox]
+        if params.get("_bodies"):
+            # The human player reads by listing. Left unread, their mail would
+            # make the agent's next identical send a refused duplicate.
+            for r in inbox:
+                if str(_field(r, "status", "")) == "unread":
+                    store.put(_field(r, "id"),
+                              {**dict(r), "status": "read", "read_at": now_str})
         # Every listed id must survive: #408 drops the rows from tabbed
         # results, so this line is the only place the ids reach the next turn.
         # A fixed 5-id cut stranded messages 6+ (E12b: 7 unread, ids 6/7
@@ -294,7 +301,7 @@ def execute_agent_mail(ctx, agent_id: str, params: dict, config: dict) -> dict:
         all_sent = _sorted_desc(_matching(rows, sender=agent_id), "created_at", "id")
         truncated = len(all_sent) > max_rows
         sent = all_sent[:max_rows]
-        listed = [_summary(r) for r in sent]
+        listed = [(_full if params.get("_bodies") else _summary)(r) for r in sent]
         ids = ",".join(m["id"] for m in listed)
         return done(True, _rows=rows, messages=listed, truncated=truncated,
                     past_action_summary=(

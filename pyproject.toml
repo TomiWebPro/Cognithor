@@ -7,7 +7,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cognithor"
+name = "cogito"
 version = "0.1.0"
 description = "Backend API and CLI for a local-first autonomous agent system"
 readme = "README.md"
