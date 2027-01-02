@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime
 import logging
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -65,6 +66,52 @@ def test_scheduler_start_is_running_stop_transitions() -> None:
             if scheduler is not None:
                 scheduler.stop()
             stop_services(services)
+
+
+class _Clock:
+    def now(self) -> datetime.datetime:
+        return datetime.datetime(2027, 1, 1)
+
+
+class _SlowDatabase:
+    """Stands for a database that is being read while the scheduler stops."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self.reading = threading.Event()
+        self.in_use = False
+
+    def query(self, *_args) -> list:
+        self.in_use = True
+        self.reading.set()
+        time.sleep(self.seconds)
+        self.in_use = False
+        return []
+
+
+def test_stop_waits_for_a_check_that_is_under_way() -> None:
+    """Nothing reads the database any more once ``stop()`` has returned."""
+    database = _SlowDatabase(0.3)
+    scheduler = AlarmScheduler(svc=database, time_svc=_Clock(), interval=0.01)
+    scheduler.start()
+    assert database.reading.wait(5)
+    scheduler.stop()
+    assert not database.in_use
+    assert not scheduler._thread.is_alive()
+
+
+def test_stop_does_not_sit_out_a_long_interval() -> None:
+    database = _SlowDatabase(0)
+    scheduler = AlarmScheduler(svc=database, time_svc=_Clock(), interval=60)
+    scheduler.start()
+    assert database.reading.wait(5)
+    started = time.monotonic()
+    scheduler.stop()
+    assert time.monotonic() - started < 3
+    assert not scheduler._thread.is_alive()
+    scheduler.start()
+    assert scheduler.is_running and scheduler._thread.is_alive()
+    scheduler.stop()
 
 
 def test_scheduler_daemon_loop_fires_due_alarm_and_wakes_idle_agent() -> None:
