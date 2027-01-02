@@ -18,8 +18,8 @@ Defines the data structures used throughout the module.
 - `auth_header_name`: Custom header name when `auth_type` is "header" (e.g. "x-api-key" for Anthropic)
 - `body_template`: A JSON template with `${model}`, `${messages_json}`, `${temperature}`, `${max_tokens}`, `${system_prompt}` placeholders. This is what makes the system data-driven — each provider has a different template stored in the DB row.
 - `response_content_path`, `response_usage_input_path`, `response_usage_output_path`, `response_usage_cost_path`: Dot-notation paths to extract the response text and token counts from the API's JSON response.
-- `models`: A dict mapping model names to model IDs (e.g. `{"gpt-4o": "gpt-4o", "gpt-4o-mini": "gpt-4o-mini"}`). This is `dict[str, str]`, not a plain list.
-- `active_models`: A dict tracking which models have been tested and are reachable (e.g. `{"gpt-4o": true, "gpt-4o-mini": false}`).
+- `models`: A dict mapping model names to model IDs (e.g. `{"gpt-6.2-sol": "gpt-6.2-sol", "gpt-6-luna": "gpt-6-luna"}`). This is `dict[str, str]`, not a plain list.
+- `active_models`: A dict tracking which models have been tested and are reachable (e.g. `{"gpt-6.2-sol": true, "gpt-6-luna": false}`).
 - `is_streaming`: Whether the API returns newline-delimited JSON (Ollama).
 - `headers_template`: Extra HTTP headers to include in every request (e.g. `{"anthropic-version": "2023-06-01"}`).
 - `max_retries`, `timeout_seconds`, `max_concurrent`: Connection settings.
@@ -63,7 +63,7 @@ Provides `EndpointSettings`, which bootstraps provider configurations from envir
         "openai": {
             "api_key": "sk-...",
             "base_url": "https://api.openai.com/v1",
-            "models": ["gpt-4o", "gpt-4o-mini"],
+            "models": ["gpt-6.2-sol", "gpt-6-luna"],
             "body_template": "{\"model\": \"${model}\", \"messages\": ${messages_json}}"
         }
     }
@@ -111,6 +111,14 @@ Provides `EndpointManager`, the high-level interface that most application code 
 - `register_provider(record)`: Saves a new provider record to the database and clears the cached HTTP client so it gets recreated on next use.
 
 Provider instances are cached internally (in `_instances`) so that the HTTP client is created once per provider and reused across calls.
+
+## File: endpoint/model_catalog.py
+
+What a provider offers at this moment, in one shape for all of them: `provider_offer()` asks OpenRouter, the server itself or models.dev and keeps the answer for ten minutes; `change_models()` adds and removes single models of a stored provider.
+
+## File: endpoint/local_services.py
+
+Looks for well-known programs at their usual addresses on this computer, and only there: servers for language models (Ollama, LM Studio, Jan, KoboldCpp, llama.cpp, vLLM, LocalAI, GPT4All and others), for pictures (ComfyUI, Stable Diffusion WebUI, InvokeAI, SwarmUI, Fooocus), for voices (Kokoro, Speaches, AllTalk), and SearXNG, Qdrant, Chroma, Jupyter, Home Assistant and n8n. A server for language models can become a provider with one call. ComfyUI, Stable Diffusion WebUI, Kokoro and Speaches can be used by agents through the app `local_tools`.
 
 ## File: endpoint/__init__.py
 

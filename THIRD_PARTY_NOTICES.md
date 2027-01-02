@@ -40,3 +40,10 @@ SOFTWARE.
 - Source: https://models.dev (`https://models.dev/api.json`)
 - Used at runtime as the public provider/model/pricing catalog. No models.dev
   code is bundled.
+
+## agent-browser
+
+- Source: https://github.com/vercel-labs/agent-browser
+- License: Apache-2.0
+- Used at runtime by the `browser` app, when the user has installed it. It is run as a
+  separate program; none of its code is bundled.

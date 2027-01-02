@@ -911,14 +911,14 @@ def cmd_agents_menu() -> None:
                 continue
             cw_input = ask(
                 "Context window",
-                default="4096",
-                hint="Max tokens for context (e.g. 128K, 1M, 1.5M or plain 4096)",
+                default="1M",
+                hint="Max tokens for context (e.g. 128K, 1M, 1.5M or plain 200000)",
             )
             try:
                 cw = _parse_token_count(cw_input)
             except ValueError:
-                print_error("Invalid number, using 4096")
-                cw = 4096
+                print_error("Invalid number, using 1M")
+                cw = 1_000_000
             mpa_input = ask(
                 "Past actions limit",
                 default="15",
@@ -951,7 +951,7 @@ def cmd_agents_menu() -> None:
             cw_input = ask(
                 "Context window",
                 default=str(selected[0].context_window),
-                hint="Max tokens for these agents' context (e.g. 128K, 1M, 1.5M or plain 4096)",
+                hint="Max tokens for these agents' context (e.g. 128K, 1M, 1.5M or plain 200000)",
             )
             try:
                 cw = _parse_token_count(cw_input)
@@ -1718,7 +1718,7 @@ def cmd_models_menu(tracker, provider) -> None:
         if choice == 0:
             mname = ask(
                 "Model name",
-                hint="e.g. gpt-4o, claude-sonnet-4-20250514",
+                hint="e.g. gpt-6.2-sol, claude-sonnet-5-6",
             )
             if not mname:
                 print_warning("Cancelled")

@@ -70,7 +70,7 @@ def test_every_network_app_rejects_literal_cgnat(module) -> None:
 @pytest.mark.parametrize("module", _RESOLVER_MODULES, ids=lambda m: m.__name__)
 def test_hostname_resolving_into_cgnat_is_rejected(module, monkeypatch) -> None:
     monkeypatch.setattr(
-        module, "_getaddrinfo_bounded",
+        net_guard, "getaddrinfo_bounded",
         lambda host, port, timeout_seconds=None: _infos("100.64.0.7", port),
     )
     error = module._validate_destination(
@@ -82,7 +82,7 @@ def test_hostname_resolving_into_cgnat_is_rejected(module, monkeypatch) -> None:
 @pytest.mark.parametrize("module", _RESOLVER_MODULES, ids=lambda m: m.__name__)
 def test_hostname_resolving_to_public_address_is_allowed(module, monkeypatch) -> None:
     monkeypatch.setattr(
-        module, "_getaddrinfo_bounded",
+        net_guard, "getaddrinfo_bounded",
         lambda host, port, timeout_seconds=None: _infos(_PUBLIC, port),
     )
     assert module._validate_destination("http://example.com/health") is None

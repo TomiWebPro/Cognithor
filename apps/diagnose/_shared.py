@@ -522,7 +522,8 @@ def _emit_code(info, stubs, exc, style, n):
             call = f"{entry}({', '.join(info['arg_names'])})"
             preamble = (src + "\n\n") if src else ""
             body = textwrap.indent(assigns + "\n" + f"with pytest.raises({safe}):\n    {call}", "    ")
-        code = "import pytest\n\n" + preamble + f"def test_repro_{re.sub(r'\W', '_', entry)}():\n" + body
+        name = re.sub(r"\W", "_", entry)  # apart from the f-string: Python 3.11 allows no backslash in one
+        code = "import pytest\n\n" + preamble + f"def test_repro_{name}():\n" + body
     else:
         block = (src or "pass") if info["is_module"] else ((src + "\n\n") if src else "") + assigns + "\n" + f"{entry}({', '.join(info['arg_names'])})"
         code = f"try:\n{textwrap.indent(block, '    ')}\nexcept {safe} as e:\n    print({safe + ': '!r}, e)"
