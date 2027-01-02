@@ -16,9 +16,10 @@ import urllib.error
 import urllib.parse
 from typing import Any, Optional
 
+from apps._lib.fs import output_folder, save_new
 from apps._lib.interface import app_header, error_line, join_lines, not_executed, tab_result
 from apps._lib.output import cap_lines, truncate_text
-from apps._lib.path_guard import get_allowed_roots, path_error_result, resolve_fs_path
+from apps._lib.path_guard import path_error_result
 from core.app.app_manager import AppHandler
 from endpoint.local_services import SERVICES, local_bytes, local_json, running_services
 
@@ -97,34 +98,6 @@ def _habits(model: str) -> tuple[int, float]:
     if re.search(r"flux|krea", name):
         return 24, 1.0
     return 28, 6.5
-
-
-def _folder(params: dict) -> str:
-    config = params.get("_app_config") if isinstance(params.get("_app_config"), dict) else {}
-    agent = re.sub(r"[^\w-]", "_", str(params.get("agent_id") or "agent"))
-    config = {**config, "agent_id": agent}
-    given = _text(params.get("folder"), 1000)
-    folder = resolve_fs_path(
-        # Without a choice it is the last root: the agent's scratch folder.
-        given or os.path.join(get_allowed_roots(config)[-1], "local_tools"),
-        app_config=config, allow_missing_leaf=True, expect="dir",
-    )
-    os.makedirs(folder, exist_ok=True)
-    return folder
-
-
-def _save(folder: str, name: str, data: bytes) -> str:
-    stem, ending = os.path.splitext(name)
-    path, n = os.path.join(folder, name), 1
-    while True:
-        try:
-            # Never writes over anything.
-            with open(path, "xb") as handle:
-                handle.write(data)
-            return path
-        except FileExistsError:
-            n += 1
-            path = os.path.join(folder, f"{stem}-{n}{ending}")
 
 
 def _stem(words: str) -> str:
@@ -236,7 +209,7 @@ def _draw(params: dict, until: float) -> dict:
         "steps": _int(params.get("steps"), 0, 0, 60) or steps, "cfg": cfg,
         "seed": _int(params.get("seed"), 0, 0, 2**53) or random.randrange(1, 2**32),
     }
-    folder = _folder(params)
+    folder = output_folder(params, "local_tools")
     done = {"service": service["id"], "model": model, "seed": values["seed"]}
     if service["id"] == "comfyui":
         job = _comfy_start(_graph(config, model, values))
@@ -254,7 +227,7 @@ def _draw(params: dict, until: float) -> dict:
         images = _call(lambda: [base64.b64decode(i.split(",")[-1]) for i in answer["images"][:_MAX_FILES]])
         if not images:
             raise _Trouble("No picture came back")
-    files = [_save(folder, _stem(prompt) + ".png", data) for data in images]
+    files = [save_new(folder, _stem(prompt) + ".png", data) for data in images]
     return {**done, "files": files,
             "past_action_summary": f"Drew {len(files)} picture(s) with {service['label']}: {', '.join(files)}"}
 
@@ -267,8 +240,8 @@ def _collect(params: dict, until: float) -> dict:
     if images is None:
         return {"service": "comfyui", "job": job, "files": [],
                 "past_action_summary": f"ComfyUI is still drawing job {job}"}
-    folder = _folder(params)
-    files = [_save(folder, f"picture-{job[:8]}.png", data) for data in images]
+    folder = output_folder(params, "local_tools")
+    files = [save_new(folder, f"picture-{job[:8]}.png", data) for data in images]
     return {"service": "comfyui", "files": files,
             "past_action_summary": f"Fetched {len(files)} picture(s) from ComfyUI: {', '.join(files)}"}
 
@@ -291,7 +264,7 @@ def _speak(params: dict, until: float) -> dict:
     body = {"model": model, "input": words, "response_format": "mp3", **({"voice": voice} if voice else {})}
     data = _call(local_bytes, SERVICES[service["id"]]["at"] + "/v1/audio/speech", body,
                  max(5.0, until - time.monotonic()))
-    path = _save(_folder(params), _stem(words) + ".mp3", data)
+    path = save_new(output_folder(params, "local_tools"), _stem(words) + ".mp3", data)
     return {"service": service["id"], "model": model, "files": [path],
             "past_action_summary": f"Read a text aloud with {service['label']}: {path}"}
 
