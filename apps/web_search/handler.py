@@ -4,9 +4,7 @@ import html
 import http.client
 import ipaddress
 import re
-import socket
 import ssl
-import threading
 import time
 import urllib.parse
 import urllib.request
@@ -14,6 +12,7 @@ from html.parser import HTMLParser
 from typing import Optional
 
 from core.app.app_manager import AppHandler
+from apps._lib.net_guard import getaddrinfo_bounded as _getaddrinfo_bounded
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 from apps._lib.interface import tab_result
 
@@ -111,53 +110,6 @@ class _DestinationBlocked(Exception):
 def _host_is_allowed(hostname: str) -> bool:
     host = (hostname or "").lower().rstrip(".")
     return any(host == h or host.endswith("." + h) for h in _ALLOWED_REDIRECT_HOSTS)
-
-
-_DNS_TIMEOUT_CAP = 5.0
-# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
-# lookups cannot strand an unbounded number of daemon threads inside
-# getaddrinfo. Saturation returns None (the existing resolve-failure
-# path) instead of spawning another worker.
-_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
-
-
-def _getaddrinfo_bounded(hostname: str, port: int,
-                         timeout_seconds: Optional[float] = None) -> Optional[list]:
-    """Bound ``socket.getaddrinfo`` with a deadline (issue #190).
-
-    getaddrinfo has no timeout argument and blocks synchronously, so a
-    blackholing/attacker-controlled resolver would hang the agent (and the
-    human simulator) turn well past the connection timeout. Run the lookup on
-    a daemon worker and join with a cap; on expiry return None so each caller's
-    existing error path renders an observable failure. An expired daemon thread
-    is simply left to finish; it never keeps the process alive.
-    """
-    box: dict = {}
-
-    def worker():
-        try:
-            try:
-                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-            except Exception as exc:
-                box["error"] = exc
-        finally:
-            _DNS_WORKER_SEMAPHORE.release()
-
-    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
-        return None
-    try:
-        thread = threading.Thread(target=worker, daemon=True)
-        thread.start()
-    except Exception:
-        _DNS_WORKER_SEMAPHORE.release()
-        return None
-    budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
-        float(timeout_seconds), _DNS_TIMEOUT_CAP
-    )
-    thread.join(timeout=max(0.0, budget))
-    if thread.is_alive():
-        return None
-    return box.get("infos")
 
 
 def _read_bounded(resp, max_bytes: int, deadline) -> bytes:

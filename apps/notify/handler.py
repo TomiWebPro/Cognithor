@@ -14,9 +14,7 @@ import datetime
 import http.client
 import ipaddress
 import json
-import socket
 import ssl
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -32,6 +30,7 @@ from apps._lib.interface import (
     tab_result,
 )
 from apps._lib.output import truncate_text, cap_lines
+from apps._lib.net_guard import getaddrinfo_bounded as _getaddrinfo_bounded
 from apps._lib.net_guard import is_blocked_ip as _is_blocked_ip
 from core.app.app_manager import AppHandler
 
@@ -57,53 +56,6 @@ def _clamp_int(value, default: int, lo: int, hi: int) -> int:
 
 
 from apps._lib.schedule import iso_seconds as _fmt
-
-
-_DNS_TIMEOUT_CAP = 5.0
-# Issue #265: cap concurrent DNS workers per app so a burst of timed-out
-# lookups cannot strand an unbounded number of daemon threads inside
-# getaddrinfo. Saturation returns None (the existing resolve-failure
-# path) instead of spawning another worker.
-_DNS_WORKER_SEMAPHORE = threading.Semaphore(8)
-
-
-def _getaddrinfo_bounded(hostname: str, port: int,
-                         timeout_seconds: Optional[float] = None) -> Optional[list]:
-    """Bound ``socket.getaddrinfo`` with a deadline (issue #190).
-
-    getaddrinfo has no timeout argument and blocks synchronously, so a
-    blackholing/attacker-controlled resolver would hang the agent (and the
-    human simulator) turn well past the connection timeout. Run the lookup on
-    a daemon worker and join with a cap; on expiry return None so each caller's
-    existing error path renders an observable failure. An expired daemon thread
-    is simply left to finish; it never keeps the process alive.
-    """
-    box: dict = {}
-
-    def worker():
-        try:
-            try:
-                box["infos"] = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-            except Exception as exc:
-                box["error"] = exc
-        finally:
-            _DNS_WORKER_SEMAPHORE.release()
-
-    if not _DNS_WORKER_SEMAPHORE.acquire(blocking=False):
-        return None
-    try:
-        thread = threading.Thread(target=worker, daemon=True)
-        thread.start()
-    except Exception:
-        _DNS_WORKER_SEMAPHORE.release()
-        return None
-    budget = _DNS_TIMEOUT_CAP if timeout_seconds is None else min(
-        float(timeout_seconds), _DNS_TIMEOUT_CAP
-    )
-    thread.join(timeout=max(0.0, budget))
-    if thread.is_alive():
-        return None
-    return box.get("infos")
 
 
 def _validate_url(url: str, allow_private: bool, timeout_seconds: Optional[float] = None) -> tuple[str, str | None]:
