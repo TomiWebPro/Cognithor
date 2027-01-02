@@ -35,7 +35,6 @@ import sys
 from typing import Any, Optional
 
 from core.app.app_manager import AppHandler
-from apps._lib.output import truncate_text
 from apps._lib.path_guard import get_allowed_roots, resolve_fs_path
 
 # Default safe allowlist: read-only inspection binaries, no interpreters.
@@ -76,6 +75,10 @@ _DEFAULT_MAX_OUTPUT_CHARS = 4000
 _HARD_MAX_OUTPUT_CHARS = 200000
 _DEFAULT_TIMEOUT_MS = 30000
 _MAX_RENDER_LINES = 120
+# A command may print this much per stream before it is stopped. Only the two
+# ends of it are ever held (issue #305).
+_MAX_DRAIN_CHARS = 5_000_000
+_READ_CHARS = 8192
 # Issue #468: a single stdout line must not be re-paid in full on every context
 # rebuild. The stream cap bounds total chars; this bounds each rendered line.
 _RENDER_LINE_CHARS = 300
@@ -443,85 +446,98 @@ def _confined_argv(
     return confined, None
 
 
-def _cap_output(s: str, max_chars: int) -> tuple[str, int, bool]:
-    if not s:
-        return "", 0, False
-    total = len(s)
-    capped, truncated, _ = truncate_text(s, max_chars=max_chars, marker="\n... [truncated]")
-    return capped, total, truncated
+class _Ends:
+    """The beginning and the end of a stream, however long it gets.
+
+    What went wrong is usually said last, so the middle is what is left out
+    (as Codex does, https://github.com/openai/codex, Apache-2.0).
+    """
+
+    def __init__(self, size: int) -> None:
+        self.size = max(1, size)
+        self.total = 0
+        self._head = ""
+        self._tail = ""
+
+    def add(self, chunk: str) -> None:
+        self.total += len(chunk)
+        room = self.size - len(self._head)
+        self._head += chunk[:room]
+        self._tail = (self._tail + chunk[room:])[-self.size:]
+
+    @property
+    def truncated(self) -> bool:
+        return self.total > self.size
+
+    def text(self) -> str:
+        if not self.truncated:
+            return self._head
+        stopped = "; the command was stopped" if self.total > _MAX_DRAIN_CHARS else ""
+        marker = f"\n... [truncated] ({self.total} chars in all{stopped})\n"
+        room = max(0, self.size - len(marker))
+        first = room // 3
+        last = (self._head + self._tail)[first - room:] if room else ""
+        return (self._head[:first] + marker + last)[: self.size]
 
 
 def _communicate_bounded(
-    proc: "subprocess.Popen[str]",
+    proc: Any,
     pgid: int,
     max_chars: int,
     timeout_seconds: float,
-) -> tuple[str, str, bool, bool]:
-    """Read at most `max_chars + 1` chars per stream (issue #305).
+) -> tuple[_Ends, _Ends, bool]:
+    """Read both streams to their end and keep only their ends (issue #305).
 
     `communicate()` buffers both streams to EOF in parent RAM before any cap
     is applied, so `cat` on a multi-MB in-jail file OOMs the shared service.
-    Two reader threads each stop after the limit; when either stream hits it
-    the whole process group is killed so no further bytes are produced. The
-    `+1` char is the overshoot that distinguishes "exactly at cap" from
-    "truncated". Returns (stdout, stderr, timed_out, hit_cap).
+    Here two reader threads hold at most twice `max_chars` each. They go on
+    reading past that, because a command whose pipe is full waits for ever;
+    after `_MAX_DRAIN_CHARS` the whole process group is killed instead.
+    Returns (stdout, stderr, timed_out).
     """
     import threading
 
-    limit = max_chars + 1
-    out: list[str] = ["", ""]
-    hit_cap = False
+    kept = (_Ends(max_chars), _Ends(max_chars))
 
-    def _read(idx: int, stream: Any) -> None:
+    def _read(ends: _Ends, stream: Any) -> None:
         try:
-            out[idx] = stream.read(limit) or ""
+            while chunk := stream.read(_READ_CHARS):
+                ends.add(chunk)
+                if ends.total > _MAX_DRAIN_CHARS:
+                    _kill_process_group(pgid, proc)
+                    return
         except Exception:
-            out[idx] = ""
+            pass
 
-    threads = [
-        threading.Thread(target=_read, args=(0, proc.stdout), daemon=True),
-        threading.Thread(target=_read, args=(1, proc.stderr), daemon=True),
+    readers = [
+        (threading.Thread(target=_read, args=(ends, stream), daemon=True), stream)
+        for ends, stream in zip(kept, (proc.stdout, proc.stderr))
     ]
-    for t in threads:
-        t.start()
+    for thread, _ in readers:
+        thread.start()
+    timed_out = False
     try:
         proc.wait(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
-        _kill_process_group(pgid, proc)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
-        for t in threads:
-            t.join(timeout=2)
-        for stream in (proc.stdout, proc.stderr):
-            try:
-                stream.close()
-            except Exception:
-                pass
-        return "", "", True, False
-    # The direct child is done: reap anything it backgrounded BEFORE joining
-    # the readers. A descendant holding a pipe open must neither keep the
-    # result hostage (issue #467) nor stall the join below — and a thread
-    # blocked on read() wakes as soon as the group dies and the pipes close.
+        timed_out = True
+    # Reap the group BEFORE joining the readers, also when the direct child is
+    # done. A descendant holding a pipe open must neither keep the result
+    # hostage (issue #467) nor stall the join below — and a thread blocked on
+    # read() wakes as soon as the group dies and the pipes close.
     _kill_process_group(pgid, proc)
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
-    for t in threads:
-        t.join(timeout=5)
-    stdout, stderr = out
-    if len(stdout) > max_chars or len(stderr) > max_chars:
-        # Capped output reached: the producer was already killed above, so no
-        # further bytes can arrive — just mark the truncation (#305).
-        hit_cap = True
-    for stream in (proc.stdout, proc.stderr):
+    for thread, stream in readers:
+        thread.join(timeout=2 if timed_out else 5)
+        if thread.is_alive():
+            continue  # closing a stream that is being read would wait for it
         try:
             stream.close()
         except Exception:
             pass
-    return stdout[:limit], stderr[:limit], False, hit_cap
+    return kept[0], kept[1], timed_out
 
 
 def _cap_render_line(line: str, width: int = _RENDER_LINE_CHARS) -> str:
@@ -566,8 +582,19 @@ def _kill_process_group(pgid: int, proc: Any) -> None:
     backgrounded descendants alive. The child is spawned with
     ``start_new_session=True`` so its pid is the group id; killpg reaps the
     whole tree. Missing groups (the normal case after a short command) are
-    ignored.
+    ignored. Windows has no such groups; there the tree below the child is
+    ended, as long as the child itself still runs.
     """
+    if os.name == "nt":
+        if proc.poll() is None:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except (OSError, subprocess.SubprocessError):
+                proc.kill()
+        return
     try:
         os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
@@ -627,21 +654,24 @@ def execute_command(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            errors="replace",
             cwd=workspace,
             env=_child_env(),
             start_new_session=True,
         )
         try:
             pgid = os.getpgid(proc.pid)
-        except (ProcessLookupError, PermissionError, OSError):
-            pgid = proc.pid
-        try:
-            raw_stdout, raw_stderr, timed_out, hit_cap = _communicate_bounded(
-                proc, pgid, policy["max_output_chars"], timeout_seconds
-            )
-        except subprocess.TimeoutExpired:
-            timed_out, hit_cap = True, False
-            raw_stdout, raw_stderr = "", ""
+        except (AttributeError, ProcessLookupError, PermissionError, OSError):
+            pgid = proc.pid  # AttributeError: Windows has no process groups
+        out, err_out, timed_out = _communicate_bounded(
+            proc, pgid, policy["max_output_chars"], timeout_seconds
+        )
+        printed = {
+            "stdout": out.text(),
+            "stderr": err_out.text(),
+            "stdout_chars": out.total,
+            "stderr_chars": err_out.total,
+        }
         if timed_out:
             result = _error_result(
                 command,
@@ -652,34 +682,15 @@ def execute_command(
             )
             result["timed_out"] = True
             result["process_group_killed"] = True
+            result.update(printed)
             return result
-        # The group was already reaped inside _communicate_bounded (both the
-        # timeout and the clean-exit branches kill the session group, #467);
-        # only the reporting is left: bounded volume on a cap hit (#305),
-        # exact counts otherwise.
-        max_chars = policy["max_output_chars"]
-        if hit_cap:
-            # The producer was killed at the bound; the parent never held the
-            # full stream, so report the bound as the observed volume (#305).
-            stdout, _, _ = _cap_output(raw_stdout, max_chars)
-            stderr, _, _ = _cap_output(raw_stderr, max_chars)
-            stdout_chars = len(raw_stdout)
-            stderr_chars = len(raw_stderr)
-            stdout_truncated = len(raw_stdout) > max_chars
-            stderr_truncated = len(raw_stderr) > max_chars
-        else:
-            stdout, stdout_chars, stdout_truncated = _cap_output(raw_stdout or "", max_chars)
-            stderr, stderr_chars, stderr_truncated = _cap_output(raw_stderr or "", max_chars)
         return {
             "success": True,
             "command": command,
-            "stdout": stdout,
-            "stderr": stderr,
+            **printed,
             "exit_code": proc.returncode,
-            "stdout_chars": stdout_chars,
-            "stderr_chars": stderr_chars,
-            "stdout_truncated": stdout_truncated,
-            "stderr_truncated": stderr_truncated,
+            "stdout_truncated": out.truncated,
+            "stderr_truncated": err_out.truncated,
             "workspace": workspace,
             "mode": policy["mode"],
             "shell": policy["allow_shell"],
@@ -746,13 +757,15 @@ def generate_terminal_interface(
             if not text:
                 return
             stream_lines = text.splitlines()
-            shown = stream_lines[:8]
+            more = len(stream_lines) - 8
             lines.append("")
             lines.append(f"  {name}:")
-            for line in shown:
+            for line in stream_lines[:3] if more > 0 else stream_lines:
                 lines.append(f"    {_cap_render_line(line)}")
-            if len(stream_lines) > len(shown):
-                lines.append(f"    ... ({len(stream_lines) - len(shown)} more lines in execute result)")
+            if more > 0:
+                lines.append(f"    ... ({more} more lines in execute result)")
+                for line in stream_lines[-5:]:
+                    lines.append(f"    {_cap_render_line(line)}")
 
         _render_stream("stdout", stdout)
         _render_stream("stderr", stderr)

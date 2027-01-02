@@ -6,9 +6,11 @@ import threading
 import time
 from string import Template
 from typing import TYPE_CHECKING, Callable, Optional
+from urllib.parse import urlsplit
 
 from log_service import LogService
 
+from . import chatgpt_plan
 from .models import Message, ProviderRecord
 
 if TYPE_CHECKING:
@@ -291,6 +293,49 @@ def _unrouted_protocol(record: ProviderRecord, endpoint_path: Optional[str]) -> 
     return endpoint_protocol(endpoint_path) if stock_body and stock_reply else "chat-completions"
 
 
+def _wants_cache_marks(base_url: str, protocol: str, model: str) -> bool:
+    """Claude reuses a prompt only up to a mark; other models do it unasked."""
+    if protocol == "messages":
+        return True
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    return (
+        protocol == "chat-completions"
+        and (host == "openrouter.ai" or host.endswith(".openrouter.ai"))
+        and model.startswith("anthropic/")
+    )
+
+
+def _marked_content(message: Message):
+    """The same text in blocks, one per tab, with a mark at two of their ends.
+
+    The last mark covers all that is stable. The one after the first tab keeps
+    the system prompt and the app list reusable when a later tab changes. The
+    blocks between them matter too: Claude looks back over block ends, so a
+    newly opened tab still reuses what was there before it.
+    """
+    text = message.content
+    cuts = sorted({c for c in message.cache_cuts if 0 < c < len(text)})
+    if not cuts:
+        return text
+    blocks = [
+        {"type": "text", "text": text[a:b]} for a, b in zip([0] + cuts, cuts + [len(text)])
+    ]
+    for index in {min(1, len(cuts) - 1), len(cuts) - 1}:
+        blocks[index]["cache_control"] = {"type": "ephemeral"}
+    return blocks
+
+
+def _without_marks(body: dict) -> bool:
+    """Put split texts back together; True when there were any."""
+    found = False
+    for message in body.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and any("cache_control" in part for part in content):
+            message["content"] = "".join(part["text"] for part in content)
+            found = True
+    return found
+
+
 def _prepare_messages(
     messages: list[Message], body_template: str
 ) -> tuple[str, str]:
@@ -314,6 +359,8 @@ def _prepare_messages(
 class HttpProvider:
     def __init__(self, record: ProviderRecord, log_service: Optional[LogService] = None):
         self.record = record
+        # Gives the token of the user's ChatGPT plan (see chatgpt_plan.py).
+        self.plan_token: Optional[Callable[[], str]] = None
         self.log = log_service or LogService()
         # One lazily-created, reusable httpx.Client per provider instance. The
         # client is keyed to its immutable connection settings so a changed
@@ -323,6 +370,7 @@ class HttpProvider:
         self._client_lock = threading.Lock()
         # Models that answered a request with "temperature" by refusing it.
         self._no_temperature: set[str] = set()
+        self._no_cache_marks: set[str] = set()
         # Models that want "max_completion_tokens" in place of "max_tokens".
         self._completion_tokens: set[str] = set()
 
@@ -351,6 +399,11 @@ class HttpProvider:
             route = {}
         route_base = route.get("base_url") or self.record.base_url
         route_endpoint = route.get("endpoint_path") or self.record.endpoint_path
+        on_plan = self.record.auth_type == chatgpt_plan.AUTH_TYPE
+        if on_plan:
+            # The token of the plan goes to OpenAI and nowhere else, whatever
+            # the stored record says.
+            route, route_base, route_endpoint = {}, chatgpt_plan.API_URL, "/responses"
         protocol = str(
             route.get("protocol") or _unrouted_protocol(self.record, route_endpoint)
         ).lower()
@@ -363,11 +416,15 @@ class HttpProvider:
             isinstance(entry, dict) and entry.get("temperature") is False
         )
 
+        marks = model not in self._no_cache_marks and _wants_cache_marks(
+            route_base, protocol, model
+        )
+
         if protocol == "messages":
             # Anthropic Messages wire format (Claude models on OpenCode /
             # Command Code). System prompt is a top-level field.
             api_messages = [
-                {"role": m.role, "content": m.content}
+                {"role": m.role, "content": _marked_content(m) if marks else m.content}
                 for m in messages if m.role != "system"
             ]
             system_text = "\n\n".join(
@@ -382,6 +439,23 @@ class HttpProvider:
                 body["temperature"] = temperature
             if system_text:
                 body["system"] = system_text
+        elif on_plan:
+            # The plan takes few fields: no output limit and no temperature,
+            # and always a stream.
+            body = {
+                "model": model,
+                "input": [
+                    {"role": m.role, "content": m.content}
+                    for m in messages if m.role != "system"
+                ],
+                "store": False,
+                "stream": True,
+            }
+            instructions = "\n\n".join(
+                m.content for m in messages if m.role == "system" and m.content
+            )
+            if instructions:
+                body["instructions"] = instructions
         elif protocol == "responses":
             # OpenAI Responses wire format (GPT-5/6 family on OpenCode /
             # Command Code). Keep it simple: one combined input string.
@@ -410,6 +484,12 @@ class HttpProvider:
                     folder="endpoint/providers", file=__file__,
                 )
                 raise
+            if marks:
+                marked = {m.content: _marked_content(m) for m in messages if m.cache_cuts}
+                for sent in body.get("messages") or []:
+                    text = sent.get("content")
+                    if isinstance(text, str) and text in marked:
+                        sent["content"] = marked[text]
             if refuses_temperature:
                 body.pop("temperature", None)
             if model in self._completion_tokens and "max_tokens" in body:
@@ -434,7 +514,15 @@ class HttpProvider:
         headers = dict(self.record.headers_template)
         headers["Content-Type"] = "application/json"
 
-        if self.record.auth_type == "bearer":
+        secret = self.record.api_key
+        if on_plan:
+            if self.plan_token is None:
+                raise chatgpt_plan.PlanError("Sign in with ChatGPT first.")
+            secret = self.plan_token()
+            headers = {
+                "Content-Type": "application/json", "Authorization": f"Bearer {secret}",
+            }
+        elif self.record.auth_type == "bearer":
             headers["Authorization"] = f"Bearer {self.record.api_key}"
         elif self.record.auth_type == "header":
             header_name = self.record.auth_header_name or "x-api-key"
@@ -458,7 +546,12 @@ class HttpProvider:
             attempt = 0
             while True:
                 with client.stream("POST", url, json=body, headers=headers) as resp:
-                    if resp.status_code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                    # A used-up plan stays used up: asking again helps nobody.
+                    worth_another = not (on_plan and resp.status_code == 429)
+                    if (
+                        resp.status_code in RETRYABLE_HTTP_STATUSES
+                        and attempt < max_retries and worth_another
+                    ):
                         remaining = deadline - time.monotonic()
                         delay = min(1.0 * (2 ** attempt), MAX_RETRY_BACKOFF_SECONDS)
                         retry_after = resp.headers.get("retry-after")
@@ -504,10 +597,21 @@ class HttpProvider:
                             del body["temperature"]
                             self._no_temperature.add(model)
                             continue
-                        if detail and self.record.api_key:
-                            detail = detail.replace(self.record.api_key, _REDACTED)
+                        if (
+                            resp.status_code == 400
+                            and "cache_control" in detail
+                            and _without_marks(body)
+                        ):
+                            self._no_cache_marks.add(model)
+                            continue
+                        if detail and secret:
+                            detail = detail.replace(secret, _REDACTED)
                         if detail:
                             detail = redact_url_credentials(detail)
+                        if on_plan:
+                            raise chatgpt_plan.PlanError(
+                                chatgpt_plan.explain(resp.status_code, detail)
+                            )
                         try:
                             resp.raise_for_status()
                         except httpx.HTTPStatusError as err:
@@ -516,7 +620,15 @@ class HttpProvider:
                             raise
                     resp.raise_for_status()
                     elapsed = (time.perf_counter() - start) * 1000
-                    if use_streaming:
+                    if on_plan:
+                        events = chatgpt_plan.StreamReader()
+                        content, _, response_bytes, reasoning_content = self._parse_streaming_ex(
+                            resp, max_bytes, deadline, on_delta=on_delta, translate=events,
+                        )
+                        usage_data = events.finished
+                        if not usage_data:
+                            raise chatgpt_plan.PlanError("ChatGPT's answer broke off.")
+                    elif use_streaming:
                         content, usage_data, response_bytes, reasoning_content = self._parse_streaming_ex(
                             resp, max_bytes, deadline, on_delta=on_delta,
                         )
@@ -571,15 +683,29 @@ class HttpProvider:
             cache_read_tokens=_first_count(usage_data, cache_read_paths),
             cache_write_tokens=_first_count(usage_data, cache_write_paths),
         )
+        if protocol == "messages":
+            # Claude counts only what came after the last mark; everyone else
+            # counts the whole prompt, and so do the meters and prices here.
+            info.input_tokens += info.cache_read_tokens + info.cache_write_tokens
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
         if info.cost <= 0:
-            info.cost = self._estimate_cost(model, info.input_tokens, info.output_tokens)
+            info.cost = self._estimate_cost(
+                model, info.input_tokens, info.output_tokens,
+                info.cache_read_tokens, info.cache_write_tokens,
+            )
 
         return content, info
 
-    def _estimate_cost(self, model: str, input_tokens: int, output_tokens: int) -> float:
-        """Compute USD cost from synced per-1M-token prices when provider omits it."""
+    def _estimate_cost(
+        self, model: str, input_tokens: int, output_tokens: int,
+        cache_read: int = 0, cache_write: int = 0,
+    ) -> float:
+        """Compute USD cost from synced per-1M-token prices when provider omits it.
+
+        ``input_tokens`` is the whole prompt. Its reused and newly stored parts
+        have prices of their own; without those they cost what the rest costs.
+        """
         entry = (self.record.model_pricing or {}).get(model)
         if not isinstance(entry, dict):
             return 0.0
@@ -587,8 +713,12 @@ class HttpProvider:
         output_price = _as_cost(entry.get("output"))
         if input_price <= 0 and output_price <= 0:
             return 0.0
+        cache_read = min(max(0, cache_read), max(0, input_tokens))
+        cache_write = min(max(0, cache_write), max(0, input_tokens) - cache_read)
         return (
-            max(0, input_tokens) * input_price
+            (max(0, input_tokens) - cache_read - cache_write) * input_price
+            + cache_read * (_as_cost(entry.get("cache_read")) or input_price)
+            + cache_write * (_as_cost(entry.get("cache_write")) or input_price)
             + max(0, output_tokens) * output_price
         ) / 1_000_000.0
 
@@ -789,6 +919,7 @@ class HttpProvider:
         max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         deadline: float | None = None,
         on_delta: Optional[Callable[[str, str], None]] = None,
+        translate: Optional[Callable[[dict], dict]] = None,
     ) -> tuple[str, dict, int, str]:
         content_parts = []
         reasoning_parts = []
@@ -831,6 +962,8 @@ class HttpProvider:
                 chunk = json.loads(s)
             except json.JSONDecodeError:
                 return
+            if translate is not None:
+                chunk = translate(chunk)
             reasoning_part = self._extract_reasoning_delta(chunk)
             if reasoning_part:
                 reasoning_parts.append(reasoning_part)

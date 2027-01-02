@@ -49,6 +49,9 @@ class _BigOutputPopen:
     def wait(self, timeout=None):
         return 0
 
+    def poll(self):
+        return 0
+
     def kill(self) -> None:
         pass
 
@@ -61,7 +64,7 @@ def test_render_bounds_each_line_width() -> None:
     src = inspect.getsource(terminal_handler.generate_terminal_interface)
     # Batch-e1 tightened the stream preview to 8 lines (stricter than the
     # original _MAX_RENDER_LINES slice); the width cap still applies per line.
-    assert "stream_lines[:8]" in src
+    assert "stream_lines[:3]" in src and "stream_lines[-5:]" in src
     assert "_cap_render_line(line)" in src
     assert "line truncated" in terminal_handler._RENDER_LINE_MARKER
 
@@ -73,9 +76,11 @@ def test_render_bounds_each_line_width() -> None:
 
 def test_single_capped_line_is_bounded_on_every_render() -> None:
     """The capped line renders clipped, identically on repeated calls."""
-    capped, total, truncated = terminal_handler._cap_output(BIG_LINE, 4000)
+    ends = terminal_handler._Ends(4000)
+    ends.add(BIG_LINE)
+    capped, total = ends.text(), ends.total
     assert total == len(BIG_LINE)
-    assert truncated is True
+    assert ends.truncated is True
     assert len(capped) < len(BIG_LINE)
 
     params = {
@@ -102,18 +107,16 @@ def test_long_line_is_bounded_through_the_tab_on_every_rebuild(
         services["alarm_scheduler"].stop()
         install_app(services, aid, "terminal")
         mgr = services["app_tab_mgr"]
-        tab_id, _ = mgr.open_app(aid, "terminal", tab_label="Long", params={"command": "echo big"})
+        tab_id, _ = mgr.open_app(aid, "terminal", tab_label="Long", params={"command": "whoami"})
 
         monkeypatch.setattr(terminal_handler.subprocess, "Popen", lambda *a, **k: _BigOutputPopen())
 
-        result = TerminalHandler().execute({"command": "echo big", "_tab_label": "Long"})
+        result = TerminalHandler().execute({"command": "whoami", "_tab_label": "Long"})
         assert result["success"] is True
-        # Issue #305: the parent never holds the 200k line — the observed
-        # volume is the per-stream cap + 1, and the render bound (#468) still
-        # clips the rebuilt tab on every turn.
-        assert result["stdout_chars"] == (
-            terminal_handler._DEFAULT_MAX_OUTPUT_CHARS + 1
-        )
+        # Issue #305: the parent never holds the 200k line, it only counts it,
+        # and the render bound (#468) still clips the rebuilt tab on every turn.
+        assert result["stdout_chars"] == len(BIG_LINE)
+        assert len(result["stdout"]) <= terminal_handler._DEFAULT_MAX_OUTPUT_CHARS
         assert result["stdout_truncated"] is True
 
         # Apply the app-emitted tab update exactly as runner/simulator do, then

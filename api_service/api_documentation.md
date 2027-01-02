@@ -221,6 +221,10 @@ replaying a stored key.
 | `POST` | `/providers/{name}/models` | Add and remove models, `{"add": [...], "remove": [...]}` (admin) |
 | `GET` | `/local-services` | Programs for models, pictures, voices and more that answer on this computer (admin) |
 | `POST` | `/local-services/{id}/connect` | Make a local service a provider, or add its new models to the one that already talks to it (admin) |
+| `GET` | `/plans` | The subscriptions agents can use and how far each is set up (admin) |
+| `POST` | `/plans/chatgpt/sign-in` | Open OpenAI's page to sign in on, `{"other_account": true}` for another account (admin) |
+| `POST` | `/plans/chatgpt/sign-out` | End the sign-in (admin) |
+| `POST` | `/plans/claude-code/connect` | Let agents answer through the installed Claude Code (admin) |
 
 `catalog` asks live and keeps the answer for at most ten minutes. The list comes
 from OpenRouter, the provider's own server or models.dev, whichever knows the
@@ -239,6 +243,17 @@ entry has `id`, `label`, `kind` (`chat`, `image`, `voice`, `search`, `memory`,
 `code`, `automation`), `models`, `connectable` (its models can answer agents),
 `provider` and `added` (the provider that talks to it and the models it has),
 and `app` with `tasks` (what agents can have it do, and through which app).
+
+`plans` tells for `chatgpt` whether it is `signed_in`, `allowed` to use the plan
+and `waiting` for the browser, the `account`, the last `problem`, and the
+`provider` agents choose it by. `sign-in` opens OpenAI's page in a browser on
+the computer Cognithor runs on, because OpenAI sends the browser back to
+`127.0.0.1`. It answers with `url`, `expires_in`, and `opened`, which is false
+where there is no browser. Once signed in, the
+provider `chatgpt` appears with the models of the account. No route returns a
+token. For `claude_code` it tells whether the program is `installed` and
+`signed_in`, and whether it is `on_plan` or bills an API key. Cognithor has no
+sign-in for Claude: the user signs in in Claude Code itself.
 
 ### App sets
 

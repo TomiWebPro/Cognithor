@@ -4,7 +4,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
-from endpoint import EndpointManager, ProviderRecord
+from endpoint import EndpointManager, ProviderRecord, chatgpt_plan, claude_code
 from endpoint.local_services import (
     SERVICES,
     find_local_services,
@@ -266,7 +266,9 @@ async def provider_catalog(
     existing = endpoint_mgr.tracker.get_provider(name)
     if existing is None:
         raise HTTPException(status_code=404, detail="Provider not found")
-    return await _outside(lambda: provider_offer(existing))
+    return await _outside(
+        lambda: provider_offer(existing, plan=endpoint_mgr.plan_models(existing))
+    )
 
 
 @router.post("/providers/{name}/models", dependencies=[Depends(require_admin)])
@@ -283,11 +285,75 @@ async def change_provider_models(
 
     def _run():
         record = endpoint_mgr.tracker.get_provider(name)
-        changed = change_models(record, add, remove)
+        plan = endpoint_mgr.plan_models(record) if add else None
+        changed = change_models(record, add, remove, plan=plan)
         endpoint_mgr.register_provider(record)
         return {"provider": _redact_provider(record), **changed}
 
     return await _outside(_run)
+
+
+@router.get("/plans", dependencies=[Depends(require_admin)])
+async def plans(
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """The subscriptions agents can use, and how far each one is set up."""
+    def _run():
+        def name(auth_type):
+            record = endpoint_mgr.plan_provider(auth_type)
+            return record.name if record else None
+
+        return {
+            "chatgpt": {
+                **endpoint_mgr.chatgpt.status(), "provider": name(chatgpt_plan.AUTH_TYPE),
+            },
+            "claude_code": {
+                **claude_code.status(), "provider": name(claude_code.AUTH_TYPE),
+            },
+        }
+
+    return await _outside(_run)
+
+
+@router.post("/plans/claude-code/connect", dependencies=[Depends(require_admin)])
+async def connect_claude_code(
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Let agents answer through the Claude Code the user is signed in to."""
+    def _run():
+        now = claude_code.status()
+        if not now["installed"]:
+            raise ValueError("Claude Code is not installed on this computer")
+        if not now["signed_in"]:
+            raise ValueError("Sign in to Claude Code first: run 'claude auth login'")
+        return _redact_provider(endpoint_mgr.add_plan(claude_code.provider_record()))
+
+    return await _outside(_run)
+
+
+@router.post("/plans/chatgpt/sign-in", dependencies=[Depends(require_admin)])
+async def chatgpt_plan_sign_in(
+    payload: dict,
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    """Opens OpenAI's page in a browser on the computer Cognithor runs on."""
+    def _run():
+        plan = endpoint_mgr.chatgpt
+        page = plan.start(other_account=payload.get("other_account") is True)
+        return {**page, "opened": plan.open_page(page["url"])}
+
+    return await _outside(_run)
+
+
+@router.post("/plans/chatgpt/sign-out", dependencies=[Depends(require_admin)])
+async def chatgpt_plan_sign_out(
+    endpoint_mgr: EndpointManager = Depends(_get_endpoint_mgr),
+    _: str = Depends(get_current_user),
+):
+    return await _outside(endpoint_mgr.chatgpt.sign_out)
 
 
 @router.get("/local-services", dependencies=[Depends(require_admin)])

@@ -49,6 +49,21 @@ def order_for_prefix_cache(records: list[AgentOpenAppRecord]) -> list[AgentOpenA
     )
 
 
+_TAB_START = re.compile(r"^\[tab \d+\] (\[Past Actions\])?", re.MULTILINE)
+
+
+def cache_cuts(prompt: str) -> tuple[int, ...]:
+    """Where the tabs before the volatile tail begin, and that tail itself.
+
+    The text is not changed. Without a Past Actions tab there is no known start
+    of the tail, and so nothing worth marking.
+    """
+    tabs = list(_TAB_START.finditer(prompt))
+    while tabs and not tabs[-1].group(1):
+        tabs.pop()
+    return tuple(tab.start() for tab in tabs if tab.start() > 0)
+
+
 def format_tab_section(text: str, index: int) -> str:
     return f"[tab {index}] {text}"
 

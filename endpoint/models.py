@@ -7,6 +7,9 @@ from typing import Optional
 class Message:
     role: str
     content: str
+    # Offsets in ``content`` where a part that stays the same between requests
+    # ends. Claude only reuses a prompt up to a place that is marked for it.
+    cache_cuts: tuple[int, ...] = ()
 
 
 @dataclass
@@ -38,6 +41,11 @@ class ProviderRecord:
     max_retries: int = 3
     timeout_seconds: int = 60
     max_concurrent: int = 5
+
+    @property
+    def on_plan(self) -> bool:
+        """Answers come from the user's subscription, so there is no key."""
+        return self.auth_type in ("chatgpt_plan", "claude_code")
 
 
 @dataclass

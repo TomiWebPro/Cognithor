@@ -261,9 +261,11 @@ def _with_tiers(models: list[dict[str, Any]]) -> None:
 
 
 def _offer(
-    record: ProviderRecord, fetch: Optional[Fetch]
+    record: ProviderRecord, fetch: Optional[Fetch], plan: Optional[list[dict[str, Any]]] = None
 ) -> tuple[list[dict[str, Any]], dict[str, dict], str]:
     """The offer, the wire routes of models that need their own, the source."""
+    if plan is not None:
+        return [_entry(m["id"], **{k: v for k, v in m.items() if k != "id"}) for m in plan], {}, "plan"
     if _host(record.base_url) == "openrouter.ai":
         data = _public_json(OPENROUTER_URL, fetch)
         models = _openrouter(data if isinstance(data, dict) else {})
@@ -305,13 +307,18 @@ def _offer(
     return models, spoken["model_routes"], "models.dev"
 
 
-def provider_offer(record: ProviderRecord, fetch: Optional[Fetch] = None) -> dict[str, Any]:
+def provider_offer(
+    record: ProviderRecord,
+    fetch: Optional[Fetch] = None,
+    plan: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
     """Everything ``record`` offers, without storing anything.
 
+    ``plan`` is the list of a provider that runs on the user's subscription.
     Agents talk in text, so only chat models are ``usable``; the others are
     listed to be looked up.
     """
-    models, _, source = _offer(record, fetch)
+    models, _, source = _offer(record, fetch, plan)
     models = models[:MAX_MODELS]
     _with_tiers(models)
     have = {**{v: k for k, v in record.models.items()}, **{k: k for k in record.models}}
@@ -326,6 +333,7 @@ def change_models(
     add: list[str],
     remove: list[str],
     fetch: Optional[Fetch] = None,
+    plan: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, list[str]]:
     """Adds and removes single models of ``record`` in place.
 
@@ -339,7 +347,7 @@ def change_models(
         raise ValueError(f"Model '{unknown[0]}' is not part of '{record.name}'")
     added = []
     if add:
-        models, routes, _ = _offer(record, fetch)
+        models, routes, _ = _offer(record, fetch, plan)
         offer = {m["id"]: m for m in models}
         for model_id in add:
             entry = offer.get(model_id)

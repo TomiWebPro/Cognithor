@@ -97,6 +97,8 @@ Contains the HTTP client layer for talking to LLM APIs. Unlike traditional desig
 
 Because all variability is in the `ProviderRecord` (stored in the database), this single class handles OpenAI, OpenRouter, Ollama, Anthropic, and any future OpenAI-compatible API without code changes.
 
+**Prompt caching for Claude.** Other models reuse the start of a prompt unasked; Claude only does so up to a mark (`cache_control`). The runner passes the places where tabs begin (`Message.cache_cuts`, from `core.app.context_render.cache_cuts`), and `_marked_content` sends the same text in one block per tab with two marks: after the first tab, and before Past Actions. This is done for the Messages protocol and for `anthropic/…` models on OpenRouter. A server that refuses the marks is asked again without them. `UsageInfo.input_tokens` is always the whole prompt, and its reused and stored parts are priced with the catalog's `cache_read` and `cache_write`.
+
 ## File: endpoint/manager.py
 
 Provides `EndpointManager`, the high-level interface that most application code interacts with. It ties together the database (`Tracker`), configuration (`EndpointSettings`), and HTTP clients (`HttpProvider`).
@@ -119,6 +121,14 @@ What a provider offers at this moment, in one shape for all of them: `provider_o
 ## File: endpoint/local_services.py
 
 Looks for well-known programs at their usual addresses on this computer, and only there: servers for language models (Ollama, LM Studio, Jan, KoboldCpp, llama.cpp, vLLM, LocalAI, GPT4All and others), for pictures (ComfyUI, Stable Diffusion WebUI, InvokeAI, SwarmUI, Fooocus), for voices (Kokoro, Speaches, AllTalk), and SearXNG, Qdrant, Chroma, Jupyter, Home Assistant and n8n. A server for language models can become a provider with one call. ComfyUI, Stable Diffusion WebUI, Kokoro and Speaches can be used by agents through the app `local_tools`.
+
+## File: endpoint/chatgpt_plan.py
+
+Uses the user's ChatGPT plan the way OpenAI offers it to open-source and locally hosted programs ([their guide](https://developers.openai.com/siwc/token-sharing-open-source)). The user signs in on OpenAI's page; the sign-in is kept in the encrypted provider database, renewed on its own, and only ever sent to OpenAI, whatever the stored provider says. Answers come as a stream from the Responses API. A used-up plan is reported at once and not asked again. To offer Cognithor as a paid or hosted service, OpenAI wants to be asked first.
+
+## File: endpoint/claude_code.py
+
+Anthropic does not let other programs use a Claude subscription themselves, so Cognithor runs the unchanged Claude Code that the user installed and signed in to ([their rules](https://code.claude.com/docs/en/legal-and-compliance)). It never asks for, reads or keeps a sign-in. Each answer is one run of the program in an empty folder, without tools, servers or the user's own additions, because Cognithor has its own. At most three run at a time. `COGNITHOR_CLAUDE_CODE` may name the program if it is not on the `PATH`. Anyone who ships Claude Code inside a product needs Anthropic's Commercial Terms.
 
 ## File: endpoint/__init__.py
 

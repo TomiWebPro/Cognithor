@@ -8,6 +8,7 @@ from log_service import LogService
 
 from secure_db_service import SecureDbService
 
+from . import chatgpt_plan, claude_code
 from .config import EndpointSettings
 from log_service.database import LogDatabase
 
@@ -37,6 +38,8 @@ class EndpointManager:
             tracker=self.tracker, log_service=self.log,
         )
         self._instances: dict[str, HttpProvider] = {}
+        self.chatgpt = chatgpt_plan.ChatGptPlan(getattr(self.tracker, "_svc", None))
+        self.chatgpt.on_ready = self._add_chatgpt
 
     def _get_provider_instance(self, name: str) -> HttpProvider:
         if name not in self._instances:
@@ -53,8 +56,39 @@ class EndpointManager:
             # A default-constructed LogService opens the same path WITHOUT
             # encryption and its _init_db unlinks ("recovers") the encrypted
             # audit log on first use.
-            self._instances[name] = HttpProvider(record, log_service=self.log)
+            if record.auth_type == claude_code.AUTH_TYPE:
+                self._instances[name] = claude_code.ClaudeCodeProvider(record)
+            else:
+                instance = HttpProvider(record, log_service=self.log)
+                instance.plan_token = self.chatgpt.access_token
+                self._instances[name] = instance
         return self._instances[name]
+
+    def plan_models(self, record: ProviderRecord) -> Optional[list[dict]]:
+        """What the user's plan offers; None for providers without a plan."""
+        if record.auth_type == chatgpt_plan.AUTH_TYPE:
+            return self.chatgpt.models()
+        if record.auth_type == claude_code.AUTH_TYPE:
+            return claude_code.MODELS
+        return None
+
+    def plan_provider(self, auth_type: str) -> Optional[ProviderRecord]:
+        """The provider that runs on a plan, whatever its name."""
+        return next((p for p in self.tracker.list_providers() if p.auth_type == auth_type), None)
+
+    def _add_chatgpt(self) -> None:
+        self.add_plan(chatgpt_plan.provider_record())
+
+    def add_plan(self, fresh: ProviderRecord) -> ProviderRecord:
+        """Makes a plan a provider, or adds the models it has got since."""
+        from .model_catalog import change_models
+        record = self.plan_provider(fresh.auth_type) or fresh
+        if record.id is None and self.tracker.get_provider(record.name) is not None:
+            record.name += "-plan"
+        offered = self.plan_models(record)
+        change_models(record, [m["id"] for m in offered], [], plan=offered)
+        self.register_provider(record)
+        return record
 
     def _drop_provider_instance(self, name: str) -> None:
         instance = self._instances.pop(name, None)

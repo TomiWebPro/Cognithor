@@ -1,11 +1,10 @@
 """terminal / git read child output through a bounded reader (#305).
 
-`terminal.execute_command` no longer `communicate()`s the child to EOF: two
-reader threads each take at most `max_output_chars + 1` chars per stream, and
-when the bound is hit the whole process group is killed so no further bytes
-are produced or held. `git._run_git` has the same shape with a byte bound.
-`_cap_output` still renders the capped text; `*_chars` report the bounded
-volume actually observed, and `*_truncated` flags the early kill.
+`terminal.execute_command` no longer `communicate()`s the child into memory:
+two reader threads each keep only the beginning and the end of a stream, and a
+command that prints without end is killed with its whole process group.
+`git._run_git` stops reading at a byte bound. `*_chars` report how much was
+printed, and `*_truncated` says that a part of it was left out.
 
 Observation smokes: drive the real handlers with recording `Popen` stand-ins
 returning an oversized result, and READ what reaches the result (bounded
@@ -72,17 +71,16 @@ def test_terminal_result_is_bounded_before_capping_fix(monkeypatch) -> None:
     """#305 fixed: the parent never holds the full stream; counts are bounded."""
     seen: dict = {}
     monkeypatch.setattr(terminal_handler.subprocess, "Popen", _fake_popen(seen))
-    monkeypatch.setattr(terminal_handler.os, "getpgid", lambda pid: 999999)
+    monkeypatch.setattr(terminal_handler.os, "getpgid", lambda pid: 999999, raising=False)
     monkeypatch.setattr(terminal_handler, "_kill_process_group", lambda pgid, proc: None)
 
-    result = terminal_handler.execute_command("echo fix-305")
+    result = terminal_handler.execute_command("whoami")
 
     assert seen["kwargs"]["stdout"] is subprocess.PIPE
     assert seen["kwargs"]["stderr"] is subprocess.PIPE
-    # Bounded: observed volume is max_output_chars + 1, not the 50k stream.
-    assert result["stdout_chars"] == terminal_handler._DEFAULT_MAX_OUTPUT_CHARS + 1
-    assert result["stderr_chars"] == terminal_handler._DEFAULT_MAX_OUTPUT_CHARS + 1
-    assert len(result["stdout"]) < len(BIG_OUTPUT)
+    # The count is the real one; what is kept is bounded.
+    assert result["stdout_chars"] == result["stderr_chars"] == len(BIG_OUTPUT)
+    assert len(result["stdout"]) <= terminal_handler._DEFAULT_MAX_OUTPUT_CHARS
     assert "[truncated]" in result["stdout"]
     assert result["stdout_truncated"] is True
     assert result["success"] is True
@@ -142,7 +140,7 @@ def test_bounded_reader_pattern_is_present_fix() -> None:
     """#305 fixed: both call sites bound reads and kill the producer."""
     assert "_communicate_bounded" in inspect.getsource(terminal_handler)
     helper_src = inspect.getsource(terminal_handler._communicate_bounded)
-    assert ".read(limit)" in helper_src
+    assert ".read(_READ_CHARS)" in helper_src
     assert "_kill_process_group" in helper_src
 
     git_src = inspect.getsource(git_handler._run_git)
