@@ -6,6 +6,7 @@ import threading
 import time
 from string import Template
 from typing import TYPE_CHECKING, Callable, Optional
+from urllib.parse import urlsplit
 
 from log_service import LogService
 
@@ -292,6 +293,49 @@ def _unrouted_protocol(record: ProviderRecord, endpoint_path: Optional[str]) -> 
     return endpoint_protocol(endpoint_path) if stock_body and stock_reply else "chat-completions"
 
 
+def _wants_cache_marks(base_url: str, protocol: str, model: str) -> bool:
+    """Claude reuses a prompt only up to a mark; other models do it unasked."""
+    if protocol == "messages":
+        return True
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    return (
+        protocol == "chat-completions"
+        and (host == "openrouter.ai" or host.endswith(".openrouter.ai"))
+        and model.startswith("anthropic/")
+    )
+
+
+def _marked_content(message: Message):
+    """The same text in blocks, one per tab, with a mark at two of their ends.
+
+    The last mark covers all that is stable. The one after the first tab keeps
+    the system prompt and the app list reusable when a later tab changes. The
+    blocks between them matter too: Claude looks back over block ends, so a
+    newly opened tab still reuses what was there before it.
+    """
+    text = message.content
+    cuts = sorted({c for c in message.cache_cuts if 0 < c < len(text)})
+    if not cuts:
+        return text
+    blocks = [
+        {"type": "text", "text": text[a:b]} for a, b in zip([0] + cuts, cuts + [len(text)])
+    ]
+    for index in {min(1, len(cuts) - 1), len(cuts) - 1}:
+        blocks[index]["cache_control"] = {"type": "ephemeral"}
+    return blocks
+
+
+def _without_marks(body: dict) -> bool:
+    """Put split texts back together; True when there were any."""
+    found = False
+    for message in body.get("messages") or []:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and any("cache_control" in part for part in content):
+            message["content"] = "".join(part["text"] for part in content)
+            found = True
+    return found
+
+
 def _prepare_messages(
     messages: list[Message], body_template: str
 ) -> tuple[str, str]:
@@ -326,6 +370,7 @@ class HttpProvider:
         self._client_lock = threading.Lock()
         # Models that answered a request with "temperature" by refusing it.
         self._no_temperature: set[str] = set()
+        self._no_cache_marks: set[str] = set()
         # Models that want "max_completion_tokens" in place of "max_tokens".
         self._completion_tokens: set[str] = set()
 
@@ -371,11 +416,15 @@ class HttpProvider:
             isinstance(entry, dict) and entry.get("temperature") is False
         )
 
+        marks = model not in self._no_cache_marks and _wants_cache_marks(
+            route_base, protocol, model
+        )
+
         if protocol == "messages":
             # Anthropic Messages wire format (Claude models on OpenCode /
             # Command Code). System prompt is a top-level field.
             api_messages = [
-                {"role": m.role, "content": m.content}
+                {"role": m.role, "content": _marked_content(m) if marks else m.content}
                 for m in messages if m.role != "system"
             ]
             system_text = "\n\n".join(
@@ -435,6 +484,12 @@ class HttpProvider:
                     folder="endpoint/providers", file=__file__,
                 )
                 raise
+            if marks:
+                marked = {m.content: _marked_content(m) for m in messages if m.cache_cuts}
+                for sent in body.get("messages") or []:
+                    text = sent.get("content")
+                    if isinstance(text, str) and text in marked:
+                        sent["content"] = marked[text]
             if refuses_temperature:
                 body.pop("temperature", None)
             if model in self._completion_tokens and "max_tokens" in body:
@@ -542,6 +597,13 @@ class HttpProvider:
                             del body["temperature"]
                             self._no_temperature.add(model)
                             continue
+                        if (
+                            resp.status_code == 400
+                            and "cache_control" in detail
+                            and _without_marks(body)
+                        ):
+                            self._no_cache_marks.add(model)
+                            continue
                         if detail and secret:
                             detail = detail.replace(secret, _REDACTED)
                         if detail:
@@ -621,15 +683,29 @@ class HttpProvider:
             cache_read_tokens=_first_count(usage_data, cache_read_paths),
             cache_write_tokens=_first_count(usage_data, cache_write_paths),
         )
+        if protocol == "messages":
+            # Claude counts only what came after the last mark; everyone else
+            # counts the whole prompt, and so do the meters and prices here.
+            info.input_tokens += info.cache_read_tokens + info.cache_write_tokens
         if self.record.response_usage_cost_path:
             info.cost = _as_cost(_navigate(usage_data, self.record.response_usage_cost_path))
         if info.cost <= 0:
-            info.cost = self._estimate_cost(model, info.input_tokens, info.output_tokens)
+            info.cost = self._estimate_cost(
+                model, info.input_tokens, info.output_tokens,
+                info.cache_read_tokens, info.cache_write_tokens,
+            )
 
         return content, info
 
-    def _estimate_cost(self, model: str, input_tokens: int, output_tokens: int) -> float:
-        """Compute USD cost from synced per-1M-token prices when provider omits it."""
+    def _estimate_cost(
+        self, model: str, input_tokens: int, output_tokens: int,
+        cache_read: int = 0, cache_write: int = 0,
+    ) -> float:
+        """Compute USD cost from synced per-1M-token prices when provider omits it.
+
+        ``input_tokens`` is the whole prompt. Its reused and newly stored parts
+        have prices of their own; without those they cost what the rest costs.
+        """
         entry = (self.record.model_pricing or {}).get(model)
         if not isinstance(entry, dict):
             return 0.0
@@ -637,8 +713,12 @@ class HttpProvider:
         output_price = _as_cost(entry.get("output"))
         if input_price <= 0 and output_price <= 0:
             return 0.0
+        cache_read = min(max(0, cache_read), max(0, input_tokens))
+        cache_write = min(max(0, cache_write), max(0, input_tokens) - cache_read)
         return (
-            max(0, input_tokens) * input_price
+            (max(0, input_tokens) - cache_read - cache_write) * input_price
+            + cache_read * (_as_cost(entry.get("cache_read")) or input_price)
+            + cache_write * (_as_cost(entry.get("cache_write")) or input_price)
             + max(0, output_tokens) * output_price
         ) / 1_000_000.0
 

@@ -97,6 +97,8 @@ Contains the HTTP client layer for talking to LLM APIs. Unlike traditional desig
 
 Because all variability is in the `ProviderRecord` (stored in the database), this single class handles OpenAI, OpenRouter, Ollama, Anthropic, and any future OpenAI-compatible API without code changes.
 
+**Prompt caching for Claude.** Other models reuse the start of a prompt unasked; Claude only does so up to a mark (`cache_control`). The runner passes the places where tabs begin (`Message.cache_cuts`, from `core.app.context_render.cache_cuts`), and `_marked_content` sends the same text in one block per tab with two marks: after the first tab, and before Past Actions. This is done for the Messages protocol and for `anthropic/…` models on OpenRouter. A server that refuses the marks is asked again without them. `UsageInfo.input_tokens` is always the whole prompt, and its reused and stored parts are priced with the catalog's `cache_read` and `cache_write`.
+
 ## File: endpoint/manager.py
 
 Provides `EndpointManager`, the high-level interface that most application code interacts with. It ties together the database (`Tracker`), configuration (`EndpointSettings`), and HTTP clients (`HttpProvider`).

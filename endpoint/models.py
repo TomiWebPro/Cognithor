@@ -7,6 +7,9 @@ from typing import Optional
 class Message:
     role: str
     content: str
+    # Offsets in ``content`` where a part that stays the same between requests
+    # ends. Claude only reuses a prompt up to a place that is marked for it.
+    cache_cuts: tuple[int, ...] = ()
 
 
 @dataclass
